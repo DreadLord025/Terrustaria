@@ -616,6 +616,11 @@ impl App {
             // is a child of the box but its own handler consumed the press
             // above (the C#'s `evt.Target.Parent != _searchBoxPanel` gate).
             self.journey.search_writing = !self.journey.search_writing;
+            // K7-X2: the Journey bar and the crafting bar are separate
+            // `UISearchBar` instances; focusing one releases the other.
+            if self.journey.search_writing {
+                crate::ui::crafting::set_search_focused(false);
+            }
             return true;
         }
         if right && crate::ui::in_rect(self.hud_pointer(), j::search_box_rect(l)) {
@@ -625,6 +630,7 @@ impl App {
             }
             self.journey.search.clear();
             self.journey.search_writing = true;
+            ui::crafting::set_search_focused(false);
             return true;
         }
         // The filter tabs (`singleFilterButtonClick`,
@@ -1290,7 +1296,9 @@ mod tests {
         app.mouse_pos = centre(j::strip_button(strip, 1));
         app.ui_left_press = true;
         assert!(app.handle_journey_clicks());
-        assert!(app.creative_powers.far_placement_range());
+        // K7-X1: a fresh Journey world's FarPlacementRange starts ON
+        // (`CreativePowers.cs:736`), so the first click turns it OFF.
+        assert!(!app.creative_powers.far_placement_range());
     }
 
     /// The inventory-close rule force-closes the menu

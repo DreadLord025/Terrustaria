@@ -1253,7 +1253,7 @@ pub fn draw_screen(
     // whether or not an entry is selected (`FillInfoForEntry(null)` empties
     // the list, `:492-495`).
     draw_grid(r, lookups, screen, tracker, ui, mouse);
-    draw_info_page(r, lookups, screen, tracker, selected, mouse, ui.info_scroll, ui.info_scroll_drag.is_some());
+    draw_info_page(r, lookups, screen, tracker, selected, mouse, ui.info_scroll, ui.info_scroll_drag.is_some(), ui.expert);
     super::bestiary_screen_draw::draw_top_strip(r, lookups, screen, ui, mouse);
     // The option grid overlays the bestiary space (`:401-415`).
     super::bestiary_screen_draw::draw_option_grid(r, lookups, screen, tracker, ui, mouse);
@@ -3740,13 +3740,14 @@ fn stats_group_rows(
     entry: &crate::bestiary::BestiaryEntryDef,
     state: UnlockState,
     kills: i32,
+    expert: bool,
 ) -> Vec<(InfoRow, f32)> {
     let mut g = Vec::new();
     if let Some(count) = kill_counter_text(kills) {
         g.push((InfoRow::KillCounter(count), 30.0));
     }
     if state.known() && crate::bestiary::entry_has_stats(entry) {
-        let stats = crate::bestiary::bestiary_stats(entry);
+        let stats = crate::bestiary::bestiary_stats(entry, expert);
         g.push((InfoRow::Stats, stats_block_height(stats.value > 0.0)));
     }
     g
@@ -3764,6 +3765,7 @@ fn build_info_rows(
     state: UnlockState,
     tracker: &WorldBestiary,
     content_w: f32,
+    expert: bool,
 ) -> Vec<(InfoRow, f32)> {
     let mut groups: Vec<Vec<(InfoRow, f32)>> = Vec::new();
     // 1. Nameplate — always produced (`NamePlateInfoElement.cs:19-31`).
@@ -3780,7 +3782,7 @@ fn build_info_rows(
     // 24-31`) and `OrderByDescending(priority)` is stable over equal priority
     // 0 (`UIBestiaryEntryInfoPage.cs:142`, `:165-172`). K6-5.
     let (kills, _needed) = crate::bestiary::kill_progress(entry, &tracker.kills);
-    let stats_rows = stats_group_rows(entry, state, kills);
+    let stats_rows = stats_group_rows(entry, state, kills, expert);
     if !stats_rows.is_empty() {
         groups.push(stats_rows);
     }
@@ -3860,6 +3862,7 @@ pub fn info_page_content_height(
     screen: Vec2,
     tracker: &WorldBestiary,
     selected: Option<usize>,
+    expert: bool,
 ) -> f32 {
     let Some(idx) = selected else {
         return 0.0; // `FillInfoForEntry(null)` — the empty list.
@@ -3868,7 +3871,7 @@ pub fn info_page_content_height(
     let content_w = page[2] - 4.0 - 20.0;
     let entry = &crate::bestiary::ENTRIES[idx];
     let state = crate::bestiary::unlock_state_gate(entry, tracker);
-    let rows = build_info_rows(r, lookups, entry, state, tracker, content_w);
+    let rows = build_info_rows(r, lookups, entry, state, tracker, content_w, expert);
     let heights: Vec<f32> = rows.iter().map(|(_, h)| *h).collect();
     info_page_row_layout(&heights, INFO_PAGE_LIST_PADDING[4]).1
 }
@@ -3896,6 +3899,7 @@ fn draw_info_page(
     mouse: Vec2,
     scroll: f32,
     dragging: bool,
+    expert: bool,
 ) {
     let page = info_page_rect(&panel_rect(screen));
     // The panel body + border (`UIPanel.DrawSelf`, the ctor colours).
@@ -3938,7 +3942,7 @@ fn draw_info_page(
     let state = crate::bestiary::unlock_state_gate(entry, tracker);
     // The list content box: padding (2, 4, 2, 4) + the scrollbar's -20 width.
     let content = [page[0] + 2.0, page[1] + 4.0, page[2] - 4.0 - 20.0, page[3] - 8.0];
-    let rows = build_info_rows(r, lookups, entry, state, tracker, content[2]);
+    let rows = build_info_rows(r, lookups, entry, state, tracker, content[2], expert);
     let heights: Vec<f32> = rows.iter().map(|(_, h)| *h).collect();
     let (tops, total_h) = info_page_row_layout(&heights, INFO_PAGE_LIST_PADDING[4]);
     let (view, pos) = info_page_set_view(view_h, total_h, scroll);
@@ -3947,7 +3951,7 @@ fn draw_info_page(
     r.push_clip(content);
     for ((row, _), &top) in rows.iter().zip(tops.iter()) {
         let ty = content[1] + top - pos;
-        draw_info_row(r, lookups, row, content, ty, entry, state, tracker, screen, mouse);
+        draw_info_row(r, lookups, row, content, ty, entry, state, tracker, screen, mouse, expert);
     }
     r.pop_clip();
     // The scrollbar thumb (`UIScrollbar.DrawSelf`, `UIScrollbar.cs:103-124`)
@@ -3980,6 +3984,7 @@ fn draw_info_row(
     tracker: &WorldBestiary,
     screen: Vec2,
     mouse: Vec2,
+    expert: bool,
 ) {
     let tx = content[0];
     match row {
@@ -4081,7 +4086,7 @@ fn draw_info_row(
             }
         }
         InfoRow::Stats => {
-            let stats = crate::bestiary::bestiary_stats(entry);
+            let stats = crate::bestiary::bestiary_stats(entry, expert);
             // `NPCStatsReportInfoElement.cs:124-128`: at/above tier 2 the real
             // values, below it "???". (The Torch God 664's `HideStats` is not
             // reachable: 664 is not in `ENTRIES` — the port ships no Torch God
@@ -5663,32 +5668,32 @@ mod tests {
 
         let known = UnlockState::CanShowStats;
         // No kills: the whole Stats category is empty for town/critter.
-        assert!(stats_group_rows(guide, known, 0).is_empty());
-        assert!(stats_group_rows(squirrel, known, 0).is_empty());
+        assert!(stats_group_rows(guide, known, 0, false).is_empty());
+        assert!(stats_group_rows(squirrel, known, 0, false).is_empty());
         // With kills the town page keeps only the kill counter — no Stats.
-        let g = stats_group_rows(guide, known, 5);
+        let g = stats_group_rows(guide, known, 5, false);
         assert_eq!(g.len(), 1);
         assert!(matches!(g[0].0, InfoRow::KillCounter(_)));
         // An enemy page gets the kill counter then the stats grid (K6-5).
-        let g = stats_group_rows(slime, known, 5);
+        let g = stats_group_rows(slime, known, 5, false);
         assert_eq!(g.len(), 2);
         assert!(matches!(g[0].0, InfoRow::KillCounter(_)));
         assert!(matches!(g[1].0, InfoRow::Stats));
         assert_eq!(
             g[1].1,
-            stats_block_height(crate::bestiary::bestiary_stats(slime).value > 0.0)
+            stats_block_height(crate::bestiary::bestiary_stats(slime, false).value > 0.0)
         );
         // Tier 0: `NPCKillCounterInfoElement.cs:24-30` gates only on
         // `killCount >= 1` (no unlock-state), so a critter killed without a
         // sight registration (tier 0, 5 kills) still shows its counter but no
         // stats grid — the reachable tier-0-with-kills case.
-        let g = stats_group_rows(squirrel, UnlockState::NotKnownAtAll, 5);
+        let g = stats_group_rows(squirrel, UnlockState::NotKnownAtAll, 5, false);
         assert_eq!(g.len(), 1);
         assert!(matches!(g[0].0, InfoRow::KillCounter(_)));
         // An enemy at tier 0 has no kill, so nothing at all (the stats
         // provider returns null below tier 1, `NPCStatsReportInfoElement.cs:
         // 57-62`).
-        assert!(stats_group_rows(slime, UnlockState::NotKnownAtAll, 0).is_empty());
+        assert!(stats_group_rows(slime, UnlockState::NotKnownAtAll, 0, false).is_empty());
     }
 
     #[test]

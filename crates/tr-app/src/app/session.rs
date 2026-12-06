@@ -62,8 +62,9 @@ impl App {
     /// deviation the listing reads as Classic.
     pub(crate) fn finish_creating_world(&mut self, draft: ui::world_creation::NewWorldDraft) {
         // `CreateNewWorld`'s `UIWorldSelect.NewlyGeneratedWorld` latch
-        // (`WorldGen.cs:6609`) is the world-select's "new" badge — the port
-        // has no such badge (save_list reads the disk), so nothing parks.
+        // (`WorldGen.cs:6609`) is the world-select's "new" badge (K5-10); the
+        // completion poll parks the saved path on `App.newly_generated_world`
+        // and `enter_front` stamps the matching card.
         match crate::app::worldgen_job::WorldGenJob::start(&draft) {
             Some(job) => {
                 // W4-g24 — `worldGenCallback`'s HEAD (`WorldGen.cs:6593`):
@@ -323,6 +324,9 @@ impl App {
             match result {
                 JobResult::Saved(path) => {
                     log::info!("created world -> {}", path.display());
+                    // `UIWorldSelect.NewlyGeneratedWorld = Main.ActiveWorldFileData`
+                    // (`WorldGen.cs:6609`, restamped `:6751`) — K5-10's badge.
+                    self.newly_generated_world = Some(path);
                 }
                 JobResult::Aborted => {
                     log::info!("world generation aborted");
@@ -470,8 +474,18 @@ fn save_created_character(
         // e10's live field is i32, so cast at the file boundary — 132 §4's
         // keep-one transport).
         voice_variant: draft.voice_variant as u8,
-        // The per-player tail (loadouts / void vault / research): a fresh
-        // character carries the vanilla defaults (`PlayerFileWrite::default`).
+        // K7-X1: `ResetDataForNewPlayer` (`CreativePowers.cs:749-752`) copies
+        // `FarPlacementRangePower._defaultToggleState = true` (`:736`) onto a
+        // fresh JOURNEY character, so its `.plr` must not pin the non-Journey
+        // `written_fresh` (false). A Classic character keeps the golden
+        // fixture's `(false, false, 0f)` bytes.
+        powers: if draft.difficulty == 3 {
+            crate::player_file::CreativePowersSave::default()
+        } else {
+            crate::player_file::CreativePowersSave::written_fresh()
+        },
+        // The rest of the per-player tail (loadouts / void vault / research):
+        // a fresh character carries the vanilla defaults.
         ..Default::default()
     };
     match tr_core::save::default_player_path(&draft.name) {

@@ -775,6 +775,11 @@ pub(crate) struct App {
     /// is up; the frame polls it and the completion tail hops to the world
     /// select (`worldGenCallback`, `WorldGen.cs:6599-6602`).
     pub(crate) world_gen_job: Option<worldgen_job::WorldGenJob>,
+    /// K5-10 — `UIWorldSelect.NewlyGeneratedWorld` (`UIWorldSelect.cs:20`):
+    /// the path of the world this session just created, so its card draws the
+    /// `IconNewlyGenerated` badge and sorts first (`:168-175`). Cleared on
+    /// leaving the world select (the C# `OnDeactivate`, `:148-151`).
+    pub(crate) newly_generated_world: Option<PathBuf>,
     /// S1-E-17: the capture-mode singleton (`CaptureManager.Instance`,
     /// `CaptureManager.cs:10`, `:110-113`). The interface + camera state
     /// machines; the GPU render half is the S1-G-13 seam. `update_scene`
@@ -4521,6 +4526,11 @@ impl App {
     /// `UICharacterSelect.cs:135-157` / `UIWorldSelect.cs:137-166`). The menu
     /// side closes with the settings sync first.
     pub(crate) fn enter_front(&mut self, mut front: FrontScreen) {
+        // `UIWorldSelect.OnDeactivate` (`UIWorldSelect.cs:148-151`) clears the
+        // newly-generated latch when the world select is left (K5-10).
+        if !matches!(front, FrontScreen::WorldSelect) {
+            self.newly_generated_world = None;
+        }
         match front {
             FrontScreen::CharSelect => {
                 let fakes = crate::env::fake_count("TR_FAKE_CHARS");
@@ -4543,7 +4553,18 @@ impl App {
                 // Terrustaria/Worlds` (`Main.WorldPath`'s directory,
                 // `Main.cs:67065-67075`; `save.rs:20-29`).
                 let dir = save::default_world_dir().unwrap_or_default();
-                self.worlds = ui::save_list::list_worlds(&dir, fakes);
+                // K5-7: the played flag is per active player (`TryGetMapPath`).
+                self.worlds =
+                    ui::save_list::list_worlds(&dir, fakes, self.play_player.as_deref());
+                // `IsNewlyGenerated` (`UIWorldSelect.cs:168-175`): the card for
+                // the world this session just created carries the "new" badge.
+                let newly = self.newly_generated_world.clone();
+                for w in &mut self.worlds {
+                    w.newly_generated = match (&newly, &w.path) {
+                        (Some(n), Some(p)) => n == p,
+                        _ => false,
+                    };
+                }
                 // `UpdateWorldsList` (`UIWorldSelect.cs:153-166`): the re-list
                 // sorts by the active player's Journey flag first (`:177-180`).
                 self.resort_worlds();
@@ -4641,7 +4662,7 @@ impl App {
             FrontScreen::WorkshopPublishWorlds(ref mut state) => {
                 let fakes = crate::env::fake_count("TR_FAKE_WORLDS");
                 let dir = save::default_world_dir().unwrap_or_default();
-                let mut worlds = ui::save_list::list_worlds(&dir, fakes);
+                let mut worlds = ui::save_list::list_worlds(&dir, fakes, self.play_player.as_deref());
                 worlds.retain(|w| w.valid);
                 ui::workshop_publish::sort_publish_worlds(&mut worlds);
                 state.worlds = worlds;
@@ -6513,6 +6534,7 @@ impl App {
             play_world: None,
             play_player,
             world_gen_job: None,
+            newly_generated_world: None,
             capture: crate::capture::CaptureManager::default(),
             invasion_spawn_timer: 0.0,
             spawn_no_cycle: false,

@@ -218,22 +218,23 @@ pub fn unlock_state_world(entry: &BestiaryEntryDef, bestiary: &WorldBestiary) ->
 /// `OnRefreshStats` adjustments (`BestiaryDatabaseNPCsPopulator.cs:654-667`,
 /// `:757-771`):
 /// * Eater of Worlds (13): `LifeMax *= NPC.GetEaterOfWorldsSegmentsCount()`
-///   (`NPC.cs:50927-50934`) — 65 normal / 70 expert. The port's UI state has
-///   no `Main.expertMode` (the world tracker carries kills/sights/chats only),
-///   so the normal-mode 65 is the documented default; expert worlds read 65x.
+///   (`NPC.cs:50927-50934`) — 65 normal / 70 expert (`Main.expertMode`, true
+///   for both Expert and Master worlds).
 /// * Flying Dutchman (491): `LifeMax = 4 * NPC(492).lifeMax` (the cannon).
 ///
 /// Bestiary-only: the NPC world-stat source ([`crate::npc::entry_stats`]) keeps
 /// the raw per-kind values. The ByStat sorts and the info page both read this
 /// (C# `RefreshStats` runs from `ProvideUIElement` and `UpdateBeforeSorting`).
-pub fn bestiary_stats(entry: &BestiaryEntryDef) -> crate::npc::EntryStats {
+/// `expert` is the active world's `Main.expertMode` (K6-13r).
+pub fn bestiary_stats(entry: &BestiaryEntryDef, expert: bool) -> crate::npc::EntryStats {
     let mut stats = crate::npc::entry_stats(
         entry.kind,
         entry.variant.unwrap_or(SlimeVariant::Blue),
     );
     match entry.net_id {
-        // `AdjustEaterOfWorldStats` (`BestiaryDatabaseNPCsPopulator.cs:757-760`).
-        13 => stats.hp *= 65,
+        // `AdjustEaterOfWorldStats` (`BestiaryDatabaseNPCsPopulator.cs:757-760`)
+        // → `GetEaterOfWorldsSegmentsCount` (`NPC.cs:50927-50934`).
+        13 => stats.hp *= if expert { 70 } else { 65 },
         // `AdjustPirateShipStats` (`:762-771`): `4 * NPC(492).lifeMax`.
         491 => {
             let cannon = crate::npc::entry_stats(
@@ -933,25 +934,27 @@ mod tests {
             .find(|e| e.net_id == 13)
             .expect("the Eater of Worlds entry");
         let raw = crate::npc::entry_stats(eow.kind, SlimeVariant::Blue);
-        assert_eq!(bestiary_stats(eow).hp, raw.hp * 65);
+        assert_eq!(bestiary_stats(eow, false).hp, raw.hp * 65);
+        // K6-13r: an Expert/Master world reads 70 segments (`:50929-50933`).
+        assert_eq!(bestiary_stats(eow, true).hp, raw.hp * 70);
         let dutch = ENTRIES
             .iter()
             .find(|e| e.net_id == 491)
             .expect("the Flying Dutchman entry");
         let raw = crate::npc::entry_stats(dutch.kind, SlimeVariant::Blue);
         let cannon = crate::npc::entry_stats(NpcKind::FlyingDutchmanCannon, SlimeVariant::Blue);
-        assert_eq!(bestiary_stats(dutch).hp, 4 * cannon.hp);
-        assert_ne!(bestiary_stats(dutch).hp, raw.hp);
+        assert_eq!(bestiary_stats(dutch, false).hp, 4 * cannon.hp);
+        assert_ne!(bestiary_stats(dutch, false).hp, raw.hp);
         // Only HP moves; the other card rows stay the SetDefaults values.
-        assert_eq!(bestiary_stats(dutch).damage, raw.damage);
-        assert_eq!(bestiary_stats(dutch).defense, raw.defense);
+        assert_eq!(bestiary_stats(dutch, false).damage, raw.damage);
+        assert_eq!(bestiary_stats(dutch, false).defense, raw.defense);
         // A plain enemy keeps the raw rows byte-for-byte.
         let zombie = ENTRIES
             .iter()
             .find(|e| e.net_id == 3)
             .expect("the Zombie entry");
         let raw = crate::npc::entry_stats(zombie.kind, SlimeVariant::Blue);
-        let card = bestiary_stats(zombie);
+        let card = bestiary_stats(zombie, false);
         assert_eq!((card.hp, card.damage, card.defense), (raw.hp, raw.damage, raw.defense));
         assert_eq!(card.value, raw.value);
     }

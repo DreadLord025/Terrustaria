@@ -319,10 +319,15 @@ pub struct SortKey<'a> {
     pub hp: i32,
 }
 
-/// Build the snapshot for one entry.
-pub fn sort_key<'a>(entry: &'a BestiaryEntryDef, tracker: &WorldBestiary) -> SortKey<'a> {
+/// Build the snapshot for one entry. `expert` is the active world's
+/// `Main.expertMode` (K6-13r), read by the EoW/Pirate stat adjustments.
+pub fn sort_key<'a>(
+    entry: &'a BestiaryEntryDef,
+    tracker: &WorldBestiary,
+    expert: bool,
+) -> SortKey<'a> {
     let unlock = crate::bestiary::unlock_state_gate(entry, tracker);
-    let stats = crate::bestiary::bestiary_stats(entry);
+    let stats = crate::bestiary::bestiary_stats(entry, expert);
     SortKey {
         entry,
         known: unlock > UnlockState::NotKnownAtAll,
@@ -428,13 +433,14 @@ pub fn working_set(
     tracker: &WorldBestiary,
     filterer: &EntryFilterer,
     sorter: &EntrySorter,
+    expert: bool,
 ) -> Vec<usize> {
     let mut keys: Vec<(usize, SortKey)> = ENTRIES
         .iter()
         .enumerate()
         .filter(|(_, e)| filterer.fits(e, crate::bestiary::unlock_state_gate(e, tracker)))
         .map(|(i, e)| {
-            let mut key = sort_key(e, tracker);
+            let mut key = sort_key(e, tracker, expert);
             // `ContentSamples.NpcBestiarySortingId` has no key for the
             // Hide-folded rows (`CreateBestiarySortingIds` numbers the
             // surviving DB entries only, `ContentSamples.cs:1083-1092`);
@@ -568,13 +574,13 @@ mod tests {
         // ByUnlockState — known entries sort before unknown ones.
         let tracker = WorldBestiary::new();
         let sorter = EntrySorter::default();
-        let mut known = sort_key(entry(3), &tracker);
-        let unknown = sort_key(entry(3), &tracker);
+        let mut known = sort_key(entry(3), &tracker, false);
+        let unknown = sort_key(entry(3), &tracker, false);
         known.known = true;
         assert_eq!(sorter.compare(&known, &unknown), Ordering::Less);
         // Both known: the chain falls to ByBestiarySortingId (step 1).
-        let mut a = sort_key(entry(3), &tracker);
-        let mut b = sort_key(entry(2), &tracker);
+        let mut a = sort_key(entry(3), &tracker, false);
+        let mut b = sort_key(entry(2), &tracker, false);
         a.known = true;
         b.known = true;
         assert_eq!(
@@ -597,8 +603,8 @@ mod tests {
         let _guard = crate::lang::test_lock().lock().unwrap();
         crate::lang::init(tr_core::localization::GameCulture::English);
         let tracker = WorldBestiary::new();
-        let town = sort_key(entry(142), &tracker); // Santa Claus
-        let enemy = sort_key(entry(3), &tracker); // Zombie
+        let town = sort_key(entry(142), &tracker, false); // Santa Claus
+        let enemy = sort_key(entry(3), &tracker, false); // Zombie
         assert!(!town.has_stats);
         assert!(enemy.has_stats);
         for step in [SortStep::Attack, SortStep::Defense, SortStep::Coins, SortStep::Hp] {
@@ -606,8 +612,8 @@ mod tests {
             assert_eq!(compare_step(step, &enemy, &town), Ordering::Less, "{step:?} enemy first");
         }
         // Two card entries still compare by the value (HP descending here).
-        let mut hi = sort_key(entry(3), &tracker);
-        let mut lo = sort_key(entry(4), &tracker);
+        let mut hi = sort_key(entry(3), &tracker, false);
+        let mut lo = sort_key(entry(4), &tracker, false);
         hi.hp = 500;
         lo.hp = 50;
         assert_eq!(compare_step(SortStep::Hp, &hi, &lo), Ordering::Less);
@@ -731,12 +737,12 @@ mod tests {
         let sorter = EntrySorter::default();
         // No filters: the whole roster in sorting-id order (all unknown,
         // step 0 ties, step 1 = the sorting id).
-        let all = working_set(&tracker, &filterer, &sorter);
+        let all = working_set(&tracker, &filterer, &sorter, false);
         assert_eq!(all.len(), ENTRIES.len());
         assert_eq!(ENTRIES[all[0]].net_id, 22);
         // Boss-only: every survivor is a boss entry.
         filterer.toggle(1);
-        let bosses = working_set(&tracker, &filterer, &sorter);
+        let bosses = working_set(&tracker, &filterer, &sorter, false);
         assert!(!bosses.is_empty());
         assert!(bosses.iter().all(|&i| is_boss_entry(ENTRIES[i].net_id)));
         assert!(bosses.len() < all.len());

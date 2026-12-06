@@ -1596,6 +1596,12 @@ pub fn save_map_file(
     path: &std::path::Path,
 ) -> std::io::Result<()> {
     use std::io::Write;
+    // K5-7: the per-player map folder (`<Players>/<plr-stem>/`) may not exist
+    // yet — `WorldMap.TryGetMapPath` builds the path under a folder the C#
+    // character save already created. `create_dir_all` is idempotent.
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
     let header = tr_core::map::write_map_header(world);
     let tables = tr_core::map::write_option_tables();
     let body = tr_core::map::encode_tiles(map, world.width as usize, world.height as usize);

@@ -1862,7 +1862,11 @@ pub fn draw(
             r,
             lookups,
             inner_left + (inner_w - w) * 0.5,
-            l.description[1] + 11.0 + i as f32 * line_step, // `Top 5` (`:349`) + `PaddingTop 6` (`:353`)
+            // `Top 5` (`:349`) + `PaddingTop 6` (`:353`), then `UIText`'s
+            // `position.Y -= 2f * scale` (`UIText.cs:130-139`) — K5-4r's
+            // remaining 2*0.82 px lift (the info panels already carry it).
+            l.description[1] + 11.0 - 2.0 * DESCRIPTION_TEXT_SCALE
+                + i as f32 * line_step,
             DESCRIPTION_TEXT_SCALE,  // the `UIText` scale (`:343`)
             [1.0; 4],
             line,
@@ -2481,7 +2485,7 @@ mod tests {
         assert!(path.exists());
         // The re-list parses it: the name/width round-trip through the
         // `tr_core::save` header (`save_list::list_worlds`).
-        let listed = super::super::save_list::list_worlds(&dir, 0);
+        let listed = super::super::save_list::list_worlds(&dir, 0, None);
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].name, "Port Test");
         assert_eq!(listed[0].size_id, 0); // `size_bucket(4200)`
@@ -2576,7 +2580,7 @@ mod tests {
         tr_core::save::save(&p4, &journey, &tr_core::save::WorldSide::default()).unwrap();
 
         // (a) the cards read the persisted GameMode, not Classic.
-        let listed = super::super::save_list::list_worlds(&dir, 0);
+        let listed = super::super::save_list::list_worlds(&dir, 0, None);
         let card = |path: &std::path::Path| {
             listed
                 .iter()

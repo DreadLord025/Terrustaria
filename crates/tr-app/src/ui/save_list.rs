@@ -113,7 +113,7 @@ impl Appearance {
 /// `WorldFileData` as the cards need it (`UIWorldListItem` reads: GetWorldName,
 /// IsFavorite, IsValid, GameMode, WorldSizeName, CreationTime,
 /// WorldGeneratorVersion).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct WorldEntry {
     /// `WorldFileData.Name` (`WorldFile.cs:207` reads it after the metadata
     /// block; the port's `tr_core::save` header keeps it after the seed).
@@ -132,9 +132,24 @@ pub struct WorldEntry {
     pub is_favorite: bool,
     /// The header parsed (`IsValid => LoadStatus == Ok`, `WorldFileData.cs:75`).
     pub valid: bool,
-    /// The `<world>.map` sidecar exists (`WorldMap.TryGetMapPath`,
-    /// `UIWorldSelect.cs:182-186`; the sidecar name is `persist.rs:23-28`).
+    /// `WorldMap.TryGetMapPath` for the ACTIVE player (`UIWorldSelect.cs:
+    /// 182-186`): the map sidecar exists in the player's folder (K5-7), or the
+    /// legacy shared `<world>.map` when no player is selected.
     pub has_been_played: bool,
+    /// v22 header: the classic seed bitmask (`World.seeds`, the C#
+    /// `WorldFileData` nine booleans). `0` for a pre-v22 file.
+    pub seeds: u16,
+    /// v22 header: `WorldFileData.IsHardMode` (`AWorldListItem.cs:190`).
+    pub hard_mode: bool,
+    /// v22 header: `WorldFileData.HasCorruption` is `!crimson` (`:194-197`);
+    /// the port stores the world evil directly.
+    pub crimson: bool,
+    /// v22 header: `WorldFileData.DefeatedMoonlord` (`UIWorldListItem.cs:71`).
+    pub defeated_moon_lord: bool,
+    /// `UIWorldSelect.NewlyGeneratedWorld` (`UIWorldSelect.cs:168-175`) — the
+    /// just-created world this session (in-memory, cleared on leaving the
+    /// world select, `:150`). Not persisted.
+    pub newly_generated: bool,
     /// The `.trwld` on disk; `None` for the fake entries (nothing to erase,
     /// `Main.EraseWorld` `Main.cs:4796-4813` needs a file).
     pub path: Option<PathBuf>,
@@ -172,7 +187,11 @@ pub fn size_bucket(width: i32) -> u8 {
 /// `Main.WorldListSortMethod` (`Main.cs:3986-4000`). `fake_count > 0`
 /// prepends `World 1..n` entries (`TR_FAKE_WORLDS`, Task 5) so the cards are
 /// screenshotable without a save directory.
-pub fn list_worlds(worlds_dir: &Path, fake_count: usize) -> Vec<WorldEntry> {
+pub fn list_worlds(
+    worlds_dir: &Path,
+    fake_count: usize,
+    active_player: Option<&Path>,
+) -> Vec<WorldEntry> {
     let mut reals = Vec::new();
     if let Ok(entries) = std::fs::read_dir(worlds_dir) {
         let mut paths: Vec<PathBuf> = entries
@@ -183,7 +202,7 @@ pub fn list_worlds(worlds_dir: &Path, fake_count: usize) -> Vec<WorldEntry> {
         // name-sort ties deterministic regardless of host order.
         paths.sort();
         for path in paths.into_iter().take(MAX_LOAD) {
-            reals.push(world_entry(&path));
+            reals.push(world_entry(&path, active_player));
         }
         // `Main.WorldList.Sort(Main.WorldListSortMethod)` (`Main.cs:3984`):
         // `data1.Name.CompareTo(data2.Name)` (`Main.cs:3999`).
@@ -198,6 +217,11 @@ pub fn list_worlds(worlds_dir: &Path, fake_count: usize) -> Vec<WorldEntry> {
             is_favorite: false,
             valid: true,
             has_been_played: false,
+            seeds: 0,
+            hard_mode: false,
+            crimson: false,
+            defeated_moon_lord: false,
+            newly_generated: false,
             path: None,
         });
     }
@@ -207,7 +231,7 @@ pub fn list_worlds(worlds_dir: &Path, fake_count: usize) -> Vec<WorldEntry> {
 
 /// One directory entry: the header reader decides `valid`; the sidecars decide
 /// the played/favourite flags.
-fn world_entry(path: &Path) -> WorldEntry {
+fn world_entry(path: &Path, active_player: Option<&Path>) -> WorldEntry {
     let header = read_header(path);
     let stem = path
         .file_stem()
@@ -227,10 +251,19 @@ fn world_entry(path: &Path) -> WorldEntry {
         size_id: size_bucket(header.width),
         is_favorite: path.with_extension("trfav").exists(),
         valid: header.valid,
-        // `HasWorldBeenPlayedByActivePlayer` -> `WorldMap.TryGetMapPath`
-        // (`UIWorldSelect.cs:182-186`); the port's map sidecar sits beside the
-        // world (`persist.rs:23-28`).
-        has_been_played: persist::map_path(path).exists(),
+        // K5-7: `HasWorldBeenPlayedByActivePlayer` -> `WorldMap.TryGetMapPath`
+        // (`UIWorldSelect.cs:182-186`) reads the map in the ACTIVE PLAYER's
+        // folder, not a world-wide sidecar. Without a selected player the
+        // legacy shared `<world>.map` is the only carrier.
+        has_been_played: match active_player {
+            Some(player) => persist::map_path_for_player(path, player).exists(),
+            None => persist::map_path(path).exists(),
+        },
+        seeds: header.seeds,
+        hard_mode: header.hard_mode,
+        crimson: header.crimson,
+        defeated_moon_lord: header.defeated_moon_lord,
+        newly_generated: false,
         path: Some(path.to_path_buf()),
     }
 }
@@ -247,7 +280,13 @@ fn read_header(path: &Path) -> tr_core::binio::TrwldHeader {
         std::fs::File::open(path).and_then(|f| f.take(HEADER_READ_CAP).read_to_end(&mut raw));
     if read.is_err() {
         // An unreadable file is `FromInvalidWorld` (`WorldFileData.cs:352-360`).
-        return tr_core::binio::TrwldHeader { name: None, width: 1, game_mode: 0, valid: false };
+        return tr_core::binio::TrwldHeader {
+            name: None,
+            width: 1,
+            game_mode: 0,
+            valid: false,
+            ..Default::default()
+        };
     }
     tr_core::binio::read_trwld_header(&raw, tr_core::save::VERSION)
 }
@@ -473,15 +512,16 @@ pub fn sort_players(players: &mut [PlayerEntry]) {
 /// .ThenByDescending(IsNewlyGenerated).ThenByDescending(x.IsFavorite)
 /// .ThenByDescending(HasWorldBeenPlayedByActivePlayer)
 /// .ThenByDescending(x.LastPlayed).ThenBy(x.Name).ThenBy(x.GetFileName())`.
-/// The port has no newly-generated tracking (always false,
-/// `UIWorldSelect.cs:168-175` — the constant key is omitted) and no play
-/// times — the list order stands in for `LastPlayed`. The filename tie-break
-/// compares the path's file name (`FileData.GetFileName`, `FileData.cs:32-34`);
-/// `None` (a fake entry) sorts first, keeping the prepend order on ties.
+/// K5-10: the newly-generated key is live (`UIWorldSelect.cs:168-175`); the
+/// port still has no play times — the list order stands in for `LastPlayed`.
+/// The filename tie-break compares the path's file name (`FileData.GetFileName`,
+/// `FileData.cs:32-34`); `None` (a fake entry) sorts first, keeping the
+/// prepend order on ties.
 pub fn sort_worlds(worlds: &mut [WorldEntry], active_is_creative: bool) {
     worlds.sort_by(|a, b| {
         joinable_by_creative(active_is_creative, b.difficulty)
             .cmp(&joinable_by_creative(active_is_creative, a.difficulty))
+            .then_with(|| b.newly_generated.cmp(&a.newly_generated))
             .then_with(|| b.is_favorite.cmp(&a.is_favorite))
             .then_with(|| b.has_been_played.cmp(&a.has_been_played))
             .then_with(|| a.name.cmp(&b.name))
@@ -536,7 +576,7 @@ mod tests {
             is_favorite: favorite,
             valid: true,
             has_been_played: played,
-            path: None,
+            ..WorldEntry::default()
         }
     }
 
@@ -573,7 +613,7 @@ mod tests {
         let path = dir.join("alpha.trwld");
         write_world(&path, "Alpha", 64, 48);
         assert!(rename_world(&path, "Renamed Realm"));
-        let listed = list_worlds(&dir, 0);
+        let listed = list_worlds(&dir, 0, None);
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].name, "Renamed Realm");
         assert!(listed[0].valid);
@@ -644,7 +684,7 @@ mod tests {
         // The atomic-write temp suffix (`save.rs:39`) is not a world either.
         std::fs::write(dir.join("alpha.trwld.tmp"), b"partial").unwrap();
 
-        let worlds = list_worlds(&dir, 0);
+        let worlds = list_worlds(&dir, 0, None);
         let names: Vec<&str> = worlds.iter().map(|w| w.name.as_str()).collect();
         assert_eq!(names, vec!["Alpha", "Beta"], "name-sorted per :3999");
         let alpha = &worlds[0];
@@ -676,7 +716,7 @@ mod tests {
         journey.game_mode = 3;
         tr_core::save::save(&dir.join("journey.trwld"), &journey, &tr_core::save::WorldSide::default())
             .unwrap();
-        let worlds = list_worlds(&dir, 0);
+        let worlds = list_worlds(&dir, 0, None);
         let expert_card = worlds.iter().find(|w| w.name == "Expert").expect("expert");
         let journey_card = worlds.iter().find(|w| w.name == "Journey").expect("journey");
         assert!(expert_card.valid && journey_card.valid);
@@ -693,7 +733,7 @@ mod tests {
         let mut old = bytes.clone();
         crate::test_world_helpers::downgrade_trwld_to(&mut old, 18);
         std::fs::write(separate.join("old.trwld"), old).unwrap();
-        let old_card = &list_worlds(&separate, 0)[0];
+        let old_card = &list_worlds(&separate, 0, None)[0];
         assert!(old_card.valid);
         assert_eq!(old_card.difficulty, 0, "a pre-v19 file loads Classic");
         std::fs::remove_dir_all(&dir).unwrap();
@@ -708,7 +748,7 @@ mod tests {
         std::fs::write(dir.join("mid.map"), b"explored").unwrap();
         std::fs::write(dir.join("mid.trfav"), b"").unwrap();
 
-        let worlds = list_worlds(&dir, 0);
+        let worlds = list_worlds(&dir, 0, None);
         assert_eq!(worlds.len(), 1);
         let mid = &worlds[0];
         assert!(mid.valid);
@@ -718,11 +758,97 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// K5-7 — `HasWorldBeenPlayedByActivePlayer` reads the map in the ACTIVE
+    /// PLAYER's folder (`WorldMap.TryGetMapPath`, `WorldMap.cs:233-242`), so a
+    /// world one character explored is not "Played" for another. The legacy
+    /// shared `<world>.map` stays the no-player fallback and never leaks into
+    /// a selected player's view (the pre-K5-7 bug).
+    #[test]
+    fn k5_7_the_played_flag_is_per_active_player() {
+        let dir = temp_dir("tr-savelist-perplayer");
+        write_header_only(&dir.join("mid.trwld"), "Mid", 6400, 1800);
+        let players = dir.join("Players");
+        std::fs::create_dir_all(&players).unwrap();
+        let p1 = players.join("P1.trplayer");
+        let p2 = players.join("P2.trplayer");
+        std::fs::write(&p1, b"").unwrap();
+        std::fs::write(&p2, b"").unwrap();
+        std::fs::create_dir_all(players.join("P1")).unwrap();
+        std::fs::write(players.join("P1/mid.map"), b"explored").unwrap();
+        assert!(
+            list_worlds(&dir, 0, Some(p1.as_path()))[0].has_been_played,
+            "P1 explored the world"
+        );
+        assert!(
+            !list_worlds(&dir, 0, Some(p2.as_path()))[0].has_been_played,
+            "P2 never did — the map is per player"
+        );
+        std::fs::write(dir.join("mid.map"), b"shared").unwrap();
+        assert!(
+            list_worlds(&dir, 0, None)[0].has_been_played,
+            "the shared sidecar is the no-player fallback"
+        );
+        assert!(
+            !list_worlds(&dir, 0, Some(p2.as_path()))[0].has_been_played,
+            "the shared sidecar does not count for a selected player"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// K5-9/K5-10 — the v22 header carries the seed bitmask and the
+    /// hardmode/evil/Moon-Lord flags the cards read without the tile body.
+    #[test]
+    fn k5_9_k5_10_the_v22_header_carries_the_listing_flags() {
+        let dir = temp_dir("tr-savelist-v22flags");
+        let mut w = World::new("Worthy".into(), 64, 48);
+        w.game_mode = 2; // Master
+        w.seeds = tr_core::seeds::SeedFlags::from(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+        w.hard_mode = true;
+        w.crimson = true;
+        w.downed_moon_lord = true;
+        tr_core::save::save(
+            &dir.join("worthy.trwld"),
+            &w,
+            &tr_core::save::WorldSide::default(),
+        )
+        .unwrap();
+        let card = &list_worlds(&dir, 0, None)[0];
+        assert_eq!(card.difficulty, 2, "Master survives the header round trip");
+        assert_ne!(card.seeds & tr_core::seeds::SeedFlags::FOR_THE_WORTHY, 0);
+        assert!(card.hard_mode && card.crimson && card.defeated_moon_lord);
+        // The card helpers read the same bits: Master + FTW -> Legendary.
+        let flags = crate::ui::world_select::WorldIconFlags::from_entry(card);
+        assert!(flags.ftw && flags.hardmode && !flags.corruption);
+        assert_eq!(
+            crate::ui::world_select::difficulty_text_with_ftw(card.difficulty, flags.ftw).0,
+            crate::lang::text("UI.Legendary")
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// K5-10 — the newly-generated key sorts BEFORE the favourite key
+    /// (`UIWorldSelect.cs:156`).
+    #[test]
+    fn k5_10_newly_generated_sorts_before_favorite() {
+        let mut fav = world("favorite", 0, true, false);
+        let mut new = world("new", 0, false, false);
+        new.newly_generated = true;
+        let mut worlds = vec![fav.clone(), new.clone()];
+        sort_worlds(&mut worlds, false);
+        assert_eq!(worlds[0].name, "new", "newly-generated leads");
+        // Without the new flag the favourite leads.
+        new.newly_generated = false;
+        fav.newly_generated = false;
+        let mut worlds = vec![new, fav];
+        sort_worlds(&mut worlds, false);
+        assert_eq!(worlds[0].name, "favorite");
+    }
+
     #[test]
     fn list_worlds_missing_dir_is_empty() {
         let dir = temp_dir("tr-savelist-nope");
         let missing = dir.join("absent");
-        assert!(list_worlds(&missing, 0).is_empty());
+        assert!(list_worlds(&missing, 0, None).is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -730,7 +856,7 @@ mod tests {
     fn list_worlds_prepends_the_fakes() {
         let dir = temp_dir("tr-savelist-fakeworlds");
         write_world(&dir.join("zeta.trwld"), "Zeta", 64, 48);
-        let worlds = list_worlds(&dir, 2);
+        let worlds = list_worlds(&dir, 2, None);
         let names: Vec<&str> = worlds.iter().map(|w| w.name.as_str()).collect();
         assert_eq!(names, vec!["World 1", "World 2", "Zeta"]);
         assert!(worlds[0].path.is_none() && worlds[0].valid);
@@ -1062,6 +1188,7 @@ mod tests {
                 valid: true,
                 has_been_played: false,
                 path: Some(PathBuf::from("saves/z.trwld")),
+                ..WorldEntry::default()
             },
             WorldEntry {
                 name: "same".into(),
@@ -1071,6 +1198,7 @@ mod tests {
                 valid: true,
                 has_been_played: false,
                 path: Some(PathBuf::from("saves/a.trwld")),
+                ..WorldEntry::default()
             },
         ];
         sort_worlds(&mut worlds, false);

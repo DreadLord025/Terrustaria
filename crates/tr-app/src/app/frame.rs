@@ -564,6 +564,8 @@ impl App {
     fn bestiary_open_latch(&mut self, screen: Vec2) {
         if self.bestiary_open {
             if !self.bestiary_ui.opened {
+                // K6-13r: the env-driven open reads the same `Main.expertMode`.
+                self.bestiary_ui.expert = matches!(self.world.game_mode, 1 | 2);
                 self.bestiary_ui.on_open(&self.bestiary, screen);
             } else if self.bestiary_ui.on_resize(&self.bestiary, screen) {
                 // `UIBestiaryTest.Recalculate` → `FillBestiarySpaceWithEntries`

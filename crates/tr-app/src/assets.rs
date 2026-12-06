@@ -610,6 +610,57 @@ const SUNFLARE_LENS_SHEETS: [&str; 4] = [
 /// order. Exposed so the renderer's tests can assert that a sheet a draw arm
 /// asks `sky_tex` for is actually in here — the M4-NPC-3v bug was exactly that
 /// (`NPC_396-429`/`518` were missing and every lunar kind drew nothing).
+/// The world-card icon variants `AWorldListItem.GetSeedIcon` (`AWorldListItem.cs:
+/// 187-200`) can request, K5-10. The full cross-product the C# builds from
+/// `Icon` + optional `Hallow` + evil (`Corruption`/`Crimson`) + seed suffix:
+/// the plain four, the Drunk pair, the two Zenith (Everything) sheets, the
+/// twelve base-`Icon`/`Hallow`-evil variants for the six special seeds and the
+/// Skyblock sheet. The port name drops the C# `Images/` root. Packed as the
+/// world-select's `ui_world_icon` cycling set (`Lookups::world_icons`).
+pub(crate) const WORLD_ICON_SHEETS: &[&str] = &[
+    // The plain seed (`GetSeedIcon("")`, evilVariants + hardmodeVariants).
+    "UI/IconCrimson",
+    "UI/IconCorruption",
+    "UI/IconHallowCrimson",
+    "UI/IconHallowCorruption",
+    // Zenith (`GetSeedIcon("Everything", hardmodeVariants: true,
+    // evilVariants: false)`) — the animated sheet is the draw arm; these are
+    // the static fallback the port cycles.
+    "UI/IconEverything",
+    "UI/IconHallowEverything",
+    // Drunk (`CorruptionCrimson`, hardmodeVariants true, evilVariants false).
+    "UI/IconCorruptionCrimson",
+    "UI/IconHallowCorruptionCrimson",
+    // The six special seeds, each with both evil + hardmode variants.
+    "UI/IconCorruptionFTW",
+    "UI/IconCrimsonFTW",
+    "UI/IconHallowCorruptionFTW",
+    "UI/IconHallowCrimsonFTW",
+    "UI/IconCorruptionNotTheBees",
+    "UI/IconCrimsonNotTheBees",
+    "UI/IconHallowCorruptionNotTheBees",
+    "UI/IconHallowCrimsonNotTheBees",
+    "UI/IconCorruptionAnniversary",
+    "UI/IconCrimsonAnniversary",
+    "UI/IconHallowCorruptionAnniversary",
+    "UI/IconHallowCrimsonAnniversary",
+    "UI/IconCorruptionDontStarve",
+    "UI/IconCrimsonDontStarve",
+    "UI/IconHallowCorruptionDontStarve",
+    "UI/IconHallowCrimsonDontStarve",
+    "UI/IconCorruptionRemix",
+    "UI/IconCrimsonRemix",
+    "UI/IconHallowCorruptionRemix",
+    "UI/IconHallowCrimsonRemix",
+    "UI/IconCorruptionTraps",
+    "UI/IconCrimsonTraps",
+    "UI/IconHallowCorruptionTraps",
+    "UI/IconHallowCrimsonTraps",
+    // Skyblock (`GetSeedIcon("Skyblock", hardmodeVariants: false,
+    // evilVariants: false)`).
+    "UI/IconSkyblock",
+];
+
 pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "Background_0",
         // Underground: `Background_1` is the surface transition row, `Background_2`
@@ -2752,6 +2803,18 @@ pub fn load_static_sheets(dir: &Path) -> Vec<AtlasImage> {
             Err(_) => log::warn!("missing background texture {name}"),
         }
     }
+    // K5-10 — the world-card icon cycling set (`AWorldListItem.GetIcons`). The
+    // plain `UI/IconCrimson` already rides `STATIC_SHEET_NAMES`; the map dedups
+    // by name, but skip the second decode anyway.
+    for name in WORLD_ICON_SHEETS {
+        if STATIC_SHEET_NAMES.contains(name) {
+            continue;
+        }
+        match load_png(dir, name, SheetLayout::Raw) {
+            Ok(img) => images.push(img),
+            Err(_) => log::warn!("missing world icon texture {name}"),
+        }
+    }
     // `PlayerDataInitializer.Load` (`Initializers/PlayerDataInitializer.cs:10-25`):
     // every skin variant's own sheets. The C# requests them eagerly
     // (`AsyncLoad`, `:31`), and the character-creation Style tab draws each
@@ -4510,8 +4573,13 @@ pub struct Lookups {
     pub ui_inner_panel: Option<tr_render::SheetRect>,
     /// `UI/PlayerBackground` 59x58 — the card preview backdrop (`UICharacter.cs:45`).
     pub ui_player_background: Option<tr_render::SheetRect>,
-    /// `UI/IconCrimson` 60x58 — the plain world-card icon (`AWorldListItem.cs:199`).
+    /// `UI/IconCrimson` 60x58 - the plain world-card icon (`AWorldListItem.cs:199`).
     pub ui_world_icon: Option<tr_render::SheetRect>,
+    /// K5-10 — every world-card icon variant `GetSeedIcon` can build
+    /// (`AWorldListItem.cs:187-200`), keyed by the port sheet name
+    /// (`UI/Icon...`; `world_select::seed_icon_name` drops the `Images/`
+    /// root before the lookup). `UICyclingImage` walks these by timer.
+    pub world_icons: std::collections::HashMap<String, tr_render::SheetRect>,
     /// `UI/IconCompletion` 64x70 (`UIWorldListItem.cs:73`; unused — no Moon Lord data).
     pub ui_icon_completion: Option<tr_render::SheetRect>,
     /// `UI/IconMixedSeed` 22x18 (`:85`; unused — no mixed-seed data).
@@ -5741,6 +5809,10 @@ atlas.sheet("NPC_442").copied(),
             ui_inner_panel: atlas.sheet("UI/InnerPanelBackground").copied(),
             ui_player_background: atlas.sheet("UI/PlayerBackground").copied(),
             ui_world_icon: atlas.sheet("UI/IconCrimson").copied(),
+            world_icons: WORLD_ICON_SHEETS
+                .iter()
+                .filter_map(|n| atlas.sheet(n).map(|s| ((*n).to_string(), *s)))
+                .collect(),
             ui_icon_completion: atlas.sheet("UI/IconCompletion").copied(),
             ui_icon_mixed_seed: atlas.sheet("UI/IconMixedSeed").copied(),
             ui_icon_played_before: atlas.sheet("UI/IconPlayedBefore").copied(),

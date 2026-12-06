@@ -1387,12 +1387,16 @@ impl App {
         let (just_opened, just_closed) = ui::crafting::panel_transition(self.crafting_open);
         if just_closed {
             self.craft_filter = None;
+            // `OnDeactivate` (`:911-918`) stops the bar's input (`UISearchBar
+            // .OnDeactivate:190-196`).
+            ui::crafting::set_search_focused(false);
         }
         if just_opened {
+            // K7-X2: `NewCraftingUI.OnActivate` clears only ITS `_searchBar`
+            // (`:901-909`); the Journey duplication bar is a separate
+            // `UISearchBar` and keeps its own buffer.
             ui::crafting::clear_search();
             ui::crafting::set_search_focused(false);
-            self.journey.search.clear();
-            self.journey.search_writing = false;
             self.craft_filters = Default::default();
             ui::crafting::reset_hover_latches();
         }
@@ -1475,10 +1479,11 @@ impl App {
         // `UIWrappedSearchBar`'s focus machine (`UIWrappedSearchBar.cs:95-247`):
         // the magnifier and the box panel toggle text input (`Click_SearchArea`
         // `:222-228`), the cancel clears it (`:153-164`), and a press outside
-        // the search elements ends the input (`:239-245`). The headless keyboard
-        // seam (`app/loop.rs`, `UISearchBar.DrawSelf` `:145-167`) writes the
-        // typed characters into `journey.search` — the port's live text buffer —
-        // so the panel mirrors it into `crafting`'s singleton search store.
+        // the search elements ends the input (`:239-245`). K7-X2: this is the
+        // CRAFTING panel's own `UISearchBar` (`NewCraftingUI.cs:206`) — its
+        // `crafting::SEARCH_TEXT` store is independent of the Journey
+        // duplication bar's `journey.search` (`UICreativeInfiniteItemsDisplay
+        // .cs:173-178`); neither mirrors the other.
         let over_search = ui::crafting::search_button_hit(screen, &self.lookups, self.hud_pointer())
             || ui::crafting::search_box_hit(screen, &self.lookups, self.hud_pointer())
             || ui::crafting::search_cancel_hit(screen, &self.lookups, self.hud_pointer());
@@ -1487,9 +1492,7 @@ impl App {
                 // `:155-163`: non-empty clears + sound 11, empty is sound 12.
                 let had = !ui::crafting::search_text().is_empty();
                 ui::crafting::clear_search();
-                self.journey.search.clear();
                 self.audio.play(if had { "Menu_Close" } else { "Menu_Tick" });
-                self.journey.search_writing = false;
                 ui::crafting::set_search_focused(false);
                 self.ui_left_press = false;
                 self.ui_right_press = false;
@@ -1505,32 +1508,23 @@ impl App {
                     && ui::crafting::search_box_hit(screen, &self.lookups, self.hud_pointer())
                 {
                     ui::crafting::clear_search();
-                    self.journey.search.clear();
                 }
-                let now = !self.journey.search_writing;
-                if now {
-                    self.journey.search = ui::crafting::search_text();
-                }
-                self.journey.search_writing = now;
+                let now = !ui::crafting::search_focused();
                 ui::crafting::set_search_focused(now);
+                // Focus handoff: the Journey bar is a separate `UISearchBar`
+                // (`UICreativeInfiniteItemsDisplay.cs:173-178`), so taking one
+                // focus releases the other's input latch.
+                if now {
+                    self.journey.search_writing = false;
+                }
                 self.ui_left_press = false;
                 self.ui_right_press = false;
                 return true;
             }
-            if self.journey.search_writing && !over_search {
+            if ui::crafting::search_focused() && !over_search {
                 // `:242-245`: a press on no element ends the input.
-                self.journey.search_writing = false;
                 ui::crafting::set_search_focused(false);
             }
-        }
-        if self.journey.search_writing {
-            // `UISearchBar.DrawSelf`'s `GetInputText` result (`:155-165`) —
-            // the keyboard seam appends into `journey.search`; mirror it.
-            ui::crafting::set_search_text(&self.journey.search);
-        } else if ui::crafting::search_focused() {
-            // `UISearchBar.DrawSelf`'s Enter/Escape arm (`:156-164`) stops the
-            // input in the keyboard seam; mirror the end-of-input here.
-            ui::crafting::set_search_focused(false);
         }
         // `Main.HoverOverCraftingItemButton` runs every held frame
         // (`Main.cs:42252-42305`): the click edge selects the recipe, the
@@ -2265,6 +2259,9 @@ impl App {
             // `OnOpenPage` (`UIBestiaryTest.cs:63-66`): the open rebuilds
             // the working set.
             let (sw, sh) = self.hud_screen_size();
+            // K6-13r: `Main.expertMode` is true for Expert (1) and Master (2),
+            // false for Classic (0) and Journey (3).
+            self.bestiary_ui.expert = matches!(self.world.game_mode, 1 | 2);
             self.bestiary_ui.on_open(&self.bestiary, Vec2::new(sw, sh));
             self.ui_left_press = false;
             return;
@@ -2742,6 +2739,7 @@ impl App {
             screen,
             &self.bestiary,
             self.bestiary_selected,
+            matches!(self.world.game_mode, 1 | 2),
         )
     }
 
@@ -9547,16 +9545,22 @@ mod s1_h_7_tests {
         app.mouse_pos = Vec2::new(l.search_button[0] + 2.0, l.search_button[1] + 2.0);
         app.ui_left_press = true;
         assert!(app.handle_crafting_clicks(), "the magnifier click is consumed");
-        assert!(app.journey.search_writing, "the magnifier focused the box");
-        assert!(ui::crafting::search_focused());
-        // The keyboard seam appends into `journey.search`; the panel mirrors
-        // it into its own `actualContents`.
+        assert!(ui::crafting::search_focused(), "the magnifier focused the box");
+        // K7-X2: the crafting bar has its OWN buffer (`NewCraftingUI.cs:206`)
+        // — the keyboard seam writes `crafting::SEARCH_TEXT`, NOT the Journey
+        // duplication bar's `journey.search` (`UICreativeInfiniteItemsDisplay
+        // .cs:173-178`).
         let torch_name = crate::lang::item_name(8);
-        app.journey.search = torch_name.chars().take(4).collect();
+        let typed: String = torch_name.chars().take(4).collect();
+        ui::crafting::set_search_text(&typed);
         app.mine_down = false;
         app.ui_left_press = false;
         app.handle_crafting_clicks();
-        assert_eq!(ui::crafting::search_text(), app.journey.search);
+        assert_eq!(ui::crafting::search_text(), typed);
+        assert!(
+            app.journey.search.is_empty(),
+            "the Journey search bar is an independent UISearchBar"
+        );
         // The query narrows `_filteredRecipes` to the torch.
         let visible = app.craft_shown_list();
         assert!(
@@ -10227,7 +10231,6 @@ mod s1_h_7_tests {
         // already empty at construction).
         app.handle_crafting_clicks();
         ui::crafting::set_search_text("torch");
-        app.journey.search = "torch".to_string();
         app.craft_filters.click(3);
         // `NewCraftingUI.Close` → `OnDeactivate`: the store survives.
         app.crafting_open = false;
@@ -10241,6 +10244,7 @@ mod s1_h_7_tests {
         app.crafting_open = true;
         app.handle_crafting_clicks();
         assert_eq!(ui::crafting::search_text(), "");
+        // K7-X2: the Journey bar's buffer is independent and was never set.
         assert!(app.journey.search.is_empty());
         assert_eq!(app.craft_filters.active, None);
     }
@@ -10255,7 +10259,6 @@ mod s1_h_7_tests {
         app.ui_left_press = false;
         app.handle_crafting_clicks();
         ui::crafting::set_search_text("torch");
-        app.journey.search = "torch".to_string();
         app.craft_filters.click(3);
         // `try_open_fullscreen_map` closes the inventory only.
         app.inventory_open = false;
@@ -10265,7 +10268,6 @@ mod s1_h_7_tests {
         assert_eq!(ui::crafting::search_text(), "torch", "not an OnActivate edge");
         assert_eq!(app.craft_filters.active, Some(3));
         ui::crafting::clear_search();
-        app.journey.search.clear();
     }
 
     /// K2-8: `DrawGridToggle`'s left press (`CraftingUI.cs:295-317`) closes the
