@@ -118,6 +118,18 @@ pub(crate) struct PlayerAssets {
     /// `Images/Acc_Shield_{slot}`): the visible shield strips by
     /// `ArmorIDs.Shield` slot, 1..12 (0 is the empty slot, Count = 13).
     pub(crate) acc_shield: [Option<BgTex>; 13],
+    /// The slot-driven accessory families (`PlayerDrawLayers.cs:435-633`,
+    /// `:1101-1130`, `:1991-2024`, `:2714-2768`, `:3738-3872`):
+    /// `TextureAssets.AccBack/AccWaist/AccFace/AccHandsOff/AccHandsOn/
+    /// AccShoes/AccBalloon/AccFront`, indexed by the `ArmorIDs.*` slot.
+    pub(crate) acc_back: [Option<BgTex>; 42],
+    pub(crate) acc_waist: [Option<BgTex>; 18],
+    pub(crate) acc_face: [Option<BgTex>; 24],
+    pub(crate) acc_hand_off: [Option<BgTex>; 19],
+    pub(crate) acc_hand_on: [Option<BgTex>; 33],
+    pub(crate) acc_shoe: [Option<BgTex>; 31],
+    pub(crate) acc_balloon: [Option<BgTex>; 20],
+    pub(crate) acc_front: [Option<BgTex>; 18],
 }
 
 impl Default for PlayerAssets {
@@ -155,6 +167,14 @@ impl Default for PlayerAssets {
             mount_front_extra: [None; crate::mount::MOUNT_COUNT],
             beetle_orb: None,
             acc_shield: [None; 13],
+            acc_back: [None; 42],
+            acc_waist: [None; 18],
+            acc_face: [None; 24],
+            acc_hand_off: [None; 19],
+            acc_hand_on: [None; 33],
+            acc_shoe: [None; 31],
+            acc_balloon: [None; 20],
+            acc_front: [None; 18],
         }
     }
 }
@@ -302,7 +322,29 @@ pub(crate) fn make_player_assets(atlas: &Atlas) -> PlayerAssets {
                 sky_tex(atlas, &format!("Acc_Shield_{slot}"), None)
             }
         }),
+        // The slot-driven accessory families, each `Images/Acc_*_{slot}`
+        // with slot 0 the empty asset.
+        acc_back: acc_sheets::<42>(atlas, "Acc_Back"),
+        acc_waist: acc_sheets::<18>(atlas, "Acc_Waist"),
+        acc_face: acc_sheets::<24>(atlas, "Acc_Face"),
+        acc_hand_off: acc_sheets::<19>(atlas, "Acc_HandsOff"),
+        acc_hand_on: acc_sheets::<33>(atlas, "Acc_HandsOn"),
+        acc_shoe: acc_sheets::<31>(atlas, "Acc_Shoes"),
+        acc_balloon: acc_sheets::<20>(atlas, "Acc_Balloon"),
+        acc_front: acc_sheets::<18>(atlas, "Acc_Front"),
     }
+}
+
+/// One `Images/{prefix}_{slot}` accessory table, slot 0 the empty asset
+/// (`ArmorIDs.*.Count` bounds the array).
+fn acc_sheets<const N: usize>(atlas: &Atlas, prefix: &str) -> [Option<BgTex>; N] {
+    std::array::from_fn(|slot| {
+        if slot == 0 {
+            None
+        } else {
+            sky_tex(atlas, &format!("{prefix}_{slot}"), None)
+        }
+    })
 }
 
 /// UV of one 40x56 frame in a player part strip — tabled in
@@ -4077,14 +4119,11 @@ pub(crate) fn player_draw_layers(
     style: &LightStyle,
     anim_time: f32,
 ) -> Vec<LayerSprite> {
-    let (cx, cy) = player.center();
-    let (tx, ty) = ((cx / TILE_PX) as i32, (cy / TILE_PX) as i32);
-    let light_raw = light.get(tx, ty);
+    let (cx, _cy) = player.center();
+    let tx = (cx / TILE_PX) as i32;
     // F6-24: body/armour tint = `Lighting.GetColorClamped` (no ×1.2); hair and
     // the held item use `GetColor` (with `GlobalBrightness`, `Lighting.cs:109-
-    // 115`).
-    let light_c = style.shade_plain(light_raw, tx, ty, anim_time);
-    let light_bright = style.shade(light_raw, tx, ty, anim_time);
+    // 115`). F6-8: the three vertical samples are taken below.
     let swing = held.map_or(0.0, |(_, s, _)| s);
     // `Player.armor[0..3]`'s slot ids (`head`/`body`/`legs`, `Player.cs`): the
     // registry item → slot resolution the C# `Item.equipSlot` fields do at
@@ -4140,6 +4179,27 @@ pub(crate) fn player_draw_layers(
     } else {
         (0.0, 0.0, 0.0)
     };
+    // F6-8 — `PlayerDrawSet.cs:441-453`: the head/body/feet lighting samples
+    // at `Position.Y + height*(0.25/0.5/0.75)`. `Position` is the body
+    // top-left (the state origin below).
+    let base_y = player.y - 10.0
+        + player.gfx_off_y
+        + seat_pos_offset[1]
+        + sleep_pos_offset[1]
+        + mount_boost
+        - mount_player_offset;
+    let ty_body = ((base_y + 42.0 * 0.5) / TILE_PX as f32) as i32;
+    let ty_head = ((base_y + 42.0 * 0.25) / TILE_PX as f32) as i32;
+    let ty_legs = ((base_y + 42.0 * 0.75) / TILE_PX as f32) as i32;
+    let light_c = style.shade_plain(light.get(tx, ty_body), tx, ty_body, anim_time);
+    let light_bright = style.shade(light.get(tx, ty_body), tx, ty_body, anim_time);
+    let light_head = style.shade_plain(light.get(tx, ty_head), tx, ty_head, anim_time);
+    let light_legs = style.shade_plain(light.get(tx, ty_legs), tx, ty_legs, anim_time);
+    // `Player.cs:55888-55892` (hair): `Lighting.GetColor` (the ×1.2 variant)
+    // at the head tile.
+    let light_head_bright = style.shade(light.get(tx, ty_head), tx, ty_head, anim_time);
+    // F6-23 — the draw-only accessory slots + dyes (`Player.cs:36753-37001`).
+    let acc = super::player_layers::visible_accessory_slots(player);
     let state = PlayerCompositeState {
         origin: [
             player.x - 10.0 + seat_pos_offset[0] + sleep_pos_offset[0] + mount_visual_x,
@@ -4195,6 +4255,53 @@ pub(crate) fn player_draw_layers(
         }),
         light: light_c,
         light_bright,
+        light_head,
+        light_legs,
+        light_head_bright,
+        female: !player.male(),
+        // `PlayerDrawSet.cs:1754-1768`: only the merman tilts the head.
+        head_rotation: if player.merman && !player.dead {
+            (player.vy * player.facing as f32 * 0.1).clamp(-0.3, 0.3)
+        } else {
+            0.0
+        },
+        frozen: player.frozen,
+        wet: player.wet,
+        held_no_wet: held
+            .and_then(|(kind, _, _)| registry::get(kind))
+            .map_or(false, |d| d.no_wet),
+        just_dropped_an_item: player.just_dropped_an_item,
+        can_visually_hold: player.frame_inputs.can_visually_hold,
+        hair_dye: player.hair_dye as u32,
+        // `Player.skinDyePacked` is never assigned in the decompile.
+        skin_dye: 0,
+        back: acc.back,
+        backpack: acc.backpack,
+        tail: acc.tail,
+        front_acc: acc.front,
+        waist: acc.waist,
+        shoe_acc: acc.shoe,
+        balloon: acc.balloon,
+        balloon_front: acc.balloon_front,
+        hand_on: acc.hand_on,
+        hand_off: acc.hand_off,
+        c_back: acc.c_back,
+        c_backpack: acc.c_backpack,
+        c_tail: acc.c_tail,
+        c_front: acc.c_front,
+        c_waist: acc.c_waist,
+        c_shoe: acc.c_shoe,
+        c_balloon: acc.c_balloon,
+        c_hand_on: acc.c_hand_on,
+        c_hand_off: acc.c_hand_off,
+        c_face: acc.c_face,
+        c_face_head: acc.c_face_head,
+        // The live `Main.essScale`/`Main.DiscoR/G/B` are not threaded into
+        // the draw call; the boot values are the documented stand-in (the
+        // pulse/disco held-item arms still take the exact code path).
+        ess_scale: 1.0,
+        disco: [1.0, 0.0, 0.0],
+        stealth: player.stealth,
         head_armor,
         invis: player.invis,
         body_armor,
@@ -4303,7 +4410,156 @@ pub(crate) fn player_draw_layers(
     layers
 }
 
-/// W4-d115 wiring round — the dodge afterimage block
+/// `Player.SetArmorEffectVisuals` (`Player.cs:37003-37172`) + the afterimage
+/// block (`LegacyPlayerRenderer.cs:286-431`): the armour-set and dash ghosts
+/// beyond the dodge pair. The offsets approximate the missing `shadowPos[]`
+/// history with the `-velocity*(2+n*2)` trail (recorded deviation), and the
+/// outline fade is the `global_time` saw of the C# `ghostFade` step.
+fn armor_effect_ghosts(
+    player: &Player,
+    armor: ArmorKinds,
+    _anim_time: f32,
+) -> Vec<crate::player_dodge_draw::DodgeGhost> {
+    let slot = |kind: u16, f: fn(&crate::registry::ItemDef) -> i16| {
+        registry::get(kind).map_or(-1, f)
+    };
+    let head = slot(armor[0], |d| d.head_slot);
+    let body = slot(armor[1], |d| d.body_slot);
+    let legs = slot(armor[2], |d| d.leg_slot);
+    let mut flags = (false, false, false, false, false);
+    let mut set = |out: bool, forb: bool, shadow: bool, lokis: bool, subtle: bool| {
+        flags.0 |= out;
+        flags.1 |= forb;
+        flags.2 |= shadow;
+        flags.3 |= lokis;
+        flags.4 |= subtle;
+    };
+    let set3 = |h: i16, b: i16, l: i16| head == h && body == b && legs == l;
+    if set3(111, 73, 62) || set3(134, 95, 79) {
+        set(true, false, false, false, true);
+    }
+    if set3(107, 69, 58) || set3(108, 70, 59) || set3(109, 71, 60) || set3(110, 72, 61) {
+        set(false, false, true, false, true);
+    }
+    if set3(193, 194, 134) {
+        set(true, false, false, true, true);
+    }
+    if set3(200, 198, 142) {
+        set(false, true, false, true, true);
+    }
+    if set3(171, 177, 112) {
+        set(true, false, true, false, false);
+    }
+    if set3(169, 175, 110) {
+        set(false, false, true, false, false);
+    }
+    if set3(170, 176, 111) {
+        set(true, false, false, true, false);
+    }
+    if set3(189, 190, 130) {
+        set(true, false, false, false, false);
+    }
+    if body == 19 && legs == 18 && matches!(head, 35 | 36 | 37) {
+        set(true, false, false, false, false);
+    }
+    if (body == 24 || body == 229)
+        && (legs == 23 || legs == 212)
+        && matches!(head, 41 | 42 | 43 | 254 | 255 | 256 | 257 | 258)
+    {
+        set(true, false, true, false, false);
+    }
+    if body == 36 && head == 56 {
+        set(true, false, false, false, false);
+    }
+    if body == 67 && legs == 56 && (103..=105).contains(&head) {
+        set(false, false, true, false, false);
+    }
+    if (body == 209 && legs == 159) || set3(5, 5, 5) || set3(74, 48, 44) || set3(76, 49, 45)
+        || set3(7, 7, 7) || set3(22, 14, 14)
+    {
+        set(false, false, true, false, false);
+    }
+    if body == 17 && legs == 16 && matches!(head, 29 | 30 | 31) {
+        set(false, false, true, false, false);
+    }
+    if (head == 80 || head == 79 || head == 78 || head == 283) && body == 51 && legs == 47 {
+        set(false, false, false, false, true);
+    }
+    drop(set);
+    let mut out_ghosts = Vec::new();
+    if player.eoc_dash > 0 {
+        // `:37105-37108` sets both the EOC shield flag and the 0.5+0.2j
+        // alpha copies (`:286-297`), which the velocity trail approximates.
+        let n = (player.eoc_dash / 4).min(3);
+        for j in 0..n {
+            out_ghosts.push(crate::player_dodge_draw::DodgeGhost {
+                offset: Vec2::new(
+                    -player.vx * (2.0 + j as f32 * 2.0),
+                    -player.vy * (2.0 + j as f32 * 2.0),
+                ),
+                shadow: 0.5 + 0.2 * j as f32,
+            });
+        }
+    }
+    let (out, forb, shadow, lokis, subtle) = flags;
+    if !(out || forb || shadow || lokis || subtle || player.basilisk_charge > 0.0) {
+        return out_ghosts;
+    }
+    // The `ghostFade` saw: 0.1..0.9, one ±0.075 step per draw.
+    let phase = ((_anim_time * 60.0 * 0.075) % 1.6) / 1.6;
+    let tri = if phase < 0.5 { phase * 2.0 } else { 2.0 - phase * 2.0 };
+    let fade = 0.1 + 0.8 * tri;
+    let trail = |n: f32| Vec2::new(-player.vx * (2.0 + n * 2.0), -player.vy * (2.0 + n * 2.0));
+    if out || forb {
+        let spread = fade * 5.0;
+        for (dx, dy) in [(spread, 0.0), (-spread, 0.0), (0.0, spread), (0.0, -spread)] {
+            out_ghosts.push(crate::player_dodge_draw::DodgeGhost {
+                offset: Vec2::new(dx, dy),
+                shadow: fade,
+            });
+        }
+    }
+    if shadow {
+        for n in 0..3 {
+            out_ghosts.push(crate::player_dodge_draw::DodgeGhost {
+                offset: trail(n as f32),
+                shadow: 0.5 + 0.2 * n as f32,
+            });
+        }
+    }
+    if lokis {
+        for n in 0..3 {
+            out_ghosts.push(crate::player_dodge_draw::DodgeGhost {
+                // `Color.Lerp(shadowPos, position, 0.5)`: the halfway trail.
+                offset: trail(n as f32) * 0.5,
+                shadow: 0.5 * (1.0 + 0.5 + 0.2 * n as f32),
+            });
+        }
+    }
+    if subtle {
+        // `:428-431`: 4 random ±2 px jitter copies at shadow 0.9.
+        for n in 0..4 {
+            let jx = (((n * 37 + 11) % 41) as f32 - 20.0) * 0.1;
+            let jy = (((n * 53 + 29) % 41) as f32 - 20.0) * 0.1;
+            out_ghosts.push(crate::player_dodge_draw::DodgeGhost {
+                offset: Vec2::new(jx, jy),
+                shadow: 0.9,
+            });
+        }
+    }
+    if player.basilisk_charge > 0.0 {
+        let n = (player.basilisk_charge * 3.0) as i32;
+        for m in 0..n.max(0) {
+            out_ghosts.push(crate::player_dodge_draw::DodgeGhost {
+                offset: trail(m as f32),
+                shadow: 0.5 + 0.2 * m as f32,
+            });
+        }
+    }
+    out_ghosts
+}
+
+
 /// (`LegacyPlayerRenderer.cs:433-467`): the shadow-dodge pair and the
 /// brain-of-confusion ring draw BEFORE the main copy (`:468-475`), each a
 /// full `DrawPlayer` at `position + netOffset + offset` with the ghost
@@ -4330,7 +4586,7 @@ pub(crate) fn draw_dodge_afterimages(
     assets: &PlayerAssets,
     lookups: &assets::Lookups,
     player: &Player,
-    held: Option<(u16, f32, u16)>,
+    _held: Option<(u16, f32, u16)>,
     armor: ArmorKinds,
     light: &LightMap,
     style: &LightStyle,
@@ -4343,6 +4599,13 @@ pub(crate) fn draw_dodge_afterimages(
     ghost_seed: u64,
 ) -> u32 {
     let mut ghosts: Vec<crate::player_dodge_draw::DodgeGhost> = Vec::new();
+    // F6-22 — the `armorEffectDraw*` families (`LegacyPlayerRenderer.cs:
+    // 286-431`). The C# reads `shadowPos[]` (a 3-slot position history the
+    // sim keeps); the port has no history field, so the trail offsets reuse
+    // `-velocity * (2 + n*2)` (the `DrawGhost` convention) — a documented
+    // approximation. The ghost fade is the deterministic `global_time` saw
+    // (the C# steps `ghostFade` ±0.075 per draw).
+    ghosts.extend(armor_effect_ghosts(player, armor, anim_time));
     if player.shadow_dodge_count > 0.0 {
         let mut rng = tr_core::unified_random::UnifiedRandom::new(ghost_seed as i32);
         if let Some(pair) = crate::player_dodge_draw::shadow_dodge_ghosts(
@@ -4372,9 +4635,13 @@ pub(crate) fn draw_dodge_afterimages(
         // the GHOST tile, `PlayerDrawSet.cs:440-454`); the tint factor
         // lands on every layer colour before the push (the C# multiplies
         // each layer's colour inside BoringSetup).
+        // `PlayerDrawLayers.cs:3089`/`:4009`: `shadow != 0` suppresses the
+        // held item and the Beetle orbs, so the ghost copies pass an empty
+        // hand and drop the orb layers.
         let mut layers = player_draw_layers(
-            assets, lookups, &copy, held, armor, light, style, anim_time,
+            assets, lookups, &copy, None, armor, light, style, anim_time,
         );
+        layers.retain(|l| l.part != super::player_layers::PlayerPart::BeetleOrb);
         for l in &mut layers {
             l.color[0] *= factor;
             l.color[1] *= factor;
