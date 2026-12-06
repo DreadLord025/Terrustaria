@@ -467,7 +467,10 @@ pub struct DungeonLightStyles {
     /// `SetupDungeonDataVariables` order.
     pub shelf: [i32; 3],
     /// `useSkewedDungeonEntranceHalls = genRand.Next(4) == 0`
-    /// (`DungeonCrawler.cs:287`), drawn after the two style arrays.
+    /// (`DungeonCrawler.cs:287`), drawn after the two style arrays. Consumed by
+    /// the Legacy (un-precalculated) entrance-hall slant clamp
+    /// (`LegacyEntranceDungeonHall.cs:62-83`); the port's precalculated walk
+    /// never reads it, so it stays the D-4 Legacy-arm flag.
     pub use_skewed: bool,
 }
 

@@ -3141,9 +3141,13 @@ fn step_dither_snake(
     ];
     let mut dungeons = Vec::new();
     for current_dungeon in 0..2 {
-        // `SetupDungeonGenVarVariables`'s colour roll (`DungeonCrawler.cs:56`
-        // — `genRand.Next(3)`; the remix/drunk arms are classic-only here).
-        let color = dungeon::DungeonColor::roll(&mut |n| rng.range(0, n as i32) as u32);
+        // `SetupDungeonGenVarVariables`'s colour roll (`DungeonCrawler.cs:56-60`
+        // — `genRand.Next(3)` then the remix pin `crimson ? 2 : 0`).
+        let color = dungeon::DungeonColor::roll(
+            &mut |n| rng.range(0, n as i32) as u32,
+            world.seeds.contains(crate::seeds::SeedFlags::REMIX),
+            opts.crimson,
+        );
         let styles = dither_snake::dual_style_list(current_dungeon, opts.crimson, color);
         let side_left = current_dungeon == 1;
         let (bounds, hitbox) =
@@ -3163,26 +3167,27 @@ fn step_dungeon(
 ) {
     // The faithful crawler (`DungeonCrawler.MakeDungeon` +
     // `LegacyDungeonLayoutProvider` + the hall/room walkers,
-    // `worldgen/dungeon.rs::generate_dungeon`) replaces the shape-level
-    // approximation (`biomes::pass_dungeon` — retired with this move, its
-    // tests keep it honest). The hall seed rides the pass's own stream; the
-    // `rng → pass_rng("Dungeon")` shift is this phase's accepted world change.
+    // `worldgen/dungeon.rs::generate_dungeon`). The hall seed rides the pass's
+    // own stream; the `rng → pass_rng("Dungeon")` shift is this phase's
+    // accepted world change. The layout start row is searched inside
+    // `generate_dungeon` (`WorldGen.cs:14769`: mid-crust + `Next(-200,200)`),
+    // so the column surface row below is only the entrance/tower anchor.
     let dungeon_x = gv.spans().dungeon_x;
-    let surface_row = gv.map().heights[dungeon_x as usize];
+    let entrance_surface_row = gv.map().heights[dungeon_x as usize];
     let mut hall = dungeon::HallSeed::new(streams.pass_rng().next_u32() as u64);
-    dungeon::generate_dungeon(world, dungeon_x, surface_row, &mut hall);
+    let (entrance_x, entrance_y) =
+        dungeon::generate_dungeon(world, dungeon_x, entrance_surface_row, &mut hall);
     // W4-f45: the dungeon anchor the `.wld` flags block carries
     // (`Main.dungeonX/dungeonY`, `WorldFile.cs:1279-1280`). The C# stamps the
     // first open dungeon tile the `UpdateWorld` scan finds
     // (`WorldGen.cs:72471-72489`); the port's generator knows its entrance
-    // column/row directly, so it stamps the same anchor at generation. The
-    // drunk arm pins the start row to `worldSurface + 70` (`dungeon.rs`'s
-    // `generate_dungeon` top), so the stamp mirrors that choice.
-    world.dungeon_x = dungeon_x;
+    // anchor directly, so it stamps that. The drunk arm keeps the
+    // `worldSurface + 70` pin (`dungeon.rs`'s `dungeon_start_row`).
+    world.dungeon_x = entrance_x;
     world.dungeon_y = if world.seeds.contains(crate::seeds::SeedFlags::DRUNK) {
         world.world_surface as i32 + 70
     } else {
-        surface_row
+        entrance_y
     };
 }
 

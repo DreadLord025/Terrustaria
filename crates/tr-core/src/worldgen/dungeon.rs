@@ -39,10 +39,25 @@ pub enum DungeonColor {
 }
 
 impl DungeonColor {
-    /// The vanilla `genRand.Next(3)` roll (the remix variant pins the
-    /// crimson/blue; the port generates the classic seeds only).
-    pub fn roll(r: &mut impl FnMut(u32) -> u32) -> DungeonColor {
-        match r(3) {
+    /// `SetupDungeonGenVarVariables` `:56-60` — the `genRand.Next(3)` roll with
+    /// the remix pin: the draw always happens, then a remix world forces
+    /// `crimson ? 2 : 0` (Pink / Blue) over it.
+    pub fn roll(
+        r: &mut impl FnMut(u32) -> u32,
+        remix: bool,
+        crimson: bool,
+    ) -> DungeonColor {
+        let rolled = r(3);
+        let n = if remix {
+            if crimson {
+                2
+            } else {
+                0
+            }
+        } else {
+            rolled
+        };
+        match n {
             1 => DungeonColor::Green,
             2 => DungeonColor::Pink,
             _ => DungeonColor::Blue,
@@ -145,6 +160,88 @@ impl DungeonSetup {
             entrance_strength_y2,
             steps,
         }
+    }
+}
+
+/// `DungeonEntranceType` (`Entrances/DungeonEntranceType.cs`): the three
+/// entrance styles `SetupDungeonGenVarVariables` rolls (`DungeonCrawler.cs:184-210`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DungeonEntranceType {
+    Legacy,
+    Dome,
+    Tower,
+}
+
+/// `PreGenDungeonEntranceSettings` (`Entrances/PreGenDungeonEntranceSettings.cs`)
+/// as `MakeDungeon_GetEntranceSettings(type, style, null)` builds it
+/// (`DungeonCrawler.cs:793-826`): the type, the precalc flag, the buried/rough
+/// offsets and the `RandomSeed = genRand.Next()` draw (`:825`).
+#[derive(Clone, Copy, Debug)]
+pub struct PreGenEntranceSettings {
+    pub entrance_type: DungeonEntranceType,
+    /// `PrecalculateEntrancePosition` — true for Dome/Tower (`:813`/`:819`).
+    pub precalculate_position: bool,
+    pub buried_entrance_y_offset: i32,
+    pub buried_entrance_sand_dugout_y_offset: i32,
+    pub rough_height: i32,
+    pub random_seed: i32,
+}
+
+/// `DungeonCrawler.cs:184-210` — the entrance-type loop. Every iteration draws
+/// the two `Next(3)` rolls (Dome on the first == 0, Tower on the second == 0);
+/// a surface-in-space world rejects a Tower and retries (max 50 iterations).
+/// `:210` then calls `MakeDungeon_GetEntranceSettings(..., null)`, whose
+/// `:825` draws the pregen `RandomSeed`.
+fn roll_entrance_type(r: &mut HallSeed, surface_is_in_space: bool) -> (DungeonEntranceType, i32) {
+    let mut ty = DungeonEntranceType::Legacy;
+    let mut flag = false;
+    let mut tries = 50;
+    while !flag {
+        tries -= 1;
+        if tries <= 0 {
+            ty = DungeonEntranceType::Legacy;
+            break;
+        }
+        ty = DungeonEntranceType::Legacy;
+        if r.next(3) == 0 {
+            ty = DungeonEntranceType::Dome;
+        }
+        if r.next(3) == 0 {
+            ty = DungeonEntranceType::Tower;
+        }
+        flag = true;
+        if surface_is_in_space && ty == DungeonEntranceType::Tower {
+            flag = false;
+        }
+    }
+    // `:210` → `:825` — the pregen `RandomSeed`.
+    let seed = r.next_i32();
+    (ty, seed)
+}
+
+/// `MakeDungeon_GetEntranceSettings(type, style, null)` `:789-826` — the
+/// offsets per entrance type (`+30` is the dual-dungeon arm, `:801-804`).
+fn pregen_entrance_settings(
+    entrance_type: DungeonEntranceType,
+    dual: bool,
+    random_seed: i32,
+) -> PreGenEntranceSettings {
+    let mut num = 0;
+    if dual {
+        num += 30;
+    }
+    let (precalculate_position, buried_entrance_y_offset, rough_height) = match entrance_type {
+        DungeonEntranceType::Legacy => (false, num, 40),
+        DungeonEntranceType::Dome => (true, 20 + num, 55),
+        DungeonEntranceType::Tower => (true, 20 + num, 120),
+    };
+    PreGenEntranceSettings {
+        entrance_type,
+        precalculate_position,
+        buried_entrance_y_offset,
+        buried_entrance_sand_dugout_y_offset: -num,
+        rough_height,
+        random_seed,
     }
 }
 
@@ -1241,6 +1338,145 @@ fn solid_tile(world: &World, x: i32, y: i32) -> bool {
         && t.slope() == 0
 }
 
+/// `WorldGen.cs:14768-14812` — the dungeon layout start row. `j` is the
+/// mid-crust average plus `Next(-200,200)`; a 10-row solid scan sends the walk
+/// downward when the start is already solid, otherwise it descends to the first
+/// `j + 10` solid cell, then the up-60 back-off lifts it above the crust.
+/// Drunk (`:14804-14807`) pins `(int)worldSurface + 70` (noSurface opts out).
+fn dungeon_start_row(world: &World, dungeon_location: i32, r: &mut HallSeed) -> i32 {
+    let mid = (world.world_surface + world.rock_layer) / 2.0;
+    let mut j = mid as i32 + r.range_i(-200, 200);
+    let limit = mid as i32 + 200;
+    let mut found = false;
+    for k in 0..10 {
+        if solid_tile(world, dungeon_location, j + k) {
+            found = true;
+            break;
+        }
+    }
+    if !found {
+        while j < limit && !solid_tile(world, dungeon_location, j + 10) {
+            j += 1;
+        }
+    }
+    if found {
+        let mut above = 0;
+        while solid_tile(world, dungeon_location, j - above) {
+            above += 1;
+            if above == 60 {
+                break;
+            }
+        }
+        if above < 60 {
+            j += 60 - above;
+        }
+    }
+    if world.seeds.contains(crate::seeds::SeedFlags::DRUNK)
+        && !world
+            .micro_seeds
+            .contains(crate::seeds::MicroSeedFlags::NO_SURFACE)
+    {
+        j = world.world_surface as i32 + 70;
+    }
+    j
+}
+
+/// `WorldGen.AreAnyTilesInSetNearby` over `TileID.Sets.Clouds`
+/// (`TileID.cs`: 189, 196, 460, 717, 718, 719).
+fn clouds_nearby(world: &World, x: i32, y: i32, distance: i32) -> bool {
+    for i in (x - distance)..=(x + distance) {
+        for j in (y - distance)..=(y + distance) {
+            let Some(t) = world.tile(i, j) else { continue };
+            if t.active() && matches!(t.kind, 189 | 196 | 460 | 717 | 718 | 719) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// `SetupDungeonDataVariables` `:288-337` — the 3000-iteration entrance
+/// position search, run only when `PrecalculateEntrancePosition` (Dome/Tower).
+/// Returns `(entrancePosition, relocated dungeonLocation)`, or `None` when the
+/// budget runs out.
+fn search_entrance_position(
+    world: &World,
+    dungeon_location: i32,
+    rough_height: i32,
+    buried_y_offset: i32,
+    r: &mut HallSeed,
+) -> Option<((i32, i32), i32)> {
+    // `WorldGen.beachDistance` (`WorldGen.cs:86914`).
+    const BEACH_DISTANCE: i32 = 380;
+    let drunk = world.seeds.contains(crate::seeds::SeedFlags::DRUNK);
+    let no_surface = world
+        .micro_seeds
+        .contains(crate::seeds::MicroSeedFlags::NO_SURFACE);
+    // `SpecialSeedFeatures.DungeonEntranceIsUnderground` (`:65-75`).
+    let underground = drunk || no_surface;
+    // `SpecialSeedFeatures.DungeonEntranceIsBuried` (`:53-63`).
+    let buried = world
+        .micro_seeds
+        .contains(crate::seeds::MicroSeedFlags::SURFACE_IS_DESERT)
+        && !underground;
+
+    let mut budget = 3000;
+    loop {
+        budget -= 1;
+        if budget <= 0 {
+            break;
+        }
+        // `:304` — `num = dungeonLocation - 100 + Next(200)`.
+        let num = dungeon_location - 100 + r.range_i(0, 200);
+        if num <= BEACH_DISTANCE || num >= world.width - BEACH_DISTANCE {
+            continue;
+        }
+        // `:310-315` — the start row before the surface scan.
+        let mut y = if underground {
+            // `:314` — the classic (non-dual) arm is `rockLayer - 20`.
+            world.rock_layer as i32 - 20
+        } else if buried {
+            world.world_surface as i32 - 10 + buried_y_offset
+        } else {
+            10
+        };
+        // `:316-321` — descend to the first active/liquid/walled cell.
+        while let Some(t) = world.tile(num, y) {
+            if t.active() || t.liquid > 0 || t.wall > 0 {
+                break;
+            }
+            y += 1;
+        }
+        // `:322` — no cloud in the 15-cell or the 50-cell band, and enough
+        // headroom above the surface.
+        if !clouds_nearby(world, num, y, 15)
+            && !clouds_nearby(world, num, (y - 50).max(50), 50)
+            && y - 40 - rough_height > 0
+        {
+            // `:330` — `dungeonLocation = num + 25 - Next(50)`.
+            let location = num + 25 - r.range_i(0, 50);
+            return Some(((num, y), location));
+        }
+    }
+    None
+}
+
+/// `DungeonCrawler.cs:379-401` — the topmost generated room's
+/// `InnerBounds.Center.X` / `InnerBounds.Top`: the entrance-hall start point.
+fn topmost_room_position(rooms: &[DungeonRoomRecord]) -> (i32, i32) {
+    let mut best = (0, 0);
+    let mut first = true;
+    for room in rooms {
+        let x = (room.inner.0 + room.inner.2) / 2;
+        let y = room.inner.1;
+        if first || y < best.1 {
+            best = (x, y);
+            first = false;
+        }
+    }
+    best
+}
+
 fn nactive(world: &World, x: i32, y: i32) -> bool {
     in_world(world, x, y, 0) && {
         let t = &world.tiles[world.index(x, y)];
@@ -1881,23 +2117,45 @@ fn chandelier_style_for_colour(colour: DungeonColor) -> i32 {
     }
 }
 
-/// The full `MakeDungeon` + `SetupDungeonDataVariables` pass:
-/// `DungeonCrawler.cs:213-508` over the port's world. The setup draws land
-/// before the layout (the `SetupDungeonDataVariables` order), each hall/room
-/// gets its own `RandomSeed = genRand.Next()`, and the tail runs the feature
-/// passes in the C# order.
-pub fn generate_dungeon(world: &mut World, x0: i32, surface_y: i32, r: &mut HallSeed) {
-    // The drunk start row (`WorldGen.cs:14804-14807`).
-    let top = if world.seeds.contains(crate::seeds::SeedFlags::DRUNK) {
-        world.world_surface as i32 + 70
-    } else {
-        surface_y
-    };
-    // `SetupDungeonGenVarVariables` `:56-108`.
-    let color = DungeonColor::roll(&mut |n| r.next(n));
+/// The full `MakeDungeon` + the pregen setup pass over the port's world: the
+/// `SetupDungeonGenVarVariables`/`SetupDungeonDataVariables` rolls
+/// (`DungeonCrawler.cs:54-338`), the `WorldGen.cs:14768-14812` start-row search,
+/// `MakeDungeon` (`:340-475`) and the feature tail (`:477-505`).
+///
+/// Draw order on the port's collapsed `Dungeon` pass stream: colour (with the
+/// remix pin) → drunk wall → the entrance-type loop (`:184-210`) + pregen
+/// `RandomSeed` (`:825`) → the light styles (`:256-287`) → the precalc position
+/// search (`:288-337`, Dome/Tower only) → the mid-crust start row
+/// (`WorldGen.cs:14769`) → the strength/step rolls (`:355-362`) → the layout
+/// (the provider's `Next(20)` when precalculating,
+/// `LegacyDungeonLayoutProvider.cs:27`) → the entrance-hall loop (`:405-453`,
+/// a fresh `Next()` seed per segment at `:532`) → the discarded `Next()` of
+/// `MakeDungeon_GetEntranceSettings(pre, data)` (`:843`) → the feature tail.
+///
+/// Returns the `.wld` entrance anchor `(x, y)` the pipeline stamps as
+/// `Main.dungeonX/dungeonY`. Remaining D-4 scope: the Legacy
+/// (un-precalculated) entrance-hall walk and the Dome/Tower entrance geometry
+/// are not ported — a Legacy entrance rides the same precalculated shaft to
+/// the surface anchor and every type uses the legacy tower carve.
+pub fn generate_dungeon(world: &mut World, x0: i32, surface_y: i32, r: &mut HallSeed) -> (i32, i32) {
+    let remix = world.seeds.contains(crate::seeds::SeedFlags::REMIX);
+    let drunk = world.seeds.contains(crate::seeds::SeedFlags::DRUNK);
+    let no_surface = world
+        .micro_seeds
+        .contains(crate::seeds::MicroSeedFlags::NO_SURFACE);
+    let dual = world
+        .micro_seeds
+        .contains(crate::seeds::MicroSeedFlags::DUAL_DUNGEONS);
+    let surface_is_in_space = world
+        .micro_seeds
+        .contains(crate::seeds::MicroSeedFlags::SURFACE_IS_IN_SPACE);
+
+    // `SetupDungeonGenVarVariables` `:56-108` — the colour roll (the remix pin
+    // overrides it after the draw) and the drunk wall re-roll.
+    let color = DungeonColor::roll(&mut |n| r.next(n), remix, world.crimson);
     let brick = color.brick_tile();
     let cracked = color.cracked_tile();
-    let wall = if world.seeds.contains(crate::seeds::SeedFlags::DRUNK) {
+    let wall = if drunk {
         match r.next(3) {
             1 => 8,
             2 => 9,
@@ -1906,25 +2164,138 @@ pub fn generate_dungeon(world: &mut World, x0: i32, surface_y: i32, r: &mut Hall
     } else {
         color.brick_wall()
     };
+
+    // `DungeonCrawler.cs:184-210` — the entrance-type loop (two `Next(3)` per
+    // iteration, the surface-in-space Tower retry) + the pregen `RandomSeed`.
+    let (rolled_type, pregen_seed) = roll_entrance_type(r, surface_is_in_space);
+    let mut entrance_type = rolled_type;
+    let mut pregen = pregen_entrance_settings(entrance_type, dual, pregen_seed);
+
     // `SetupDungeonDataVariables` `:256-287` — shelf, lantern, skewed. These
-    // draw BEFORE `MakeDungeon`'s entrance strengths / step count.
+    // draw BEFORE the precalc search, the start-row `Next(-200,200)` and the
+    // strength/step rolls.
     let styles = super::dungeon_features::DungeonLightStyles::roll(
         wall,
         chandelier_style_for_colour(color),
         r,
     );
-    // `MakeDungeon` `:355-362` — strengths first, steps last.
+
+    // `SetupDungeonDataVariables` `:288-337` — the precalc entrance-position
+    // search (Dome/Tower only; the Legacy arm skips it). A failed search resets
+    // the settings to Legacy and draws the retry's `RandomSeed` (`:335` → `:825`).
+    let mut dungeon_location = x0;
+    let mut entrance_pos: Option<(i32, i32)> = None;
+    if pregen.precalculate_position {
+        match search_entrance_position(
+            world,
+            dungeon_location,
+            pregen.rough_height,
+            pregen.buried_entrance_y_offset,
+            r,
+        ) {
+            Some((pos, loc)) => {
+                entrance_pos = Some(pos);
+                dungeon_location = loc;
+            }
+            None => {
+                entrance_type = DungeonEntranceType::Legacy;
+                pregen = pregen_entrance_settings(entrance_type, dual, r.next_i32());
+            }
+        }
+    }
+    // The pregen settings feed the (unported) `GenerateEntrance`; the port's
+    // tower carve is type-agnostic today, so only the fields above are read.
+    let _ = pregen.entrance_type;
+
+    // `WorldGen.cs:14769` — the layout start row (mid-crust + `Next(-200,200)`
+    // + the solid search; drunk pins `worldSurface + 70`).
+    let start_row = dungeon_start_row(world, dungeon_location, r);
+
+    // `MakeDungeon` `:355-362` — the four strength rolls, then the step count.
     let setup = DungeonSetup::roll(&mut |lo, hi| r.range(lo, hi), world.width);
-    let bottom = (world.height - 220).min(top + (world.rock_layer as i32) * 2);
-    // The entrance tower (the earlier pass's geometry contract).
-    let mut y = top - 8;
-    while y < top + 30 {
+
+    // `LegacyDungeonLayoutProvider.cs:27-28` — a precalculated entrance
+    // overrides the layout origin to just below the surface entrance (the
+    // `Next(20)` draw); the Legacy arm starts at the searched row.
+    let (layout_x, layout_y) = match entrance_pos {
+        Some((ex, ey)) => (ex - 10 + r.next(20) as i32, ey + 30),
+        None => (dungeon_location, start_row),
+    };
+    let (rooms, halls) = crawl_layout(
+        world,
+        layout_x,
+        layout_y,
+        setup.steps,
+        brick,
+        cracked,
+        wall,
+        world.height,
+        r,
+    );
+
+    // `DungeonCrawler.cs:379-401` — the topmost generated room's centre/top is
+    // the entrance-hall start point and the feature tail's
+    // `generatingDungeonPositionY`.
+    let (gen_x, gen_y) = topmost_room_position(&rooms);
+
+    // `:405-417` — the entrance target and the initial `amountPassed = dist`.
+    // A precalc entrance carries the searched surface position; a Legacy or
+    // drunk/noSurface world targets the surface row (the drunk arms pin the
+    // layout start and skip the walk at `:411-413`).
+    let entrance_anchor = if let Some(p) = entrance_pos {
+        p
+    } else if drunk || no_surface {
+        (dungeon_location, start_row)
+    } else {
+        (dungeon_location, surface_y)
+    };
+    let dist_x = (entrance_anchor.0 - gen_x) as f64;
+    let dist_y = (entrance_anchor.1 - gen_y) as f64;
+    let dist = (dist_x * dist_x + dist_y * dist_y).sqrt() as i32;
+    let mut amount_passed = dist;
+    let mut created_on_surface = drunk || no_surface;
+    let mut current = (gen_x as f64, gen_y as f64);
+    let mut tries = 100;
+    while !created_on_surface {
+        tries -= 1;
+        if tries <= 0 {
+            break;
+        }
+        let (end, surface) = walk_entrance_hall(
+            world,
+            current,
+            (entrance_anchor.0 as f64, entrance_anchor.1 as f64),
+            dist,
+            &mut amount_passed,
+            setup.entrance_strength_x,
+            brick,
+            cracked,
+            wall,
+            world.height,
+            r,
+        );
+        current = end;
+        if surface {
+            created_on_surface = true;
+        }
+    }
+
+    // `MakeDungeon` `:454` → `MakeDungeon_GetEntranceSettings(pre, data)`:
+    // `:843` draws another `Next()`, discarded because `:785` overwrites the
+    // settings' seed with the pregen one.
+    let _discarded_entrance_seed = r.next_i32();
+
+    // The entrance tower/shaft at the anchor (the port's carve stand-in for
+    // `GenerateEntrance`; drawn AFTER the hall walk so it overwrites the path).
+    let (anchor_x, anchor_y) = entrance_anchor;
+    let mut y = anchor_y - 8;
+    while y < anchor_y + 30 {
         for dx in -3..=3 {
             fill_brick(
                 world,
-                x0 + dx,
+                anchor_x + dx,
                 y,
-                x0 + dx,
+                anchor_x + dx,
                 y,
                 brick,
                 cracked,
@@ -1935,47 +2306,16 @@ pub fn generate_dungeon(world: &mut World, x0: i32, surface_y: i32, r: &mut Hall
         }
         y += 1;
     }
-    for yy in (top - 7)..(top + 30) {
+    for yy in (anchor_y - 7)..(anchor_y + 30) {
         for dx in -1..=1 {
-            let i = world.index(x0 + dx, yy);
+            if !in_world(world, anchor_x + dx, yy, 0) {
+                continue;
+            }
+            let i = world.index(anchor_x + dx, yy);
             world.tiles[i] = Tile::default();
             world.tiles[i].wall = wall;
         }
     }
-    // The entrance-hall precalculation.
-    let mut amount_passed = setup.steps;
-    let mut cursor = (x0 as f64, (top + 40) as f64);
-    loop {
-        let (end, surface) = walk_entrance_hall(
-            world,
-            cursor,
-            (x0 as f64, top as f64),
-            setup.steps,
-            &mut amount_passed,
-            setup.entrance_strength_x,
-            brick,
-            cracked,
-            wall,
-            world.height,
-            r,
-        );
-        if surface {
-            break;
-        }
-        cursor = end;
-    }
-    // The crawler from the shaft's foot.
-    let (rooms, halls) = crawl_layout(
-        world,
-        x0,
-        top + 40,
-        setup.steps,
-        brick,
-        cracked,
-        wall,
-        world.height,
-        r,
-    );
     // `DungeonCrawler.cs:459-475` — the platform/door scan (style-0 rows draw
     // nothing, but the pass still runs before the feature tail).
     let (doors, platforms) = calculate_platforms_and_doors(world, &rooms, &halls);
@@ -1998,17 +2338,22 @@ pub fn generate_dungeon(world: &mut World, x0: i32, surface_y: i32, r: &mut Hall
         scan_right = scan_right.max(h.bounds.2);
         scan_bottom = scan_bottom.max(h.bounds.3);
     }
-    let scan_left = scan_left.min(x0).max(0);
-    let scan_top = scan_top.min(top).max(0);
-    let scan_right = scan_right.max(x0).min(world.width - 1);
-    let scan_bottom = scan_bottom.max(top).min(world.height - 1);
+    let scan_left = scan_left.min(anchor_x - 3).max(0);
+    let scan_top = scan_top.min(anchor_y - 8).max(0);
+    let scan_right = scan_right.max(anchor_x + 4).min(world.width - 1);
+    let scan_bottom = scan_bottom.max(anchor_y + 30).min(world.height - 1);
     let fp = super::dungeon_features::DungeonFootprint::scan(
         world,
         (scan_left, scan_top, scan_right + 1, scan_bottom + 1),
         wall,
         cracked,
     );
-    let entrance = Some((x0 - 3, top - 8, x0 + 4, top + 30));
+    let entrance = Some((
+        anchor_x - 3,
+        anchor_y - 8,
+        anchor_x + 4,
+        anchor_y + 30,
+    ));
     if let Some(fp) = fp {
         let good_world = world
             .seeds
@@ -2029,7 +2374,7 @@ pub fn generate_dungeon(world: &mut World, x0: i32, surface_y: i32, r: &mut Hall
             good_world,
             drunk,
             no_surface,
-            top,
+            gen_y,
             r,
         );
         // `:481` — Doors.
@@ -2146,7 +2491,7 @@ pub fn generate_dungeon(world: &mut World, x0: i32, surface_y: i32, r: &mut Hall
     let _ = setup.entrance_strength_y;
     let _ = setup.entrance_strength_x2;
     let _ = setup.entrance_strength_y2;
-    let _ = bottom;
+    entrance_anchor
 }
 
 /// `DungeonGlobalLateDualDungeonFeatures.LateDualDungeonFeatures`'s style-0
@@ -2234,30 +2579,11 @@ fn fill_brick(
     }
 }
 
-/// `LegacyDungeonLayoutProvider` + `MakeDungeon`'s combined pass over the
-/// world: the setup (the color roll + the step count), the layout crawl,
-/// the entrance tower + shaft at the dungeon anchor, and the cracked-brick
-/// runs. The vanilla's entrance-hall precalculation and the biome styles
-/// (`dungeonGenerationStyles`) ride the follow-up — the style tables
-/// themselves landed in `dungeon_styles.rs` (W4-c32), still unwired.
+/// The precalculated entrance-hall carve. The biome styles
+/// (`dungeonGenerationStyles`) still ride the follow-up — the style tables
+/// landed in `dungeon_styles.rs` (W4-c32), unwired. The live `step_dungeon`
+/// pipeline path calls [`generate_dungeon`] above, which drives this walk.
 ///
-/// The colour roll lives here — [`DungeonColor::roll`] below is this pass's
-/// `SetupDungeonGenVarVariables` `genRand.Next(3)` triple, and the live
-/// pipeline path carries its twin in `biomes::pass_dungeon`
-/// (`biomes.rs:1752`'s `rng.range(0, 3)` → the 41/43/44 + 7/8/9 rows). The
-/// drunk world's *re*-roll of that colour is NOT here: it is
-/// `WorldGen.FinishDrunkGen` (`WorldGen.cs:26226-26260` — the
-/// `Next(13, 25)` opener, the per-brick 41/43/44 bands 19-23/15-19/13-15
-/// and the `wallColor(25)` sweep) which runs in the seed-finish tail
-/// (`finish_seeds::finish_drunk_gen`'s owner), so the brick/wall ids stay
-/// the `Setup` triple here.
-///
-/// M5-SEED-1 seam: the `step_dungeon` step in `pipeline.rs` currently
-/// routes through `biomes::pass_dungeon` (the shape-level approximation),
-/// so this faithful pass is exercised by its own tests below rather than
-/// by the pipeline; the drunk start-row arm is ported here so the two
-/// implementations can be reconciled by the dungeon's owner without a
-/// re-derivation.
 /// `LegacyEntranceDungeonHall.LegacyHall`'s precalculated arm
 /// (`Halls/LegacyEntranceDungeonHall.cs:19-260`, the `base.calculated` /
 /// `UsePrecalculatedEntrance` path): the walk from `from` toward `to` in
@@ -2356,13 +2682,16 @@ fn generate_entrance_hall(
 
 /// `DungeonCrawler.MakeDungeon_GenerateNextEntranceHall_Precalculated`
 /// (`DungeonCrawler.cs:520-553`): the entrance hall toward the surface
-/// entrance. The budget `Next(10, 30)` is clamped to the walk's remaining
-/// distance (`Math.Max(1, (int)dist - amountPassed)`), the hall's end point
-/// is the `Vector2D.Lerp(currentPos, entrancePos, amountPassed / dist)`, and
-/// the walk ends (`createdDungeonEntranceOnSurface`) when the budget runs
-/// out. The precalculated path skips the C#'s surface-detection arm (the
-/// `!UsePrecalculatedEntrance` guard, :164-176). Returns whether the
-/// entrance reached the surface.
+/// entrance. `:522` draws the segment budget `Next(10, 30)` from the pass
+/// stream and clamps it to the walk's remaining distance (`Math.Max(1,
+/// (int)dist - amountPassed)`); `:532` then draws the segment's
+/// `RandomSeed = genRand.Next()`, so the hall geometry runs on a fresh
+/// `UnifiedRandom` and never consumes the pass stream. The hall's end point is
+/// the `Vector2D.Lerp(currentPos, entrancePos, amountPassed / dist)`, and the
+/// walk ends (`createdDungeonEntranceOnSurface`) when the budget runs out. The
+/// precalculated path skips the C#'s surface-detection arm (the
+/// `!UsePrecalculatedEntrance` guard, :164-176). Returns whether the entrance
+/// reached the surface.
 fn walk_entrance_hall(
     world: &mut World,
     current: (f64, f64),
@@ -2374,9 +2703,9 @@ fn walk_entrance_hall(
     cracked: u16,
     wall: u16,
     max_y: i32,
-    r: &mut HallSeed,
+    gen_rand: &mut HallSeed,
 ) -> ((f64, f64), bool) {
-    let mut num = r.range(10, 30) as i32;
+    let mut num = gen_rand.range(10, 30) as i32;
     if num > dist - *amount_passed {
         num = (dist - *amount_passed).max(1);
     }
@@ -2385,7 +2714,21 @@ fn walk_entrance_hall(
         current.0 + (entrance.0 - current.0) * t,
         current.1 + (entrance.1 - current.1) * t,
     );
-    generate_entrance_hall(world, current, end, num, strength, brick, cracked, wall, max_y, r);
+    // `:532` — the segment's fresh hall seed.
+    let seed = gen_rand.next_i32();
+    let mut hall = HallSeed::from_i32(seed);
+    generate_entrance_hall(
+        world,
+        current,
+        end,
+        num,
+        strength,
+        brick,
+        cracked,
+        wall,
+        max_y,
+        &mut hall,
+    );
     *amount_passed -= num;
     let surface = *amount_passed <= 0;
     (end, surface)
@@ -2526,7 +2869,7 @@ mod tests {
         // rows stay in lockstep across the three colours.
         let mut rng = HallSeed::new(7);
         for _ in 0..50 {
-            let c = DungeonColor::roll(&mut |n| rng.next(n));
+            let c = DungeonColor::roll(&mut |n| rng.next(n), false, false);
             let (t, w, ck) = (c.brick_tile(), c.brick_wall(), c.cracked_tile());
             match c {
                 DungeonColor::Blue => assert_eq!((t, w, ck), (41, 7, 481)),
@@ -2616,66 +2959,57 @@ mod tests {
         assert!(carved > 200, "the interior carve landed: {carved}");
     }
 
-    /// The topmost row carrying a dungeon brick (41/43/44) — the entrance
-    /// tower's first shell row (`top - 8`).
-    fn topmost_brick_row(w: &World) -> Option<i32> {
-        (0..w.height).find(|y| {
-            (0..w.width).any(|x| {
-                let t = w.tile(x, *y).unwrap();
-                t.active() && matches!(t.kind, 41 | 43 | 44)
-            })
-        })
-    }
-
+    /// `WorldGen.cs:14769` — the searched row is the mid-crust average plus
+    /// `Next(-200,200)`, then the solid scan; `:14804-14807` replaces it with
+    /// `(int)worldSurface + 70` on a drunk world (noSurface opts out).
     #[test]
     fn test_dungeon_1_the_drunk_start_row_pins_the_surface_plus_70() {
-        // `WorldGen.cs:14804-14807` (the dual-dungeon twin `:14854-14857`):
-        // drunk replaces the searched start row with
-        // `(int)Main.worldSurface + 70`, so the entrance tower (which begins
-        // 8 rows above the start row) moves down with it. A classic world
-        // keeps the searched row — the arm is flag-gated and burns no draw,
-        // so both the classic tile grid and the classic draw sequence are
-        // untouched.
-        // A vanilla-height world: `num6 = (maxTilesY - 220) - 100` = 880
-        // puts both start rows above `LegacyDungeonHall`'s upward-turn bound
-        // (`WorldGen.cs:149`-ish, the port's `generate_hall` `num6`), so the
-        // crawler walks DOWN from the shaft foot and never paints above the
-        // entrance tower — the tower's top row is the pass's start row minus
-        // 8, and reading it back reads the drunk arm directly.
-        let mut classic = flat_world(600, 1200, 60);
-        let mut drunk = flat_world(600, 1200, 60);
-        // The searched depth (the port's `surface_y`, the vanilla solid-tile
-        // search product) and `Main.worldSurface` disagree on purpose so the
-        // two arms pick different rows.
+        // An all-air world makes the `!flag` descent run to `mid + 200`.
+        let mut classic = flat_world(600, 1200, 1200);
         classic.world_surface = 60.0;
-        drunk.world_surface = 60.0;
-        drunk.seeds |= crate::seeds::SeedFlags::DRUNK;
-        let mut r1 = HallSeed::new(0xD00D);
-        let mut r2 = HallSeed::new(0xD00D);
-        generate_dungeon(&mut classic, 300, 92, &mut r1);
-        generate_dungeon(&mut drunk, 300, 92, &mut r2);
-        // The precalculated entrance hall's brick shell rides ±(strength+4)
-        // around the walk's end (the surface entrance) — the vanilla's
-        // visible entrance tower — so the topmost brick is the shell's top
-        // edge at the entrance point, not the shaft tower's top row. The
-        // classic value is the fixed-seed pin of that shell.
-        // W4-f24 R3/R3b: the drunk fixture now feeds drunk=true into the
-        // setup wall re-roll (+1 Next(3), :94-108) and the spike scan-row
-        // redraw (:41-44) — the drunk stream moves by design, so the old
-        // exact `Some(97)` shell pin is replaced by the structural
-        // relationship (the +70 start-row shift dominates any single-draw
-        // jitter); the merge gate re-measures the exact drunk pin. The
-        // The classic value is the fixed-seed pin of that shell. The dungeon
-        // rewrite (a-dungeon-p1: the faithful per-object seeds + room/bounds
-        // walk) moved it, so the intent is kept structurally: both arms place
-        // a shell and the drunk +70 start row pushes it DOWN.
-        let classic_top = topmost_brick_row(&classic).expect("the classic entrance shell");
-        let drunk_top = topmost_brick_row(&drunk).expect("the drunk shell exists");
-        assert!(
-            drunk_top > classic_top,
-            "the drunk entrance shell rides the surface+70 start row \
-             (classic {classic_top}, drunk {drunk_top})"
+        classic.rock_layer = 100.0;
+        let mut rc = HallSeed::new(0xD00D);
+        assert_eq!(
+            dungeon_start_row(&classic, 300, &mut rc),
+            280,
+            "the solid search stops at mid-crust + 200"
         );
+
+        let mut drunk = flat_world(600, 1200, 1200);
+        drunk.world_surface = 60.0;
+        drunk.rock_layer = 100.0;
+        drunk.seeds |= crate::seeds::SeedFlags::DRUNK;
+        let mut rd = HallSeed::new(0xD00D);
+        assert_eq!(dungeon_start_row(&drunk, 300, &mut rd), 130);
+
+        let mut drunk_no_surface = flat_world(600, 1200, 1200);
+        drunk_no_surface.world_surface = 60.0;
+        drunk_no_surface.rock_layer = 100.0;
+        drunk_no_surface.seeds |= crate::seeds::SeedFlags::DRUNK;
+        drunk_no_surface
+            .micro_seeds
+            .insert(crate::seeds::MicroSeedFlags::NO_SURFACE);
+        let mut rn = HallSeed::new(0xD00D);
+        assert_eq!(
+            dungeon_start_row(&drunk_no_surface, 300, &mut rn),
+            280,
+            "noSurface keeps the searched row"
+        );
+    }
+
+    /// D-5: `WorldGen.cs:14769` draws exactly one `Next(-200,200)`; the solid
+    /// search consumes nothing.
+    #[test]
+    fn test_dungeon_d5_the_start_row_draws_one_next_200() {
+        let mut w = flat_world(600, 1200, 60);
+        w.world_surface = 200.0;
+        w.rock_layer = 400.0;
+        let mut r = HallSeed::new(0xA11);
+        let mut oracle = HallSeed::new(0xA11);
+        let j = dungeon_start_row(&w, 300, &mut r);
+        let base = ((w.world_surface + w.rock_layer) / 2.0) as i32 + oracle.range_i(-200, 200);
+        assert!(j >= base, "the scan only moves the row downward");
+        assert_eq!(r.next_i32(), oracle.next_i32(), "one Next(-200,200)");
     }
 
     #[test]
@@ -2907,7 +3241,6 @@ mod tests {
             bottom: 199,
             wall: 7,
             cracked: 481,
-        };
         let mut a = HallSeed::new(7);
         let mut b = HallSeed::new(7);
         late_dual_style0_repair(&mut w, &fp, &mut a);
@@ -2915,20 +3248,137 @@ mod tests {
             !w.tile(50, 120).unwrap().active(),
             "the wall-94 door bottom is killed"
         );
-        assert!(
             w.tile(60, 120).unwrap().active(),
             "the wall-93 door is untouched"
-        );
-        assert!(
             w.tile(70, 120).unwrap().active(),
             "a door with a door below is untouched"
-        );
-        assert!(
             w.tile(80, 120).unwrap().active(),
             "a non-door tile is untouched"
-        );
         // The solid floor below blocks the re-place, so no frame draws.
         assert_eq!(a.next(1_000_000), b.next(1_000_000));
     }
 
+    /// D-4b: `DungeonCrawler.cs:56-60` — the `Next(3)` always happens, then a
+    /// remix world pins `crimson ? 2 : 0` over it.
+    fn test_dungeon_d4b_the_remix_pin_overrides_the_colour_roll() {
+        // Corruption remix → Blue (0) regardless of the roll.
+        let mut r = HallSeed::new(0x42);
+        let mut oracle = HallSeed::new(0x42);
+        assert_eq!(
+            DungeonColor::roll(&mut |n| r.next(n), true, false),
+            DungeonColor::Blue
+        let _ = oracle.next(3);
+        assert_eq!(r.next_i32(), oracle.next_i32(), "the draw is still consumed");
+        // Crimson remix → Pink (2).
+            DungeonColor::roll(&mut |n| r.next(n), true, true),
+            DungeonColor::Pink
+        // Classic keeps the roll.
+        let expected = match oracle.next(3) {
+            1 => DungeonColor::Green,
+            2 => DungeonColor::Pink,
+            _ => DungeonColor::Blue,
+            DungeonColor::roll(&mut |n| r.next(n), false, false),
+            expected
+    /// D-4: `DungeonCrawler.cs:184-210` — every entrance-type iteration draws
+    /// exactly two `Next(3)` (Dome on the first `== 0`, Tower on the second
+    /// `== 0`, Tower wins when both), then `:825` draws the pregen seed.
+    fn test_dungeon_d4_the_entrance_type_roll_draws_two_threes() {
+        let mut r = HallSeed::new(0x1234);
+        let mut oracle = HallSeed::new(0x1234);
+        let (ty, seed) = roll_entrance_type(&mut r, false);
+        let first = oracle.next(3);
+        let second = oracle.next(3);
+        let expected = if second == 0 {
+            DungeonEntranceType::Tower
+        } else if first == 0 {
+            DungeonEntranceType::Dome
+        } else {
+            DungeonEntranceType::Legacy
+        assert_eq!(ty, expected);
+        assert_eq!(seed, oracle.next_i32(), "the pregen RandomSeed is draw 3");
+        assert_eq!(r.next_i32(), oracle.next_i32());
+    /// D-4: `:205-208` — a surface-in-space world retries a Tower roll; the
+    /// loop caps at 49 retries (`num3` 50 → the pre-decrement guard).
+    fn test_dungeon_d4_a_space_world_never_rolls_a_tower() {
+        let mut r = HallSeed::new(0x77);
+        let mut oracle = HallSeed::new(0x77);
+        let (ty, seed) = roll_entrance_type(&mut r, true);
+        let mut expected = DungeonEntranceType::Legacy;
+        for _ in 0..49 {
+            let a = oracle.next(3);
+            let b = oracle.next(3);
+            let mut t = DungeonEntranceType::Legacy;
+            if a == 0 {
+                t = DungeonEntranceType::Dome;
+            if b == 0 {
+                t = DungeonEntranceType::Tower;
+            if t != DungeonEntranceType::Tower {
+                expected = t;
+                break;
+        }
+        assert_eq!(seed, oracle.next_i32());
+    /// D-4: `MakeDungeon_GetEntranceSettings(type, style, null)` `:789-826` —
+    /// the type-dependent precalc flag and offsets.
+    fn test_dungeon_d4_the_pregen_settings_follow_the_type() {
+        let legacy = pregen_entrance_settings(DungeonEntranceType::Legacy, false, 7);
+        assert!(!legacy.precalculate_position);
+        assert_eq!((legacy.buried_entrance_y_offset, legacy.rough_height), (0, 40));
+        let tower = pregen_entrance_settings(DungeonEntranceType::Tower, false, 7);
+        assert!(tower.precalculate_position);
+        assert_eq!(tower.buried_entrance_y_offset, 20);
+        assert_eq!(tower.rough_height, 120);
+        let dome = pregen_entrance_settings(DungeonEntranceType::Dome, true, 7);
+        assert!(dome.precalculate_position);
+        assert_eq!(dome.buried_entrance_y_offset, 50, "the dual +30 arm");
+        assert_eq!(dome.rough_height, 55);
+    /// D-4: `SetupDungeonDataVariables` `:288-337` — a valid first candidate
+    /// draws `Next(200)` once and the success `Next(50)`; the returned pair is
+    /// the surface entrance and the relocated location.
+    fn test_dungeon_d4_the_precalc_search_finds_the_first_spot() {
+        let mut w = flat_world(2000, 600, 300);
+        w.world_surface = 300.0;
+        w.rock_layer = 450.0;
+        let mut r = HallSeed::new(0xC0FFEE);
+        let mut oracle = HallSeed::new(0xC0FFEE);
+        let found = search_entrance_position(&w, 1000, 40, 0, &mut r).expect("a valid spot");
+        let num = 1000 - 100 + oracle.range_i(0, 200);
+        let location = num + 25 - oracle.range_i(0, 50);
+        assert_eq!(found, ((num, 300), location));
+    /// D-4: an exhausted 3000-iteration budget draws `Next(200)` 2999 times
+    /// (the pre-decrement guard) and no success draw.
+    fn test_dungeon_d4_the_precalc_search_exhausts_on_a_narrow_world() {
+        let mut w = flat_world(600, 600, 300);
+        let mut r = HallSeed::new(0xDEAD);
+        let mut oracle = HallSeed::new(0xDEAD);
+        assert!(search_entrance_position(&w, 300, 40, 0, &mut r).is_none());
+        for _ in 0..2999 {
+            let _ = oracle.range_i(0, 200);
+    /// D-5: `DungeonCrawler.cs:522/:532` — the segment length and the fresh
+    /// hall seed are the only pass-stream draws; the geometry runs on
+    /// `UnifiedRandom(RandomSeed)` and never advances the pass stream.
+    fn test_dungeon_d5_the_entrance_hall_segment_draws_two_pass_values() {
+        let mut w = flat_world(400, 500, 100);
+        let mut pass = HallSeed::new(0x5151);
+        let mut oracle = HallSeed::new(0x5151);
+        let mut amount = 1;
+        let (_, surface) = walk_entrance_hall(
+            &mut w,
+            (200.0, 300.0),
+            (200.0, 100.0),
+            1,
+            &mut amount,
+            25,
+            41,
+            481,
+            7,
+            500,
+            &mut pass,
+        assert_eq!(amount, 0);
+        assert!(surface);
+        // `:522` the clamped segment length + `:532` the hall seed.
+        let _length = oracle.range(10, 30);
+        let _seed = oracle.next_i32();
+            pass.next_i32(),
+            oracle.next_i32(),
+            "the geometry must not consume the pass stream"
 }

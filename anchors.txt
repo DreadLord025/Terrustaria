@@ -3328,3 +3328,7 @@ crates/tr-core/src/worldgen/micro_surface.rs|fn start_in_hardmode|A10-6 - start_
 crates/tr-core/src/worldgen/pipeline.rs|lava_line = ((layers.world_surface * 4.0|A1-5 - the remix lavaLine override (TerrainPass.cs:213-216) in step_terrain_fill
 crates/tr-core/src/worldgen/surface.rs|world.tile(x, y).is_some_and|A1-4 - the sunflower PlaceTile liquid gate checks one anchor cell, not both columns
 crates/tr-app/src/ui/world_creation.rs|fn halloween_random_base|A10-7b - the Halloween pumpkinseason prefix on the random base (WorldFileData.cs:404-412)
+crates/tr-core/src/worldgen/dungeon.rs|fn roll_entrance_type|W2-DUNGEON-D4 - the entrance-type loop (DungeonCrawler.cs:184-210): two Next(3) per iteration + the surface-in-space Tower retry, then the pregen RandomSeed (:825)
+crates/tr-core/src/worldgen/dungeon.rs|fn search_entrance_position|W2-DUNGEON-D4 - the precalc entrance-position search (DungeonCrawler.cs:288-337): the 3000-iteration Next(200) descent, the cloud veto, and the success Next(50) relocation
+crates/tr-core/src/worldgen/dungeon.rs|fn dungeon_start_row|W2-DUNGEON-D5 - the mid-crust start row (WorldGen.cs:14769-14802): Next(-200,200) + the 10-row solid scan + the up-60 back-off, drunk pinning worldSurface+70
+crates/tr-core/src/worldgen/dungeon_features.rs|use_skewed|W2-DUNGEON-D4 - useSkewedDungeonEntranceHalls (DungeonCrawler.cs:287) drawn and stored for the Legacy entrance-hall slant clamp
