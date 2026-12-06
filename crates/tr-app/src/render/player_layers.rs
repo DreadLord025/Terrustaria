@@ -2845,15 +2845,21 @@ fn mount_frame_index(s: &PlayerCompositeState, m: MountDraw, draw_type: u8) -> i
 /// Molecart's front extra -> 6 (`Mount.cs:5596-5612`, `:5686-5702`); every
 /// other pass uses `MountData.totalFrames`.
 fn mount_frame_count(row: &crate::mount::MountData, id: i32, draw_type: u8) -> i32 {
+    // Only the override's own passes use the local `num4`; the other passes
+    // keep `MountData.totalFrames` (the review's latent-mine fix).
     match id {
-        17 => 4,
-        39 => {
-            if draw_type == 3 {
-                6
+        17 => {
+            if matches!(draw_type, 0 | 1) {
+                4
             } else {
-                3
+                row.total_frames.max(1)
             }
         }
+        39 => match draw_type {
+            2 => 3,
+            3 => 6,
+            _ => row.total_frames.max(1),
+        },
         _ => row.total_frames.max(1),
     }
 }
@@ -3297,15 +3303,18 @@ pub(crate) fn assemble_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec
         out.extend(item.iter().copied());
     }
     out.extend(arms);
-    if order == WeaponDrawOrder::OverFrontArm {
-        out.extend(item.iter().copied());
-    }
-    // The type-54 drawType 3 waits for `DrawPlayer_28_ArmOverItem`
-    // (`PlayerDrawLayers.cs:3500-3502`) — after the arm/weapon overlay.
+    // The type-54 drawType 3 is the FIRST thing `DrawPlayer_28_ArmOverItem`
+    // draws (`PlayerDrawLayers.cs:3500-3503`), i.e. after the front-arm
+    // composite but BEFORE a `27_HeldItem` in the `OverFrontArm` slot
+    // (`LegacyPlayerRenderer.cs` — 28 then 27). The throw must overlay the
+    // `Extra_272` strip, not the reverse.
     if mount_is_54 {
         if let Some(extra) = mount_front_extra {
             out.push(extra);
         }
+    }
+    if order == WeaponDrawOrder::OverFrontArm {
+        out.extend(item.iter().copied());
     }
     // W4-f50 deviation 3 — `DrawPlayer_37_BeetleBuff` rides after the mount
     // front (the layer list's tail, `PlayerDrawLayers.cs` order).
@@ -5988,7 +5997,9 @@ mod player_draw_tests {
             vec![300.0, 400.0, 200.0],
             "back, front, front extra"
         );
-        // Mount 54: the front extra moves after the helmet/arms.
+        // Mount 54: drawType 3 is the FIRST thing `28_ArmOverItem` draws
+        // (`PlayerDrawLayers.cs:3500-3503`), so a `27_HeldItem` in the
+        // `OverFrontArm` slot (the useStyle-8 throw) draws OVER it.
         a.armor_head = vec![None, None, None, None, None, dummy(40.0, 1120.0)];
         s.head_armor = 5;
         s.mount = Some(MountDraw {
@@ -5998,6 +6009,19 @@ mod player_draw_tests {
             player_offset: 0,
             is_idle: false,
         });
+        s.use_style = 8;
+        s.swing = 0.5;
+        s.swing_anim_ticks = 1.0;
+        s.swing_max_ticks = 2.0;
+        s.use_animation = 2;
+        s.item_uv = Some([0.0, 0.0, 1.0, 1.0]);
+        s.item_size = [24.0, 24.0];
+        s.item_type = 0;
+        assert_eq!(
+            weapon_draw_order_for(&s),
+            WeaponDrawOrder::OverFrontArm,
+            "useStyle 8 mid-swing throws over the front arm"
+        );
         let out = assemble_layers(&s, &a);
         let pos = |w: f32| {
             out.iter()
@@ -6009,7 +6033,14 @@ mod player_draw_tests {
             .position(|l| l.part == PlayerPart::Helmet)
             .expect("the helmet stays");
         assert!(pos(400.0) < helmet, "the front under the helmet");
-        assert!(pos(200.0) > helmet, "54's front extra after the helmet/arms");
+        let item = out
+            .iter()
+            .position(|l| l.part == PlayerPart::HeldItem)
+            .expect("the throw draws");
+        assert!(
+            pos(200.0) < item,
+            "54's drawType 3 is under the OverFrontArm item (28 before 27)"
+        );
     }
 
     /// f6-mounts-p2 — the wolf/velociraptor `ItemLocation` adjustments and

@@ -94754,6 +94754,12 @@ approximations still standing:
   Residual: the C# wolf arm also fires for a non-useStyle-5
   `SelectedDrawnProjectile` (the port's stand-in is useStyle 5), and the
   4952/golf item overrides remain F6-13.
+- **Scutlix eye glow.** `Mount.cs:5732-5740` returns from `drawType 3` when
+  `_abilityCharge == 0` and otherwise tints `Color.White * (charge/
+  abilityChargeMax)` with `A = 0`; `mount_strip` draws the `Mount_ScutlixEyeGlow`
+  strip unconditionally with the mount tint. Cosmetic only: `MountDraw` has no
+  ability-charge input, and the glow is additive-mask art the port's shared
+  sprite pipeline does not model yet.
 - **`hideHair` from face accessories — RESOLVED (f6-mounts-p2).**
   `GetHairSettings`' two face arms are ported (`Player.cs:16905-16912`):
   `ArmorIDs.Face.Sets.PreventHairDraw` = {2,3,4,19} (`ArmorIDs.cs:2354`) and

@@ -11824,9 +11824,18 @@ impl Player {
             }
         };
         for i in 3..10 {
+            // `UpdateItemDye` iterates only `IsItemSlotUnlockedAndUsable`
+            // (`Player.cs:9619`); the wing arm still bypasses the HIDDEN gate
+            // (`:9622-9631`) but not the lock gate.
+            if !self.is_item_slot_unlocked_and_usable(i) {
+                continue;
+            }
             pick_wing(self.equipped[i], self.dye_slots[i], &mut c_wings);
         }
         for j in 13..20 {
+            if !self.is_item_slot_unlocked_and_usable(j) {
+                continue;
+            }
             pick_wing(self.equipped[j], self.dye_slots[j - 10], &mut c_wings);
         }
         self.c_wings = c_wings;
