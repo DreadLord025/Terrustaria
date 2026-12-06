@@ -3418,3 +3418,30 @@ crates/tr-app/src/creative.rs|FarPlacementRange, PowerState::Toggle(true)|K7-X1 
 crates/tr-app/src/bestiary.rs|13 => stats.hp *= if expert { 70 } else { 65 }|K6-13r - EoW bestiary HP reads GetEaterOfWorldsSegmentsCount (NPC.cs:50927-50934): 65 Classic/Journey, 70 Expert/Master
 crates/tr-app/src/app/clicks.rs|K7-X2|K7-X2 - the crafting search bar (NewCraftingUI.cs:206) and the Journey duplication bar (UICreativeInfiniteItemsDisplay.cs:173-178) keep independent buffers; no mirroring
 crates/tr-app/src/ui/world_creation.rs|2.0 * DESCRIPTION_TEXT_SCALE|K5-4r - the world-creation description row lifts 2*scale (UIText.cs:130-139), matching the info panels
+crates/tr-app/src/projectile.rs|fn ai_magic_missile|H2-1 - Flamelash frame cycle + Magic Missile/Flamelash dust gate rolls (Next(9)/Next(6)/Next(12))
+crates/tr-app/src/projectile.rs|fn ai_gem_staff|H2-2 - gem-staff two-per-tick Next(5) gate draws
+crates/tr-app/src/projectile.rs|fn ai_golden_shower|H2-3 - Golden Shower Next(8) gate
+crates/tr-app/src/projectile.rs|fn ai_music_note|H2-4 - music-note Next(3) gate
+crates/tr-app/src/projectile.rs|fn ai_eye_fire|H2-5 - Eye Fire Next(2)/Next(3) gates
+crates/tr-app/src/projectile.rs|fn ai_unholy_trident|H2-6 - Unholy Trident Next(2)+NextFloat gate
+crates/tr-app/src/projectile.rs|fn ai_style2|H2-7 - poisoned knife Next(20) gate
+crates/tr-app/src/projectile.rs|fn ai_falling_star_family|H2-8 - falling-star soundDelay = 20 + Next(40)
+crates/tr-app/src/projectile.rs|fn ai_magnet_sphere|H2-9 - magnet-sphere frameCounter>6 5-frame wrap
+crates/tr-app/src/projectile.rs|fn ai_style1_flight|H2-10 - ai[0]=15 pin + type-1006 inverted gravity
+crates/tr-app/src/projectile.rs|fn ai_saucer_deathray_dust|H3-1 - shell ai[0] resolves the specific core
+crates/tr-app/src/projectile.rs|fn ai_phasmal_deathray_dust|H3-2 - ai[1] host index + Kill on invalid
+crates/tr-app/src/projectile.rs|fn ai_spectre_shot|H3-3 - AI early return still runs HandleMovement
+crates/tr-app/src/projectile.rs|fn ai_vortex_ritual_wired|H3-4 - first-tick 25x burst + ai[1]=0
+crates/tr-app/src/projectile.rs|fn ai_spirit_flame|H4-1 - retarget LOS probes NPC.Top + net_update
+crates/tr-app/src/projectile.rs|fn ai_tower_damage_bolt|H4-2 - Hitbox.Intersects contact + Kill
+crates/tr-app/src/projectile.rs|fn ai_elder_wins|H4-3 - !dedServ velocity.Y ramp
+crates/tr-app/src/projectile.rs|:69003-69005|H4-4 - Lightning Aura 4x Next(6) + 4x Next(10) gate draws
+crates/tr-app/src/projectile.rs|fn dragon_step|H4-5 - timeForVisualEffects net cadence
+crates/tr-app/src/projectile.rs|fn multi_lerp|H5-1 - Utils.MultiLerp for the yoyo alpha fade
+crates/tr-app/src/projectile.rs|fn ai_flail_bounce|H5-2 - post-collision velocity rollback
+crates/tr-app/src/projectile.rs|fn ai_yoyo|H5-3 - local-owner lifetime/beam gates
+crates/tr-app/src/projectile.rs|fn ai_yoyo_shot|H5-4 - owner==myPlayer kill gate
+crates/tr-app/src/projectile.rs|fn ai_drill|H5-5 - 1.57f rotation literal
+crates/tr-app/src/projectile.rs|fn flail_tail|H5-6 - Flower Pow box-to-box LOS
+crates/tr-app/src/projectile_ai_style49.rs|fn bunny_step_with_dust|H6-1 - live tick-3 burst through the dust pool
+crates/tr-app/src/projectile_trail_dust.rs|fn bunny_burst_dust|H6-1 - split dust bodies for live emission
