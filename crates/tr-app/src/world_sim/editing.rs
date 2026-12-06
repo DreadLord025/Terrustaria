@@ -9432,10 +9432,37 @@ fn break_tile_inner(app: &mut App, tx: i32, ty: i32, no_item: bool) {
         .map(|d| i32::from(d.axe))
         .unwrap_or(0);
     let ctx = drop_ctx(app);
+    // C3-O2 — `case 225` (`WorldGen.cs:65469-65492`): the Hive's conditional
+    // arm (1/3 full-honey, else the Hive 1124 + the 210/211 bee spawns). The
+    // rolls ride the same `UpdatePlayers` stream the break's `Main.rand`
+    // draws use, at the hit-cell position (before `break_drop_events`; the
+    // C# `KillTile_DropItems` precedes the `SquareTileFrame` cascade). A
+    // `noItem` break skips `KillTile_DropItems` entirely at `:63860`, so the
+    // arm never runs there.
+    let hive_drop = if !kill.survived
+        && !kill.suppress_cell_drop
+        && !no_item
+        && hit.is_some_and(|h| h.kind == 225)
+    {
+        let good_world = app
+            .world
+            .seeds
+            .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+        let h = hit.expect("guarded above");
+        resolve_hive_break(
+            app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+            &mut app.world,
+            &mut app.npcs,
+            &h,
+            good_world,
+        )
+    } else {
+        None
+    };
     // `KillTile` runs from the player's tile use — `Player.ItemCheck` under
     // the `UpdatePlayers` swap (`Main.cs:17754`); the break's `Main.rand`
     // draws ride `stream(UpdatePlayers)`.
-    let (drops, portals) = {
+    let (mut drops, portals) = {
         let main_rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
         break_drop_events(
             &kill,
@@ -9447,6 +9474,11 @@ fn break_tile_inner(app: &mut App, tx: i32, ty: i32, no_item: bool) {
             &ctx,
         )
     };
+    // The Hive drop is the hit cell's own record — the C# emits it from
+    // `KillTile_DropItems` AHEAD of the cascade records.
+    if let Some(drop) = hive_drop {
+        drops.insert(0, drop);
+    }
     // `noItem: true` (`WorldGen.cs:63860`) suppresses the loot — the
     // fossil-shatter kills drop nothing.
     // `noItem` gates only the hit cell's `KillTile_DropItems` (`:63860`); the
@@ -9746,7 +9778,26 @@ pub(crate) fn replicated_break(app: &mut App, tx: i32, ty: i32, no_item: bool, s
     // (`spawn_drops == false`) resolves nothing — the loot arrives as `21`.
     if spawn_drops {
         let ctx = drop_ctx(app);
-        let (drops, portals) = {
+        // C3-O2 — `case 225` (`WorldGen.cs:65469-65492`): the replicated break
+        // runs the same conditional Hive arm. The message reader is outside
+        // every `SwapRandom`, so the rolls ride the bare global stream, the
+        // same one `break_drop_events` uses here.
+        let hive_drop = if !no_item && hit.kind == 225 {
+            let good_world = app
+                .world
+                .seeds
+                .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+            resolve_hive_break(
+                app.rngs.global(),
+                &mut app.world,
+                &mut app.npcs,
+                &hit,
+                good_world,
+            )
+        } else {
+            None
+        };
+        let (mut drops, portals) = {
             let main_rng = app.rngs.global();
             break_drop_events(
                 &kill,
@@ -9758,6 +9809,9 @@ pub(crate) fn replicated_break(app: &mut App, tx: i32, ty: i32, no_item: bool, s
                 &ctx,
             )
         };
+        if let Some(drop) = hive_drop {
+            drops.insert(0, drop);
+        }
         for (id, count, x, y) in drops {
             let rng = app.rngs.global();
             crate::world_sim::items::spawn_item_drop_px(
@@ -9998,6 +10052,125 @@ pub(crate) struct HitCell {
     pub kind: u16,
     pub frame_x: i16,
     pub frame_y: i16,
+}
+
+/// The rolled outcome of the C# `case 225` Hive arm
+/// (`WorldGen.cs:65469-65492`) — the RNG state before the app applies the
+/// honey write and spawns the bees.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct HiveBreakRoll {
+    /// The `Main.rand.Next(3) == 0` arm: `tileCache.honey(honey: true);
+    /// tileCache.liquid = byte.MaxValue; break;` — the cell keeps full honey
+    /// and drops NOTHING (`dropItem` stays 0).
+    pub honey: bool,
+    /// Otherwise `dropItem = 1124` (the Hive item, not the Hive Wand 1129).
+    pub item: Option<u16>,
+    /// The per-bee `NPC.NewNPC` requests: `(npc id 210/211, velocity x,
+    /// velocity y)` in spawn order. Empty on the honey arm and when the
+    /// `Main.rand.Next(2)` gate fails.
+    pub bees: Vec<(u16, f32, f32)>,
+}
+
+/// `WorldGen.KillTile_GetItemDrops`'s `case 225` block (`WorldGen.cs:65469-
+/// 65492`), VERBATIM draw order:
+/// 1. `Main.rand.Next(3) == 0` → the honey arm (one draw, then stop).
+/// 2. `dropItem = 1124;`
+/// 3. `Main.rand.Next(2) == 0` (the C# `Main.netMode != 1` gate folds to true
+///    for the port's single-player/listen-host fold).
+/// 4. `num3 = 1; if (Main.rand.Next(3) == 0) num3 = 2;`
+/// 5. per bee: `Main.rand.Next(210, 212)` (the NewNPC argument evaluates
+///    first), then `NewNPC`'s own `Main.rand.Next(3)` ONLY in the goodWorld
+///    seed (`NPC.cs:80752`), then the two `Main.rand.Next(-200, 201)`
+///    velocity rolls.
+///
+/// `good_world` is `Main.getGoodWorld` (`world.seeds` carries
+/// `SeedFlags::FOR_THE_WORTHY`).
+pub(crate) fn hive_break_roll(main_rng: &mut UnifiedRandom, good_world: bool) -> HiveBreakRoll {
+    if main_rng.next_range(0, 3) == 0 {
+        return HiveBreakRoll {
+            honey: true,
+            item: None,
+            bees: Vec::new(),
+        };
+    }
+    let mut bees = Vec::new();
+    if main_rng.next_range(0, 2) == 0 {
+        let num3 = if main_rng.next_range(0, 3) == 0 { 2 } else { 1 };
+        for _ in 0..num3 {
+            let kind = main_rng.next_range(210, 212) as u16;
+            // `NPC.NewNPC`'s goodWorld type roll (`NPC.cs:80752-80762`) — it
+            // only rewrites types 46/62, but the draw is consumed regardless.
+            if good_world {
+                let _ = main_rng.next_range(0, 3);
+            }
+            let vx = main_rng.next_range(-200, 201) as f32 * 0.002;
+            let vy = main_rng.next_range(-200, 201) as f32 * 0.002;
+            bees.push((kind, vx, vy));
+        }
+    }
+    HiveBreakRoll {
+        honey: false,
+        item: Some(1124),
+        bees,
+    }
+}
+
+/// Applies the rolled [`hive_break_roll`] at the already-cleared hit cell:
+/// the honey arm writes `liquid = 255` of honey (the C# `tileCache` write
+/// survives the `:63885-63917` clear); the item arm spawns the 210/211 bees
+/// through the `NPC.NewNPC` Bottom placement (`NPC.cs:80769-80770`,
+/// `X = x*16+8, Y = y*16+15`) and returns the Hive 1124 drop for the caller's
+/// spawn loop — the caller inserts it AHEAD of the cascade records (the C#
+/// `KillTile_DropItems` position) and spawns it on the same stream.
+///
+/// `rng` MUST be the stream the caller hands `break_drop_events` (the break's
+/// active `Main.rand` swap).
+///
+/// Scope: every reachable break calls this at the hit-cell drop position —
+/// [`break_tile_inner`] (local player) and [`replicated_break`] (the `17`
+/// reader's host). The 225 cell cannot die through the other drop seams: the
+/// liquid/growth `Check*` kill sets never include it, and
+/// `TileID.Sets.DoesntGetReplacedWithTileReplacement` lists 225
+/// (`TileID.cs:530`), so no block-swap `DoActualReplacement` can kill it.
+pub(crate) fn resolve_hive_break(
+    rng: &mut UnifiedRandom,
+    world: &mut World,
+    npcs: &mut Vec<Npc>,
+    hit: &HitCell,
+    good_world: bool,
+) -> Option<(u16, u32, f32, f32)> {
+    let roll = hive_break_roll(rng, good_world);
+    if roll.honey {
+        if let Some(cell) = world.tile_mut(hit.x, hit.y) {
+            // `tileCache.honey(honey: true); tileCache.liquid = byte.MaxValue;`
+            cell.liquid = 255;
+            cell.set_liquid_kind(tr_core::tile::LiquidKind::Honey);
+        }
+        return None;
+    }
+    for (kind, vx, vy) in roll.bees {
+        let npc_kind = match kind {
+            210 => NpcKind::Bee,
+            211 => NpcKind::BeeSmall,
+            _ => unreachable!("the hive arm draws only 210/211"),
+        };
+        let (w, h) = npc_kind.size();
+        // `NPC.NewNPC` sets `nPC.Bottom = new Vector2(X, Y)` (`:80770`) —
+        // X = x*16+8, Y = y*16+15 (the Queen-Bee volley precedent).
+        let mut bee = Npc::new(
+            npc_kind,
+            hit.x as f32 * TILE_PX + 8.0 - w * 0.5,
+            hit.y as f32 * TILE_PX + 15.0 - h,
+            1,
+            0.0,
+        );
+        bee.vx = vx;
+        bee.vy = vy;
+        bee.net_update = true;
+        npcs.push(bee);
+    }
+    let id = roll.item.expect("the non-honey arm always drops the Hive 1124");
+    Some((id, 1, hit.x as f32 * TILE_PX, hit.y as f32 * TILE_PX))
 }
 
 /// The item drops of one `kill_tile` result: the hit cell's per-cell
@@ -10513,6 +10686,14 @@ fn cell_drops(
                 vec![((1107 + num) as u16, 1)]
             }
         }
+        // C3-O2: `case 225` (`WorldGen.cs:65469-65492`) — the Hive block's
+        // arm is CONDITIONAL and RNG-driven (1/3 leaves full honey and drops
+        // nothing; otherwise the Hive 1124 + the 210/211 bee spawns), so it
+        // cannot live in this pure per-cell table. [`hive_break_roll`] /
+        // [`resolve_hive_break`] resolve it at the break sites on the active
+        // RNG stream, and the `by_tile` fallback is refused in
+        // `registry::tile_drop(225)` (it would leak the Hive Wand 1129).
+        225 => Vec::new(),
         83 | 84 => herb_drops(
             hit.kind,
             i32::from(hit.frame_x) / 18,
@@ -15604,6 +15785,150 @@ mod tests {
         // The per-cell record keeps the tile top-left PIXEL (7*16, 12*16) —
         // the g78 FIX-ONCE centres only the object records.
         assert_eq!(drops, vec![(3, 1, 112.0, 192.0)]);
+    }
+
+    /// C3-O2 — find a seed whose fresh `hive_break_roll` takes the requested
+    /// arm (the honey/bee split is 1/3, so a small search suffices).
+    fn hive_seed_for(pick: impl Fn(&HiveBreakRoll) -> bool) -> i32 {
+        for seed in 0..10_000i32 {
+            let mut rng = UnifiedRandom::new(seed);
+            if pick(&hive_break_roll(&mut rng, false)) {
+                return seed;
+            }
+        }
+        panic!("no hive seed in range");
+    }
+
+    /// C3-O2: the Hive block 225 no longer resolves through the `by_tile`
+    /// fallback (which is the Hive Wand 1129 — the item that PLACES 225). Its
+    /// per-cell arm is the conditional, RNG-driven `hive_break_roll`, so
+    /// `cell_drops` refuses without drawing.
+    #[test]
+    fn c3_o2_hive_cell_drop_is_the_conditional_arm() {
+        let hit = HitCell {
+            x: 4,
+            y: 6,
+            kind: 225,
+            frame_x: 0,
+            frame_y: 0,
+        };
+        let mut rng = UnifiedRandom::new(0x225);
+        let mut twin = UnifiedRandom::new(0x225);
+        assert!(
+            cell_drops(&hit, false, &mut rng, &DropCtx::default()).is_empty(),
+            "225 is resolved by resolve_hive_break, never the by_tile fallback"
+        );
+        assert_eq!(
+            rng.next(),
+            twin.next(),
+            "the refusal consumes no RNG draw"
+        );
+        // The registry seam refuses too (`by_tile(225)` = the Hive Wand 1129).
+        assert_eq!(registry::tile_drop(225, 0), None);
+    }
+
+    /// C3-O2: `case 225`'s draw order (`WorldGen.cs:65469-65492`). The 1/3
+    /// honey arm is exactly ONE `Next(3)`; the item arm always drops the Hive
+    /// 1124, draws `Next(2)`, then the optional `Next(3)` count roll and the
+    /// per-bee `Next(210,212)` + two velocity throws (plus NewNPC's goodWorld
+    /// `Next(3)` only when that seed is active).
+    #[test]
+    fn c3_o2_hive_break_roll_draw_order_and_branches() {
+        let mut saw_honey = false;
+        let mut saw_item = false;
+        let mut saw_bees = false;
+        for seed in 0..256i32 {
+            let mut rng = UnifiedRandom::new(seed);
+            let roll = hive_break_roll(&mut rng, false);
+            if roll.honey {
+                saw_honey = true;
+                assert_eq!(roll.item, None, "the honey arm drops nothing");
+                assert!(roll.bees.is_empty(), "the honey arm spawns no bees");
+                // Exactly one Next(3): a twin that draws that one throw ends
+                // on the same stream state.
+                let mut twin = UnifiedRandom::new(seed);
+                let _ = twin.next_range(0, 3);
+                assert_eq!(rng.next(), twin.next(), "seed {seed}: one draw only");
+            } else {
+                saw_item = true;
+                assert_eq!(roll.item, Some(1124), "the item arm is the Hive 1124");
+                assert!(roll.bees.len() <= 2, "num3 caps at 2");
+                if !roll.bees.is_empty() {
+                    saw_bees = true;
+                }
+                for &(kind, vx, vy) in &roll.bees {
+                    assert!(matches!(kind, 210 | 211), "NewNPC type range 210..212");
+                    assert!(
+                        vx.abs() <= 0.41 && vy.abs() <= 0.41,
+                        "velocity kick range (-200..201)*0.002"
+                    );
+                }
+            }
+        }
+        assert!(saw_honey && saw_item && saw_bees, "both arms and the bee gate appear");
+    }
+
+    /// C3-O2: the NewNPC goodWorld type roll (`NPC.cs:80752`) is consumed for
+    /// every bee in a `getGoodWorld` seed, shifting the velocity kicks.
+    #[test]
+    fn c3_o2_hive_bee_good_world_consumes_the_newnpc_roll() {
+        let seed = hive_seed_for(|r| !r.bees.is_empty());
+        let mut plain_rng = UnifiedRandom::new(seed);
+        let plain = hive_break_roll(&mut plain_rng, false);
+        let mut good_rng = UnifiedRandom::new(seed);
+        let good = hive_break_roll(&mut good_rng, true);
+        assert_eq!(plain.honey, good.honey);
+        assert_eq!(plain.bees.len(), good.bees.len());
+        assert_ne!(plain.bees, good.bees, "the goodWorld Next(3) shifts the kicks");
+    }
+
+    /// C3-O2: the honey arm writes a full honey cell and spawns no bee; the
+    /// item arm returns the Hive 1124 at the hit cell's top-left pixel and
+    /// spawns the 210/211 bees through the NewNPC Bottom placement.
+    #[test]
+    fn c3_o2_resolve_hive_break_applies_both_arms() {
+        let hit = HitCell {
+            x: 5,
+            y: 7,
+            kind: 225,
+            frame_x: 0,
+            frame_y: 0,
+        };
+        // The honey arm.
+        let honey_seed = hive_seed_for(|r| r.honey);
+        let mut world = World::new("hive".into(), 32, 32);
+        let mut npcs: Vec<Npc> = Vec::new();
+        let mut rng = UnifiedRandom::new(honey_seed);
+        let drop = resolve_hive_break(&mut rng, &mut world, &mut npcs, &hit, false);
+        assert_eq!(drop, None);
+        assert!(npcs.is_empty());
+        let cell = *world.tile(5, 7).unwrap();
+        assert_eq!(cell.liquid, 255, "liquid = byte.MaxValue");
+        assert_eq!(
+            cell.liquid_kind(),
+            tr_core::tile::LiquidKind::Honey,
+            "tileCache.honey(true)"
+        );
+
+        // The item arm (with at least one bee).
+        let bee_seed = hive_seed_for(|r| !r.honey && !r.bees.is_empty());
+        let mut world = World::new("hive".into(), 32, 32);
+        let mut npcs: Vec<Npc> = Vec::new();
+        let mut rng = UnifiedRandom::new(bee_seed);
+        let drop = resolve_hive_break(&mut rng, &mut world, &mut npcs, &hit, false);
+        assert_eq!(drop, Some((1124, 1, 80.0, 112.0)), "the Hive item at (x*16, y*16)");
+        assert!(!npcs.is_empty() && npcs.len() <= 2);
+        assert!(
+            npcs.iter()
+                .all(|n| matches!(n.kind, NpcKind::Bee | NpcKind::BeeSmall)),
+            "only the 210/211 bees spawn"
+        );
+        assert!(npcs.iter().all(|n| n.net_update), "the C# sets netUpdate");
+        assert_eq!(
+            world.tile(5, 7).unwrap().liquid,
+            0,
+            "the item arm leaves the cell dry"
+        );
     }
 
     // W4-c29 doc-sweep lane 40: the exposed-gems 178 per-cell break-drop slice
