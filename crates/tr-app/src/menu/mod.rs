@@ -702,7 +702,10 @@ impl Menu {
     pub fn update_hover(&mut self, pos: Vec2) {
         self.mouse = pos;
         self.hover = self.boxes.iter().position(|b| {
-            pos.x >= b[0] && pos.x < b[0] + b[2] && pos.y >= b[1] && pos.y < b[1] + b[3]
+            // `Main.cs:51785`/`:51810` test the edges by hand and strictly:
+            // `mouseX > ...` / `mouseY > ...` (the left/top pixel is NOT a
+            // hit, unlike `Rectangle.Contains`).
+            pos.x > b[0] && pos.x < b[0] + b[2] && pos.y > b[1] && pos.y < b[1] + b[3]
         });
         // Heading rows are drawn but not clickable: the C# hit-test answers
         // `focusMenu = -1` for them (`Main.cs:51790-51796`), so a pointer over
@@ -887,11 +890,17 @@ impl Menu {
             self.boxes.push(if item.left_aligned {
                 [cx + item.x, row_y, measured * item.scale, 50.0 * item.scale]
             } else {
+                // `Main.cs:51785`: the centred row's right edge is
+                // `num3 + vector3.X * 0.5f * array7` with
+                // `vector3 = MeasureString * array7`, i.e. the width is
+                // `0.5*M*s*(1+s)` — the odd `s²` quirk. The left edge is
+                // `0.5*M*s`, hence the asymmetric box.
+                let s = item.scale;
                 [
-                    cx - origin[0] * item.scale + item.x,
+                    cx - origin[0] * s + item.x,
                     row_y,
-                    measured * item.scale,
-                    50.0 * item.scale,
+                    measured * 0.5 * (s + s * s),
+                    50.0 * s,
                 ]
             });
 
@@ -3993,5 +4002,18 @@ mod menu_header_focus_tests {
         m.selected = 1;
         assert_eq!(m.next_selectable(1, -1), items.len() - 1, "Up wraps to Back, not the header");
         assert_ne!(m.next_selectable(1, -1), 0);
+    }
+
+    /// `Main.cs:51785`/`:51810` compare the left/top edges with a strict
+    /// `>`: the exact left/top pixel is not a hover (unlike
+    /// `Rectangle.Contains`, which `ui::in_rect` ports).
+    #[test]
+    fn w5_menu_row_hover_uses_strict_left_and_top_edges() {
+        let mut m = Menu::new(crate::settings::Settings::default(), String::new());
+        m.boxes.push([0.0, 0.0, 100.0, 50.0]);
+        m.update_hover(Vec2::new(0.0, 0.0));
+        assert_eq!(m.hover, None, "the exact left/top pixel is outside");
+        m.update_hover(Vec2::new(0.5, 0.5));
+        assert!(m.hover.is_some(), "just inside the strict edge is a hit");
     }
 }

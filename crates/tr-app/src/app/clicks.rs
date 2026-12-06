@@ -2306,7 +2306,9 @@ impl App {
                 let _ = self.settings.save();
                 return;
             }
-        } else if self.inventory_open && self.ingame_options.button_layout.hit(self.hud_pointer()) {
+        } else if (self.inventory_open || self.player.as_ref().is_some_and(|p| p.dead))
+            && self.ingame_options.button_layout.hit(self.hud_pointer())
+        {
             // `IngameOptions.Open` (`IngameOptions.cs:56-82`): close the chat,
             // clear `Main.chatText`, drop `Main.playerInventory`, then
             // `PlaySound(10)` and reset the page/scales/hovers.

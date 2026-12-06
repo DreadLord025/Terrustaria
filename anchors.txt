@@ -3747,3 +3747,12 @@ crates/tr-app/src/net.rs|tr_core::tileobject::frame_important(self.kind)|F1-net 
 crates/tr-app/src/net.rs|if self.active && self.paint != 0|F4-net - the 10 block colour is written only inside active and the wall colour only inside wall != 0 (NetMessage.cs:2089-2106)
 crates/tr-app/src/chat.rs|pub fn outgoing_command|F2-chat - the client parses the prefix and ships the real ChatCommandAttribute name (Say/Party), not ""
 crates/tr-app/src/app/netmodules.rs|let ChatMessage { command, text }|F2/F3-net - the host dispatches by command name and relays the bare text; the client prepends [n:name] for author < 255
+crates/tr-app/src/app/frame.rs|if self.inventory_open|W5-UI-FLOW2 - the Settings button refresh runs on the death screen too (Main.cs:45527 playerInventory || ingameOptionsWindow || dead)
+crates/tr-app/src/app/loop.rs|release_at(|W5-UI-FLOW2 - front single-click dispatches the released ClickEvent and tests lastDown's stored rect (UserInterface.cs:243-250)
+crates/tr-app/src/app/flow.rs|FrontScreen::CharSelect => FlowClick::CharBack,|W5-UI-FLOW2 - FancyExit Escape/Back on every IHaveBackButtonCommand front screen (UILinksInitializer.cs:2217-2252)
+crates/tr-app/src/app/flow.rs|let host_world_back = matches!(click, FlowClick::WorldBack) && self.menu_server|W5-UI-FLOW2 - WorldSelect Back lands on menuMode 12 after Host and Play (UIWorldSelect.cs:118-122)
+crates/tr-app/src/ui/panel.rs|let iy = rect[1] + 5.0|W5-UI-FLOW2 - UIScrollbar inner dimensions stay float until the final int truncation (UIScrollbar.cs:85-93)
+crates/tr-app/src/ui/ingame_options.rs|let offset_y = (left_pitch() * (1 + i) as f32) as i32|W5-UI-FLOW2 - IngameOptions row hit boxes truncate each C# component separately (IngameOptions.cs:1470,1492)
+crates/tr-app/src/ui/manage_controls.rs|fn draw_simple_button|W5-UI-FLOW2 - glyph/profile rows draw as UIKeybindingSimpleListItem (DrawSettings2Panel + ItemStack, UIKeybindingSimpleListItem.cs:21-39)
+crates/tr-app/src/menu/mod.rs|measured * 0.5 * (s + s * s)|W5-UI-FLOW2 - legacy centered menu rows keep the C# right-edge s-squared quirk and strict edges (Main.cs:51785)
+crates/tr-app/src/ui/framework.rs|in_rect_i32(point, self.rect)|W5-UI-FLOW2 - UIElement.ContainsPoint uses the truncated Rectangle.Contains of the C# (UIElement.cs:354-357)

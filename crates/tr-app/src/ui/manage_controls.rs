@@ -400,6 +400,10 @@ pub struct ManageControlsState {
     /// sound-12 edge (`UIManageControls.cs:924-929`; the C# event fires on the
     /// false→true transition).
     pub back_was_hover: bool,
+    /// `SnapButtonClick`/`RadialButtonClick`'s `SoundEngine.PlaySound(12)`
+    /// (`UIManageControls.cs:744`/`:780`): `click_screen` records the cue, the
+    /// host drains it through [`Self::take_click_cue`].
+    pub click_cue: bool,
 }
 
 impl Default for ManageControlsState {
@@ -427,7 +431,13 @@ impl ManageControlsState {
             scroll_drag: None,
             slider_lock: None,
             back_was_hover: false,
+            click_cue: false,
         }
+    }
+
+    /// Drain the click cue [`Self::click_cue`] recorded by `click_screen`.
+    pub fn take_click_cue(&mut self) -> bool {
+        std::mem::take(&mut self.click_cue)
     }
 
     /// `OnActivate` (`:694-705`): the container re-styles by `Main.gameMenu`.
@@ -1561,7 +1571,9 @@ pub fn draw_screen(
     let back_style = uistate::TextPanelStyle {
         text_scale: 0.7,
         large: true,
-        padding: 15.0,
+        // `UIManageControls.cs:255-265` leaves `uITextPanel2` on the
+        // `UIPanel` default padding 12; only the title applies 15 (`:252`).
+        padding: 12.0,
         bg: uistate::TEXT_PANEL_BG,
         border: uistate::TEXT_PANEL_BORDER,
     };
@@ -1627,42 +1639,15 @@ pub fn draw_screen(
         crate::ui::color::tint(menu_border),
     );
 
-    // The glyph-surface + profile buttons (`:211-230`): simple rows.
+    // The glyph-surface + profile buttons (`:211-230`): `UIKeybindingSimpleListItem`
+    // rows — `Utils.DrawSettings2Panel` + `FontAssets.ItemStack` at `(X+8, Y+8)`
+    // with the hover colour multiply, NOT the `UITextPanel` 9-slice (finding P1).
     let glyph_label = crate::lang::text(state.glyph_label_key());
-    let gw = crate::ui::text::ui_font_width(lookups, &glyph_label, ROW_TEXT_SCALE).unwrap_or(60.0);
-    uistate::draw_text_panel(
-        r,
-        lookups,
-        l.glyph,
-        &uistate::TextPanelStyle {
-            text_scale: ROW_TEXT_SCALE,
-            large: false,
-            padding: 4.0,
-            bg: simple_button_color(),
-            border: [0, 0, 0, 255],
-        },
-        &glyph_label,
-        gw / ROW_TEXT_SCALE.max(0.1),
-        crate::ui::in_rect(mouse, l.glyph),
-    );
+    let glyph_hover = crate::ui::in_rect(mouse, l.glyph);
+    draw_simple_button(r, lookups, l.glyph, &glyph_label, glyph_hover);
     let profile_label = state.registry.current().show_name().to_string();
-    let pw =
-        crate::ui::text::ui_font_width(lookups, &profile_label, ROW_TEXT_SCALE).unwrap_or(80.0);
-    uistate::draw_text_panel(
-        r,
-        lookups,
-        l.profile,
-        &uistate::TextPanelStyle {
-            text_scale: ROW_TEXT_SCALE,
-            large: false,
-            padding: 4.0,
-            bg: simple_button_color(),
-            border: [0, 0, 0, 255],
-        },
-        &profile_label,
-        pw / ROW_TEXT_SCALE.max(0.1),
-        crate::ui::in_rect(mouse, l.profile),
-    );
+    let profile_hover = crate::ui::in_rect(mouse, l.profile);
+    draw_simple_button(r, lookups, l.profile, &profile_label, profile_hover);
 
     // The scrolled list is `OverflowHidden = true` (`UIList.cs:59-60`):
     // `UIElement.Draw`'s scissor (`:222-237`) becomes the port's fragment clip.
@@ -1739,6 +1724,38 @@ pub fn draw_screen(
         // dragged. This window has no scrollbar hover latch (K3-10 tracks the
         // drag only), so the resting 0.85 applies.
         0.85,
+    );
+}
+
+/// One `UIKeybindingSimpleListItem` (`UIKeybindingSimpleListItem.cs:21-39`):
+/// the `DrawSettings2Panel` strip (width + 1), the `Item_Stack` text centred at
+/// `(X + W/2 - w/2, Y + 8)`, hover picks White/_color and Silver/_color*180.
+fn draw_simple_button(
+    r: &mut tr_render::SpriteRenderer,
+    lookups: &crate::assets::Lookups,
+    rect: [f32; 4],
+    label: &str,
+    hovering: bool,
+) {
+    let panel = crate::ui::keybinding_rows::row_panel_tint(simple_button_color(), hovering);
+    crate::ui::panel::draw_settings_panel(
+        r,
+        lookups,
+        rect[0],
+        rect[1],
+        rect[2] + 1.0,
+        crate::ui::color::tint(panel),
+    );
+    let colour = crate::ui::keybinding_rows::row_base_color(hovering, false);
+    let w = crate::ui::text::hud_item_text_width(r, lookups, label, ROW_TEXT_SCALE);
+    item_text(
+        r,
+        lookups,
+        rect[0] + rect[2] * 0.5 - w * 0.5,
+        rect[1] + 2.0 + 6.0,
+        ROW_TEXT_SCALE,
+        crate::ui::color::tint(colour),
+        label,
     );
 }
 
@@ -1857,8 +1874,9 @@ fn draw_row(
 
     match kind {
         RowAction::Simple => {
-            // Centred text (`UIKeybindingSimpleListItem.cs:37`).
-            let w = crate::ui::text::ui_font_width(lookups, &title, ROW_TEXT_SCALE).unwrap_or(40.0);
+            // Centred text (`UIKeybindingSimpleListItem.cs:37`), measured with
+            // `FontAssets.ItemStack` (`:36`) — the same font `item_text` draws.
+            let w = crate::ui::text::hud_item_text_width(r, lookups, &title, ROW_TEXT_SCALE);
             item_text(
                 r,
                 lookups,
@@ -1914,7 +1932,10 @@ fn draw_row(
             }
         }
         RowAction::Cycle | RowAction::Bind => {
-            let w = crate::ui::text::ui_font_width(lookups, &value, ROW_TEXT_SCALE).unwrap_or(0.0);
+            // `UIKeybindingListItem.cs:69` measures with `FontAssets.ItemStack`
+            // (`ChatManager.GetStringSize`) — the port draws with `item_text`,
+            // so the right edge must use the same font (`finding P2`).
+            let w = crate::ui::text::hud_item_text_width(r, lookups, &value, ROW_TEXT_SCALE);
             // `UIKeybindingListItem.cs:71-74`: the gamepad pair shifts the value
             // `(0, -3)`.
             let shift = if kind == RowAction::Bind && state.active_mode().is_gamepad() {
@@ -2004,10 +2025,12 @@ pub fn click_screen(
             }
             RowAction::Toggle => match row.bind {
                 "sp1" => {
-                    state.click_snap_toggle();
+                    let cue = state.click_snap_toggle();
+                    state.click_cue |= cue;
                 }
                 "sp2" => {
-                    state.click_radial_toggle();
+                    let cue = state.click_radial_toggle();
+                    state.click_cue |= cue;
                 }
                 "sp20" => state.click_dash_toggle(),
                 sp => {

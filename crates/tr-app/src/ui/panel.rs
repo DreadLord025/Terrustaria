@@ -218,10 +218,11 @@ pub fn scrollbar_rects_at(
         view = 1.0;
         max_view = 1.0;
     }
-    let ix = rect[0].trunc();
-    // `GetInnerDimensions` (`UIScrollbar.cs:87`, `:68-69`): PaddingTop/Bottom 5
-    // removed from the FLOAT dimensions; only the final X/Y/Height casts to int
-    // (`:93`), so the ratio maths below keeps the fraction. K10-24.
+    let ix = bar[0];
+    // `GetInnerDimensions()` is a `CalculatedStyle` (float) — the C# only
+    // truncates on the final `(int)` of the handle rectangle (`:93`), so the
+    // 5 px paddings stay float (`UIScrollbar.cs:68-69`). Truncating here first
+    // shifted the handle by a pixel on fractional list heights (low finding 7).
     let iy = rect[1] + 5.0;
     let ih = rect[3] - 10.0;
     // `Rectangle((int)inner.X, (int)(inner.Y + inner.Height * (viewPos/maxView)) - 3,
@@ -272,6 +273,7 @@ pub fn scrollbar_jump_value(
     handle_h: f32,
     mouse_y: f32,
 ) -> f32 {
+    // `GetInnerDimensions()` is float (`UIScrollbar.cs:139`).
     let iy = rect[1] + 5.0;
     let ih = rect[3] - 10.0;
     let value = (mouse_y - iy - ((handle_h as i32) >> 1) as f32) / ih * max_view;
@@ -512,6 +514,21 @@ mod tests {
         let (bar, handle) = scrollbar_rects([482.0, 454.0, 20.0, 392.0], 1.0, 1.0);
         assert_eq!(bar, [482.0, 454.0, 20.0, 392.0]);
         assert_eq!(handle, [482.0, 459.0 - 3.0, 20.0, 382.0 + 7.0]);
+    }
+
+    /// `GetInnerDimensions()` is float (`UIScrollbar.cs:85-93`): only the
+    /// final handle `(int)` truncates. A fractional list height must not be
+    /// pre-truncated (it was, shifting the handle a pixel).
+    #[test]
+    fn w5_scrollbar_inner_dimensions_stay_float() {
+        let rect = [100.0, 200.5, 20.0, 400.7];
+        let (_, handle) = scrollbar_rects_at(rect, 1.0, 1.0, 0.0);
+        // inner.Y = 205.5, inner.H = 390.7; (int)205.5 - 3 = 202,
+        // (int)390.7 + 7 = 397.
+        assert_eq!(handle[1], 202.0);
+        assert_eq!(handle[3], 397.0);
+        // The old pre-truncation would have given (int)200.5 -> 200.
+        assert_ne!(handle[1], 200.0 - 3.0);
     }
 
     /// W4-g53 witness: `UIScrollbar.DrawSelf`'s handle hover

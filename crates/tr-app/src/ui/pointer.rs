@@ -56,6 +56,11 @@ pub struct PointerCache {
     /// `InputPointerCache.LastClicked` (`:21`) — the last *clicked* element, the
     /// double-click comparison (`:236`).
     pub(crate) last_clicked: Option<u32>,
+    /// The pressed element's rect at press time — the C#'s `LastDown` object
+    /// reference. The release's `lastDown.ContainsPoint` test
+    /// (`UserInterface.cs:246`) reads the element, not the current hit table,
+    /// so the rect must be captured on the press (`low finding 3`).
+    pub(crate) last_down_rect: Option<[f32; 4]>,
     /// `InputPointerCache.LastTimeDown` (`:15`) — ms of the last press.
     pub(crate) last_time_down_ms: f64,
 }
@@ -66,6 +71,7 @@ impl Default for PointerCache {
             was_down: false,
             last_down: None,
             last_clicked: None,
+            last_down_rect: None,
             last_time_down_ms: f64::NEG_INFINITY,
         }
     }
@@ -80,6 +86,7 @@ impl PointerCache {
     pub(crate) fn clear(&mut self) {
         self.last_clicked = None;
         self.last_down = None;
+        self.last_down_rect = None;
         self.last_time_down_ms = f64::NEG_INFINITY;
     }
 }
@@ -126,6 +133,11 @@ pub struct PointerState {
     /// `PlayerInput.ScrollWheelDeltaForUI` (`:219-222`) — the wheel delta the
     /// input layer accumulates and `Update` consumes **once** per frame.
     scroll_delta_for_ui: i32,
+    /// The C#'s second-press delegate pair (`UserInterface.cs:234-240`): true
+    /// when the last `press_at` fired `MouseDown` **and** `DoubleClick`. The
+    /// port returns only `DoubleClick`; a `LeftMouseDown` consumer reads this
+    /// flag to replay the missing `Down`.
+    last_press_also_down: bool,
 }
 
 impl Default for PointerState {
@@ -135,6 +147,7 @@ impl Default for PointerState {
             right: PointerCache::default(),
             click_disabled_ms: 0.0,
             scroll_delta_for_ui: 0,
+            last_press_also_down: false,
         }
     }
 }
@@ -157,6 +170,12 @@ impl PointerState {
         self.click_disabled_ms > 0.0
     }
 
+    /// The C#'s paired second-press delegates: the last `press_at` produced
+    /// `MouseDownEvent` and `DoubleClickEvent` (`UserInterface.cs:234-240`).
+    pub fn last_press_also_down(&self) -> bool {
+        self.last_press_also_down
+    }
+
     /// `UserInterface.cs:165-179` — `ResetState`, the `SetState` tail. `held` is
     /// `ImmediatelyUpdateInputPointers`'s snapshot of the two buttons (`:159-163`):
     /// a button held across the switch must not look like a fresh press edge on
@@ -167,6 +186,7 @@ impl PointerState {
         self.right.was_down = held[1];
         self.left.clear();
         self.right.clear();
+        self.last_press_also_down = false;
         self.click_disabled_ms = self.click_disabled_ms.max(STATE_CHANGE_CLICK_DISABLE_MS);
     }
 
@@ -180,6 +200,25 @@ impl PointerState {
         button: PointerButton,
         hit: Option<u32>,
     ) -> Option<PointerEvent> {
+        self.press_at(now_ms, button, hit, None)
+    }
+
+    /// [`PointerState::press`] with the pressed element's rect. The production
+    /// front path passes the rect so the release can run the C#'s
+    /// `lastDown.ContainsPoint(MousePosition)` against the element that took
+    /// the press (`UserInterface.cs:246`) instead of the live hit table.
+    pub fn press_at(
+        &mut self,
+        now_ms: f64,
+        button: PointerButton,
+        hit: Option<u32>,
+        hit_rect: Option<[f32; 4]>,
+    ) -> Option<PointerEvent> {
+        // The C# fires `MouseDownEvent` and then `DoubleClickEvent` on the
+        // second press (`UserInterface.cs:234-240`); the port keeps the single
+        // `PointerEvent` but exposes the paired `Down` through this flag so a
+        // `UIElement.LeftMouseDown` consumer can still dispatch it.
+        self.last_press_also_down = false;
         let cache = match button {
             PointerButton::Left => &mut self.left,
             PointerButton::Right => &mut self.right,
@@ -187,6 +226,7 @@ impl PointerState {
         // `if (isDown && !cache.WasDown && mouseElement != null)` (`:232`).
         if !hit.is_some() {
             cache.was_down = true;
+            cache.last_down_rect = None;
             return None;
         }
         let element = hit.expect("checked above");
@@ -194,11 +234,13 @@ impl PointerState {
         let double = cache.last_clicked == Some(element)
             && now_ms - cache.last_time_down_ms < DOUBLE_CLICK_MS;
         cache.last_down = Some(element);
+        cache.last_down_rect = hit_rect;
         if double {
             // `cache.DoubleClickEvent(...); cache.LastClicked = null;` (`:238-239`).
             cache.last_clicked = None;
             cache.was_down = true;
             cache.last_time_down_ms = now_ms;
+            self.last_press_also_down = true;
             return Some(PointerEvent::DoubleClick);
         }
         // `cache.MouseDownEvent(...)` (`:235`) + `cache.LastTimeDown = time` (`:241`).
@@ -236,6 +278,45 @@ impl PointerState {
         }
         let _ = now_ms;
         cache.last_down = None;
+        cache.last_down_rect = None;
+        cache.was_down = false;
+        if clicked {
+            Some(PointerEvent::Click)
+        } else {
+            Some(PointerEvent::Up)
+        }
+    }
+
+    /// [`PointerState::release`] against the **pressed element's stored rect**:
+    /// `lastDown.ContainsPoint(this.MousePosition)` (`UserInterface.cs:246`)
+    /// on the truncated XNA rect/point. `hit` is only the legacy fallback for
+    /// presses that did not carry a rect ([`PointerState::press`]).
+    pub fn release_at(
+        &mut self,
+        now_ms: f64,
+        button: PointerButton,
+        mouse: glam::Vec2,
+        hit: Option<u32>,
+    ) -> Option<PointerEvent> {
+        let cache = match button {
+            PointerButton::Left => &mut self.left,
+            PointerButton::Right => &mut self.right,
+        };
+        if cache.last_down.is_none() {
+            cache.was_down = false;
+            return None;
+        }
+        let last_down = cache.last_down.expect("checked above");
+        let clicked = match cache.last_down_rect {
+            Some(rect) => crate::ui::in_rect_i32(mouse, rect),
+            None => hit == Some(last_down),
+        };
+        if clicked {
+            cache.last_clicked = cache.last_down;
+        }
+        let _ = now_ms;
+        cache.last_down = None;
+        cache.last_down_rect = None;
         cache.was_down = false;
         if clicked {
             Some(PointerEvent::Click)
@@ -521,5 +602,72 @@ mod tests {
         assert_eq!(m.scroll_wheel(Some(7)), None);
         m.queue_scroll(0);
         assert_eq!(m.scroll_wheel(Some(7)), None);
+    }
+
+    /// The release's click test is `lastDown.ContainsPoint(MousePosition)`
+    /// (`UserInterface.cs:246`) — against the **pressed element's** rect, not
+    /// the live hit table. An overlay can be on top at release and the C#
+    /// still clicks the original element.
+    #[test]
+    fn w5_release_uses_the_stored_down_rect_not_the_live_hit() {
+        let mut m = PointerState::default();
+        assert_eq!(
+            m.press_at(
+                1000.0,
+                PointerButton::Left,
+                Some(7),
+                Some([10.0, 10.0, 20.0, 20.0])
+            ),
+            Some(PointerEvent::Down)
+        );
+        // Inside the stored rect (10..30) but a different element (9) is the
+        // live hit: the C# clicks the stored `lastDown` (7).
+        assert_eq!(
+            m.release_at(1050.0, PointerButton::Left, glam::Vec2::new(20.0, 20.0), Some(9)),
+            Some(PointerEvent::Click)
+        );
+        // Outside the stored rect (the exclusive right edge) → MouseUp only.
+        let mut n = PointerState::default();
+        n.press_at(
+            1000.0,
+            PointerButton::Left,
+            Some(7),
+            Some([10.0, 10.0, 20.0, 20.0]),
+        );
+        assert_eq!(
+            n.release_at(1050.0, PointerButton::Left, glam::Vec2::new(30.0, 20.0), Some(7)),
+            Some(PointerEvent::Up)
+        );
+    }
+
+    /// The C# second press raises `MouseDown` **and** `DoubleClick`
+    /// (`UserInterface.cs:234-240`); the single-event port exposes the paired
+    /// `Down` through `last_press_also_down`.
+    #[test]
+    fn w5_a_double_press_also_reports_the_down_event() {
+        let mut m = PointerState::default();
+        assert_eq!(
+            m.press(1000.0, PointerButton::Left, Some(7)),
+            Some(PointerEvent::Down)
+        );
+        assert!(!m.last_press_also_down(), "a plain Down is not a double");
+        assert_eq!(
+            m.release(1050.0, PointerButton::Left, Some(7)),
+            Some(PointerEvent::Click)
+        );
+        assert_eq!(
+            m.press(1200.0, PointerButton::Left, Some(7)),
+            Some(PointerEvent::DoubleClick)
+        );
+        assert!(
+            m.last_press_also_down(),
+            "the double press pairs MouseDown with DoubleClick"
+        );
+        // A later plain press clears the flag again.
+        assert_eq!(
+            m.press(1700.0, PointerButton::Left, Some(7)),
+            Some(PointerEvent::Down)
+        );
+        assert!(!m.last_press_also_down());
     }
 }
