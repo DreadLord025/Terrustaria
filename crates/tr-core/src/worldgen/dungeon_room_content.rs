@@ -46,8 +46,13 @@ use crate::world::World;
 
 use super::dungeon::HallSeed;
 use super::dungeon_bounds::DungeonBounds;
-use super::dungeon_features::{DungeonFootprint, DUNGEON_WALLS};
+use super::dungeon_features::{is_dungeon_wall, DungeonFootprint, DUNGEON_WALLS};
 use super::noise::Rng;
+use super::place_helpers::{
+    place_1x2, place_1x_x, place_2x1, place_2x2, place_2x3_wall, place_2x_x, place_3x2,
+    place_3x2_wall, place_3x3, place_3x3_wall, place_3x4, place_4x2, place_4x3_wall,
+    place_6x4_wall, place_on_table_1x1,
+};
 
 // --- the cracked-brick family ----------------------------------------------
 
@@ -1350,8 +1355,10 @@ const FURNITURE_BLUE: FurnitureItems = FurnitureItems {
     dresser: 2386,
     sofa: 2402,
     bathtub: 2658,
-    lamp: 2664,
-    candelabra: 2645,
+    // `num16` (the LAMP item, BlueDungeonLamp = 2645) and `num15` (the
+    // CANDELABRA item, BlueDungeonCandelabra = 2664): `ItemID.cs:6973/7011`.
+    lamp: 2645,
+    candelabra: 2664,
     clock: 3900,
 };
 
@@ -1373,8 +1380,8 @@ pub(crate) fn furniture_defaults(wall_type: u16, cell_wall: u16) -> FurnitureIte
             dresser: 2387,
             sofa: 2403,
             bathtub: 2659,
-            lamp: 2665,
-            candelabra: 2646,
+            lamp: 2646,
+            candelabra: 2665,
             clock: 3901,
         },
         // `case 9` (`:307-322`) — pink.
@@ -1390,8 +1397,8 @@ pub(crate) fn furniture_defaults(wall_type: u16, cell_wall: u16) -> FurnitureIte
             dresser: 2388,
             sofa: 2404,
             bathtub: 2660,
-            lamp: 2666,
-            candelabra: 2647,
+            lamp: 2647,
+            candelabra: 2666,
             clock: 3902,
         },
         _ => FURNITURE_BLUE,
@@ -1410,8 +1417,9 @@ pub(crate) fn furniture_defaults(wall_type: u16, cell_wall: u16) -> FurnitureIte
             dresser: 5741,
             sofa: 5753,
             bathtub: 5739,
-            lamp: 5742,
-            candelabra: 5748,
+            // num16 = 5748 (Gothic Lamp), num15 = 5742 (Gothic Candelabra).
+            lamp: 5748,
+            candelabra: 5742,
             clock: 5746,
         };
     }
@@ -1870,6 +1878,1226 @@ pub(crate) fn legacy_furniture_budgets(
     (attempts, alch, bewitch, candles)
 }
 
+// --- D-1: the classic GroundFurniture pass ----------------------------------
+
+fn in_world_gen(world: &World, x: i32, y: i32, margin: i32) -> bool {
+    x >= margin && y >= margin && x < world.width - margin && y < world.height - margin
+}
+
+fn active_gen(world: &World, x: i32, y: i32) -> bool {
+    world.tile(x, y).is_some_and(|t| t.active())
+}
+
+fn kind_gen(world: &World, x: i32, y: i32) -> u16 {
+    world.tile(x, y).map(|t| t.kind).unwrap_or(0)
+}
+
+fn wall_gen(world: &World, x: i32, y: i32) -> u16 {
+    world.tile(x, y).map(|t| t.wall).unwrap_or(0)
+}
+
+fn is_active_kind(world: &World, x: i32, y: i32, kind: u16) -> bool {
+    world.tile(x, y).is_some_and(|t| t.active() && t.kind == kind)
+}
+
+/// The port's `Main.tileFrameImportant` mirror: the dungeon furniture and
+/// painting kinds are boot-static in the C# (`Main.cs:7663-7687`), so the
+/// load-time framer keeps their stored frames. The port's per-world mirror
+/// is populated by `pipeline::boot_statics`, which does not list these —
+/// mark them as the pass writes them (the dungeon's `fill_brick`/bookcase
+/// inline marks follow the same convention).
+fn mark_important(world: &mut World, kind: u16) {
+    if (kind as usize) < world.frame_important.len() {
+        world.frame_important[kind as usize] = true;
+    }
+}
+
+/// `WorldGen.SolidTile` (`WorldGen.cs:69957-69969`) for the furniture
+/// walk: active, solid, non-solid-top, not a half brick, no slope.
+fn solid_gen(world: &World, x: i32, y: i32) -> bool {
+    world.tile(x, y).is_some_and(|t| {
+        t.active()
+            && !t.inactive()
+            && crate::tiledata::TILE_SOLID.has(t.kind)
+            && !crate::tiledata::TILE_SOLID_TOP.has(t.kind)
+            && !t.half_brick()
+            && t.slope() == 0
+    })
+}
+
+/// `WorldGen.KillTile`'s generation strip (`WorldGen.cs:63517`, the
+/// `ocean.rs:1907` convention): inactive, type/frames cleared, wall and
+/// liquid kept.
+pub(crate) fn kill_tile_gen(world: &mut World, x: i32, y: i32) {
+    if !in_world_gen(world, x, y, 0) {
+        return;
+    }
+    let i = world.index(x, y);
+    let t = &mut world.tiles[i];
+    if !t.active() {
+        return;
+    }
+    t.flags &= !FLAG_ACTIVE;
+    t.kind = 0;
+    t.frame_x = 0;
+    t.frame_y = 0;
+}
+
+/// `ItemID.Sets.DerivedPlacementDetails[item]` / `(createTile, placeStyle)`
+/// for the dungeon furniture items this pass can select — read from
+/// `Item.SetDefaults` (the `tr-app` `itemdata.rs` generated table). The
+/// classic `GroundFurniture` only places its default rows (the style-0
+/// wrapper's item arrays are empty), so the blue/green/pink + painted
+/// "Gothic" rows are exhaustive here; dual-style substitutes live in
+/// `furniture_style_items` and are out of this pass's classic scope.
+fn furniture_tile(item: i32) -> Option<(u16, i32)> {
+    Some(match item {
+        1396 => (15, 13),  // Blue Dungeon Chair
+        1397 => (14, 10),  // Blue Dungeon Table
+        1398 => (18, 11),  // Blue Dungeon Work Bench
+        1399 => (15, 14),  // Green Dungeon Chair
+        1400 => (14, 11),  // Green Dungeon Table
+        1401 => (18, 12),  // Green Dungeon Work Bench
+        1402 => (15, 15),  // Pink Dungeon Chair
+        1403 => (14, 12),  // Pink Dungeon Table
+        1404 => (18, 13),  // Pink Dungeon Work Bench
+        1405 => (33, 1),   // Blue Dungeon Candle
+        1406 => (33, 2),   // Green Dungeon Candle
+        1407 => (33, 3),   // Pink Dungeon Candle
+        1408 => (105, 46), // Blue Dungeon Vase
+        1409 => (105, 47), // Green Dungeon Vase
+        1410 => (105, 48), // Pink Dungeon Vase
+        1414 => (101, 1),  // Blue Dungeon Bookcase
+        1415 => (101, 2),  // Green Dungeon Bookcase
+        1416 => (101, 3),  // Pink Dungeon Bookcase
+        1470 => (79, 5),   // Blue Dungeon Bed
+        1471 => (79, 6),   // Green Dungeon Bed
+        1472 => (79, 7),   // Pink Dungeon Bed
+        1509 => (15, 17),  // Gothic Chair
+        1510 => (14, 14),  // Gothic Table
+        1511 => (18, 15),  // Gothic Work Bench
+        1512 => (101, 5),  // Gothic Bookcase
+        2376 => (87, 11),  // Blue Dungeon Piano
+        2377 => (87, 12),  // Green Dungeon Piano
+        2378 => (87, 13),  // Pink Dungeon Piano
+        2386 => (88, 5),   // Blue Dungeon Dresser
+        2387 => (88, 6),   // Green Dungeon Dresser
+        2388 => (88, 7),   // Pink Dungeon Dresser
+        2402 => (89, 6),   // Blue Dungeon Sofa
+        2403 => (89, 7),   // Green Dungeon Sofa
+        2404 => (89, 8),   // Pink Dungeon Sofa
+        2645 => (93, 24),  // Blue Dungeon Lamp (tile 93, style 24)
+        2646 => (93, 25),  // Green Dungeon Lamp
+        2647 => (93, 26),  // Pink Dungeon Lamp
+        2658 => (90, 21),  // Blue Dungeon Bathtub
+        2659 => (90, 22),  // Green Dungeon Bathtub
+        2660 => (90, 23),  // Pink Dungeon Bathtub
+        2664 => (100, 22), // Blue Dungeon Candelabra (tile 100, style 22)
+        2665 => (100, 23), // Green Dungeon Candelabra
+        2666 => (100, 24), // Pink Dungeon Candelabra
+        3900 => (104, 30), // Dungeon Clock Blue
+        3901 => (104, 31), // Dungeon Clock Green
+        3902 => (104, 32), // Dungeon Clock Pink
+        5739 => (90, 47),  // Gothic Bathtub
+        5740 => (79, 47),  // Gothic Bed
+        5741 => (88, 47),  // Gothic Dresser
+        5742 => (100, 47), // Gothic Candelabra
+        5743 => (33, 46),  // Gothic Candle
+        5746 => (104, 48), // Gothic Clock
+        5748 => (93, 47),  // Gothic Lamp
+        5750 => (87, 47),  // Gothic Piano
+        5753 => (89, 51),  // Gothic Sofa
+        _ => return None,
+    })
+}
+
+/// `WorldGen.PlaceTile`'s furniture dispatch (`WorldGen.cs:59974-60212`): the
+/// item's `(createTile, placeStyle)` routed to the faithful `Place*x*`
+/// helper. Returns the C# "the cell took the type" test.
+fn place_furniture_item(world: &mut World, r: &mut Rng, x: i32, y: i32, item: i32) -> bool {
+    let Some((kind, style)) = furniture_tile(item) else {
+        return false;
+    };
+    mark_important(world, kind);
+    match kind {
+        // `case 14/26/86/87/88/89/114/186/187/215/217/218/377/469`: Place3x2.
+        14 | 26 | 86 | 87 | 88 | 89 | 114 | 186 | 187 | 215 | 217 | 218 | 377 | 469 => {
+            place_3x2(world, x, y, kind, style)
+        }
+        // `case 15/216/338/390`: Place1x2.
+        15 => place_1x2(world, r, x, y, kind, style),
+        // `case 16/18/29/103/134/462`: Place2x1.
+        18 => place_2x1(world, x, y, kind, style),
+        // `case 13/33/49/50/78/174/372/646`: PlaceOnTable1x1.
+        13 | 33 | 49 | 50 | 78 | 174 | 372 | 646 => {
+            place_on_table_1x1(world, r, x, y, kind as i32, style)
+        }
+        // `case 101/102/463`: Place3x4 (bookcase).
+        101 => place_3x4(world, x, y, kind, style),
+        // `case 79/90`: Place4x2 (direction handled by the caller).
+        79 | 90 => place_4x2(world, x, y, kind, 1, style),
+        // `case 92/93/453`: Place1xX (lamp).
+        93 => place_1x_x(world, x, y, kind, style),
+        // `case 94/95/97/98/99/100/...`: Place2x2 (candelabra).
+        100 => place_2x2(world, x, y, kind, style),
+        // `case 104/105`: Place2xX (clock / vase).
+        104 | 105 => place_2x_x(world, x, y, kind, style),
+        _ => {}
+    }
+    is_active_kind(world, x, y, kind)
+}
+
+/// `DungeonGlobalGroundFurniture.GroundFurniture_ActuallyGenerateFurniture`
+/// (`:254-860`). `stricter_special_check` is the classic caller's
+/// `j < num2 / 2`; `no_regular_furniture_area_checks` is always false for
+/// the classic pass. `alch`/`bewitch`/`minimum_water_candles` are the C#'s
+/// `ref` counters.
+#[allow(clippy::too_many_arguments)]
+fn actually_generate_furniture(
+    world: &mut World,
+    fp: &DungeonFootprint,
+    styles: &[RoomStyle],
+    wall_type: u16,
+    i: i32,
+    j: i32,
+    alch: &mut i32,
+    bewitch: &mut i32,
+    minimum_water_candles: &mut i32,
+    stricter_special_check: bool,
+    no_regular_furniture_area_checks: bool,
+    r: &mut Rng,
+) -> bool {
+    // `:256-268` — the floor-run walk and its centre.
+    let mut num = i;
+    while in_world_gen(world, num, j, 0) && !active_gen(world, num, j) && solid_gen(world, num, j + 1)
+    {
+        num -= 1;
+    }
+    num += 1;
+    let mut k = i;
+    while in_world_gen(world, k, j, 0) && !active_gen(world, k, j) && solid_gen(world, k, j + 1) {
+        k += 1;
+    }
+    k -= 1;
+    let num2 = k - num;
+    let num3 = (k + num) / 2;
+    if !fp.can_generate_at(world, num3, j) {
+        return false;
+    }
+    let cell_wall = wall_gen(world, num3, j);
+    if active_gen(world, num3, j)
+        || !is_dungeon_wall(cell_wall)
+        || !solid_gen(world, num3, j + 1)
+        || kind_gen(world, num3, j + 1) == 48
+    {
+        return false;
+    }
+
+    // `:275-362` — the wall-keyed default rows + the style substitution.
+    let defaults = furniture_defaults(wall_type, cell_wall);
+    let (items, style0) = match style_for_wall(styles, cell_wall) {
+        Some(idx) => {
+            let s = style_at(styles, idx);
+            if s.style == 0 {
+                (defaults, true)
+            } else if let Some(lists) = furniture_style_items(s.style) {
+                furniture_items_for_style(defaults, s.style, &lists, r)
+            } else {
+                (defaults, false)
+            }
+        }
+        None => (defaults, true),
+    };
+
+    // `:363-371` — the kind ladder.
+    let mut kind = roll_furniture_kind(&items, r);
+
+    // `:372-506` — the area half-sizes.
+    let (num19, num20) = furniture_area(kind, no_regular_furniture_area_checks);
+
+    // `:507-554` — the area gate.
+    let mut num21 = 0;
+    if *alch > 0 || *bewitch > 0 {
+        num21 = 15;
+    }
+    let mut flag3 = false;
+    let mut flag4 = false;
+    for l in (num3 - num19 - num21)..=(num3 + num19 + num21) {
+        for m in (j - num20 - num21)..=(j + num21) {
+            if !in_world_gen(world, l, m, 0) {
+                continue;
+            }
+            if l >= num3 - num19
+                && l <= num3 + num19
+                && m >= j - num20
+                && m <= j
+            {
+                if !fp.can_generate_at(world, l, m) {
+                    flag3 = true;
+                    break;
+                }
+                if !no_regular_furniture_area_checks && active_gen(world, l, m) {
+                    kind = -1;
+                    break;
+                }
+            }
+            if stricter_special_check
+                && (*alch > 0 || *bewitch > 0)
+                && active_gen(world, l, m)
+                && (kind_gen(world, l, m) == 355 || kind_gen(world, l, m) == 354)
+            {
+                flag4 = true;
+            }
+        }
+    }
+    if flag3 {
+        return false;
+    }
+    // `:546-554` — the width gate.
+    let num22 = if no_regular_furniture_area_checks {
+        num19 as f32
+    } else {
+        num19 as f32 * 1.75f32
+    };
+    if (num2 as f32) < num22 {
+        kind = -1;
+    }
+
+    // `:555-575` — the alchemy/bewitching table arm.
+    if (!flag4 && style0) && (*alch > 0 || *bewitch > 0) {
+        if *alch > 0 {
+            mark_important(world, 355);
+            place_3x3(world, num3, j, 355, 0);
+            if is_active_kind(world, num3, j, 355) {
+                *alch -= 1;
+                return true;
+            }
+        } else if *bewitch > 0 {
+            mark_important(world, 354);
+            place_3x3(world, num3, j, 354, 0);
+            if is_active_kind(world, num3, j, 354) {
+                *bewitch -= 1;
+                return true;
+            }
+        }
+    } else if items.table > -1 && kind == 0 {
+        // `:576-652` — the table + the two side chairs + the candle scatter.
+        if place_furniture_item(world, r, num3, j, items.table)
+            && furniture_tile(items.table).is_some_and(|(tile, _)| {
+                world
+                    .tile(num3, j)
+                    .is_some_and(|t| t.active() && t.kind == tile)
+            })
+        {
+            if items.chair > -1 {
+                if !active_gen(world, num3 - 2, j) {
+                    place_furniture_item(world, r, num3 - 2, j, items.chair);
+                    if active_gen(world, num3 - 2, j) {
+                        if let Some(t) = world.tile_mut(num3 - 2, j) {
+                            t.frame_x += 18;
+                        }
+                        if let Some(t) = world.tile_mut(num3 - 2, j - 1) {
+                            t.frame_x += 18;
+                        }
+                    }
+                }
+                if !active_gen(world, num3 + 2, j) {
+                    place_furniture_item(world, r, num3 + 2, j, items.chair);
+                }
+            }
+            for n in (num3 - 1)..=(num3 + 1) {
+                if r.range(0, 2) != 0 || active_gen(world, n, j - 2) {
+                    continue;
+                }
+                let left_lit = crate::tiledata::TILE_LIGHTED.has(kind_gen(world, n - 1, j - 2));
+                if style0 {
+                    let mut num23 = r.range(0, 5);
+                    if *minimum_water_candles > 0 {
+                        num23 = 2;
+                    }
+                    if items.candle > -1 && num23 <= 1 && !left_lit {
+                        place_furniture_item(world, r, n, j - 2, items.candle);
+                    }
+                    if num23 == 2 && !left_lit {
+                        mark_important(world, 49);
+                        place_on_table_1x1(world, r, n, j - 2, 49, 0);
+                        if is_active_kind(world, n, j - 2, 49) {
+                            *minimum_water_candles -= 1;
+                        }
+                        continue;
+                    }
+                    match num23 {
+                        3 => {
+                            mark_important(world, 50);
+                            place_on_table_1x1(world, r, n, j - 2, 50, 0)
+                        }
+                        4 => {
+                            mark_important(world, 103);
+                            place_2x1(world, n, j - 2, 103, 0)
+                        }
+                        _ => {}
+                    }
+                } else {
+                    let num24 = r.range(0, 3);
+                    if items.candle > -1 && num24 <= 1 && !left_lit {
+                        place_furniture_item(world, r, n, j - 2, items.candle);
+                    } else if num24 == 2 {
+                        mark_important(world, 103);
+                        place_2x1(world, n, j - 2, 103, 0);
+                    }
+                }
+            }
+            return true;
+        }
+    } else if items.workbench > -1 && kind == 1 {
+        // `:653-733` — the workbench + chair + scatter.
+        if place_furniture_item(world, r, num3, j, items.workbench)
+            && furniture_tile(items.workbench).is_some_and(|(tile, _)| {
+                world
+                    .tile(num3, j)
+                    .is_some_and(|t| t.active() && t.kind == tile)
+            })
+        {
+            if items.chair > -1 {
+                if r.range(0, 2) == 0 {
+                    if !active_gen(world, num3 - 1, j) {
+                        place_furniture_item(world, r, num3 - 1, j, items.chair);
+                        if active_gen(world, num3 - 1, j) {
+                            if let Some(t) = world.tile_mut(num3 - 1, j) {
+                                t.frame_x += 18;
+                            }
+                            if let Some(t) = world.tile_mut(num3 - 1, j - 1) {
+                                t.frame_x += 18;
+                            }
+                        }
+                    }
+                } else if !active_gen(world, num3 + 2, j) {
+                    place_furniture_item(world, r, num3 + 2, j, items.chair);
+                }
+            }
+            for n in num3..=(num3 + 1) {
+                if r.range(0, 2) != 0 || active_gen(world, n, j - 1) {
+                    continue;
+                }
+                let left_lit = crate::tiledata::TILE_LIGHTED.has(kind_gen(world, n - 1, j - 1));
+                if style0 {
+                    let mut num26 = r.range(0, 5);
+                    if *minimum_water_candles > 0 {
+                        num26 = 2;
+                    }
+                    if items.candle > -1 && num26 <= 1 && !left_lit {
+                        place_furniture_item(world, r, n, j - 1, items.candle);
+                        continue;
+                    }
+                    if num26 == 2 && !left_lit {
+                        mark_important(world, 49);
+                        place_on_table_1x1(world, r, n, j - 1, 49, 0);
+                        if is_active_kind(world, n, j - 1, 49) {
+                            *minimum_water_candles -= 1;
+                        }
+                        continue;
+                    }
+                    match num26 {
+                        3 => {
+                            mark_important(world, 50);
+                            place_on_table_1x1(world, r, n, j - 1, 50, 0)
+                        }
+                        4 => {
+                            mark_important(world, 103);
+                            place_2x1(world, n, j - 1, 103, 0)
+                        }
+                        _ => {}
+                    }
+                } else {
+                    let num27 = r.range(0, 3);
+                    if items.candle > -1 && num27 <= 1 && !left_lit {
+                        place_furniture_item(world, r, n, j - 1, items.candle);
+                    } else if num27 == 2 {
+                        mark_important(world, 103);
+                        place_2x1(world, n, j - 1, 103, 0);
+                    }
+                }
+            }
+            return true;
+        }
+    } else if items.vase_or_statue > -1 && kind == 2 {
+        // `:734-742`
+        if place_furniture_item(world, r, num3, j, items.vase_or_statue) {
+            return true;
+        }
+    } else if items.bookcase > -1 && kind == 3 {
+        // `:743-747` — VERBATIM: the bookcase arm never returns true, so the
+        // placement does not count (the C# falls through to `return false`).
+        place_furniture_item(world, r, num3, j, items.bookcase);
+    } else if items.chair > -1 && kind == 4 {
+        // `:748-765`
+        if r.range(0, 2) == 0 {
+            place_furniture_item(world, r, num3, j, items.chair);
+            if let Some((tile, _)) = furniture_tile(items.chair) {
+                if is_active_kind(world, num3, j, tile) {
+                    if let Some(t) = world.tile_mut(num3, j) {
+                        t.frame_x += 18;
+                    }
+                    if let Some(t) = world.tile_mut(num3, j - 1) {
+                        t.frame_x += 18;
+                    }
+                }
+            }
+        } else {
+            place_furniture_item(world, r, num3, j, items.chair);
+        }
+        if furniture_tile(items.chair).is_some_and(|(tile, _)| is_active_kind(world, num3, j, tile)) {
+            return true;
+        }
+    } else if items.bed > -1 && kind == 5 {
+        // `:766-784`
+        if let Some((tile, style)) = furniture_tile(items.bed) {
+            if tile != u16::MAX {
+                mark_important(world, tile);
+                let dir = if r.range(0, 2) == 0 { 1 } else { -1 };
+                place_4x2(world, num3, j, tile, dir, style);
+                if is_active_kind(world, num3, j, tile) {
+                    return true;
+                }
+            }
+        }
+    } else if items.piano > -1 && kind == 6 {
+        // `:785-793`
+        if place_furniture_item(world, r, num3, j, items.piano) {
+            return true;
+        }
+    } else if items.dresser > -1 && kind == 7 {
+        // `:794-802`
+        if place_furniture_item(world, r, num3, j, items.dresser) {
+            return true;
+        }
+    } else if items.sofa > -1 && kind == 8 {
+        // `:803-811`
+        if place_furniture_item(world, r, num3, j, items.sofa) {
+            return true;
+        }
+    } else if items.bathtub > -1 && kind == 9 {
+        // `:812-830`
+        if let Some((tile, style)) = furniture_tile(items.bathtub) {
+            if tile != u16::MAX {
+                mark_important(world, tile);
+                let dir = if r.range(0, 2) == 0 { 1 } else { -1 };
+                place_4x2(world, num3, j, tile, dir, style);
+                if is_active_kind(world, num3, j, tile) {
+                    return true;
+                }
+            }
+        }
+    } else if items.lamp > -1 && kind == 10 {
+        // `:831-839`
+        if place_furniture_item(world, r, num3, j, items.lamp) {
+            return true;
+        }
+    } else if items.candelabra > -1 && kind == 11 {
+        // `:840-848`
+        if place_furniture_item(world, r, num3, j, items.candelabra) {
+            return true;
+        }
+    } else if items.clock > -1 && kind == 12 {
+        // `:849-857`
+        if place_furniture_item(world, r, num3, j, items.clock) {
+            return true;
+        }
+    }
+    false
+}
+
+/// `DungeonGlobalGroundFurniture.GroundFurniture` (`:187-252`) — the classic
+/// (non-dual) pass. The attempt loop draws two `Next(...)` bands per attempt
+/// (plus up to 1000 rescan pairs), descends to the floor and calls
+/// `ActuallyGenerateFurniture`; the alch/bewitch budget drives the `j--`
+/// counter (2000 iterations max). `bounds` is the `:493`-inflated
+/// `dungeonBounds` (the port's `fp_light`); `wall_type` is
+/// `data.wallVariants[0]`.
+pub(crate) fn ground_furniture(
+    world: &mut World,
+    fp: &DungeonFootprint,
+    styles: &[RoomStyle],
+    wall_type: u16,
+    r: &mut Rng,
+) {
+    let (attempts, mut alch, mut bewitch, mut candles) =
+        legacy_furniture_budgets(world.width, 1.0, true, false);
+    let mut num3 = 2000;
+    let lo_x = fp.left;
+    let hi_x = fp.right;
+    let lo_y = fp.top.max(world.world_surface as i32 + 10);
+    let hi_y = fp.bottom;
+    let mut j = 0;
+    while j < attempts {
+        let keep = alch > 0 || bewitch > 0;
+        if keep {
+            num3 -= 1;
+            if num3 <= 0 {
+                break;
+            }
+        }
+        // `:231-232` — the two band draws.
+        let mut x = r.range(lo_x, hi_x.max(lo_x));
+        let mut y = r.range(lo_y, hi_y.max(lo_y));
+        // `:233-243` — the ≤1000 wall/air rescan.
+        let mut tries = 1000;
+        while !is_dungeon_wall(wall_gen(world, x, y)) || active_gen(world, x, y) {
+            tries -= 1;
+            if tries <= 0 {
+                break;
+            }
+            x = r.range(lo_x, hi_x.max(lo_x));
+            y = r.range(lo_y, hi_y.max(lo_y));
+        }
+        // `:244-250` — the FirstSolid descent and the placement.
+        if is_dungeon_wall(wall_gen(world, x, y)) && !active_gen(world, x, y) {
+            let mut k = y;
+            while !solid_gen(world, x, k) && k < world.height - 200 {
+                k += 1;
+            }
+            actually_generate_furniture(
+                world,
+                fp,
+                styles,
+                wall_type,
+                x,
+                k - 1,
+                &mut alch,
+                &mut bewitch,
+                &mut candles,
+                j < attempts / 2,
+                false,
+                r,
+            );
+        }
+        if !keep {
+            j += 1;
+        }
+    }
+}
+
+// --- D-2: the Paintings pass ------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PaintingEntry {
+    tile: u16,
+    style: i32,
+}
+
+/// `DungeonGlobalPaintings.Paintings_RandomDungeonPainting` (`:355-416`).
+fn random_dungeon_painting(r: &mut Rng) -> PaintingEntry {
+    let num = r.range(0, 3);
+    if num <= 1 {
+        let max = 7;
+        let mut style = r.range(0, max);
+        if style == 6 {
+            style = r.range(0, max);
+        }
+        let style = match style {
+            0 => 12,
+            1 => 13,
+            2 => 14,
+            3 => 15,
+            4 => 18,
+            5 => 19,
+            6 => 23,
+            other => other,
+        };
+        PaintingEntry { tile: 240, style }
+    } else {
+        // `:394-410` — num == 2 (the only remaining value of Next(3)).
+        let mut style = r.range(0, 17);
+        style = match style {
+            14 => 15,
+            15 => 16,
+            16 => 30,
+            other => other,
+        };
+        PaintingEntry { tile: 242, style }
+    }
+}
+
+/// `DungeonGlobalPaintings.Paintings_RandomBonePainting` (`:418-448`).
+fn random_bone_painting(r: &mut Rng) -> PaintingEntry {
+    let num = r.range(0, 2);
+    if num == 0 {
+        let mut style = r.range(0, 2);
+        style = match style {
+            0 => 16,
+            1 => 17,
+            other => other,
+        };
+        PaintingEntry { tile: 240, style }
+    } else {
+        PaintingEntry { tile: 241, style: r.range(0, 9) }
+    }
+}
+
+/// `WorldGen.RandHousePicture` (`WorldGen.cs:35296-35461`).
+fn rand_house_picture(r: &mut Rng) -> PaintingEntry {
+    let mut num = r.range(0, 4);
+    if num >= 3 && r.range(0, 2) != 0 {
+        num = r.range(0, 3);
+    }
+    if num <= 1 {
+        let style = r.range(0, 18);
+        let style = match style {
+            0 => 26,
+            1 => 28,
+            2 => 20,
+            3 => 21,
+            4 => 22,
+            5 => 24,
+            6 => 25,
+            7 => 33,
+            8 => 34,
+            9 => 35,
+            10 => 76,
+            11 => 77,
+            12 => 78,
+            13 => 79,
+            14 => 82,
+            15 => 96,
+            16 => 98,
+            17 => 100,
+            other => other,
+        };
+        PaintingEntry { tile: 240, style }
+    } else if num == 2 {
+        let max = 9;
+        let mut style = r.range(0, max);
+        if style == 0 && r.range(0, 3) != 0 {
+            style = r.range(0, max);
+        }
+        let style = match style {
+            0 => 0,
+            1 => 3,
+            2 => 5,
+            3 => 6,
+            4 => 14,
+            5 => {
+                let q = r.range(0, 4);
+                match q {
+                    0 => 15,
+                    1 => 16,
+                    2 => 17,
+                    _ => 18,
+                }
+            }
+            6 => 19,
+            7 => 20,
+            8 => 21,
+            other => other,
+        };
+        PaintingEntry { tile: 245, style }
+    } else {
+        let style = r.range(0, 8);
+        let style = match style {
+            0 => 1,
+            1 => 30,
+            2 => 31,
+            3 => 32,
+            4 => 33,
+            5 => 34,
+            6 => 35,
+            7 => 36,
+            other => other,
+        };
+        PaintingEntry { tile: 246, style }
+    }
+}
+
+/// `WorldGen.RandHousePictureDesert` (`WorldGen.cs:35249-35294`).
+fn rand_house_picture_desert(r: &mut Rng) -> PaintingEntry {
+    let num = r.range(0, 4);
+    if num <= 1 {
+        let style = r.range(0, 6);
+        let style = match style {
+            0 => 63,
+            1 => 64,
+            2 => 65,
+            3 => 66,
+            4 => 67,
+            5 => 68,
+            other => other,
+        };
+        PaintingEntry { tile: 240, style }
+    } else if num == 2 {
+        PaintingEntry { tile: 245, style: 7 + r.range(0, 2) }
+    } else {
+        PaintingEntry { tile: 242, style: 37 + r.range(0, 6) }
+    }
+}
+
+/// `WorldGen.nearPicture` (`WorldGen.cs:34670-34683`) — bounds-guarded.
+fn near_picture(world: &World, x: i32, y: i32) -> bool {
+    for i in (x - 4)..=(x + 3) {
+        for j in (y - 3)..=(y + 2) {
+            if active_gen(world, i, j) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// `WorldGen.nearPicture2` (`WorldGen.cs:34685-34714`).
+fn near_picture2(world: &World, x: i32, y: i32) -> bool {
+    let wall = wall_gen(world, x, y);
+    let (dx, dy) = if wall != 7 && wall != 8 && wall != 9 {
+        (8, 5)
+    } else {
+        (15, 10)
+    };
+    for i in (x - dx)..=(x + dx) {
+        for j in (y - dy)..=(y + dy) {
+            if world
+                .tile(i, j)
+                .is_some_and(|t| t.active() && matches!(t.kind, 240 | 241 | 242))
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// `DungeonData.CanGenerateFeatureInArea(feature, x, y, fluff)`
+/// (`DungeonData.cs:92-122`) over the port's `can_generate_at`.
+fn can_generate_in_area(
+    world: &World,
+    fp: &DungeonFootprint,
+    x: i32,
+    y: i32,
+    fluff: i32,
+) -> bool {
+    for i in (x - fluff)..=(x + fluff) {
+        for j in (y - fluff)..=(y + fluff) {
+            if !fp.can_generate_at(world, i, j) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// `DungeonGlobalPaintings.Paintings_GetPaintingEntry` (`:325-353`).
+fn get_painting_entry(
+    styles: &[RoomStyle],
+    current_wall: u16,
+    wall0: u16,
+    r: &mut Rng,
+) -> PaintingEntry {
+    let style = style_for_wall(styles, current_wall)
+        .map(|idx| style_at(styles, idx).style)
+        .unwrap_or(0);
+    match style {
+        3 => rand_house_picture_desert(r),
+        4 | 5 => random_bone_painting(r),
+        // `ItemID.Sets.DerivedPlacementDetails[5230]` (Lizard King):
+        // tile 240, placeStyle 88.
+        10 => PaintingEntry { tile: 240, style: 88 },
+        0 => {
+            if current_wall != wall0 {
+                random_bone_painting(r)
+            } else {
+                random_dungeon_painting(r)
+            }
+        }
+        _ => rand_house_picture(r),
+    }
+}
+
+/// `DungeonGlobalPaintings.Paintings_PlacePainting` (`:316-323`): `PlaceTile`
+/// with the painting's tile type/style, then the lihzahrd wall-87 counter.
+fn place_painting(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    entry: PaintingEntry,
+    lihzahrd_placed: &mut i32,
+) {
+    mark_important(world, entry.tile);
+    match entry.tile {
+        240 => place_3x3_wall(world, x, y, 240, entry.style),
+        241 => place_4x3_wall(world, x, y, 241, entry.style),
+        242 => place_6x4_wall(world, x, y, 242, entry.style),
+        245 => place_2x3_wall(world, x, y, 245, entry.style),
+        246 => place_3x2_wall(world, x, y, 246, entry.style),
+        _ => {}
+    }
+    if wall_gen(world, x, y) == 87 {
+        *lihzahrd_placed += 1;
+    }
+}
+
+/// `DungeonGlobalPaintings.Paintings` (`DungeonGlobalPaintings.cs:28-314`).
+/// `bounds` is the `:493`-inflated `dungeonBounds` (the port's `fp_light`);
+/// `wall0` is `data.wallVariants[0]`.
+pub(crate) fn paintings(
+    world: &mut World,
+    fp: &DungeonFootprint,
+    styles: &[RoomStyle],
+    wall0: u16,
+    r: &mut Rng,
+) {
+    // `:32-44` — the lihzahrd cap (the large-world `Next(2)` is part of the
+    // ledger even on classic worlds, where the style-10 cap never fires).
+    let mut lihzahrd_placed = 0;
+    let lihzahrd_max = match world_size(world.width) {
+        2 => 2 + r.range(0, 2),
+        1 => 2,
+        _ => 1,
+    };
+    let num = world.width as f32 / 4200f32;
+    // `:45-47`
+    let num3 = ((100f32 * num) as f64 * (1.0f64).max(1.0 * 0.75)) as i32;
+    let mut num4 = num3 * 3;
+    let lo_x = fp.left;
+    let hi_x = fp.right;
+    let lo_y = world.world_surface as i32;
+    let hi_y = fp.bottom;
+    let mut i = 0;
+    while i < num3 {
+        num4 -= 1;
+        if num4 <= 0 {
+            break;
+        }
+        // `:55-67` — the two band draws + the ≤1000 wall/air rescan.
+        let mut num5 = r.range(lo_x, hi_x.max(lo_x));
+        let mut num6 = r.range(lo_y, hi_y.max(lo_y));
+        let mut num7 = 1000;
+        while !is_dungeon_wall(wall_gen(world, num5, num6)) || active_gen(world, num5, num6) {
+            num7 -= 1;
+            if num7 <= 0 {
+                break;
+            }
+            num5 = r.range(lo_x, hi_x.max(lo_x));
+            num6 = r.range(lo_y, hi_y.max(lo_y));
+        }
+        // `:68-76` — the style-10 cap (`i--; continue` = no net increment).
+        let mut capped = false;
+        if in_world_gen(world, num5, num6, 5) {
+            if let Some(idx) = style_for_wall(styles, wall_gen(world, num5, num6)) {
+                if style_at(styles, idx).style == 10 && lihzahrd_placed >= lihzahrd_max {
+                    i -= 1;
+                    capped = true;
+                }
+            }
+        }
+        if !capped {
+            // `:77-107` — the two-pass centre search (wall + air).
+            for _ in 0..2 {
+                let mut num8 = num5;
+                let mut num9 = num5;
+                while num8 > 20
+                    && !active_gen(world, num8, num6)
+                    && is_dungeon_wall(wall_gen(world, num8, num6))
+                {
+                    num8 -= 1;
+                }
+                num8 += 1;
+                while num9 < world.width - 20
+                    && !active_gen(world, num9, num6)
+                    && is_dungeon_wall(wall_gen(world, num9, num6))
+                {
+                    num9 += 1;
+                }
+                num5 = (num8 + (num9 - 1)) / 2;
+                let mut num10 = num6;
+                let mut num11 = num6;
+                while num10 > 20
+                    && !active_gen(world, num5, num10)
+                    && is_dungeon_wall(wall_gen(world, num5, num10))
+                {
+                    num10 -= 1;
+                }
+                num10 += 1;
+                while num11 < world.height - 20
+                    && !active_gen(world, num5, num11)
+                    && is_dungeon_wall(wall_gen(world, num5, num11))
+                {
+                    num11 += 1;
+                }
+                num6 = (num10 + (num11 - 1)) / 2;
+            }
+            // `:108-133` — the air-only centre search.
+            let mut num8 = num5;
+            let mut num9 = num5;
+            while num8 > 20
+                && !active_gen(world, num8, num6)
+                && !active_gen(world, num8, num6 - 1)
+                && !active_gen(world, num8, num6 + 1)
+            {
+                num8 -= 1;
+            }
+            num8 += 1;
+            while num9 < world.width - 20
+                && !active_gen(world, num9, num6)
+                && !active_gen(world, num9, num6 - 1)
+                && !active_gen(world, num9, num6 + 1)
+            {
+                num9 += 1;
+            }
+            num9 -= 1;
+            let mut num10 = num6;
+            let mut num11 = num6;
+            while num10 > 20
+                && !active_gen(world, num5, num10)
+                && !active_gen(world, num5 - 1, num10)
+                && !active_gen(world, num5 + 1, num10)
+            {
+                num10 -= 1;
+            }
+            num10 += 1;
+            while num11 < world.height - 20
+                && !active_gen(world, num5, num11)
+                && !active_gen(world, num5 - 1, num11)
+                && !active_gen(world, num5 + 1, num11)
+            {
+                num11 += 1;
+            }
+            num11 -= 1;
+            num5 = (num8 + num9) / 2;
+            num6 = (num10 + num11) / 2;
+            let num12 = num9 - num8;
+            let num13 = num11 - num10;
+            if num12 > 7 && num13 > 5 {
+                // `:138-159` — the orientation pick.
+                let mut array = [true, false, false];
+                if num12 > num13 * 3 && num12 > 21 {
+                    array[1] = true;
+                }
+                if num13 > num12 * 3 && num13 > 21 {
+                    array[2] = true;
+                }
+                let mut num14 = r.range(0, 3);
+                if wall_gen(world, num5, num6) == wall0 {
+                    num14 = 0;
+                }
+                while !array[num14 as usize] {
+                    num14 = r.range(0, 3);
+                }
+                if near_picture2(world, num5, num6) {
+                    num14 = -1;
+                }
+                match num14 {
+                    0 => {
+                        // `:162-171`
+                        let entry = get_painting_entry(styles, wall_gen(world, num5, num6), wall0, r);
+                        if can_generate_in_area(world, fp, num5, num6, 3)
+                            && !near_picture(world, num5, num6)
+                        {
+                            place_painting(world, num5, num6, entry, &mut lihzahrd_placed);
+                        }
+                    }
+                    1 => {
+                        // `:172-241`
+                        let mut entry =
+                            get_painting_entry(styles, wall_gen(world, num5, num6), wall0, r);
+                        if can_generate_in_area(world, fp, num5, num6, 3) {
+                            if !active_gen(world, num5, num6) {
+                                place_painting(world, num5, num6, entry, &mut lihzahrd_placed);
+                            }
+                            if !active_gen(world, num5, num6) {
+                                let base_y = num6;
+                                let base_x = num5;
+                                let mut cy = num6;
+                                for _ in 0..2 {
+                                    num5 += 7;
+                                    let mut up = cy;
+                                    let mut down = cy;
+                                    while up > 0
+                                        && !active_gen(world, num5, up)
+                                        && !active_gen(world, num5 - 1, up)
+                                        && !active_gen(world, num5 + 1, up)
+                                    {
+                                        up -= 1;
+                                    }
+                                    up += 1;
+                                    while down < world.height - 1
+                                        && !active_gen(world, num5, down)
+                                        && !active_gen(world, num5 - 1, down)
+                                        && !active_gen(world, num5 + 1, down)
+                                    {
+                                        down += 1;
+                                    }
+                                    cy = (up + (down - 1)) / 2;
+                                    if can_generate_in_area(world, fp, num5, cy, 3) {
+                                        entry = get_painting_entry(
+                                            styles,
+                                            wall_gen(world, num5, cy),
+                                            wall0,
+                                            r,
+                                        );
+                                        if (base_y - cy).abs() >= 4
+                                            || near_picture(world, num5, cy)
+                                        {
+                                            break;
+                                        }
+                                        place_painting(
+                                            world,
+                                            num5,
+                                            cy,
+                                            entry,
+                                            &mut lihzahrd_placed,
+                                        );
+                                    }
+                                }
+                                num5 = base_x;
+                                cy = base_y;
+                                for _ in 0..2 {
+                                    num5 -= 7;
+                                    let mut up = cy;
+                                    let mut down = cy;
+                                    while up > 0
+                                        && !active_gen(world, num5, up)
+                                        && !active_gen(world, num5 - 1, up)
+                                        && !active_gen(world, num5 + 1, up)
+                                    {
+                                        up -= 1;
+                                    }
+                                    up += 1;
+                                    while down < world.height - 1
+                                        && !active_gen(world, num5, down)
+                                        && !active_gen(world, num5 - 1, down)
+                                        && !active_gen(world, num5 + 1, down)
+                                    {
+                                        down += 1;
+                                    }
+                                    cy = (up + (down - 1)) / 2;
+                                    if can_generate_in_area(world, fp, num5, cy, 3) {
+                                        entry = get_painting_entry(
+                                            styles,
+                                            wall_gen(world, num5, cy),
+                                            wall0,
+                                            r,
+                                        );
+                                        if (base_y - cy).abs() >= 4
+                                            || near_picture(world, num5, cy)
+                                        {
+                                            break;
+                                        }
+                                        place_painting(
+                                            world,
+                                            num5,
+                                            cy,
+                                            entry,
+                                            &mut lihzahrd_placed,
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    2 => {
+                        // `:242-311`
+                        let mut entry =
+                            get_painting_entry(styles, wall_gen(world, num5, num6), wall0, r);
+                        if can_generate_in_area(world, fp, num5, num6, 3) {
+                            if !active_gen(world, num5, num6) {
+                                place_painting(world, num5, num6, entry, &mut lihzahrd_placed);
+                            }
+                            if !active_gen(world, num5, num6) {
+                                let base_x = num5;
+                                let base_y = num6;
+                                let mut cx = num5;
+                                for _ in 0..3 {
+                                    num6 += 7;
+                                    let mut left = cx;
+                                    let mut right = cx;
+                                    while left > 0
+                                        && !active_gen(world, left, num6)
+                                        && !active_gen(world, left, num6 - 1)
+                                        && !active_gen(world, left, num6 + 1)
+                                    {
+                                        left -= 1;
+                                    }
+                                    left += 1;
+                                    while right < world.width - 1
+                                        && !active_gen(world, right, num6)
+                                        && !active_gen(world, right, num6 - 1)
+                                        && !active_gen(world, right, num6 + 1)
+                                    {
+                                        right += 1;
+                                    }
+                                    cx = (left + (right - 1)) / 2;
+                                    if can_generate_in_area(world, fp, cx, num6, 3) {
+                                        entry = get_painting_entry(
+                                            styles,
+                                            wall_gen(world, cx, num6),
+                                            wall0,
+                                            r,
+                                        );
+                                        if (base_x - cx).abs() >= 4
+                                            || near_picture(world, cx, num6)
+                                        {
+                                            break;
+                                        }
+                                        place_painting(
+                                            world,
+                                            cx,
+                                            num6,
+                                            entry,
+                                            &mut lihzahrd_placed,
+                                        );
+                                    }
+                                }
+                                cx = base_x;
+                                num6 = base_y;
+                                for _ in 0..3 {
+                                    num6 -= 7;
+                                    let mut left = cx;
+                                    let mut right = cx;
+                                    while left > 0
+                                        && !active_gen(world, left, num6)
+                                        && !active_gen(world, left, num6 - 1)
+                                        && !active_gen(world, left, num6 + 1)
+                                    {
+                                        left -= 1;
+                                    }
+                                    left += 1;
+                                    while right < world.width - 1
+                                        && !active_gen(world, right, num6)
+                                        && !active_gen(world, right, num6 - 1)
+                                        && !active_gen(world, right, num6 + 1)
+                                    {
+                                        right += 1;
+                                    }
+                                    cx = (left + (right - 1)) / 2;
+                                    if can_generate_in_area(world, fp, cx, num6, 3) {
+                                        entry = get_painting_entry(
+                                            styles,
+                                            wall_gen(world, cx, num6),
+                                            wall0,
+                                            r,
+                                        );
+                                        if (base_x - cx).abs() >= 4
+                                            || near_picture(world, cx, num6)
+                                        {
+                                            break;
+                                        }
+                                        place_painting(
+                                            world,
+                                            cx,
+                                            num6,
+                                            entry,
+                                            &mut lihzahrd_placed,
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        i += 1;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2277,8 +3505,11 @@ mod tests {
         assert_eq!((blue.chair, blue.table, blue.workbench), (1396, 1397, 1398));
         assert_eq!((blue.candle, blue.vase_or_statue, blue.bookcase), (1405, 1408, 1414));
         assert_eq!((blue.bed, blue.piano, blue.clock), (1470, 2376, 3900));
+        // `num16` is the LAMP (2645), `num15` the CANDELABRA (2664).
+        assert_eq!((blue.lamp, blue.candelabra), (2645, 2664));
         let green = furniture_defaults(8, 8);
-        assert_eq!((green.chair, green.table, green.candelabra), (1399, 1400, 2646));
+        assert_eq!((green.chair, green.table), (1399, 1400));
+        assert_eq!((green.lamp, green.candelabra), (2646, 2665));
         let pink = furniture_defaults(9, 9);
         assert_eq!((pink.chair, pink.bathtub, pink.clock), (1402, 2660, 3902));
         // The painted-wall band overrides ANY colour row — and reads the
@@ -2287,6 +3518,7 @@ mod tests {
         assert_eq!((painted.chair, painted.table, painted.candle), (1509, 1510, 5743));
         assert_eq!(painted.vase_or_statue, -1);
         assert_eq!((painted.bed, painted.piano, painted.clock), (5740, 5750, 5746));
+        assert_eq!((painted.lamp, painted.candelabra), (5748, 5742));
         let painted_green = furniture_defaults(8, 105);
         assert_eq!(painted_green.chair, 1509);
         // Outside the band the colour rows stand.
@@ -2413,5 +3645,106 @@ mod tests {
         // Legacy: attempts = 2000*num*scalar; non-dual candles −1.
         assert_eq!(legacy_furniture_budgets(4200, 1.0, true, false), (2000, 2, 2, -1));
         assert_eq!(legacy_furniture_budgets(4200, 1.0, true, true), (2000, 2, 2, 5));
+    }
+
+    /// D-1 witness: the classic `GroundFurniture` pass draws from the wall
+    /// box and leaves furniture behind. Built as a wall-only room with a
+    /// solid brick floor; the attempt loop descends to the floor, so every
+    /// attempt reaches `ActuallyGenerateFurniture`.
+    #[test]
+    fn a2_dungeon_d1_ground_furniture_places_and_replays() {
+        fn room(width: i32, height: i32) -> World {
+            let mut w = World::new("furniture".into(), width, height);
+            w.world_surface = 10.0;
+            for x in 0..width {
+                for y in 20..=150 {
+                    if let Some(t) = w.tile_mut(x, y) {
+                        t.wall = 7;
+                    }
+                }
+                if let Some(t) = w.tile_mut(x, 150) {
+                    t.kind = 41;
+                    t.flags |= FLAG_ACTIVE;
+                }
+            }
+            w
+        }
+        let styles = [current_dungeon_style(41, 481, 7, 91, 96, 8)];
+        let fp = DungeonFootprint {
+            left: 20,
+            right: 279,
+            top: 20,
+            bottom: 150,
+            wall: 7,
+            cracked: 481,
+        };
+        let is_furniture = |kind: u16| {
+            matches!(
+                kind,
+                14 | 15 | 18 | 33 | 79 | 87 | 88 | 89 | 90 | 93 | 100 | 101 | 104 | 105
+            )
+        };
+        let run = || {
+            let mut w = room(300, 400);
+            let mut rng = crate::worldgen::noise::PassRng::from_seed(0x51DE_F00D);
+            ground_furniture(&mut w, &fp, &styles, 7, &mut rng);
+            let count = w
+                .tiles
+                .iter()
+                .filter(|t| t.active() && is_furniture(t.kind))
+                .count();
+            let stream = rng.0.next_max(1_000_000);
+            (count, stream)
+        };
+        let (count_a, stream_a) = run();
+        let (count_b, stream_b) = run();
+        assert!(count_a > 0, "the classic furniture pass placed nothing");
+        assert_eq!(count_a, count_b, "furniture placement is deterministic");
+        assert_eq!(stream_a, stream_b, "the furniture stream replays");
+    }
+
+    /// D-2 witness: the Paintings pass finds the wall-box centre and places a
+    /// painting, on the exact seed and deterministically.
+    #[test]
+    fn a2_dungeon_d2_paintings_places_and_replays() {
+        fn room(width: i32, height: i32) -> World {
+            let mut w = World::new("paintings".into(), width, height);
+            w.world_surface = 10.0;
+            for x in 0..width {
+                for y in 20..=(height - 20) {
+                    if let Some(t) = w.tile_mut(x, y) {
+                        t.wall = 7;
+                    }
+                }
+            }
+            w
+        }
+        let styles = [current_dungeon_style(41, 481, 7, 91, 96, 8)];
+        let fp = DungeonFootprint {
+            left: 0,
+            right: 299,
+            top: 0,
+            bottom: 299,
+            wall: 7,
+            cracked: 481,
+        };
+        let is_painting = |kind: u16| matches!(kind, 240 | 241 | 242 | 245 | 246);
+        let run = || {
+            let mut w = room(300, 300);
+            let mut rng = crate::worldgen::noise::PassRng::from_seed(0x9A1D_7E5);
+            paintings(&mut w, &fp, &styles, 7, &mut rng);
+            let count = w
+                .tiles
+                .iter()
+                .filter(|t| t.active() && is_painting(t.kind))
+                .count();
+            let stream = rng.0.next_max(1_000_000);
+            (count, stream)
+        };
+        let (count_a, stream_a) = run();
+        let (count_b, stream_b) = run();
+        assert!(count_a > 0, "the paintings pass placed nothing");
+        assert_eq!(count_a, count_b, "painting placement is deterministic");
+        assert_eq!(stream_a, stream_b, "the paintings stream replays");
     }
 }
