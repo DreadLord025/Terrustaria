@@ -49,13 +49,14 @@
 //!
 //! ## Documented drops / stand-ins
 //!
-//! * The `noUseGraphic`/`noMelee` item fields are unported (the itemdata
-//!   stand-in: every row noMelee-false); the melee enchant/frostBurn/
-//!   magmaStone gates fold to `sItem.melee` (the `player_gore_d`
-//!   convention). The `:44913-44917` phase-color AddLight arm is the
-//!   light lane's (skipped). The `:45028-45045` mount-62-65 AddLight +
-//!   type-306 dust is the mount/light lane's (skipped — no port mount
-//!   62-65 visual).
+//! * The melee enchant/frostBurn/magmaStone gates read the C#
+//!   `sItem.melee && !sItem.noMelee && !sItem.noUseGraphic` triple
+//!   (`Player.cs:44918`/`:44925`/`:45017`); `noMelee`/`noUseGraphic` come
+//!   from the `item` censuses (`no_melee`/`no_use_graphic`) because the
+//!   generated `ItemDef` does not carry the two flags. The `:44913-44917`
+//!   phase-color AddLight arm is the light lane's (skipped). The
+//!   `:45028-45045` mount-62-65 AddLight + type-306 dust is the mount/light
+//!   lane's (skipped — no port mount 62-65 visual).
 //! * The swung-path arms (121, 795-802) read `GetPointOnSwungItemPath`
 //!   (`melee_swing::point_on_swung_item_path`, `Player.cs:44742-44752`)
 //!   with the caller's `itemRotation`/`itemLocation`/`itemScale`; the
@@ -95,11 +96,22 @@ pub struct ItemUseDustState {
     pub magma_stone: bool,
     /// `sItem.melee` (the enchant/frostBurn/magmaStone gates read it).
     pub melee: bool,
+    /// `sItem.noMelee` (`Item.cs:265`): no melee contact damage — the
+    /// frostBurn/meleeEnchant/magmaStone dust gates skip it.
+    pub no_melee: bool,
+    /// `sItem.noUseGraphic` (`Item.cs:263`): no held-item sprite — the same
+    /// three gates skip it (`Item.no_use_graphic`).
+    pub no_use_graphic: bool,
 }
 
 impl ItemUseDustState {
     fn top_left(&self) -> Vec2 {
         Vec2::new(self.rect_x, self.rect_y)
+    }
+    /// The C# melee-dust gate triple (`:44918`/`:44925`/`:45017`):
+    /// `sItem.melee && !sItem.noMelee && !sItem.noUseGraphic`.
+    fn melee_contact(&self) -> bool {
+        self.melee && !self.no_melee && !self.no_use_graphic
     }
     /// The `base.velocity.X * 0.2 + direction*3` / `base.velocity.Y * 0.2`
     /// speed the melee dust arms pass (`:44786` etc.).
@@ -330,7 +342,7 @@ pub fn item_use_dust_post(
     // (The `:44913-44917` phase-color AddLight arm is the light lane's.)
     // `:44918-44924` — frostBurn melee: Next(2) gate, type 135, melee speed,
     // alpha 100, scale 2.5, noGravity, vel×0.7, vel.Y -= 0.5.
-    if state.frost_burn && state.melee && rng.next_max(2) == 0 {
+    if state.frost_burn && state.melee_contact() && rng.next_max(2) == 0 {
         let (sx, sy) = state.melee_speed();
         let idx = dust.new_dust(rng, ctx, world, tl, w, h, 135, sx, sy, 100, Color::default(), 2.5);
         let d = dust.slot_mut(idx);
@@ -340,7 +352,7 @@ pub fn item_use_dust_post(
     }
     // `:44925-44987` — the meleeEnchant ladder's 1-6 rows (the gore lane
     // owns 7, which runs after this in the caller; 8 runs in the tail).
-    if state.melee && state.melee_enchant > 0 && state.melee_enchant <= 6 {
+    if state.melee_contact() && state.melee_enchant > 0 && state.melee_enchant <= 6 {
         enchant_dust_rows(state, dust, ctx, rng, world);
     }
 }
@@ -359,7 +371,7 @@ pub fn item_use_dust_tail(
     let (w, h) = (state.rect_w, state.rect_h);
     // `:45009-45015` — enchant 8 (the type-46 row): Next(4) gate, type 46,
     // alpha 100, noGravity, fadeIn 1.5, vel×0.25.
-    if state.melee && state.melee_enchant == 8 && rng.next_max(4) == 0 {
+    if state.melee_contact() && state.melee_enchant == 8 && rng.next_max(4) == 0 {
         let idx = dust.new_dust(rng, ctx, world, tl, w, h, 46, 0.0, 0.0, 100, Color::default(), 1.0);
         let d = dust.slot_mut(idx);
         d.no_gravity = true;
@@ -368,7 +380,7 @@ pub fn item_use_dust_tail(
     }
     // `:45017-45023` — magmaStone melee: Next(3)!=0 gate, type 6, melee
     // speed, alpha 100, scale 2.5, noGravity, vel.X×2, vel.Y×2.
-    if state.magma_stone && state.melee && rng.next_max(3) != 0 {
+    if state.magma_stone && state.melee_contact() && rng.next_max(3) != 0 {
         let (sx, sy) = state.melee_speed();
         let idx = dust.new_dust(rng, ctx, world, tl, w, h, 6, sx, sy, 100, Color::default(), 2.5);
         let d = dust.slot_mut(idx);
@@ -477,4 +489,55 @@ fn rotate(v: Vec2, angle: f32) -> Vec2 {
         (v.x as f64 * c - v.y as f64 * s) as f32,
         (v.x as f64 * s + v.y as f64 * c) as f32,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ItemUseDustState;
+
+    fn state(melee: bool, no_melee: bool, no_use_graphic: bool) -> ItemUseDustState {
+        ItemUseDustState {
+            rect_x: 0.0,
+            rect_y: 0.0,
+            rect_w: 20,
+            rect_h: 20,
+            direction: 1,
+            vx: 0.0,
+            vy: 0.0,
+            item_rotation: 0.0,
+            item_location: [0.0, 0.0],
+            item_scale: 1.0,
+            grav_dir: 1.0,
+            melee_enchant: 0,
+            frost_burn: false,
+            magma_stone: false,
+            melee,
+            no_melee,
+            no_use_graphic,
+        }
+    }
+
+    /// F8-5 — the three melee dust arms read the C# triple
+    /// `sItem.melee && !sItem.noMelee && !sItem.noUseGraphic`
+    /// (`Player.cs:44918`/`:44925`/`:45017`).
+    #[test]
+    fn f8_5_the_melee_dust_gate_requires_contact() {
+        assert!(state(true, false, false).melee_contact());
+        assert!(!state(false, false, false).melee_contact(), "non-melee");
+        assert!(!state(true, true, false).melee_contact(), "noMelee");
+        assert!(!state(true, false, true).melee_contact(), "noUseGraphic");
+        assert!(!state(true, true, true).melee_contact());
+    }
+
+    /// F8-5 — the censuses behind the gate: Night's Edge 273 is a melee item
+    /// with `noMelee = true` (`Item.cs:4594`, the 972 sword projectile owns
+    /// the contact), the Iron Shortsword 6 has `noUseGraphic = true`
+    /// (`:1452-1462`), and the Iron Broadsword 4 is a plain contact sword.
+    #[test]
+    fn f8_5_the_no_melee_and_no_use_graphic_censuses_match_the_source() {
+        assert!(crate::item::no_melee(273));
+        assert!(!crate::item::no_melee(4));
+        assert!(crate::item::no_use_graphic(6));
+        assert!(!crate::item::no_use_graphic(4));
+    }
 }

@@ -1031,7 +1031,7 @@ impl OverheadMessage {
 /// the per-tick arms while an extra jump performs (distinct from the one-shot
 /// [`JumpDust`] start burst). `jump` is the hold-boost counter the Sandstorm
 /// scale and the Sail's two-puff arm read; the drain
-/// (`player_trail_dust::drain_double_jump_visuals`) replays on `UpdatePlayers`.
+/// (`player_dust::drain_double_jump_dust`) replays on `UpdatePlayers`.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct DoubleJumpDust {
     pub(crate) kind: ExtraJump,
@@ -1076,7 +1076,7 @@ pub(crate) struct WallDust {
 /// W4-g66 — one queued `MakeFloorDust` call (`Player.cs:23790-24043`): the
 /// floor tile's kind/frame/paint + the landing flag, snapshotted inside
 /// `FloorVisuals` after the slope carve-out (`:23736-23739` forces `kind=-1`).
-/// The drain (`player_trail_dust::drain_floor_dust`) rolls the per-puff gates
+/// The drain (`player_dust::drain_floor_dust`) rolls the per-puff gates
 /// and the spawn chain on `UpdatePlayers`.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct FloorDust {
@@ -1136,7 +1136,7 @@ pub(crate) struct WingAirDust {
 /// W4-g66 — one queued wing-glide dust call (`Player.cs:27040-27315`, the
 /// jump-held falling arm). The wings-4 arm's frame machine and the per-wing
 /// frame pins stay in the tick (`wing_glide_frames`); only the dust rolls
-/// replay in the drain (`player_wing_dust::drain_wing_glide`).
+/// replay in the drain (`player_dust::drain_wing_glide`).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct WingGlideDust {
     pub(crate) wings: i32,
@@ -1144,29 +1144,6 @@ pub(crate) struct WingGlideDust {
     pub(crate) y: f32,
     pub(crate) width: f32,
     pub(crate) height: f32,
-    pub(crate) vx: f32,
-    pub(crate) vy: f32,
-    pub(crate) facing: i32,
-    /// `ShouldDrawWingsThatAreAlwaysAnimated()` at the C# read moment
-    /// (`:27054`, the wings-34 gate).
-    pub(crate) always_animated: bool,
-}
-
-/// One queued `MakeFloorDust` request (`Player.cs:23790-24043`): the tick
-/// snapshots the floor tile (kind / frameX / frameY / paint), the `Falling`
-/// flag and the box/velocity at the C# read moment; the drain
-/// (`player_dust::drain_floor_dust`) replays the per-iteration gate rolls + the
-/// `Dust.NewDust` chain on the `UpdatePlayers` stream. `falling` is the C#'s
-/// `velocity.Y > gravity || velocity.Y < -gravity` latch (`:28073-28081`); the
-/// `Item177` landing cue (`:23830`, tiles 666/712) and the shimmer-block
-/// orchestrator arm (`:23792-23818`) are cited seams.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct FloorDustV2 {
-    pub(crate) kind: i32,
-    pub(crate) frame_x: i32,
-    pub(crate) frame_y: i32,
-    pub(crate) paint: i32,
-    pub(crate) falling: bool,
     pub(crate) vx: f32,
     pub(crate) vy: f32,
     pub(crate) facing: i32,
@@ -1190,22 +1167,6 @@ pub(crate) struct RocketFlameDust {
     pub(crate) height: f32,
     pub(crate) vx: f32,
     pub(crate) vy: f32,
-    pub(crate) facing: i32,
-    pub(crate) fairy_boots: bool,
-    pub(crate) social_shadow: bool,
-}
-
-/// One queued wing-glide dust trail (`Player.cs:27040-27337`): the tick
-/// snapshots the wing id / box / velocity / facing at the C# read moment (the
-/// glide arm, jump held while falling); the drain
-/// (`player_dust::drain_wing_glide`) replays the per-wing `Dust.NewDust` chain
-/// on the `UpdatePlayers` stream. `no_light_emittance` is `wingsLogic != wings`
-/// (`:27036`); the port's single wing field folds it to false. The wings-4
-/// rocket arm's `wingFrame` machine + `Item13` cadence (`:27149-27191`) are
-/// cited seams (the port's `WingFrame` owns the frame machine).
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct WingGlideDustV2 {
-    pub(crate) wings: i32,
     pub(crate) facing: i32,
     pub(crate) fairy_boots: bool,
     pub(crate) social_shadow: bool,
@@ -6986,9 +6947,6 @@ impl Player {
     /// W4-f3 — takes the `DoubleJumpVisuals` trail snapshot
     /// (`Player.cs:21892-22021`); the caller owns `Main.dust` and the
     /// `UpdatePlayers` stream (`player_dust::drain_double_jump_dust`).
-    /// W4-g66 — takes the `DoubleJumpVisuals` trail snapshot
-    /// (`Player.cs:21892-22021`); drained on `UpdatePlayers`
-    /// (`player_trail_dust::drain_double_jump_visuals`).
     pub(crate) fn take_double_jump_dust(&mut self) -> Option<DoubleJumpDust> {
         self.pending_double_jump_dust.take()
     }
@@ -7039,14 +6997,14 @@ impl Player {
 
     /// W4-f3 — takes the `MakeFloorDust` snapshot (`Player.cs:23790-24043`);
     /// the caller owns `Main.dust` and the `UpdatePlayers` stream
-    /// (`player_trail_dust::drain_floor_dust`).
+    /// (`player_dust::drain_floor_dust`).
     pub(crate) fn take_floor_dust(&mut self) -> Option<FloorDust> {
         self.pending_floor_dust.take()
     }
 
     /// W4-f3 — takes the wing-glide dust snapshot (`Player.cs:27040-27337`);
     /// the caller owns `Main.dust` and the `UpdatePlayers` stream
-    /// (`player_wing_dust::drain_wing_glide`).
+    /// (`player_dust::drain_wing_glide`).
     pub(crate) fn take_wing_glide_dust(&mut self) -> Option<WingGlideDust> {
         self.pending_wing_glide_dust.take()
     }
@@ -7074,7 +7032,7 @@ impl Player {
 
     /// W4-g66 — takes the Rudolph flight-trail snapshot
     /// (`Player.cs:36164-36198`); drained on `UpdatePlayers`
-    /// (`player_trail_dust::drain_rudolph_trail`).
+    /// (`player_wing_dust::drain_rudolph_trail`).
     pub(crate) fn take_rudolph_trail(&mut self) -> Option<RudolphTrail> {
         self.pending_rudolph_trail.take()
     }
@@ -14852,7 +14810,7 @@ impl Player {
         // The C# block is `grappling[0] == -1 && !tongued` (`:26494`); the
         // f3 wall batch's tongue gate lands here (the keep-one input).
         // The type-31 wall dust queues one snapshot; the drain replays it
-        // on `UpdatePlayers` (`player_trail_dust::drain_wall_dust`).
+        // on `UpdatePlayers` (`player_dust::drain_wall_dust`).
         if !grappling && !self.tongued {
             // `:26753-26756` — the one canonical `jump == 0` cancel; it is
             // inside this `grappling[0] == -1 && !tongued` block, so a
@@ -15769,7 +15727,7 @@ impl Player {
                     // W4-g66 — `:36164-36198`: the Rudolph (mount 0) flight
                     // trail — two 1/4 type-64 puffs at the facing-mirrored
                     // foot boxes, drained on `UpdatePlayers`
-                    // (`player_trail_dust::drain_rudolph_trail`).
+                    // (`player_wing_dust::drain_rudolph_trail`).
                     if self.mount.kind() == 0 {
                         self.pending_rudolph_trail = Some(RudolphTrail {
                             x: self.x,
@@ -20295,7 +20253,7 @@ impl Player {
             // — the cap SKIPS while hover-down (`:27342`, the dampening owns the
             // float).
             // accrues), W4-g66 queues the per-wing glide dust rolls
-            // (`:27040-27315`, drained by `player_wing_dust::drain_wing_glide`),
+            // (`:27040-27315`, drained by `player_dust::drain_wing_glide`),
             // then gravity / 3 and the fall cap / 3 — the cap SKIPS while
             // hover-down (`:27342`, the dampening owns the float).
             if self.wings_logic > 0
@@ -20622,7 +20580,7 @@ impl Player {
     /// W4-g66 — the wing-glide frame pins (`Player.cs:27149-27333`): the
     /// wings-4 flame machine (the Item13 cadence — gap-fill — then counter
     /// > 4 wraps 0..2) and the per-wing rest frames the glide arm owns. No
-    /// draws — the dust rolls ride `player_wing_dust::drain_wing_glide`; the
+    /// draws — the dust rolls ride `player_dust::drain_wing_glide`; the
     /// wings-30/34/39 counters advance here exactly as the source (their
     /// `WingFrame` arms are separate).
     fn wing_glide_frames(&mut self) {
@@ -21408,7 +21366,7 @@ impl Player {
     /// the neighbors, solid tiles only. W4-g66: the Stinky-tile buff grant
     /// (`:23732-23735`), the slope dust carve-out (`:23736-23739`) and the
     /// `MakeFloorDust` snapshot (`:23740-23743`) — the drain replays the
-    /// per-puff chain on `UpdatePlayers` (`player_trail_dust::drain_floor_dust`).
+    /// per-puff chain on `UpdatePlayers` (`player_dust::drain_floor_dust`).
     fn floor_visuals(&mut self, world: &World, falling: bool) {
         let x = ((self.x + self.width * 0.5) / TILE_PX) as i32;
         // `Player.GetFloorTile` (`Player.cs:23755-23783`) reads `base.height` —

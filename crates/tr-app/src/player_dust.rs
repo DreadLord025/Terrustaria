@@ -1242,9 +1242,13 @@ pub(crate) fn drain_wing_glide(app: &mut App, b: WingGlideDust) {
     if b.wings == 10 && glide_draw(app, 3) == 0 {
         glide_puff(app, &b, 4, -40, -15.0, 30, 30, 76, 50, 0.6, Color::default(), GlidePost::Fade03);
     }
-    // `:27054`: wings 34 — the always-animated gate (vy != 0 on the glide) +
-    // `Next(3) == 0`, one type-261 puff.
-    if b.wings == 34 && b.vy != 0.0 && glide_draw(app, 3) == 0 {
+    // `:27054`: wings 34 — the `ShouldDrawWingsThatAreAlwaysAnimated()` gate
+    // (`velocity.Y != 0 && grappling[0] <= -1 && (!wet || !ShouldFloatInWater())`
+    // + the mount's `CanUseWings`, snapshotted as `always_animated` on the
+    // tick) BEFORE the `Next(3) == 0` roll, one type-261 puff. F8-3: the
+    // pre-fix gate tested only `vy != 0`, which let a grappling/in-water
+    // glide puff spawn and spent the roll the C# short-circuits.
+    if b.wings == 34 && b.always_animated && glide_draw(app, 3) == 0 {
         glide_puff(app, &b, 4, -40, -15.0, 30, 30, 261, 50, 0.6, Color::default(), GlidePost::Fade03);
     }
     // `:27069`: wings 51 — `Next(5) == 0`, one type-261 puff, colour (230,130,55).
@@ -1273,7 +1277,13 @@ pub(crate) fn drain_wing_glide(app: &mut App, b: WingGlideDust) {
             glide_puff(app, &b, 4, -40, -12.0, 30, 20, 55, 200, 1.0, Color::default(), GlidePost::Plain03);
         }
     } else if b.wings == 5 && glide_draw(app, 6) == 0 {
-        glide_puff(app, &b, 6, -30, 0.0, 18, b.height as i32, 58, 255, 1.2, Color::default(), GlidePost::Plain03);
+        // F8-4 — `:27144`: the wings-5 puff spawns at `base.position.Y`
+        // (the TOP of the hitbox), not the shared helper's mid-body line;
+        // the C# X is `(float)(base.width / 2)` (INTEGER half).
+        let off = if b.facing == 1 { -30.0 } else { 6.0 };
+        let pos = Vec2::new(b.x + (b.width as i32 / 2) as f32 + off, b.y);
+        let idx = nd(app, pos, 18, b.height as i32, 58, 0.0, 0.0, 255, Color::default(), 1.2);
+        app.dust.slot_mut(idx).velocity *= 0.3;
     }
     // `:27149`: wings 4 — the rocket-boots glide puff (the wingFrame machine +
     // Item13 cadence are cited seams). The `Next(2)` position pick draws always.
@@ -2782,6 +2792,75 @@ mod tests {
         } else {
             assert_eq!(slots.len(), 1);
         }
+        assert_eq!(stream_of(&mut app), rng);
+    }
+
+    /// F8-3 — `:27054`: the wings-34 arm is gated by
+    /// `ShouldDrawWingsThatAreAlwaysAnimated()` (the snapshot's
+    /// `always_animated`), not the bare `vy != 0`; a refused gate spends NO
+    /// `Next(3)` draw, exactly as the C# short-circuits.
+    #[test]
+    fn w4_f8_the_wings_34_gate_requires_always_animated() {
+        let mut app = rig(0x5EED);
+        let mut b = glide_burst(34);
+        b.always_animated = false;
+        drain_wing_glide(&mut app, b);
+        assert!(live(&app).is_empty(), "grounded/grappling/wet refuses");
+        assert_eq!(stream_of(&mut app), UnifiedRandom::new(0x5EED));
+        // A true predicate reaches the roll; a 0 spawns the type-261 puff.
+        let mut seed = 1;
+        while UnifiedRandom::new(seed).next_max(3) != 0 {
+            seed += 1;
+        }
+        let mut app = rig(seed);
+        let mut b = glide_burst(34);
+        b.always_animated = true;
+        drain_wing_glide(&mut app, b);
+        let slots = live(&app);
+        assert_eq!(slots.len(), 1);
+        assert_eq!(slots[0].dust_type, 261);
+        assert_eq!(slots[0].fade_in, 1.1);
+        assert!(slots[0].no_gravity && slots[0].no_light);
+        let mut rng = UnifiedRandom::new(seed);
+        let _ = rng.next_max(3);
+        let (vel, sc) = default_six(&mut rng, 30, 30, 0.0, 0.0, 0.6);
+        assert_eq!(slots[0].velocity, vel * 0.3);
+        assert_eq!(slots[0].scale, sc);
+        assert_eq!(stream_of(&mut app), rng);
+    }
+
+    /// F8-4 — `:27144`: the wings-5 puff spawns at `base.position.Y` (the TOP
+    /// of the hitbox), not the shared helper's `height/2` centre line.
+    #[test]
+    fn w4_f8_the_wings_5_puff_spawns_at_the_hitbox_top() {
+        let mut seed = 1;
+        while UnifiedRandom::new(seed).next_max(6) != 0 {
+            seed += 1;
+        }
+        let mut app = rig(seed);
+        let b = glide_burst(5);
+        drain_wing_glide(&mut app, b);
+        let slots = live(&app);
+        assert_eq!(slots.len(), 1);
+        assert_eq!(slots[0].dust_type, 58);
+        let mut rng = UnifiedRandom::new(seed);
+        let _ = rng.next_max(6);
+        // x = (int)(width/2) - 30 (facing 1), y = position.Y; then the
+        // NewDust default block adds Next(w-4)+4 / Next(h-4)+4.
+        let ex = b.x + (b.width as i32 / 2) as f32 - 30.0
+            + rng.next_max(18 - 4) as f32
+            + 4.0;
+        let ey = b.y + rng.next_max(42 - 4) as f32 + 4.0;
+        assert_eq!(slots[0].position, Vec2::new(ex, ey));
+        // The old centre-line helper would have started at y + height/2; the
+        // exact top-line mirror above is the discriminator. The spawn's
+        // remaining default-block draws follow (velocity X/Y, frame row, scale).
+        let vx = rng.next_range(-20, 21) as f32 * 0.1;
+        let vy = rng.next_range(-20, 21) as f32 * 0.1;
+        let _ = rng.next_max(3);
+        let sc = (1.0 + rng.next_range(-20, 21) as f32 * 0.01) * 1.2;
+        assert_eq!(slots[0].velocity, Vec2::new(vx, vy) * 0.3);
+        assert_eq!(slots[0].scale, sc);
         assert_eq!(stream_of(&mut app), rng);
     }
 
