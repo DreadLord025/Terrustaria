@@ -300,43 +300,25 @@ pub(crate) fn settle_liquids_again(
     // `:21259-21262` — the notTheBees conversion (flag-gated, g41's host).
     not_the_bees(world, opts);
     let remix = opts.flags.contains(crate::seeds::SeedFlags::REMIX);
-    // The per-pass instance — the C# statics' stand-in (the f25 core).
+    // The per-pass instance - the C# statics' stand-in (the f25 core).
     let mut sys = LiquidSystem::new(world);
-    sys.set_generating(remix);
     // `Liquid.worldGenTilesIgnoreWater(ignoreSolids: true)` (`:21263`).
+    // The C3-4 dedupe: arm the same union generation context the
+    // `Settle Liquids` driver uses (the strict `generatingWorld` flag, the
+    // remix band, the Terrain water/lava lines, the shimmer position and the
+    // dungeon wall-retype bounds).
+    sys.set_gen_settle_context(gv.water_line, gv.lava_line, remix);
+    sys.set_gen_shimmer_position(gv.shimmer_position);
+    sys.set_gen_dungeon_context(Some(super::settle_liquids::dungeon_context(world)));
     sys.world_gen_tiles_ignore_water(true);
-    // `Liquid.QuickWater(3)` (`:21264`) — the shared f25 sweep.
-    super::settle_liquids::quick_water(world, gv, &mut sys, remix);
-    // `WorldGen.WaterCheck()` (`:21265`).
-    let mut _gen_rng = crate::UnifiedRandom::new(world.seed as i32);
-    sys.water_check(world, &mut _gen_rng);
-    // `:21266-21303` — the ten-round quick-settle loop (the f25 body).
-    sys.set_quick_settle(true);
-    let mut num = 0;
-    while num < 10 {
-        let mut num3 = sys.num_liquid_total() as i64;
-        num += 1;
-        let mut budget = num3 * 5;
-        while sys.active_len() > 0 {
-            budget -= 1;
-            if budget < 0 {
-                // The `extraLiquid` round bump is the special-seed arm —
-                // classic breaks straight out (the f25 precedent).
-                break;
-            }
-            let live = sys.num_liquid_total() as i64;
-            if live > num3 {
-                num3 = live;
-            }
-            let mut _gen_rng = crate::UnifiedRandom::new(world.seed as i32);
-            sys.update(world, &mut _gen_rng);
-        }
-        let mut _gen_rng = crate::UnifiedRandom::new(world.seed as i32);
-        sys.water_check(world, &mut _gen_rng);
-    }
-    // `:21304-21307` — clear pending, restore the toggles.
-    sys.clear_pending_liquid();
-    sys.set_quick_settle(false);
+    // `Liquid.QuickWater(3)` (`:21264`) - the shared f25 sweep.
+    let mut gen_rng = crate::UnifiedRandom::new(world.seed as i32);
+    sys.quick_water(world, &mut gen_rng, 3, -1);
+    // `WorldGen.LiquidInteractionsCleanup` (`:21264`, inside QuickWater).
+    super::settle_liquids::liquid_interactions_cleanup(world);
+    // `:21265-21303` - `WaterCheck` + the ten-round quick-settle loop (the
+    // union engine owns the budget, `ClearPendingLiquid` and the tail reset).
+    sys.gen_settle_loop(world, &mut gen_rng);
     sys.world_gen_tiles_ignore_water(false);
 }
 

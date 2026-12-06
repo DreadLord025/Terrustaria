@@ -2467,7 +2467,15 @@ fn step_skyblock(
         return;
     }
     let mut rng = streams.pass_rng();
-    super::skyblock::generate_skyblock_world(world, &mut rng, opts.flags, opts.micro_flags, opts.crimson, gv);
+    super::skyblock::generate_skyblock_world(
+        world,
+        &mut rng,
+        opts.flags,
+        opts.micro_flags,
+        opts.crimson,
+        gv,
+        streams.chest_stock.as_deref_mut(),
+    );
 }
 
 fn step_jungle(

@@ -240,7 +240,7 @@ fn potential_dungeon_bounds(world: &World) -> (i32, i32, i32, i32) {
 /// The `GenVars.dungeonGenVars` carry: one outer potential-bounds entry per
 /// dungeon (a classic world has exactly one). No style-wall extensions on a
 /// classic world (`extra_dungeon_walls` empty).
-fn dungeon_context(world: &World) -> GenDungeonContext {
+pub(crate) fn dungeon_context(world: &World) -> GenDungeonContext {
     let (left, top, right, bottom) = potential_dungeon_bounds(world);
     GenDungeonContext {
         outer_bounds: vec![(left, top, right, bottom)],

@@ -1203,6 +1203,7 @@ pub(crate) fn generate_skyblock_world(
     micro: MicroSeedFlags,
     crimson: bool,
     gv: &mut super::pipeline::GenVars,
+    mut stock: Option<&mut super::chest_stock::ChestStockHook<'_>>,
 ) {
     let max_x = world.width;
     let max_y = world.height;
@@ -1513,7 +1514,14 @@ pub(crate) fn generate_skyblock_world(
         if rng.range(0, 2) == 0 {
             offset *= -1;
         }
-        super::living_trees::grow_living_tree(world, rng, num5 + offset, num6, false);
+        super::living_trees::grow_living_tree(
+            world,
+            rng,
+            num5 + offset,
+            num6,
+            false,
+            stock.as_deref_mut(),
+        );
     }
     // `:22803-22810`: the poo / error-world tails.
     if micro.contains(MicroSeedFlags::POO_EVERYWHERE) {
