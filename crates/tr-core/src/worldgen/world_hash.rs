@@ -1081,7 +1081,15 @@ mod tests {
     // A10-6 `start_in_hardmode` stream fix (no classic pin) and the A1-5 remix
     // lava-line override (remix only) are flag-scoped. Re-pin DEFERRED to the
     // gate (no compiler here).
-    const SEED42_512: u32 = 4252023261;
+    // w2/w3 pipeline-order + dungeon + liquid rounds (2026-12-06, the
+    // c23215919 merge gate): A6-8 reorders Silt → Shinies → Webs → Underworld
+    // and A6-7 moves Wood Tree Walls after Living Trees (every full-size world
+    // moves BY DESIGN), the dungeon furniture/paintings rounds write the
+    // entrance/start row cells, and the c-liquids passes re-settle the cells
+    // they touch. Re-measured on this tree (a == b in the same run, and the
+    // dedicated `test_two_identical_seeds_generate_identical_worlds` witness is
+    // green): 4252023261 -> 1712898788.
+    const SEED42_512: u32 = 1712898788;
     // Re-pinned by WORLDGEN-CAVES (task/worldgen-caves): the `Surface Caves`
     // pass (`WorldGen.cs:12162-12270`, groups 1-4) now digs its
     // surface-opening tunnels before `Shinies`, so the default world's
@@ -1766,7 +1774,11 @@ mod tests {
     // GravitatingSand order swap moves the sand — see the SEED42_512 note
     // above. Re-measured on the merged tree: 2622780948 -> 3467974830
     // (overall 263777136 -> 3467974830).
-    const DEFAULT_WORLD: u32 = 1697155197;
+    // w2/w3 (2026-12-06, c23215919 merge gate): the same worldgen rounds as
+    // the `SEED42_512` note — the A6-8/A6-7 order moves every full-size
+    // world, the dungeon furniture/painting writes and the c-liquids settle
+    // move this one too. Re-measured (a == b): 1697155197 -> 2542833179.
+    const DEFAULT_WORLD: u32 = 2542833179;
     // W4-d107 (2026-11-20, code-only): the special-seed branches land in
     // `caves.rs` (the drunk ore tier re-rolls + evil split + sky-band gate +
     // remix band table, `WorldGen.cs:13189-13602`; the SurfaceCaves noSurface

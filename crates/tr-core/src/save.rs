@@ -312,17 +312,13 @@ pub fn world_path_in_dir(dir: &Path, name: &str) -> PathBuf {
 }
 
 /// The one implementation of the back-compat header re-encoding: takes a
-/// `.trwld` buffer written by the current writer (v22) and rewrites its header
-/// as `version < 19` — removes the v19 `GameMode` i32 (which sits at
-/// `24 + name_len + 8`, right after the size block) and patches the version
-/// field. The old-format tests (`tr-core` and `tr-app`) and fixtures use it;
+/// `.trwld` buffer written by the current writer (v22) and rewrites it as an
+/// older `version` — removes the v22 listing flags (5 bytes, sitting right
+/// after the `GameMode` i32 at `24 + name_len + 8 + 4`) and the appended
+/// 13-byte seller-flags tail when the target is below 22, removes the v19
+/// `GameMode` i32 when the target is below 19, then patches the version field.
+/// The old-format tests (`tr-core` and `tr-app`) and fixtures use it;
 /// `#[doc(hidden)]` because this is a test seam, not a save API.
-/// as an older `version` — removes the v22 listing flags (5 bytes) when the
-/// target is below 22 and the v19 `GameMode` i32 (which sits at
-/// `24 + name_len + 8`, right after the size block) when the target is below
-/// 19, then patches the version field. The old-format tests (`tr-core` and
-/// `tr-app`) and fixtures use it; `#[doc(hidden)]` because this is a test seam,
-/// not a save API.
 #[doc(hidden)]
 pub fn downgrade_trwld_header(bytes: &mut Vec<u8>, version: u32) {
     let current = u32::from_le_bytes(bytes[8..12].try_into().unwrap());
@@ -3498,8 +3494,11 @@ mod tests {
     }
 
     /// T21-2 back-compat: an already-written v21 file ends at the Angler
-    /// trailer. Stripping exactly the v22 tail and patching the version to 21
-    /// must still parse — the new section is never requested for `version < 22`.
+    /// trailer and has no v22 fixed-header block. Downgrading the current
+    /// (v22) payload must strip BOTH v22 additions — the 5-byte listing
+    /// header (`write_world`'s seeds+hardmode/evil/Moon-Lord) and the 13-byte
+    /// seller-flags tail — then the v21 reader must parse it: the new section
+    /// is never requested for `version < 22`.
     #[test]
     fn t21_2_a_written_v21_file_still_parses_without_the_v22_tail() {
         let mut w = World::new("Backcompat".into(), 32, 32);
@@ -3507,9 +3506,9 @@ mod tests {
         w.angler_who_finished_today = vec!["Baelin".into()];
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &WorldSide::default()).unwrap();
-        // ...but the v21-shaped file does not carry the tail at all.
-        buf.truncate(buf.len() - V22_FLAGS_LEN);
-        buf[8..12].copy_from_slice(&21u32.to_le_bytes());
+        // ...but the v21-shaped file carries neither the header block nor the
+        // tail, and the shared downgrader removes both (and patches 21).
+        downgrade_trwld_header(&mut buf, 21);
         let (old, _) = parse(&buf).unwrap();
         assert_eq!(old.angler_who_finished_today, vec!["Baelin".to_string()]);
         // The absent v22 section loads the `World::new` false defaults.
