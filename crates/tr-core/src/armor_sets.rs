@@ -61,15 +61,22 @@ pub fn set_bonus_defense(head: i32, body: i32, legs: i32) -> i32 {
     }
 }
 
-/// `Main.CalculateDamagePlayersTake` (`Main.cs:66167-66183`) — the classic
-/// `damage - defense * 0.5` arm (the expert ×0.75 / master ×1 arms are the
-/// F2-7 latent difficulty flip). The return stays the C# `double` `num2`
-/// (`Player.cs:38247`): NO int floor here, only the `num < 1 -> 1` clamp the
-/// C# function already applies (`Main.cs:66178-66181`). `Hurt` truncates the
-/// fraction at the endurance step (`:38304`) and floors again at
-/// `:38378-38381`.
-pub fn reduce_damage(damage: i32, defense: i32) -> f64 {
-    let num = damage as f64 - defense as f64 * 0.5;
+/// `Main.CalculateDamagePlayersTake` (`Main.cs:66167-66183`): the classic
+/// `damage - defense * 0.5` arm, or — with `expert` — the
+/// `damage - defense * 0.75` arm (`Main.expertMode`). F2-7 passes the port's
+/// `Player.buffs.expert_mode` (the difficulty flag; the master ×1 arm
+/// `Main.cs:66170-66173` stays unported — see the audit's R-03-6 cross-ref,
+/// so there is no writer for `Main.masterMode`). The return stays the C#
+/// `double` `num2` (`Player.cs:38247`): NO int floor here, only the
+/// `num < 1 -> 1` clamp the C# function already applies
+/// (`Main.cs:66178-66181`). `Hurt` truncates the fraction at the endurance
+/// step (`:38304`) and floors again at `:38378-38381`.
+pub fn reduce_damage(damage: i32, defense: i32, expert: bool) -> f64 {
+    let num = if expert {
+        damage as f64 - defense as f64 * 0.75
+    } else {
+        damage as f64 - defense as f64 * 0.5
+    };
     if num < 1.0 { 1.0 } else { num }
 }
 
@@ -94,11 +101,22 @@ mod tests {
     fn the_defense_reduction_keeps_the_csharp_double() {
         // `Main.cs:66169`: `Damage - Defense * 0.5` as a double; the function's
         // own `num < 1 -> 1` clamp (`:66178-66181`) — no int floor.
-        assert_eq!(reduce_damage(20, 10), 15.0);
-        assert_eq!(reduce_damage(12, 21), 1.5, "the fractional num2 survives");
-        assert_eq!(reduce_damage(5, 5), 2.5);
-        assert_eq!(reduce_damage(20, 44), 1.0, "the Calculate clamp");
-        assert_eq!(reduce_damage(1, 40), 1.0);
+        assert_eq!(reduce_damage(20, 10, false), 15.0);
+        assert_eq!(reduce_damage(12, 21, false), 1.5, "the fractional num2 survives");
+        assert_eq!(reduce_damage(5, 5, false), 2.5);
+        assert_eq!(reduce_damage(20, 44, false), 1.0, "the Calculate clamp");
+        assert_eq!(reduce_damage(1, 40, false), 1.0);
+    }
+
+    /// F2-7 — `Main.cs:66174-66176`: `Main.expertMode` uses
+    /// `Damage - Defense * 0.75` (the master ×1 arm stays unported).
+    #[test]
+    fn f2_7_expert_uses_the_three_quarter_defense_arm() {
+        assert_eq!(reduce_damage(20, 10, true), 12.5, "20 - 10*0.75");
+        assert_eq!(reduce_damage(12, 12, true), 3.0, "12 - 12*0.75");
+        assert_eq!(reduce_damage(12, 21, true), 1.0, "expert floor clamps");
+        // The classic arm is unchanged by the difficulty flag.
+        assert_eq!(reduce_damage(20, 10, false), 15.0);
     }
 
     // -----------------------------------------------------------------------

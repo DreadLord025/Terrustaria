@@ -2761,6 +2761,36 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             // lane's accepted hit queued them; the drain rides the
             // `UpdatePlayers` stream (the S1-E-21c batch convention). The
             // hit-dust draws follow the hurt sound's (`:38525` < `:38527`).
+            // F2-6 / W4-g17 — the dodge visual bursts (`Player.cs:
+            // 38060-38160`, `player_gore_c`): the sash (`kind 5`) and ninja
+            // (`kind 1`) handlers queued the kind + hit-moment state. The C#
+            // draws the dust/gore inline inside `Hurt` (after the dodge
+            // roll, before the early return); the replay rides the same
+            // `UpdatePlayers` batch as the other hurt-tail spawns (the
+            // S1-E-21c deviation). The burst's internal draw order is the
+            // source's (pinned in `player_gore_c`'s tests). A dodged hit
+            // never reaches the hit-dust queue, so the two never co-fire.
+            if let Some((kind, state)) = p.take_dodge_gores() {
+                match kind {
+                    5 => crate::player_gore_c::mystic_sash_dodge_gores(
+                        &state,
+                        &mut app.gore,
+                        &mut app.dust,
+                        &spawn_ctx,
+                        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                        &app.world,
+                    ),
+                    1 => crate::player_gore_c::ninja_dodge_gores(
+                        &state,
+                        &mut app.gore,
+                        &mut app.dust,
+                        &spawn_ctx,
+                        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                        &app.world,
+                    ),
+                    _ => {}
+                }
+            }
             crate::hurt_modifiers::drain_hurt_dust(
                 p,
                 &mut app.dust,
@@ -3002,11 +3032,11 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                     &app.world,
                 );
             }
-            // W4-g17 wiring (keep-one) — the dodge bursts (`Player.cs:
-            // 38060-38160`, `player_gore_c`) are DEFERRED in this base:
-            // `player.rs`'s `do_mystic_sash_dodge`/`ninja_dodge` carry no
-            // burst queue (their docs defer it to S1-E-1, the W4-g17
-            // wave-C port), so the tick has no kind to replay here.
+            // F2-6 (W4-g17 wiring) — the dodge bursts (`Player.cs:
+            // 38060-38160`, `player_gore_c`) are live: the sash/ninja
+            // handlers queue `pending_dodge_gores`, drained with the other
+            // hurt-tail spawns above (before `drain_hurt_dust`), so no
+            // replay is needed at this later dash slot.
 
             // W4-d51 — the `DashMovement` dust burst (`Player.cs:21259-21512`):
             // the trail (active dash) or the start burst, snapshotted at the
