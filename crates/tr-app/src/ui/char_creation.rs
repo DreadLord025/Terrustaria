@@ -4632,7 +4632,10 @@ mod tests {
     #[test]
     fn hsl_menu_lands_the_container_sliders_and_buttons() {
         let l = layout(SCREEN, 40.0);
-        assert_eq!(l.hsl, [690.0, 329.0, 220.0, 158.0]); // `:969-977`
+        // `MakeHSLMenu` asks for 158, but `MaxHeight = StyleDimension.Fill`
+        // clamps a child to its parent's inner height (`UIElement.cs:314-316`):
+        // the middle panel's 160 minus its 3 px top padding = 157.
+        assert_eq!(l.hsl, [690.0, 329.0, 220.0, 157.0]); // `:969-977`
         assert_eq!(l.hsl_panel, [690.0, 339.0, 220.0, 104.0]); // `:978-988`
         // The bars: right edge 690 + 210 - 10 = 890, centre y = 342 + 30k + 18
         // (`:1045-1055` + `UIColoredSlider.cs:66-67`).
@@ -4644,11 +4647,12 @@ mod tests {
         assert_eq!(bar, [712.0, 352.0, 178.0, 16.0]);
         // The hit rectangle: `(X+5-2, Y+4, W-4, H-8)` (`UIColoredSlider.cs:105-108`).
         assert_eq!(hit, [715.0, 356.0, 174.0, 8.0]);
-        // Hex panel + buttons (`:992-1032`).
-        assert_eq!(l.hsl_hex_panel, [810.0, 455.0, 100.0, 32.0]);
-        assert_eq!(l.hsl_buttons[0], [690.0, 455.0, 32.0, 32.0]);
-        assert_eq!(l.hsl_buttons[1], [730.0, 455.0, 32.0, 32.0]);
-        assert_eq!(l.hsl_buttons[2], [770.0, 455.0, 32.0, 32.0]);
+        // Hex panel + buttons (`:992-1032`). `VAlign 1` inside the clamped
+        // 157 px inner: 329 + 157 − 32 = 454.
+        assert_eq!(l.hsl_hex_panel, [810.0, 454.0, 100.0, 32.0]);
+        assert_eq!(l.hsl_buttons[0], [690.0, 454.0, 32.0, 32.0]);
+        assert_eq!(l.hsl_buttons[1], [730.0, 454.0, 32.0, 32.0]);
+        assert_eq!(l.hsl_buttons[2], [770.0, 454.0, 32.0, 32.0]);
     }
 
     #[test]
@@ -4909,9 +4913,12 @@ mod tests {
         assert_eq!(l.template_buttons[0], [860.0, 459.0, 32.0, 32.0]);
         assert_eq!(l.template_buttons[1], [894.0, 459.0, 32.0, 32.0]);
         assert_eq!(l.template_buttons[2], [928.0, 459.0, 32.0, 32.0]);
-        // The voice play button: 52x52 centred in the voice row — the row's
-        // `Left (-60, -0.5)` + `HAlign 1` puts it at 650 (`:431-440`, `:474-480`).
-        assert_eq!(l.voice_button, [669.0, 420.0, 52.0, 52.0]);
+        // The voice play button: 52x52 asks centred in the 90x50 voice row —
+        // the row's `Left (-60, -0.5)` + `HAlign 1` puts it at 650
+        // (`:431-440`, `:474-480`), but `MaxHeight = Fill` clamps the height to
+        // the row's 50 px (`UIElement.cs:314-316`), so the centred Y is the
+        // row's own top (421).
+        assert_eq!(l.voice_button, [669.0, 421.0, 52.0, 50.0]);
     }
 
     #[test]
@@ -5855,10 +5862,10 @@ mod tests {
     fn w4_e10_voice_row_layout_matches_the_csharp_rects() {
         // Hand-derived from `MakeClothStylesMenu` (`:431-517`) over the
         // 1600x900 screen: the voice row (650,421,90,50), the play button
-        // (669,420,52,52), prev/next (650/708,430,32,32), the pitch element
-        // (656.5,461,187,0) and its bar/hit.
+        // (669,421,52,50 — its 52 px height clamps to the row's 50), prev/next
+        // (650/708,430,32,32), the pitch element (656.5,461,187,0) and its bar/hit.
         let l = layout(SCREEN, 0.0);
-        assert_eq!(l.voice_button, [669.0, 420.0, 52.0, 52.0]);
+        assert_eq!(l.voice_button, [669.0, 421.0, 52.0, 50.0]);
         assert_eq!(l.voice_prev, [650.0, 430.0, 32.0, 32.0]);
         assert_eq!(l.voice_next, [708.0, 430.0, 32.0, 32.0]);
         assert_eq!(l.voice_pitch, [656.5, 461.0, 187.0, 0.0]);

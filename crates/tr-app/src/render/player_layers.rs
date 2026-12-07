@@ -5161,7 +5161,13 @@ fn front_acc_back_half(s: &PlayerCompositeState, a: &PlayerAssets) -> Option<Lay
     }
     let tex = a.acc_front.get(front as usize).copied().flatten()?;
     let flip = s.facing < 0.0;
-    let anchor = body_anchor(s);
+    let mut anchor = body_anchor(s);
+    // `GetFrontDrawOffset` (`Player.cs:4902-4910`) is part of the shared
+    // `vector` in BOTH `_FrontPart` and `_BackPart`: front 13 → −2 x × facing.
+    // Applying it to only the front half would misalign the pair.
+    if front == 13 {
+        anchor[0] += -2.0 * if flip { -1.0 } else { 1.0 };
+    }
     // The right half: origin.x 0 when not flipped, 20 when flipped.
     let left = if flip {
         [anchor[0] - 20.0, anchor[1] - 28.0]
@@ -9260,9 +9266,13 @@ mod w5_player_visual_tests {
     fn med_front_acc_splits_into_two_20px_halves() {
         let mut a = base_assets();
         a.acc_front[1] = tex(40.0, 1120.0);
+        // The split is drawn around 25_Shield; `shield_layers` early-returns
+        // when the slot is empty, so equip a real shield to place the anchor.
+        a.acc_shield[1] = tex(40.0, 1120.0);
         let mut s = base();
         s.front_acc = 1;
         s.c_front = 5;
+        s.shield = 1;
         let back = front_acc_back_half(&s, &a).expect("right half");
         let front = front_acc_front_half(&s, &a).expect("left half");
         assert_eq!(back.size, [20.0, 56.0]);
