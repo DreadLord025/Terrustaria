@@ -3911,8 +3911,8 @@ mod tests {
         assert_eq!(npc_slots(&zombie), 1.0, "the untouched 1f default");
         let eye = Npc::new(NpcKind::EyeOfCthulhu, 0.0, 0.0, 1, 0.0);
         assert_eq!(npc_slots(&eye), 5.0, "Eye of Cthulhu (`:8718`)");
-        let miner = Npc::new(NpcKind::UndeadMiner, 0.0, 0.0, 1, 0.0);
-        assert_eq!(npc_slots(&miner), 3.5, "the wire-id 7 row (`:8765`)");
+        let miner = Npc::new(NpcKind::DevourerHead, 0.0, 0.0, 1, 0.0);
+        assert_eq!(npc_slots(&miner), 3.5, "the type-7 Devourer row (`:8765`)");
         let slime = Npc::new(NpcKind::Slime, 0.0, 0.0, 1, 0.0);
         assert_eq!(npc_slots(&slime), slime.scale, "the slime scale path");
     }

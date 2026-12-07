@@ -12928,10 +12928,15 @@ impl Npc {
         // `Main.mouseTextColor` is not plumbed into `Npc::update`, so the
         // 255 stand-in feeds the colour term; the DRAW is what matters for
         // the stream.
-        let (w, h) = self.size();
-        let (lx, ly, rgb) =
-            crate::npc_ai_style50::fungi_spore_light(self.x, self.y, (w, h), 255, rng);
-        self.wants_ai_light.push((lx, ly, rgb));
+        // `:92384` — the `Next(28, 42)` light draw is gated to
+        // `type >= 254 && type <= 261`; only the type-261 FungiSpore in this
+        // arm qualifies (the Spore 265 is outside the band and draws nothing).
+        if self.kind == NpcKind::FungiSpore {
+            let (w, h) = self.size();
+            let (lx, ly, rgb) =
+                crate::npc_ai_style50::fungi_spore_light(self.x, self.y, (w, h), 255, rng);
+            self.wants_ai_light.push((lx, ly, rgb));
+        }
         let players = [crate::npc_target::session_candidate(player)];
         let outcome = crate::npc_ai_style50::ai_style50(
             self,
@@ -37031,14 +37036,15 @@ mod tests {
 
     #[test]
     fn slime_hitboxes_scale_with_the_variant() {
-        // SetDefaults_ForNetId multiplies the base 24x18 by the variant scale.
+        // SetDefaults_ForNetId multiplies the base 24x18 by the variant scale;
+        // the C# spawnparams branch truncates to int (`NPC.cs:17792-17806`).
         let mut p = Npc::spawn_slime(&ground(), 20).unwrap();
         p.slime = SlimeVariant::Purple;
         let (w, h) = p.size();
-        assert!((w - 24.0 * 1.2).abs() < 1e-4 && (h - 18.0 * 1.2).abs() < 1e-4);
+        assert_eq!((w, h), ((24.0 * 1.2) as i32 as f32, (18.0 * 1.2) as i32 as f32));
         p.slime = SlimeVariant::Pinky;
         let (w, h) = p.size();
-        assert!((w - 24.0 * 0.6).abs() < 1e-4 && (h - 18.0 * 0.6).abs() < 1e-4);
+        assert_eq!((w, h), ((24.0 * 0.6) as i32 as f32, (18.0 * 0.6) as i32 as f32));
     }
 
     #[test]
@@ -43965,7 +43971,9 @@ mod tests {
         let t = Npc::new(NpcKind::GoblinTinkerer, 0.0, 0.0, 1, 0.0);
         assert_eq!(t.defense(), 15);
         assert_eq!(t.knock_back_resist(), 0.5);
-        assert_eq!(NpcKind::BoundGoblin.contact_damage(), 0);
+        // `NPC.cs:10249` — the Bound Goblin's damage row is 10 (not the
+        // class default 0).
+        assert_eq!(NpcKind::BoundGoblin.contact_damage(), 10);
         assert_eq!(NpcKind::BoundGoblin.size(), (18.0, 34.0));
         assert_eq!(NpcKind::GoblinTinkerer.size(), (18.0, 40.0));
         for (kind, v) in [(NpcKind::BoundGoblin, 63), (NpcKind::GoblinTinkerer, 64)] {
@@ -44133,7 +44141,8 @@ mod tests {
             (NpcKind::Dryad, 7),
             (NpcKind::Clothier, 7),
             (NpcKind::Wizard, 7),
-            (NpcKind::Stylist, 7),
+            // `NPCID.cs:10464` — `353, 9` (the Stylist).
+            (NpcKind::Stylist, 9),
             (NpcKind::Princess, 7),
             // The kinds `CreateIntSet` leaves at the 0 default.
             (NpcKind::Skeleton, 0),
@@ -44609,9 +44618,14 @@ mod tests {
         }
         assert!(d.dont_take_damage, "the 450px ramp shields");
         // Tick the state 0 selection: the quiet close-range stall fires
-        // the shadow-hand burst (state 5).
+        // the shadow-hand burst (state 5). Pin the state explicitly — the
+        // 31-tick ramp can leave the deer mid-arm (e.g. the state-4 close
+        // stall) depending on the fall geometry.
+        d.ai[0] = 0.0;
+        d.local_ai[1] = 0.0;
         d.ai[1] = 200.0;
         d.vx = 0.0;
+        d.vy = 0.0;
         d.on_ground = true;
         d.update_deerclops(&w, &mut player, &mut rng);
         assert_eq!(d.ai[0], 5.0, "the hand burst state");
@@ -47862,7 +47876,13 @@ mod s1_f_13b_tests {
         ] {
             let n = Npc::new(kind, 0.0, 0.0, 1, 0.0);
             assert_eq!(n.scale, 1.0, "{kind:?} scale drifted");
-            let alpha = if kind == NpcKind::Golem { 255 } else { 0 };
+            // `NPC.cs:8582` — the Slime's `SetDefaults` alpha row is 175 (the
+            // I4-9b variant fix); the Golem's 255 is the `NPC.cs:12175` row.
+            let alpha = match kind {
+                NpcKind::Golem => 255,
+                NpcKind::Slime => 175,
+                _ => 0,
+            };
             assert_eq!(n.alpha, alpha, "{kind:?} alpha drifted");
         }
     }
@@ -48775,7 +48795,13 @@ mod s1_f_13c_tests {
             let n = Npc::new(kind, 0.0, 0.0, 1, 0.0);
             let expect = if kind == NpcKind::Scarecrow3 { 0.9 } else { 1.0 };
             assert_eq!(n.scale, expect, "{kind:?} scale drifted");
-            let alpha = if kind == NpcKind::Golem { 255 } else { 0 };
+            // `NPC.cs:8582` — the Slime's alpha row is 175; the Golem's 255 is
+            // the `NPC.cs:12175` row.
+            let alpha = match kind {
+                NpcKind::Golem => 255,
+                NpcKind::Slime => 175,
+                _ => 0,
+            };
             assert_eq!(n.alpha, alpha, "{kind:?} alpha drifted");
         }
     }
@@ -49478,7 +49504,8 @@ mod s1_f_13c2_tests {
         for kind in [NpcKind::Slime, NpcKind::Zombie] {
             let n = Npc::new(kind, 0.0, 0.0, 1, 0.0);
             assert_eq!(n.scale, 1.0, "{kind:?} scale drifted");
-            assert_eq!(n.alpha, 0, "{kind:?} alpha drifted");
+            let alpha = if kind == NpcKind::Slime { 175 } else { 0 };
+            assert_eq!(n.alpha, alpha, "{kind:?} alpha drifted");
         }
         assert_eq!(Npc::new(NpcKind::Golem, 0.0, 0.0, 1, 0.0).alpha, 255);
         assert_eq!(Npc::new(NpcKind::Poltergeist, 0.0, 0.0, 1, 0.0).alpha, 100);
@@ -51655,9 +51682,10 @@ mod s1_d_3_wire_plantera_minions_tests {
     }
 
     /// The aiStyle-50 axis claim: a full `update_rng` tick runs the spore
-    /// machine (the +0.02 gravity, the EncourageDespawn(5)) and draws
-    /// NOTHING on the caller's stream (the arm is RNG-free; the
-    /// FungiSpore light is the documented draw-pass skip).
+    /// machine (the +0.02 gravity, the EncourageDespawn(5)). The only draw is
+    /// `UpdateNPC_CastLights`' one `Next(28, 42)` for the type-261 FungiSpore
+    /// (`NPC.cs:92384-92386`, finding 13); the style-50 arm itself is RNG-free
+    /// and the type-265 Spore draws nothing (outside the 254..=261 band).
     #[test]
     fn the_spore_pair_rides_the_style50_axis_draw_free() {
         let w = air();
@@ -51668,9 +51696,16 @@ mod s1_d_3_wire_plantera_minions_tests {
             // draws on overlap — this witness pins the AI ARM's draw-freedom.
             let mut n = Npc::new(kind, 120.0 * 16.0, 100.0 * 16.0, 1, 0.0);
             let mut rng = UnifiedRandom::new(7);
-            let witness = rng.clone();
+            let mut witness = rng.clone();
+            // `:92384-92386` — `UpdateNPC_CastLights` spends ONE
+            // `Next(28, 42)` for the type-261 FungiSpore BEFORE `AI()`; the
+            // type-265 Spore is outside the 254..=261 light band and draws
+            // nothing. The style-50 arm itself is RNG-free either way.
+            if kind == NpcKind::FungiSpore {
+                let _ = witness.next_range(28, 42);
+            }
             n.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
-            assert_eq!(rng, witness, "{kind:?} the style-50 arm draws no RNG");
+            assert_eq!(rng, witness, "{kind:?} the style-50 arm's light draw");
             // `:31669` — the float gravity landed (the FungiSpore is in
             // open air, so no contact death).
             assert!(n.vy > 0.0, "{kind:?} the +0.02 gravity");
@@ -51855,14 +51890,16 @@ mod s1_d_3_wire_plantera_minions_tests {
         assert_eq!(boss.despawn_timer, 1, "the boss flag keeps it");
         assert!(!boss.despawn_expired());
 
-        // Wire id 7 is the `:77945` switch arm; the Undead Miner is not a boss.
-        let mut miner = Npc::new(NpcKind::UndeadMiner, 2000.0, 1000.0, 1, 0.0);
-        miner.despawn_timer = 5;
+        // `NPC.type` 7 is the `:77945` switch arm — the Devourer head, which
+        // is not a boss (`NPCID.cs:10691`). (The Undead Miner is type 44, not
+        // 7; it is not a switch kind.)
+        let mut devourer = Npc::new(NpcKind::DevourerHead, 2000.0, 1000.0, 1, 0.0);
+        devourer.despawn_timer = 5;
         for _ in 0..200 {
-            miner.tick_despawn(Some(&far), false, false, true);
+            devourer.tick_despawn(Some(&far), false, false, true);
         }
-        assert_eq!(miner.despawn_timer, 1, "switch 7 keeps it");
-        assert!(!miner.despawn_expired());
+        assert_eq!(devourer.despawn_timer, 1, "switch 7 keeps it");
+        assert!(!devourer.despawn_expired());
     }
 
     /// I7-5 - `DoesntDespawnToInactivity` (`NPC.cs:77788-77892`): the
@@ -52886,8 +52923,8 @@ mod s1_f_13d_tests {
     /// The debuff rows (`NPCID.Sets.DebuffImmunitySets`,
     /// `NPCID.cs:8339-8401`/`:8423-8428`/`:9032-9037`): the turret joins
     /// the drone/probe's [20, 31]; the bubble's
-    /// `ImmuneToAllBuffsThatAreNotWhips` mask is unmodelled — the
-    /// documented gap rides `&[]` (the Poltergeist precedent).
+    /// `ImmuneToAllBuffsThatAreNotWhips` mask enrols every non-whip debuff
+    /// (the shared `immune_to_all_buffs_that_are_not_whips` row).
     #[test]
     fn s1_f_13d_the_debuff_rows_match_the_csharp_sets() {
         let turret = crate::npc_buffs::NpcBuffs::for_kind(NpcKind::MartianTurret);
@@ -52897,7 +52934,14 @@ mod s1_f_13d_tests {
         assert!(turret.buff_immune[30]);
         assert!(turret.buff_immune[375]);
         let bubble = crate::npc_buffs::NpcBuffs::for_kind(NpcKind::ForceBubble);
-        assert!(!bubble.buff_immune[20], "the NotWhips mask is unmodelled (&[])");
+        // `ImmuneToAllBuffsThatAreNotWhips` (`NPCID.cs`'s ForceBubble row) is
+        // modelled: every non-whip debuff is immune, the two whip debuffs are
+        // not.
+        assert!(bubble.buff_immune[20], "the NotWhips mask marks 20");
+        assert!(
+            !bubble.buff_immune[310] && !bubble.buff_immune[362],
+            "the mask exempts the NPC-whip debuffs"
+        );
         // The audit's corrected rows for the existing family.
         let scrambler = crate::npc_buffs::NpcBuffs::for_kind(NpcKind::BrainScrambler);
         assert!(scrambler.buff_immune[31], "NPCID.cs:8339-8343");
@@ -52916,9 +52960,9 @@ mod s1_f_13d_tests {
         assert!(!crate::npc_buffs::whip_immune(NpcKind::ForceBubble));
     }
 
-    /// The AI stand-ins hold still: neither kind moves nor fires until
-    /// its machine lands with the AI wave (the Officer's spawn arm
-    /// `NPC.cs:56222-56249` / the Engineer's placement `:59004-59030`).
+    /// The stationary kinds hold still: the Tesla Turret now rides its wired
+    /// aiStyle-73 emplacement machine (W5 npc-wire), whose materialize ghost
+    /// does not move or fire for its first 120 ticks.
     #[test]
     fn s1_f_13d_the_stand_ins_hold_still() {
         let mut w = tr_core::World::new("t".into(), 200, 120);
@@ -52936,22 +52980,23 @@ mod s1_f_13d_tests {
         player.x = 120.0 * TILE_PX;
         player.y = 95.0 * TILE_PX;
         let mut rng = UnifiedRandom::new(7);
-        // L-B fix round: the ForceBubble's aiStyle-72 machine is WIRED
-        // (S1-D-3-wire-smallkinds — the world-sim host pre-pass + the
-        // axis' 72 tail); its kind arm is an unreachable! marker, so the
-        // stand-in witness covers only the still-unwired Tesla Turret.
+        // W5 npc-wire: BOTH aiStyle-72 (ForceBubble) and aiStyle-73 (Tesla
+        // Turret) now ride the style axis. The turret's `SetDefaults` writes
+        // neither noGravity nor noTileCollide (`NPC.cs:13922-13934`), so its
+        // body falls under the normal gravity tail; the emplacement machine
+        // holds the X axis (vx decays to 0) and the 120-tick materialize ghost
+        // (`:35113-35178`) never fires.
         for kind in [NpcKind::MartianTurret] {
-            let mut n = Npc::new(kind, 100.0 * TILE_PX, 99.0 * TILE_PX, 1, 0.0);
+            let mut n = Npc::new(kind, 100.0 * TILE_PX, 90.0 * TILE_PX, 1, 0.0);
             n.hp = n.max_hp;
             let (x0, y0) = (n.x, n.y);
             for _ in 0..120 {
-                n.update_kind_ai(&w, &mut player, 1.0 / 60.0, &mut rng, &mut tr_core::particles::DustPool::new(), &crate::npc::permissive_dust_ctx(&w));
+                n.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
             }
-            assert_eq!(n.x, x0, "{kind:?} stand-in holds its x");
-            assert_eq!(n.y, y0, "{kind:?} stand-in holds its y");
-            assert_eq!(n.vx, 0.0);
-            assert_eq!(n.vy, 0.0);
-            assert!(n.wants_hostile_shot.is_empty(), "{kind:?} fires nothing");
+            assert_eq!(n.x, x0, "{kind:?} turret holds its x");
+            assert_eq!(n.vx, 0.0, "{kind:?} the X decay parks at 0");
+            assert!(n.y > y0, "{kind:?} fell under the normal gravity body");
+            assert!(n.wants_hostile_shot.is_empty(), "{kind:?} fires nothing while materializing");
         }
     }
 
@@ -53764,16 +53809,24 @@ mod w4_d37_tests {
             assert!(immune(kind, 20) && immune(kind, 24) && immune(kind, 323), "{kind:?}");
             assert!(!immune(kind, 31), "{kind:?} no confused");
         }
-        // Null rows: the flying fish/snake, eyezor/parrot/reaper, the mushroom
+        // Null rows: the flying fish/snake, eyezor/parrot, the mushroom
         // zombies/anomura/mushi.
         for kind in [
             NpcKind::FlyingFish, NpcKind::FlyingSnake, NpcKind::Eyezor, NpcKind::Parrot,
-            NpcKind::Reaper, NpcKind::ZombieMushroom, NpcKind::ZombieMushroomHat,
+            NpcKind::ZombieMushroom, NpcKind::ZombieMushroomHat,
             NpcKind::AnomuraFungus, NpcKind::MushiLadybug,
         ] {
             let b = crate::npc_buffs::NpcBuffs::for_kind(kind);
             assert!(!b.buff_immune.iter().any(|x| *x), "{kind:?} null row");
         }
+        // The Reaper's `ImmuneToAllBuffsThatAreNotWhips` mask is modelled
+        // (`NPCID.cs`'s Reaper row) — every non-whip debuff immune, whips not.
+        let reaper = crate::npc_buffs::NpcBuffs::for_kind(NpcKind::Reaper);
+        assert!(reaper.buff_immune[20], "Reaper NotWhips mask (20)");
+        assert!(
+            !reaper.buff_immune[310] && !reaper.buff_immune[362],
+            "Reaper exempts the whip debuffs"
+        );
     }
 
     /// The aiStyle-3 walk caps (the `AI_003_Fighters` ladder groups): the
@@ -54790,9 +54843,14 @@ mod w4_d35_b_tests {
         assert!(b.buff_immune.iter().all(|&i| !i), "DarkMummy null entry");
         let b = NpcBuffs::for_kind(NpcKind::LightMummy);
         assert!(b.buff_immune.iter().all(|&i| !i), "LightMummy null entry");
-        // Wraith: ImmuneToAllBuffsThatAreNotWhips is unmodelled (&[]).
+        // Wraith: `ImmuneToAllBuffsThatAreNotWhips` is modelled — every
+        // non-whip debuff is immune, the whip debuffs are not.
         let b = NpcBuffs::for_kind(NpcKind::Wraith);
-        assert!(b.buff_immune.iter().all(|&i| !i), "Wraith unmodelled mask");
+        assert!(b.buff_immune[20], "Wraith NotWhips mask (20)");
+        assert!(
+            !b.buff_immune[310] && !b.buff_immune[362],
+            "Wraith exempts the whip debuffs"
+        );
         let b = NpcBuffs::for_kind(NpcKind::CursedHammer);
         assert!(b.buff_immune[20], "CursedHammer immune 20");
         assert!(b.buff_immune[24], "CursedHammer immune 24");
@@ -56196,18 +56254,24 @@ mod w4_d31_axis_census_tests {
             for tick in 0..120 {
                 axis.update_rng(&w, &mut player_a, 1.0 / 60.0, &mut rng_a);
                 // The pre-axis arm, verbatim (the kind match's old bodies).
-                match kind {
-                    NpcKind::MartianSaucerCore => legacy.update_saucer_core(&w, &player_b, &mut rng_b),
-                    NpcKind::MoonLordCore => legacy.update_moon_lord_core(&w, &player_b, &mut rng_b),
-                    NpcKind::MoonLordHand => legacy.update_moon_lord_hand(&w, &player_b, &mut rng_b),
-                    NpcKind::MoonLordHead => legacy.update_moon_lord_head(&w, &player_b, &mut rng_b),
-                    NpcKind::MartianProbe => legacy.update_martian_probe(&w, &player_b),
-                    NpcKind::MoonLordFreeEye => legacy.update_true_eye(&w, &player_b, &mut rng_b),
-                    NpcKind::MoonLordLeechBlob => legacy.update_moon_leech_blob(&w, &player_b),
-                    _ => unreachable!(),
+                // `update_style_axis` aborts the whole tick on a dead body
+                // (`NPC.cs:90385-90392`), so the replica must skip the arm +
+                // tail once the machine has zeroed the hp (the leech blob's
+                // 90th-tick self-destruct).
+                if legacy.hp > 0 {
+                    match kind {
+                        NpcKind::MartianSaucerCore => legacy.update_saucer_core(&w, &player_b, &mut rng_b),
+                        NpcKind::MoonLordCore => legacy.update_moon_lord_core(&w, &player_b, &mut rng_b),
+                        NpcKind::MoonLordHand => legacy.update_moon_lord_hand(&w, &player_b, &mut rng_b),
+                        NpcKind::MoonLordHead => legacy.update_moon_lord_head(&w, &player_b, &mut rng_b),
+                        NpcKind::MartianProbe => legacy.update_martian_probe(&w, &player_b),
+                        NpcKind::MoonLordFreeEye => legacy.update_true_eye(&w, &player_b, &mut rng_b),
+                        NpcKind::MoonLordLeechBlob => legacy.update_moon_leech_blob(&w, &player_b),
+                        _ => unreachable!(),
+                    }
+                    legacy.find_frame();
+                    legacy.contact(&mut player_b, &mut rng_b);
                 }
-                legacy.find_frame();
-                legacy.contact(&mut player_b, &mut rng_b);
                 assert_eq!(axis.x.to_bits(), legacy.x.to_bits(), "{kind:?} x @{tick}");
                 assert_eq!(axis.y.to_bits(), legacy.y.to_bits(), "{kind:?} y @{tick}");
                 assert_eq!(axis.vx.to_bits(), legacy.vx.to_bits(), "{kind:?} vx @{tick}");
@@ -57035,6 +57099,12 @@ mod w4_g9_kind_axis_census_tests {
     /// side runs exactly what the kind arm ran before the claim.
     fn legacy_step(n: &mut Npc, w: &World, p: &mut Player, rng: &mut UnifiedRandom) {
         n.update_preamble(1.0 / 60.0);
+        // `update_style_axis` aborts before the AI on a dead body
+        // (`NPC.cs:90385-90392`); the replica must too, or it runs the
+        // machine one extra tick past the self-destruct.
+        if n.hp <= 0 {
+            return;
+        }
         n.gfx_off_y = crate::npc_ai_unicorn_b::gfx_off_y_decay(n.gfx_off_y, n.vx, n.step_speed);
         match n.kind {
             NpcKind::Golem | NpcKind::GolemHeadFree => n.update_golem_rng(w, p, rng, &mut tr_core::particles::DustPool::new(), &dust_ctx(w)),
@@ -57570,9 +57640,12 @@ mod w3_arch_wiring_tests {
             ),
             "the aiStyle-26 Unicorn/Wolf guard is missing"
         );
-        // F1 (verifier B): style 8 deliberately stays on the kind arm.
+        // F1 (verifier B): style 8 deliberately stays on the kind arm. Scan
+        // the PRODUCTION source only — the literal below lives in this test
+        // module and would otherwise match itself.
+        let prod = &src[..src.find("mod w3_arch_wiring_tests").unwrap_or(src.len())];
         assert!(
-            !src.contains("8 => self.update_caster"),
+            !prod.contains("8 => self.update_caster"),
             "aiStyle 8 must stay on the update_kind_ai caster or-pattern"
         );
     }
@@ -57693,8 +57766,10 @@ mod w3_arch_wiring_tests {
     #[test]
     fn w5_npc_wire_ai_style_has_no_duplicate_kinds() {
         let data = include_str!("npc/data.rs");
+        // Normalise CRLF so the adjacency check is line-ending agnostic.
+        let normalized = data.replace("\r\n", "\n");
         assert!(
-            data.contains("#[deny(unreachable_patterns)]\n    pub fn ai_style(self) -> u8"),
+            normalized.contains("#[deny(unreachable_patterns)]\n    pub fn ai_style(self) -> u8"),
             "the ai_style deny attribute is missing"
         );
         let start = data

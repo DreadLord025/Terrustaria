@@ -558,9 +558,12 @@ mod tests {
     }
 
     /// A wall crawler at (2000, 1000), 36×36 (the unported size rides
-    /// `size_override` — the style39 convention), target acquired.
+    /// `size_override` — the style39 convention), target acquired. The body
+    /// kind is `WallCreeper` (immune to Poison only) so the Confused debuff
+    /// used by the aim tests can actually land — the `Creeper` kind is
+    /// `SpecificallyImmuneTo = [31]` (`NPCID.cs`'s row) and would swallow it.
     fn crawler() -> Npc {
-        let mut n = Npc::new(NpcKind::Creeper, 2000.0, 1000.0, 1, 0.0);
+        let mut n = Npc::new(NpcKind::WallCreeper, 2000.0, 1000.0, 1, 0.0);
         n.size_override = Some((36.0, 36.0));
         n.hp = n.max_hp;
         n.target = 0;

@@ -3075,16 +3075,18 @@ impl NpcKind {
                 no_gravity: false,
                 no_tile_collide: false,
             },
-            // F5: the C# AI writes `noGravity = true; noTileCollide = true`
-            // every tick (`NPC.cs:32764-32765`); the static table must match
-            // or the knockback Y-pop uses the grounded 0.5 instead of 0.75.
+            // `NPC.cs:13355-13368` — the Everscream's `SetDefaults` writes
+            // NEITHER flag. The AI sets both every tick (`:32764-32765`); the
+            // effective value the strike/water gates need is restored by
+            // `no_gravity()`/`no_tile_collide()` (F5), NOT in this table — the
+            // table stays the verbatim `SetDefaults` row.
             NpcKind::Everscream => FrostDefaults {
                 vanilla_type: 344,
                 ai_style: 57,
                 scale: 1.0,
                 alpha: 0,
-                no_gravity: true,
-                no_tile_collide: true,
+                no_gravity: false,
+                no_tile_collide: false,
             },
             // ---- slice B (S1-F-13c, kinds 345-352): NPC.cs:13369-13487.
             NpcKind::IceQueen => FrostDefaults {
@@ -3097,15 +3099,15 @@ impl NpcKind {
             },
             // `NPC.cs:13386-13399` — the Santa-NK1: SetDefaults writes neither
             // flag; the AI itself sets noGravity + noTileCollide every tick
-            // (`:33684-33685`).
-            // F5: `NPC.cs:33684-33685` writes both flags every tick.
+            // (`:33684-33685`). F5's effective value rides `no_gravity()` /
+            // `no_tile_collide()`, so this table keeps the SetDefaults row.
             NpcKind::SantaNK1 => FrostDefaults {
                 vanilla_type: 346,
                 ai_style: 61,
                 scale: 1.0,
                 alpha: 0,
-                no_gravity: true,
-                no_tile_collide: true,
+                no_gravity: false,
+                no_tile_collide: false,
             },
             // `NPC.cs:13400-13415` — the Elf Copter (`:13412-13413`).
             NpcKind::ElfCopter => FrostDefaults {
@@ -5219,7 +5221,13 @@ impl NpcKind {
             return d.no_gravity;
         }
         if let Some(d) = self.frost_moon_defaults() {
-            return d.no_gravity;
+            // F5 — the frost bosses whose `SetDefaults` row omits the flag but
+            // whose AI writes `noGravity = true` every tick (`NPC.cs:32764`
+            // Everscream, `:33684` Santa-NK1). The strike-time Y-pop / water
+            // gates need the effective (post-AI) value, so it is folded here
+            // rather than polluting the SetDefaults table.
+            return d.no_gravity
+                || matches!(self, NpcKind::Everscream | NpcKind::SantaNK1);
         }
         match self {
             // AI_002_FloatingEye's head write (`NPC.cs:52280`) — every eye.
@@ -5660,7 +5668,11 @@ impl NpcKind {
             return d.no_tile_collide;
         }
         if let Some(d) = self.frost_moon_defaults() {
-            return d.no_tile_collide;
+            // F5 — the Everscream/Santa-NK1 AI writes `noTileCollide = true`
+            // every tick (`NPC.cs:32765`/`:33685`); fold the effective value
+            // here (the table stays the SetDefaults row).
+            return d.no_tile_collide
+                || matches!(self, NpcKind::Everscream | NpcKind::SantaNK1);
         }
         matches!(
             self,
