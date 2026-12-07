@@ -3911,8 +3911,10 @@ mod tests {
         assert_eq!(npc_slots(&zombie), 1.0, "the untouched 1f default");
         let eye = Npc::new(NpcKind::EyeOfCthulhu, 0.0, 0.0, 1, 0.0);
         assert_eq!(npc_slots(&eye), 5.0, "Eye of Cthulhu (`:8718`)");
-        let miner = Npc::new(NpcKind::DevourerHead, 0.0, 0.0, 1, 0.0);
-        assert_eq!(npc_slots(&miner), 3.5, "the type-7 Devourer row (`:8765`)");
+        // The wire-id 7 row is the Devourer Head (`NPCID.cs` type 7), not the
+        // Undead Miner (its real id is 44, which has no slot row → 1f).
+        let worm = Npc::new(NpcKind::DevourerHead, 0.0, 0.0, 1, 0.0);
+        assert_eq!(npc_slots(&worm), 3.5, "the wire-id 7 row (`:8765`)");
         let slime = Npc::new(NpcKind::Slime, 0.0, 0.0, 1, 0.0);
         assert_eq!(npc_slots(&slime), slime.scale, "the slime scale path");
     }

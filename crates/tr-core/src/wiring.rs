@@ -4806,6 +4806,13 @@ mod tests {
         let mut w = World::new("t".into(), 64, 64);
         w.spawn_x = 20;
         w.spawn_y = 20;
+        // A synthetic `World::new` starts with an empty `frame_important`
+        // table; `Main.tileFrameImportant` marks the logic gate/lamp (419/420)
+        // important, so the E5-4/E5-5 `SquareTileFrame` wake must skip their
+        // cosmetic reframe (otherwise the gate's 0/18/36 frame is rewritten).
+        w.frame_important.resize(crate::tiledata::TILE_COUNT, false);
+        w.frame_important[419] = true;
+        w.frame_important[420] = true;
         w
     }
 
@@ -6055,8 +6062,13 @@ mod statue_tests {
             ..Default::default()
         };
         w.tiles[i].flags |= FLAG_ACTIVE;
+        // Wire-only carriers between the two statues: a 419 lamp here would
+        // run `SquareTileFrame`'s `Check2xX` on the incomplete 2×3 statue body
+        // (the fixture only carries the top-left cell) and kill the second
+        // statue before the flood reaches it. The test's point is the BFS
+        // roll order, so plain wire bits carry the signal.
         for x in 11..=13 {
-            put_device(&mut w, x, 20, 419, 0, 0);
+            w.wires.set(x, 20, WireColor::Red, true);
         }
         w.wires.set(14, 20, WireColor::Red, true);
         let seed = 0x51_5151;

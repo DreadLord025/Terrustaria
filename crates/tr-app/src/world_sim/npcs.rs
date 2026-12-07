@@ -13817,6 +13817,34 @@ pub(crate) fn spawn_loot(app: &mut App, npc: &Npc) -> Option<bool> {
     Some(resets_money)
 }
 
+/// Test seam: replay the death batch's pre-`DoDeathEvents` `UpdateNPCs` draws
+/// for one NPC — the dust burst (`:10661-10672`), the `HitEffect` dispatch
+/// (`:10677`), the death cue (`:10691-10697`) and `NPCLoot` (`spawn_loot`).
+/// Order witnesses (the King's slime-rain stop) reuse this so a future draw
+/// insertion stays mirrored on both sides of the assertion.
+#[cfg(test)]
+pub(crate) fn death_draws_before_event(app: &mut App, npc: &Npc) {
+    let ctx = app.spawn_ctx();
+    let rng = app.rngs.stream(RngKey::UpdateNpcs);
+    crate::npc_death_dust::death_dust(
+        npc,
+        npc.kind.cs_id() as i32,
+        &mut app.dust,
+        &ctx,
+        rng,
+        &app.world,
+    );
+    let mut scratch = npc.clone();
+    death_hit_effect_dispatch(app, &mut scratch);
+    if !npc.moon_despawn_kill {
+        if let Some(cue) = npc.kind.death_sound() {
+            let rng = app.rngs.stream(RngKey::UpdateNpcs);
+            app.audio.play_npc_death_sound(cue, npc.x, npc.y, rng);
+        }
+    }
+    let _ = spawn_loot(app, npc);
+}
+
 /// `NPC.NPCLoot_DropMoney` through the ported chain
 /// (`tr_core::loot::drop_money`): the per-kind `NPC.value` base, the
 /// ±20-75 % spread, the six bonus chains and the platinum/gold/silver/copper
@@ -14967,7 +14995,9 @@ mod tests {
         player.x = 0.0;
         player.y = 0.0;
         app.player = Some(player);
-        // Inside ±4032: 1 + 5 + 3.5 slots. The 5000 px zombie is outside.
+        // Inside ±4032: 1 (zombie 3) + 5 (EoC 4) + 1 (UndeadMiner — its real
+        // net id is 44, which has no slot row, so the 1f default applies; the
+        // old `7` was the wrong id). The 5000 px zombie is outside.
         let mut released = at(NpcKind::Zombie, 300.0);
         released.release_owner = 0;
         let mut no_life = at(NpcKind::Zombie, 400.0);
@@ -14981,7 +15011,7 @@ mod tests {
             no_life,
         ];
         let p = app.player.as_ref().unwrap();
-        assert_eq!(nearby_active_npcs(&app.npcs, app.world.slime_rain, p), 1.0 + 5.0 + 3.5);
+        assert_eq!(nearby_active_npcs(&app.npcs, app.world.slime_rain, p), 1.0 + 5.0 + 1.0);
         // The slime-rain discount (`:77916-77918`) is type 1 × 0.65.
         app.npcs = vec![at(NpcKind::Slime, 1000.0)];
         app.world.slime_rain = true;
@@ -15295,14 +15325,16 @@ mod tests {
         let g = app.npcs.iter().find(|n| n.kind == NpcKind::Guide).unwrap();
         assert_eq!(g.max_hp, 750, "250 base + 250 book one + 250 book two");
         assert_eq!(g.hp, 750, "the `& flag3` full heal (`:53032-53035`)");
-        assert_eq!(g.defense(), 31, "15 + 8 + 8 (`:53022`/`:53029`)");
+        // The Guide's `SetDefaults` (type 22, `NPC.cs:9057`) is defense 30, not
+        // the town 15: `30 + 8 + 8` (`:53022`/`:53029`).
+        assert_eq!(g.defense(), 46, "30 + 8 + 8 (`:53022`/`:53029`)");
         let s = app.npcs.iter().find(|n| n.kind == NpcKind::Slime).unwrap();
         assert_eq!(s.max_hp, slime_max, "the wild slime skips the block");
         assert_eq!(s.defense_override, None, "no ladder write on a wild kind");
         // A second tick is idempotent (the reset-then-read base).
         update_npcs(&mut app, 1.0 / 60.0);
         let g = app.npcs.iter().find(|n| n.kind == NpcKind::Guide).unwrap();
-        assert_eq!((g.max_hp, g.hp, g.defense()), (750, 750, 31));
+        assert_eq!((g.max_hp, g.hp, g.defense()), (750, 750, 46));
     }
 
     /// No books, one boss down: the ladder still runs every tick — the
@@ -15327,7 +15359,8 @@ mod tests {
         update_npcs(&mut app, 1.0 / 60.0);
         let g = app.npcs.iter().find(|n| n.kind == NpcKind::Guide).unwrap();
         assert_eq!(g.max_hp, 250, "no books: the lifeMax reset is the base");
-        assert_eq!(g.defense(), 17, "15 + 2 (EoC, `:53041-53045`)");
+        // The Guide's base defense is 30 (`NPC.cs:9057`): `30 + 2` for the EoC row.
+        assert_eq!(g.defense(), 32, "30 + 2 (EoC, `:53041-53045`)");
     }
 
     /// S1-D-8b's A/B equivalence proof: the migrated carrier family
@@ -23983,7 +24016,14 @@ mod w4_d9_ice_mist_drain_tests {
         }
         let s = &app.projectiles.slots()[spawner];
         assert_eq!(s.ai[0], 30.0, "the 30-tick counter");
-        assert_eq!((s.pos.x, s.pos.y), (2370.0, 1570.0), "the spawner hangs");
+        // The spawner FLIES: the C# `return` at `:31865` leaves only `AI()`,
+        // and `Update`'s `UpdatePosition` (`:19858`/`:20445`) still adds the
+        // spawn velocity (speed 4, `NPC.cs:64913-64914`). 30 ticks × 4 px.
+        assert_eq!(
+            (s.pos.x, s.pos.y),
+            (2370.0 + 4.0 * 30.0, 1570.0),
+            "the spawner flies at its spawn velocity"
+        );
         assert_eq!(s.alpha, 0, "255 − 30×10 clamps at 0");
         // The first child: the mist form at the spawner's centre, the
         // rotation's unit vector AFTER 29 steps (the spawn precedes the
@@ -23998,7 +24038,9 @@ mod w4_d9_ice_mist_drain_tests {
         let c = children[0];
         assert_eq!(c.owner, 0, "the child inherits the spawner's owner");
         assert_eq!(c.damage, 35);
-        assert_eq!((c.pos.x, c.pos.y), (2370.0, 1570.0), "centre − half-box");
+        // The spawner has flown 29 steps before the tick-30 child fires, so its
+        // centre is 2486 + 30 = 2516; NewProjectile re-centres the 60×60 box.
+        assert_eq!((c.pos.x, c.pos.y), (2370.0 + 4.0 * 29.0, 1570.0), "centre − half-box");
         let ang = 29.0 * std::f32::consts::PI / 30.0;
         assert!((c.vel.x - ang.cos()).abs() < 1e-3, "the rotation's unit X");
         assert!((c.vel.y - ang.sin()).abs() < 1e-3, "the rotation's unit Y");
@@ -29550,6 +29592,11 @@ mod shard_tests {
             app.world = world;
             let (_, ph) = (78.0, 130.0);
             let (gx, gy) = (150.0 * TILE_PX, 118.0 * TILE_PX);
+            // `DD2Event.cs:203-205`: `UpdateNPCs` stops a running event with
+            // no live 548 crystal (`!NPC.AnyNPCs(548)`). A real lane always
+            // has one, so the fixture must too (its absence wiped the gate
+            // before the spawn resolve).
+            app.npcs.push(Npc::new(NpcKind::DD2EterniaCrystal, gx, gy, 1, 0.0));
             let mut gate = Npc::new(NpcKind::DD2LanePortal, gx, gy, 1, 0.0);
             gate.wants_dd2_spawn = true;
             app.npcs.push(gate);
@@ -29594,6 +29641,14 @@ mod shard_tests {
             world.dd2_wave = 6;
             let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
             app.world = world;
+            // A live 548 keeps the event up (`DD2Event.cs:203-205`).
+            app.npcs.push(Npc::new(
+                NpcKind::DD2EterniaCrystal,
+                150.0 * TILE_PX,
+                118.0 * TILE_PX,
+                1,
+                0.0,
+            ));
             let mut gate = Npc::new(
                 NpcKind::DD2LanePortal,
                 150.0 * TILE_PX,
@@ -29605,15 +29660,26 @@ mod shard_tests {
             app.npcs.push(gate);
             update_npcs(&mut app, 1.0 / 60.0);
             // The intent was consumed, so the resolve ran — the pick's kind is
-            // ported now, so one of the wave-6 families walks out.
+            // ported now, so one of the wave-6 families walks out. Count the
+            // spawned hostiles only (the gate + crystal are fixtures).
             assert!(
                 app.npcs.iter().all(|n| !n.wants_dd2_spawn),
                 "the resolve ran"
             );
+            let spawned = app
+                .npcs
+                .iter()
+                .filter(|n| {
+                    n.hp > 0
+                        && !matches!(
+                            n.kind,
+                            NpcKind::DD2LanePortal | NpcKind::DD2EterniaCrystal
+                        )
+                })
+                .count();
             assert!(
-                app.npcs.iter().filter(|n| n.hp > 0).count() > 1,
-                "the tier-3 wave-6 pick spawns: {}",
-                app.npcs.iter().filter(|n| n.hp > 0).count()
+                spawned > 0,
+                "the tier-3 wave-6 pick spawns: {spawned}"
             );
         }
     }

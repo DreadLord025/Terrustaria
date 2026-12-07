@@ -2256,13 +2256,15 @@ mod tests {
         let mut dead = npc_of(crate::npc::NpcKind::Nurse, 300.0, 300.0);
         dead.hp = 0;
         app.npcs.push(dead);
-        // The roll from the same seeded stream, computed independently.
+        // The roll from the same seeded stream, computed independently. F-12:
+        // the statue pick draws from `RngKey::UpdateWorldGen` (`Main.rand` at
+        // the `Wiring.UpdateMech` site), not the engine-internal wiring stream.
+        use tr_core::unified_random::UnifiedRandom;
+        *app.rngs.stream(crate::app::RngKey::UpdateWorldGen) = UnifiedRandom::new(5);
         let roll = {
-            let mut probe = tr_core::wiring::Wiring::new();
-            probe.seed_rand(5);
-            probe.rand_next(2)
+            let mut probe = UnifiedRandom::new(5);
+            probe.next_max(2)
         };
-        app.wiring.seed_rand(5);
         trip_and_tick(&mut app);
         let picked = roll as usize;
         let other = 1 - picked;
