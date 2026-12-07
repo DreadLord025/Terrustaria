@@ -1671,10 +1671,8 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "Inventory_Back7",
         "Inventory_Back12",
         "Trash",
-        // `TextureAssets.Cd` (`Images/CoolDown`, `AssetInitializer.cs:...`):
-        // the potion/mana sickness ring overlay (`ItemSlot.cs:2717-2727`,
-        // G4-9).
-        "CoolDown",
+        // `TextureAssets.Cd` (`Images/CoolDown`) already rides the K1-13 row
+        // above (`ItemSlot.cs:2717-2727`, G4-9); the schema audit wants one row.
         "Extra_54",
         "Extra_58",
         // `Inventory_Tick_On`/`Inventory_Tick_Off` — the accessory

@@ -4720,7 +4720,9 @@ mod tests {
         let reverse = body
             .find("vines::collect_reverse_vine_root(")
             .expect("the reverse crawl");
-        let dd = body.find("let dd = if active").expect("the drawdata dispatch");
+        let dd = body
+            .find("let (dd, glow) = if active")
+            .expect("the drawdata dispatch");
         let visible = body.find("stats.visible += 1;").expect("the visibility gate");
         assert!(forward < reverse, "case 549 follows the vine cases (:546)");
         assert!(
@@ -4866,10 +4868,12 @@ mod tests {
             "wall_visible(tile.wall, world.invisible_wall(tx, ty), show_invisible_blocks)"
         ));
         // The per-cell gate: the shared `tile_draw_gate` (which owns the
-        // `IsVisible` veto internally) — one remaining direct
-        // `tile_is_visible` call, the row-48/541/631 overrides ride the gate.
-        assert_eq!(body.matches("tr_core::scene::tile_is_visible").count(), 1,
-            "the per-cell IsVisible call");
+        // `IsVisible` veto internally) — the direct `tile_is_visible` call
+        // before `stats.visible += 1`, plus J7-8's multi-tile-vine flame-seed
+        // scan, which must sight-filter its cells the same way (an
+        // Echo-hidden first cell must not seed the strip).
+        assert_eq!(body.matches("tr_core::scene::tile_is_visible").count(), 2,
+            "the per-cell IsVisible call + the J7-8 seed scan");
         assert!(body.contains("world.invisible_block(tx, ty),"),
             "the gate receives the Echo-coating bit");
         assert!(body.contains("tr_render::animated_tiles::tile_draw_gate("),
@@ -5033,7 +5037,9 @@ mod tests {
         let src = include_str!("tiles.rs");
         let body = &src[src.find("pub(crate) fn draw_tiles(").unwrap()..];
         let body = &body[..body.find("#[cfg(test)]").unwrap()];
-        let dd_block = &body[body.find("let dd = if active").unwrap()
+        let dd_block = &body[body
+            .find("let (dd, glow) = if active")
+            .unwrap()
             ..body.find("// Resolve the drawn tile frame once").unwrap()];
         // The rewrite is gated on the FULL cage set and reads the animator.
         assert!(
@@ -5079,7 +5085,9 @@ mod tests {
         let src = include_str!("tiles.rs");
         let body = &src[src.find("pub(crate) fn draw_tiles(").unwrap()..];
         let body = &body[..body.find("#[cfg(test)]").unwrap()];
-        let dd_block = &body[body.find("let dd = if active").unwrap()
+        let dd_block = &body[body
+            .find("let (dd, glow) = if active")
+            .unwrap()
             ..body.find("// Resolve the drawn tile frame once").unwrap()];
         let cases_a = dd_block.find("apply_cases_a").expect("slice A dispatch");
         let chest = dd_block
@@ -5103,7 +5111,9 @@ mod tests {
         let src = include_str!("tiles.rs");
         let body = &src[src.find("pub(crate) fn draw_tiles(").unwrap()..];
         let body = &body[..body.find("#[cfg(test)]").unwrap()];
-        let dd_block = &body[body.find("let dd = if active").unwrap()
+        let dd_block = &body[body
+            .find("let (dd, glow) = if active")
+            .unwrap()
             ..body.find("// Resolve the drawn tile frame once").unwrap()];
         let chest = dd_block
             .find("is_basic_chest(tile.kind)")
@@ -5140,7 +5150,9 @@ mod tests {
         let src = include_str!("tiles.rs");
         let body = &src[src.find("pub(crate) fn draw_tiles(").unwrap()..];
         let body = &body[..body.find("#[cfg(test)]").unwrap()];
-        let dd_block = &body[body.find("let dd = if active").unwrap()
+        let dd_block = &body[body
+            .find("let (dd, glow) = if active")
+            .unwrap()
             ..body.find("// Resolve the drawn tile frame once").unwrap()];
         let table = dd_block.find("tr_core::drawdata::draw_data(").expect("the static table");
         let cases_b = dd_block.find("crate::drawdata_cases_b::case_draw_data(").expect("slice B");
@@ -5179,7 +5191,9 @@ mod tests {
         let src = include_str!("tiles.rs");
         let body = &src[src.find("pub(crate) fn draw_tiles(").unwrap()..];
         let body = &body[..body.find("#[cfg(test)]").unwrap()];
-        let dd_block = &body[body.find("let dd = if active").unwrap()
+        let dd_block = &body[body
+            .find("let (dd, glow) = if active")
+            .unwrap()
             ..body.find("// Resolve the drawn tile frame once").unwrap()];
         let cage = dd_block
             .find("tr_core::drawdata_furniture::cage_draw_data(")
@@ -5665,10 +5679,10 @@ mod tests {
     // `WallDrawing.DrawWalls` skips a cell only when `FullTile` holds
     // (`WallDrawing.cs:91`, `:241-442`) — a full SOLID unsloped block; a vine
     // is not solid, so its wall always draws. The port's gate is
-    // `tile_hides_wall` (the frame-opacity proxy): a vine frame is
-    // transparent → not opaque → the wall draws; an opaque dirt frame hides
-    // it. The pre-fix worldgen pass erased the wall itself; this pins the
-    // draw side so a vine cell never suppresses its background wall.
+    // `tile_hides_wall` (the `FullTile` frame-table cull): a non-solid vine
+    // frame never qualifies → the wall draws; a full dirt block's centre
+    // frame hides it. The pre-fix worldgen pass erased the wall itself; this
+    // pins the draw side so a vine cell never suppresses its background wall.
     #[test]
     fn walls_draw_under_vine_cells() {
         // The dirt wall is visible (not 0, not the echo wall 318).
@@ -5678,7 +5692,9 @@ mod tests {
             let t = w.tile_mut(x, 0).unwrap();
             t.kind = 0;
             t.flags |= tr_core::tile::FLAG_ACTIVE;
-            t.frame_x = 0;
+            // `WallDrawing.cs:349-353`: a frameY 0 block covers its wall only
+            // in the full-block columns 180..=198; (0, 0) is a corner frame.
+            t.frame_x = 180;
             t.frame_y = 0;
         }
         // Control: a full dirt block hides the wall (FullTile).
