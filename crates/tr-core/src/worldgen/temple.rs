@@ -1574,8 +1574,19 @@ fn temple_spikes(world: &mut World, rooms: &[TempleRoom], b: Bounds, rng: &mut s
                 // The vertical spike staircase.
                 let num98 = if rng.range(0, 2) == 0 { 1 } else { -1 };
                 let mut y = num97;
-                while !world.tile(num96, y).is_some_and(|t| t.active()) {
+                // `WorldGen.cs:34088` — `for (; !Main.tile[num96, num97].active();
+                // num97 += num98)`. Vanilla's temple rooms are always enclosed, so
+                // the scan hits a floor. A sub-vanilla world can open a room onto
+                // the edge; `world.tile` returns `None` there, so the old
+                // `!is_some_and(active)` condition stayed true forever and `y`
+                // overflowed (the W7-hang worker panic). Stop at the edge and
+                // retire the attempt (the sub-vanilla valve convention).
+                while world.tile(num96, y).is_some_and(|t| !t.active()) {
                     y += num98;
+                }
+                if world.tile(num96, y).is_none() {
+                    num92 -= 1.0;
+                    continue;
                 }
                 y -= num98;
                 let num99 = rng.range(0, 2);
@@ -1636,8 +1647,15 @@ fn temple_spikes(world: &mut World, rooms: &[TempleRoom], b: Bounds, rng: &mut s
                 // The horizontal spike staircase.
                 let num105 = if rng.range(0, 2) == 0 { 1 } else { -1 };
                 let mut x = num96;
-                while !world.tile(x, num97).is_some_and(|t| t.active()) {
+                // `WorldGen.cs:34159` — the same unbounded `for` scan sideways.
+                // Stop at the world edge; a room that opens to the boundary has
+                // no enclosing wall and would otherwise overflow `x` (W7-hang).
+                while world.tile(x, num97).is_some_and(|t| !t.active()) {
                     x += num105;
+                }
+                if world.tile(x, num97).is_none() {
+                    num92 -= 1.0;
+                    continue;
                 }
                 x -= num105;
                 let num106 = rng.range(0, 2);
@@ -4302,6 +4320,50 @@ mod tests {
             "the drunk budget + second rows place more spikes ({} vs {})",
             spike_count(&drunk),
             spike_count(&classic)
+        );
+    }
+
+    /// W7-hang regression: a temple room that opens onto the world edge must
+    /// not make the floor/ceiling scan run off the array. The C#
+    /// `for (; !Main.tile[x, y].active(); x += dir)` (`WorldGen.cs:34088` /
+    /// `:34159`) is safe because vanilla rooms are always enclosed; the port's
+    /// `world.tile` returns `None` out of bounds, so the pre-fix condition
+    /// (`!is_some_and(active)`) stayed true forever and the coordinate
+    /// overflowed — the `WorldGenJob` worker hung until `i32` overflow panicked.
+    /// The scan now stops at the edge and retires the attempt.
+    #[test]
+    fn test_W7_hang_open_edge_temple_room_scan_terminates() {
+        // A room flush to the right edge, spanning the full height, every cell
+        // unsafe wall + inactive: no enclosing floor in ANY scan direction.
+        let mut world = World::new("edge".into(), 64, 64);
+        let rect = Rect { x: 44, y: 0, w: 20, h: 64 };
+        for x in rect.x..rect.right() {
+            for y in rect.y..rect.bottom() {
+                let i = world.index(x, y);
+                world.tiles[i] = Tile {
+                    wall: WALL_TEMPLE_UNSAFE,
+                    ..Default::default()
+                };
+            }
+        }
+        let rooms = vec![TempleRoom { rect, depth: 0 }];
+        let b = Bounds {
+            left: rect.x,
+            top: rect.y,
+            right: rect.right(),
+            bottom: rect.bottom(),
+        };
+        // Pre-fix this call never returned (the scan overflowed x/y).
+        temple_spikes(&mut world, &rooms, b, &mut Rng(0x5EED));
+        // No floor in the room => nothing was placed.
+        assert_eq!(
+            world
+                .tiles
+                .iter()
+                .filter(|t| t.active() && t.kind == 232)
+                .count(),
+            0,
+            "an open-edge room places no spikes"
         );
     }
 
