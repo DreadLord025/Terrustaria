@@ -3869,3 +3869,8 @@ crates/tr-app/src/npc.rs|crate::npc_ai_style50::fungi_spore_light(|W7-NPC - styl
 crates/tr-app/src/ui/bestiary.rs|t.tag == corrupt|W7-PLAYER-UI - the world-evil portrait preference matches the corrupt provider (BestiaryPortraitBackgroundBasedOnWorldEvilProviderPreferenceInfoElement.cs:22-29)
 crates/tr-app/src/render/player_layers.rs|fn front_acc_back_half|W7-PLAYER-UI - the 32_FrontAcc 20-px half split around 25_Shield, GetFrontDrawOffset in both halves (PlayerDrawLayers.cs:3786-3871)
 crates/tr-core/src/edit/kill.rs|fn check_logic_tiles|W7-WSIM-WIRE - WorldGen.CheckLogicTiles: the logic gate/lamp support + 18-grid frame check (WorldGen.cs:45282-45307)
+crates/tr-core/src/wld/mod.rs|crate::worldgen::save_slopes(tile.kind as i32)|W7-APP-SAVE - the .wld slope gate uses the runtime TileID.Sets.SaveSlopes (tileSolid || NonSolidSaveSlopes), not the empty SET_SAVE_SLOPES bitset
+crates/tr-core/src/worldgen/mod.rs|pub(crate) use tile_runner::save_slopes;|W7-APP-SAVE - SaveSlopes re-export shared with the .wld tile reader (WorldFile.cs:2629)
+crates/tr-core/src/worldgen/temple.rs|staircase at the world edge instead of overflowing|W7-APP-SAVE - the horizontal spike staircase stops at the world edge on a sub-vanilla test world (the C# would index out of range)
+crates/tr-app/src/app/frame.rs|let hud_h = screen.y / self.settings.applied_ui_scale(screen.x, screen.y);|W7-APP-SAVE - frame_shared_setup clamps mH against the inline 1600x900 fallback (do-not-unify, S1-B-8 DW-1.3)
+crates/tr-app/src/app/session.rs|self.session_draft = Some(draft);|W7-APP-SAVE - FinishCreatingCharacter records the created draft after the CharSelect re-entry reset (BUG-06)

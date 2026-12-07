@@ -102,6 +102,17 @@ fn last_played_offset(
         + 107
 }
 
+/// `Main.cs:1250-1251`'s listing-date copy: the v23 fixed header writes
+/// `creation_time` then `last_played` BEFORE the tiles (`save.rs::write_world`),
+/// so a `.trwld` carries TWO wall-clock `LastPlayed` longs — this header copy
+/// and the v18 identity block's (`last_played_offset`). Magic(8) + version(4)
+/// + seed(8) + name_len(4) + name + width(4) + height(4) + game_mode(4) +
+/// `seeds.sum` u16(2) + the three header bools(3) + `creation_time`(8).
+#[cfg(test)]
+fn header_last_played_offset(name_len: usize) -> usize {
+    49 + name_len
+}
+
 /// The v23 world-tail length for `world` (`save.rs::write_flags_v23`): the
 /// consolidated fixed fields, the two dynamic lists, the manifest string and
 /// the u32 total-length footer (fixed 155 bytes when the lists/manifest are
@@ -1602,12 +1613,13 @@ mod tests {
         let two = std::fs::read(&path).expect("world written");
         let sidecar_two = std::fs::read(crate::persist::player_path(&path))
             .expect("the .trplayer sidecar written");
-        // The v18 identity block's LastPlayed long is the only wall-clock
-        // field — normalize it, then demand byte equality. The head's
-        // [107..115] sits 115 bytes before the tail (the dungeon anchor,
-        // the packed variants block and the banner-claimable section ride
-        // after it in `save.rs`'s writer order), so the stamp is not the
-        // file's final long (the pre-v18 test's assumption).
+        // Since v23 the file carries TWO wall-clock `LastPlayed` longs — the
+        // fixed header's listing copy (`WorldFileData`/`SaveWorldFlags:1250-
+        // 1251`) and the v18 identity block's — so normalise both, then demand
+        // byte equality. The head's [107..115] sits 115 bytes before the tail
+        // (the dungeon anchor, the packed variants block and the
+        // banner-claimable section ride after it in `save.rs`'s writer order),
+        // so the v18 stamp is not the file's final long.
         let claimable = app.banners.claimable_pairs().count();
         let stamp_at = last_played_offset(
             one.len(),
@@ -1620,10 +1632,19 @@ mod tests {
         assert_eq!(
             &one[stamp_at..stamp_at + 8],
             &stamp_one.to_le_bytes(),
-            "the locator finds the first save's LastPlayed long"
+            "the locator finds the first save's v18 LastPlayed long"
+        );
+        // v23 also writes the listing copy in the fixed header; normalise both
+        // wall-clock longs (neither is a tile/world-body byte).
+        let header_at = header_last_played_offset(app.world.name.len());
+        assert_eq!(
+            &one[header_at..header_at + 8],
+            &stamp_one.to_le_bytes(),
+            "the header listing LastPlayed long"
         );
         let mut two_norm = two.clone();
         two_norm[stamp_at..stamp_at + 8].copy_from_slice(&stamp_one.to_le_bytes());
+        two_norm[header_at..header_at + 8].copy_from_slice(&stamp_one.to_le_bytes());
         assert_eq!(one, two_norm, "the world pair is byte-equal modulo LastPlayed");
         assert_eq!(sidecar_one, sidecar_two, "the sidecar pair is byte-equal");
         // The world round-trips through the native reader, and no `.wld`-only
@@ -2588,8 +2609,9 @@ mod chest_save_tests {
         );
         // The third save shifts `.bak` into `.bak2` (the C#'s numbering) and
         // writes the second save into `.bak`. The fresh file differs from the
-        // second only in the v18 head's LastPlayed stamp (W4-c43: every save
-        // re-stamps `UtcNow`, `SaveWorldFlags:1251`).
+        // second only in the two `LastPlayed` stamps (W4-c43: every save
+        // re-stamps `UtcNow`, `SaveWorldFlags:1251`; v23 carries the fixed
+        // header copy as well as the v18 block's).
         let stamp_second = app.world.last_played;
         app.save_world();
         let third = std::fs::read(&path).unwrap();
@@ -2605,10 +2627,17 @@ mod chest_save_tests {
         assert_eq!(
             &second[stamp_at..stamp_at + 8],
             &stamp_second.to_le_bytes(),
-            "the locator finds the second save's LastPlayed long"
+            "the locator finds the second save's v18 LastPlayed long"
+        );
+        let header_at = header_last_played_offset(app.world.name.len());
+        assert_eq!(
+            &second[header_at..header_at + 8],
+            &stamp_second.to_le_bytes(),
+            "the header listing LastPlayed long"
         );
         let mut third_norm = third.clone();
         third_norm[stamp_at..stamp_at + 8].copy_from_slice(&stamp_second.to_le_bytes());
+        third_norm[header_at..header_at + 8].copy_from_slice(&stamp_second.to_le_bytes());
         assert_eq!(
             third_norm,
             second,

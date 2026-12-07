@@ -1652,6 +1652,14 @@ fn temple_spikes(world: &mut World, rooms: &[TempleRoom], b: Bounds, rng: &mut s
                 // no enclosing wall and would otherwise overflow `x` (W7-hang).
                 while world.tile(x, num97).is_some_and(|t| !t.active()) {
                     x += num105;
+                    // The C# scans until the first active tile (the temple is
+                    // carved in solid rock, so it always finds one); a
+                    // sub-vanilla test world (the 512² fixture) can run out of
+                    // column, where the C# would index out of range. Stop the
+                    // staircase at the world edge instead of overflowing `x`.
+                    if x <= 0 || x >= world.width - 1 {
+                        break;
+                    }
                 }
                 if world.tile(x, num97).is_none() {
                     num92 -= 1.0;

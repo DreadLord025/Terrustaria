@@ -77,6 +77,11 @@ pub(crate) use surface::place_suitable_herb_here;
 mod temple;
 mod terrain;
 mod tile_runner;
+// `TileID.Sets.SaveSlopes` (the runtime-filled `tileSolid || NonSolidSaveSlopes`
+// set) — shared with the `.wld` tile reader's slope gate (`wld/mod.rs`, the
+// C# `LoadWorldTiles:2629` `SaveSlopes[tile.type]` check). The generated
+// `SET_SAVE_SLOPES` bitset is empty because the C# fills the set at runtime.
+pub(crate) use tile_runner::save_slopes;
 mod wall_variety;
 mod water_chests;
 mod traps;

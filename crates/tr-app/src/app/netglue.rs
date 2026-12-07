@@ -12594,6 +12594,11 @@ mod handshake_tests {
     /// and no stage stream moves (the C# chat path runs outside every swap).
     #[test]
     fn test_dw_5_1_chat_commands_draw_the_global_stand_in() {
+        // The roll line is `*{name} rolls a {n}`: `Lang.mp[9]` must resolve,
+        // so pin the English strings (nextest runs each test in its own
+        // process; a lazier run may have had the manager initialised for it).
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
         let (mut host_app, mut client_app) = in_world_pair();
         host_app.player_name = "host".into();
         client_app.player_name = "client".into();
