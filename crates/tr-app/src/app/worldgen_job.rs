@@ -371,11 +371,16 @@ mod tests {
             false,
             seed_text,
         );
-        // Poll until the task lands (the 512² world generates in <1 s).
+        // Poll until the task lands (the 512² world generates in <1 s). The
+        // deadline keeps a worker panic from hanging the whole suite: a
+        // panicking thread never deposits a result, whereas the C# Task faults
+        // and completes. The other s1-e-17 loop tests use the same guard.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
         let result = loop {
             if let Some(r) = job.take_result() {
                 break r;
             }
+            assert!(std::time::Instant::now() < deadline, "the worker must finish");
             std::thread::yield_now();
         };
         assert!(matches!(result, JobResult::Saved(p) if p == path));
@@ -448,10 +453,12 @@ mod tests {
             true,
         );
         assert!(job.queued_abort());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
         let result = loop {
             if let Some(r) = job.take_result() {
                 break r;
             }
+            assert!(std::time::Instant::now() < deadline, "the worker must finish");
             std::thread::yield_now();
         };
         assert!(matches!(result, JobResult::Aborted));
