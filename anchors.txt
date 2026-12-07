@@ -3864,3 +3864,4 @@ crates/tr-app/src/world_sim/npcs.rs|pub(crate) fn resolve_pending_invasion|W5-WO
 crates/tr-core/src/wiring.rs|pub fn pressure_plate_wakeup|W5-WORLD-ORDER - F-14 PressurePlateHelper.Update load wake-up (PressurePlateHelper.cs:19-31)
 crates/tr-app/src/world_sim/wiring.rs|pub(crate) fn update_pressure_plate_wakeup|W5-WORLD-ORDER - F-14 the load wake-up phase at Main.cs:17763-17765
 crates/tr-app/src/world_sim/wiring.rs|RngKey::UpdateWorldGen|W5-WORLD-ORDER - F-12 every wiring roll rides the UpdateWorldGen stream (Main.cs:17802)
+crates/tr-core/src/edit/kill.rs|fn check_logic_tiles|W7-WSIM-WIRE - WorldGen.CheckLogicTiles: the logic gate/lamp support + 18-grid frame check (WorldGen.cs:45282-45307)

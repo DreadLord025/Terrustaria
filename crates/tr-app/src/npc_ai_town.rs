@@ -5774,11 +5774,12 @@ mod tests {
         assert_eq!(first.1, second.1);
         assert_eq!(n.hp, hp1);
         assert_eq!(n.defense_override, def1);
-        assert_eq!(n.defense_override, Some(15 + 8 + 2), "book + EoC");
+        // The Guide's base defense is 30 (`NPC.cs:9057`), not the town 15.
+        assert_eq!(n.defense_override, Some(30 + 8 + 2), "book + EoC");
         // The tipsy buff feeds through the SAME seam (`NPC.cs:53151`).
         n.buffs.add_buff(25, 600);
         let (d2, d3) = pass(&mut n);
-        assert_eq!(n.defense_override, Some(((15 + 8 + 2) as f64 * 1.1) as i32));
+        assert_eq!(n.defense_override, Some(((30 + 8 + 2) as f64 * 1.1) as i32));
         assert!((d2 - first.0 * 1.1).abs() < 1e-5);
         assert!((d3 - first.1 * 0.9).abs() < 1e-5);
     }

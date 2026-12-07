@@ -5415,15 +5415,12 @@ mod tests {
             app.world.tiles[i].flags |= FLAG_ACTIVE;
         }
         app.world.wires.set(14, 12, WireColor::Red, true);
-        // The wire line below the rail row (the cart's body never reaches it),
-        // mirroring the `wiring.rs` flood fixtures (kind-419 carriers).
+        // The wire line below the rail row (the cart's body never reaches it).
+        // Plain wire-only carriers: a 419 logic lamp here would run the E5-4
+        // `SquareTileFrame` wake, whose area reframe treats this fresh
+        // `World::new`'s empty `frame_important` table as "not important" and
+        // rewrites the rail's track-id frame, breaking the ride.
         for y in 13..=14 {
-            let i = app.world.index(14, y);
-            app.world.tiles[i] = Tile {
-                kind: 419,
-                ..Default::default()
-            };
-            app.world.tiles[i].flags |= FLAG_ACTIVE;
             app.world.wires.set(14, y, WireColor::Red, true);
         }
         let i = app.world.index(14, 15);

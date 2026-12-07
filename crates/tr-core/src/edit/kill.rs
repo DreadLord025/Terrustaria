@@ -1407,6 +1407,12 @@ fn square_tile_frame(
                 crate::worldgen::spider_gem_moss::check_stalactite(world, rng, cx, cy);
                 continue;
             }
+            // `:85587-85594` — the logic family dispatches to `CheckLogicTiles`
+            // (the gate/lamp support + the 18-grid frame check).
+            419 | 420 | 423 | 424 | 429 | 445 => {
+                check_logic_tiles(world, cx, cy, no_item, destroy_object, kill, rng);
+                continue;
+            }
             _ => {}
         }
         // `TileFrame`'s non-solid arm (`WorldGen.cs:81361-81374`): the cactus
@@ -2578,6 +2584,43 @@ fn check_sea_oat(
     rng: &mut UnifiedRandom,
 ) {
     if !crate::growth::sea_oat_water_check(world, x, y) {
+        kill_tree_cell(world, x, y, no_item, destroy_object, kill, rng);
+    }
+}
+
+/// `WorldGen.CheckLogicTiles` (`WorldGen.cs:45282-45307`): `TileFrameImportant`'s
+/// arm for the logic family (419/420/423/424/429/445). A logic lamp (419) needs
+/// a gate (420) or another lamp directly below it (`:45284-45292`); every logic
+/// tile must keep its `frameX`/`frameY` on the 18-grid (`:45293-45306`),
+/// otherwise the tile dies. Vanilla's `SquareTileFrame` on a gate/lamp calls
+/// this, so an unported arm would let `check_object` reframe (and corrupt) the
+/// gate's 0/18/36 state.
+fn check_logic_tiles(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    no_item: bool,
+    destroy_object: &mut bool,
+    kill: &mut TileKill,
+    rng: &mut UnifiedRandom,
+) {
+    let Some(cur) = world.tile(x, y).copied() else {
+        return;
+    };
+    if cur.kind == 419 {
+        let below = world.tile(x, y + 1).copied();
+        // `:45287` — the C# guard is `tile != null && (...)`, so a missing
+        // below cell does NOT kill the lamp.
+        let invalid = match below {
+            None => false,
+            Some(t) => !t.active() || (t.kind != 420 && t.kind != 419),
+        };
+        if invalid {
+            kill_tree_cell(world, x, y, no_item, destroy_object, kill, rng);
+            return;
+        }
+    }
+    if cur.frame_x % 18 != 0 || cur.frame_y % 18 != 0 {
         kill_tree_cell(world, x, y, no_item, destroy_object, kill, rng);
     }
 }

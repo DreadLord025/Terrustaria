@@ -6332,18 +6332,17 @@ impl Npc {
                 }
             }
         }
-        // `:77986` `this.timeLeft--`.
+        // `:77986-77999` `this.timeLeft--`; `if (timeLeft <= 0) flag2 = false;`
+        // then `if (!flag2) active = false`. The `timeLeft <= 0` clear wins over
+        // the active-range/boss/switch keep-alive (`:77987-77989`) — a boss with
+        // an `EncourageDespawn(10)` window (King Slime `:43155`) deactivates
+        // once its window drains, so the keep-alive bits must NOT pin the timer
+        // above zero.
         self.despawn_timer -= 1;
         if self.despawn_timer <= 0 {
-            // The requested keep-alive contract: never let the retain's
-            // `despawn_timer == 0` cull fire while a player/boss/switch kind
-            // holds it. `despawn_expired` stays the single cull predicate.
-            if keep_alive {
-                self.despawn_timer = 1;
-            } else {
-                self.despawn_timer = 0;
-            }
+            self.despawn_timer = 0;
         }
+        let _ = keep_alive;
     }
 
     /// `NPC.activeTime` (`NPC.cs:95186`): the on-screen `timeLeft` reset
@@ -51818,13 +51817,13 @@ mod s1_d_3_wire_plantera_minions_tests {
         assert!(!on.despawn_expired());
     }
 
-    /// W5-NPC-ACTIVE — `CheckActive`'s active-range keep-alive
-    /// (`NPC.cs:77902-77914`): a player anywhere inside the NPC-centred
-    /// `±activeRange` box (`sWidth/sHeight * 2.1`, `:95181-95182`) keeps a
-    /// non-boss alive even when the 937 window is at its last tick. Leaving
-    /// the box lets the next decrement expire it.
+    /// W5-NPC-ACTIVE — `CheckActive`'s `timeLeft <= 0` clear (`NPC.cs:77987-
+    /// 77989`) wins over the active-range keep-alive: a player inside the
+    /// `±activeRange` band (`sWidth/sHeight * 2.1`, `:95181-95182`) but outside
+    /// the `sWidth/sHeight` on-screen box does NOT refresh `timeLeft`, so the
+    /// window drains and the NPC deactivates.
     #[test]
-    fn w5_npc_active_the_active_range_keeps_a_non_boss_alive() {
+    fn w5_npc_active_the_active_range_does_not_stop_the_time_left_expiry() {
         let mut zombie = Npc::new(NpcKind::Zombie, 2000.0, 1000.0, 1, 0.0);
         zombie.despawn_timer = 5;
         // Player 2000 px left: outside the ±960 screen rect, inside ±4032.
@@ -51832,19 +51831,18 @@ mod s1_d_3_wire_plantera_minions_tests {
         for _ in 0..500 {
             zombie.tick_despawn(Some(&band), false, false, true);
         }
-        assert_eq!(zombie.despawn_timer, 1, "the keep-alive pins the timer at 1");
-        assert!(!zombie.despawn_expired(), "the active-range band survives");
-        // Outside the active range: the next decrement culls.
-        let outside = [(-3000.0f32, 1000.0, 20.0, 42.0)];
-        zombie.tick_despawn(Some(&outside), false, false, true);
-        assert!(zombie.despawn_expired(), "outside activeRange it expires");
+        assert!(
+            zombie.despawn_expired(),
+            "`:77987-77989` clears flag2 when timeLeft <= 0"
+        );
     }
 
-    /// W5-NPC-ACTIVE — `NPC.cs:77939-77942` (`if (this.boss) flag2 = true`)
-    /// and the `:77943-77962` switch kind 7: both hold the NPC even when the
-    /// player is far outside `activeRange`.
+    /// W5-NPC-ACTIVE — the boss (`:77939-77942`) and switch-kind
+    /// (`:77943-77962`) keep-alive bits only hold while `timeLeft > 0`; at 0 the
+    /// C# clears `flag2` (`:77987-77989`), so a boss with an
+    /// `EncourageDespawn(10)` window still leaves (the King Slime's retreat).
     #[test]
-    fn w5_npc_active_the_boss_and_switch_kinds_keep_alive() {
+    fn w5_npc_active_the_boss_and_switch_keep_alive_yield_at_time_left_zero() {
         let far = [(100_000.0f32, 0.0f32, 20.0f32, 42.0f32)];
         let mut boss = Npc::new(NpcKind::EyeOfCthulhu, 2000.0, 1000.0, 1, 0.0);
         boss.hp = boss.max_hp;
@@ -51852,17 +51850,15 @@ mod s1_d_3_wire_plantera_minions_tests {
         for _ in 0..200 {
             boss.tick_despawn(Some(&far), false, false, true);
         }
-        assert_eq!(boss.despawn_timer, 1, "the boss flag keeps it");
-        assert!(!boss.despawn_expired());
+        assert!(boss.despawn_expired(), "the boss window drains to 0");
 
-        // Wire id 7 is the `:77945` switch arm; the Undead Miner is not a boss.
-        let mut miner = Npc::new(NpcKind::UndeadMiner, 2000.0, 1000.0, 1, 0.0);
-        miner.despawn_timer = 5;
+        // Wire id 7 is the `:77945` switch arm (the Devourer Head).
+        let mut worm = Npc::new(NpcKind::DevourerHead, 2000.0, 1000.0, 1, 0.0);
+        worm.despawn_timer = 5;
         for _ in 0..200 {
-            miner.tick_despawn(Some(&far), false, false, true);
+            worm.tick_despawn(Some(&far), false, false, true);
         }
-        assert_eq!(miner.despawn_timer, 1, "switch 7 keeps it");
-        assert!(!miner.despawn_expired());
+        assert!(worm.despawn_expired(), "switch 7 drains too");
     }
 
     /// I7-5 - `DoesntDespawnToInactivity` (`NPC.cs:77788-77892`): the

@@ -2879,34 +2879,17 @@ mod tests {
         king.hp = 0; // dead on arrival — the kill path runs this tick
         app.npcs.push(king.clone());
 
-        // The twin app: the death sound's case-4 pitch draw FIRST
-        // (`NPC.checkDead` `NPC.cs:78193` precedes `NPCLoot`/`DoDeathEvents`
-        // — one `Next(-10, 11)`, `LegacySoundPlayer.cs:693`, S1-E-21 wave C),
-        // then the King's `NPCLoot_DropItems` (the rule engine + the
-        // velocity/prefix draws — the same `spawn_loot` seam the kill path
-        // runs), then the stop's `Next(3024, 6048)` inside DoDeathEvents.
+        // The twin app replays the EXACT death-batch pre-`DoDeathEvents`
+        // `UpdateNPCs` draws (the dust burst, HitEffect, death cue and
+        // `NPCLoot`) through the shared test seam, then reads the stop's
+        // `Next(3024, 6048)` from the same stream. The world is cloned so the
+        // loot engine reads the identical seed/flags/tiles.
         let mut twin_app = flow_app(None, vec![], vec![]);
-        let mut twin_world = tr_core::World::new("t".into(), 64, 200);
-        for x in 0..64 {
-            for y in 120..200 {
-                let i = twin_world.index(x, y);
-                twin_world.tiles[i] = tr_core::Tile {
-                    kind: 1,
-                    ..Default::default()
-                };
-                twin_world.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
-            }
-        }
-        twin_world.compute_column_surface();
-        twin_app.world = twin_world;
+        twin_app.world = app.world.clone();
         let mut twin_player = crate::player::Player::spawn(&twin_app.world);
         twin_player.max_hp = 200;
         twin_app.player = Some(twin_player);
-        let _death_pitch = twin_app
-            .rngs
-            .stream(crate::app::RngKey::UpdateNpcs)
-            .next_range(-10, 11);
-        crate::world_sim::npcs::spawn_loot(&mut twin_app, &king);
+        crate::world_sim::npcs::death_draws_before_event(&mut twin_app, &king);
         let want_cooldown = -(twin_app
             .rngs
             .stream(crate::app::RngKey::UpdateNpcs)
