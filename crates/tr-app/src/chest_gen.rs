@@ -3431,8 +3431,9 @@ mod tests {
     /// BEFORE the band's common rows (`:36995+`); the old port drew the
     /// flag2/3/4 extras AFTER `stock_band`. A deep preset main of 997
     /// (non-prefixable → no main draws) over an ice floor must therefore open
-    /// with `Next(5)`, then the common `Next(3)` — the recorded first two
-    /// upper bounds pin the order.
+    /// with `Next(5)`, then the band's own lead rows — the summon `Next(5)`
+    /// (`:36995`) and the 167 `Next(3)` (`:37007`) — the recorded upper
+    /// bounds pin the order (a band without the flag2 lead would start 5, 3).
     #[test]
     fn w5_chest_order_the_deep_family_extras_precede_the_band_rows() {
         struct Rec {
@@ -3500,8 +3501,14 @@ mod tests {
         );
         assert_eq!(
             rng.log.get(1).copied(),
+            Some(5),
+            "then the band's summon Next(5) (`:36995`): {:?}",
+            &rng.log[..rng.log.len().min(6)]
+        );
+        assert_eq!(
+            rng.log.get(2).copied(),
             Some(3),
-            "then the band's common Next(3): {:?}",
+            "then the band's 167 Next(3) (`:37007`): {:?}",
             &rng.log[..rng.log.len().min(6)]
         );
     }

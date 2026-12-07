@@ -3637,8 +3637,10 @@ mod tests {
         let mut cont = HallSeed::from_pass(again.clone());
         let got: Vec<u32> = (0..8).map(|_| cont.next(1000)).collect();
         assert_eq!(got, expected, "from_pass starts at the pass stream's first draw");
-        // And the wrapped stream keeps advancing identically afterwards.
-        assert_eq!(cont.next_i32(), again.next());
+        // And the wrapped stream keeps advancing identically afterwards:
+        // `pass` is eight draws ahead (the `expected` ledger), `again` is
+        // still at its start, so the next draw is the ninth of each stream.
+        assert_eq!(cont.next_i32(), pass.next());
     }
 
     /// D3: `dungeonBounds` is the union of the room `OuterBounds` and hall

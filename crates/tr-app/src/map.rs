@@ -2781,15 +2781,19 @@ mod tests {
         let rect = m.update_map.expect("`LightingEngine.cs:269` arms the slot");
         // The scene box ∩ the light rect ∩ the 40-inset world — the same
         // fold `w4_e18_scene_box_is_the_centred_zone_scan_rect` pins.
+        // `LightingEngine.cs:252` insets `_activeProcessedArea` by 28; the
+        // port's `visible_*` already IS the un-inflated scan rect (the
+        // engine inflated only its own compute rect by 28), so no second
+        // `+28/-28` applies here.
         let (zw, zh) = tr_core::scene::ZONE_SCAN_SIZE;
         let cx = ((p.x + crate::player::WIDTH * 0.5) as i32) >> 4;
         let cy = ((p.y + crate::player::HEIGHT * 0.5) as i32) >> 4;
         let cx = cx.clamp(0, world.width - 1);
         let cy = cy.clamp(0, world.width - 1);
-        let x0 = (px - 40 + 28).max(40).max(cx - zw / 2);
-        let y0 = (py - 30 + 28).max(40).max(cy - zh / 2);
-        let x1 = (px + 40 - 28).min(world.width - 40).min(cx - zw / 2 + zw);
-        let y1 = (py + 30 - 28).min(world.height - 40).min(cy - zh / 2 + zh);
+        let x0 = (px - 40).max(40).max(cx - zw / 2);
+        let y0 = (py - 30).max(40).max(cy - zh / 2);
+        let x1 = (px + 40).min(world.width - 40).min(cx - zw / 2 + zw);
+        let y1 = (py + 30).min(world.height - 40).min(cy - zh / 2 + zh);
         assert_eq!(rect, [x0, y0, x1 - x0, y1 - y0]);
         // The consume nulls the slot; the next export re-arms.
         m.update_map = None;

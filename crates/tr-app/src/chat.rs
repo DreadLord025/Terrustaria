@@ -1923,21 +1923,28 @@ mod tests {
     fn the_chat_input_trims_to_the_width_limit() {
         let measure = |t: &str| t.chars().count() as f32 * 10.0;
         // 130 limit -> 120 px; 20 chars (200 px) shrink one at a time to 12.
+        // `Main.cs:18338` runs the trim only inside `if (text != chatText)` —
+        // the port's `text_dirty`. A test edit sets it exactly like a key.
         let mut chat = ChatMonitor::default();
         chat.text = "a".repeat(20);
+        chat.text_dirty = true;
         chat.trim_input_width(130, measure);
         assert_eq!(chat.text.chars().count(), 12);
+        assert!(!chat.text_dirty, "the trim consumes the dirty flag");
         // Already inside the limit: untouched.
         chat.text = "abc".into();
+        chat.text_dirty = true;
         chat.trim_input_width(130, measure);
         assert_eq!(chat.text, "abc");
         // A pathological measure removes (int)(excess)/100 extra units.
         let huge = |_: &str| 5000.0;
         chat.text = "abcde".into();
+        chat.text_dirty = true;
         chat.trim_input_width(130, huge);
         assert!(chat.text.is_empty(), "the 48-unit removal empties it");
         // Empty text never loops.
         chat.text.clear();
+        chat.text_dirty = true;
         chat.trim_input_width(130, measure);
         assert!(chat.text.is_empty());
     }
