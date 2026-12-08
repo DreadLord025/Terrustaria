@@ -66,6 +66,7 @@ use tr_render::SpriteRenderer;
 
 use crate::assets::Lookups;
 use crate::render::bg::push_screen_rot;
+use crate::render::special_tiles::xna_scale_color;
 
 /// One background lantern (`LanternSky.Lantern`, `LanternSky.cs:13-59`).
 #[derive(Clone, Copy, Debug)]
@@ -352,9 +353,20 @@ impl LanternSky {
             // `DrawLantern` (`:242-251`): the 3 glow copies then the body.
             // The glow is `Color(255,255,255,0) * opacity * num3 * (y*0.2+
             // 0.8) * 0.4` — alpha 0 ADDS the rgb (the premultiplied-source
-            // convention, `sprite.wgsl`'s tile-flame note).
-            let glow_a = self.opacity * num3 * (y * 0.2 + 0.8) * 0.4;
-            let glow = [glow_a, glow_a, glow_a, 0.0];
+            // convention, `sprite.wgsl`'s tile-flame note). Each
+            // `Color * float` truncates every channel to a byte before the
+            // next multiply, so the product is NOT fused (`xna_scale_color`
+            // per step, the C# order).
+            let mut glow_c = xna_scale_color([255, 255, 255, 0], self.opacity);
+            glow_c = xna_scale_color(glow_c, num3);
+            glow_c = xna_scale_color(glow_c, y * 0.2 + 0.8);
+            glow_c = xna_scale_color(glow_c, 0.4);
+            let glow = [
+                glow_c[0] as f32 / 255.0,
+                glow_c[1] as f32 / 255.0,
+                glow_c[2] as f32 / 255.0,
+                0.0,
+            ];
             for n in 0..3 {
                 let frac = n as f32 / 3.0;
                 let ang = std::f32::consts::TAU * frac + l.rotation;
