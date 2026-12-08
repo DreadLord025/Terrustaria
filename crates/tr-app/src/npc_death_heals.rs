@@ -42,7 +42,7 @@
 //!
 //! Census: `docs/research/184-expert-drop-trees-census.md`.
 
-#![allow(dead_code)] // the npcs.rs death-feed wiring lands with its commit
+#![allow(dead_code)] // collect-form drops are the test seam; the live death feed reimplements the interleaved order inline in world_sim/npcs.rs (F1)
 
 use tr_core::loot::{DropRng, roll_luck};
 
@@ -75,13 +75,15 @@ pub struct HealNpc {
     pub damage: i32,
 }
 
-/// The `NPC.boss` set (`SetDefaults`' 22 `this.boss = true` rows:
-/// `NPC.cs:8716/9180/9389/10358/10535/10552/10570/10676/11868/12176/
-/// 12393/12452/13716/14061/14097/14116/14136/14227/17202/17323/17401/
-/// 17460`) + the EoW head's dynamic latch (`DropEoWLoot`, `:78414-
-/// 78429`: the LAST living segment sets `boss = true` before its
-/// `NPCLoot`). The port's `Npc.boss` field only carries King Slime +
-/// Fishron today — this table is the death-feed's own gate.
+/// The static `this.boss = true` kind set from `SetDefaults` (`NPC.cs:8716/
+/// 9180/9389/10358/10535/10552/10570/10676/11868/12176/12393/12452/13716/
+/// 14061/14097/14116/14136/14227/17202/17323/17401/17460`) plus the EoW
+/// head 13. This is a kind predicate only: it CANNOT express
+/// `DropEoWLoot`'s dynamic `this.boss = true` on whichever 13/14/15 segment
+/// dies LAST (`:78414-78429`). The live death tail gates on the latched
+/// `Npc.boss` (`world_sim/npcs.rs::spawn_boss_potions_tail`, I7-1), not on
+/// this table, so it is a test/query helper — not the runtime death-feed
+/// gate.
 pub fn is_boss_kind(kind: i32) -> bool {
     matches!(
         kind,

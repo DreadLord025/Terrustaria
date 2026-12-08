@@ -14034,25 +14034,6 @@ fn summon_dungeon_spirit(app: &mut App, npc: &Npc) {
     app.npcs.push(spirit);
 }
 
-/// The shared `Item.NewItem` emitter for the death heal feed: the
-/// heart/star seasonal remap (`Item.cs:49668-49714`) then the `Prefix(-1)`
-/// roll and the two integer velocity draws (`Item.cs:49749-49750`,
-/// `Next(-30,31)*0.1` / `Next(-40,-15)*0.1`; the phase is a render
-/// stand-in the C# never draws).
-fn emit_heal_drops(
-    items: &mut Vec<ItemDrop>,
-    rng: &mut UnifiedRandom,
-    npc: &Npc,
-    out: Vec<crate::npc_death_heals::HealDrop>,
-    tenth: bool,
-    halloween: bool,
-    xmas: bool,
-) {
-    for req in out {
-        emit_heal_drop(items, rng, npc, req, tenth, halloween, xmas);
-    }
-}
-
 /// One `Item.NewItem` in the C# order: the seasonal remap draws first
 /// (`Item.cs:49668-49714`), then `Item.Prefix(-1)` and the two integer
 /// velocity draws (`Item.cs:49749-49750`).
@@ -14190,7 +14171,11 @@ fn spawn_boss_potions_tail(app: &mut App, npc: &Npc) {
 /// life/mana roll + the per-type heart tail, the LAST call inside NPCLoot
 /// (`:78898`). The boss tail (`DoDeathEvents`, `:79505-79513`) is the
 /// separate [`spawn_boss_potions_tail`] call before `NPCLoot_DropMoney`.
-/// Every drop is an `Item.NewItem` on the `UpdateNPCs` stream.
+/// Every drop is an `Item.NewItem` on the `UpdateNPCs` stream. The C#
+/// spawns each drop inline, so its seasonal/prefix/velocity draws interleave
+/// with the count rolls that follow; this live path reimplements the order
+/// here (the same inline pattern as [`spawn_boss_potions_tail`]) instead of
+/// the deferred-`Vec` form in `npc_death_heals` (F1).
 fn spawn_heals(app: &mut App, npc: &Npc) {
     let net_id = crate::bestiary::try_entry_for_npc(npc.kind, npc.slime)
         .map(|e| e.net_id)
@@ -14200,22 +14185,11 @@ fn spawn_heals(app: &mut App, npc: &Npc) {
         .as_ref()
         .map(|p| (p.hp < p.max_hp, p.mana < p.mana_max, p.luck()))
         .unwrap_or((false, false, 0.0));
-    let heal_npc = crate::npc_death_heals::HealNpc {
-        net_id,
-        kind: net_id,
-        life_max: npc.max_hp,
-        damage: npc.damage_override.unwrap_or(npc.kind.contact_damage()),
-    };
-    let heal_player = crate::npc_death_heals::HealPlayer {
-        luck,
-        life_below_max: life_below,
-        mana_below_max: mana_below,
-    };
-    let rng = app.rngs.stream(RngKey::UpdateNpcs);
-    let mut out = Vec::new();
-    // `Main.expertMode` — the port models the classic world (the e25
-    // seam, the boss_bags constants-off note).
-    crate::npc_death_heals::drop_heals(&heal_npc, &heal_player, false, rng, &mut out);
+    let life_max = npc.max_hp;
+    let damage = npc.damage_override.unwrap_or(npc.kind.contact_damage());
+    // `Main.expertMode` — the port models the classic world (the e25 seam,
+    // the boss_bags constants-off note).
+    let expert = false;
     let (tenth, halloween, xmas) = (
         app.world
             .seeds
@@ -14227,7 +14201,201 @@ fn spawn_heals(app: &mut App, npc: &Npc) {
             .micro_seeds
             .contains(tr_core::seeds::MicroSeedFlags::ENDLESS_CHRISTMAS),
     );
-    emit_heal_drops(&mut app.items, rng, npc, out, tenth, halloween, xmas);
+    let rng = app.rngs.stream(RngKey::UpdateNpcs);
+    // `NPCLoot_DropCommonLifeAndMana` (`:79531-79557`): each star/heart is
+    // an inline `Item.NewItem`, so its draws precede the second
+    // `RollLuck(2)` gate (`:79553`).
+    // `:79534-79536`: 16/121 (else-branch) and 81 (`? 1 : 0`) all set num = 1.
+    let num = if net_id == 16 || net_id == 121 || net_id == 81 {
+        1
+    } else {
+        0
+    };
+    if num == 0 && tr_core::loot::roll_luck(rng, luck, 6) == 0 && life_max > 1 && damage > 0 {
+        if rng.next_range(0, 2) == 0 && mana_below {
+            emit_heal_drop(
+                &mut app.items,
+                rng,
+                npc,
+                crate::npc_death_heals::HealDrop { item: 184, stack: 1 },
+                tenth,
+                halloween,
+                xmas,
+            );
+        } else if rng.next_range(0, 2) == 0 && life_below {
+            emit_heal_drop(
+                &mut app.items,
+                rng,
+                npc,
+                crate::npc_death_heals::HealDrop { item: 58, stack: 1 },
+                tenth,
+                halloween,
+                xmas,
+            );
+        }
+    }
+    if num == 0
+        && tr_core::loot::roll_luck(rng, luck, 2) == 0
+        && life_max > 1
+        && damage > 0
+        && mana_below
+    {
+        emit_heal_drop(
+            &mut app.items,
+            rng,
+            npc,
+            crate::npc_death_heals::HealDrop { item: 184, stack: 1 },
+            tenth,
+            halloween,
+            xmas,
+        );
+    }
+    // `NPCLoot_DropHeals`' per-type switch (`:79101-79194`): every heart
+    // spawns inline, after its own count roll.
+    match net_id {
+        305..=314 | 329 | 330 => {
+            if tr_core::loot::roll_luck(rng, luck, 4) == 0 {
+                emit_heal_drop(
+                    &mut app.items,
+                    rng,
+                    npc,
+                    crate::npc_death_heals::HealDrop { item: 58, stack: 1 },
+                    tenth,
+                    halloween,
+                    xmas,
+                );
+            }
+        }
+        326 => {
+            if tr_core::loot::roll_luck(rng, luck, 6) == 0 {
+                emit_heal_drop(
+                    &mut app.items,
+                    rng,
+                    npc,
+                    crate::npc_death_heals::HealDrop { item: 58, stack: 1 },
+                    tenth,
+                    halloween,
+                    xmas,
+                );
+            }
+        }
+        315 => emit_heal_drop(
+            &mut app.items,
+            rng,
+            npc,
+            crate::npc_death_heals::HealDrop { item: 58, stack: 1 },
+            tenth,
+            halloween,
+            xmas,
+        ),
+        341 => {
+            let num2 = rng.next_range(5, 11);
+            for _ in 0..num2 {
+                emit_heal_drop(
+                    &mut app.items,
+                    rng,
+                    npc,
+                    crate::npc_death_heals::HealDrop { item: 58, stack: 1 },
+                    tenth,
+                    halloween,
+                    xmas,
+                );
+            }
+        }
+        338 | 339 | 340 => {
+            if tr_core::loot::roll_luck(rng, luck, 5) == 0 {
+                emit_heal_drop(
+                    &mut app.items,
+                    rng,
+                    npc,
+                    crate::npc_death_heals::HealDrop { item: 58, stack: 1 },
+                    tenth,
+                    halloween,
+                    xmas,
+                );
+            }
+        }
+        342 => {
+            if rng.next_range(0, 3) != 0 {
+                emit_heal_drop(
+                    &mut app.items,
+                    rng,
+                    npc,
+                    crate::npc_death_heals::HealDrop { item: 58, stack: 1 },
+                    tenth,
+                    halloween,
+                    xmas,
+                );
+            }
+        }
+        325 | 327 | 344 | 345 | 346 => {
+            let num2 = rng.next_range(0, 6) + 6;
+            for _ in 0..num2 {
+                emit_heal_drop(
+                    &mut app.items,
+                    rng,
+                    npc,
+                    crate::npc_death_heals::HealDrop { item: 58, stack: 1 },
+                    tenth,
+                    halloween,
+                    xmas,
+                );
+            }
+        }
+        267 => {
+            if rng.next_range(0, 2) == 0 && life_below {
+                emit_heal_drop(
+                    &mut app.items,
+                    rng,
+                    npc,
+                    crate::npc_death_heals::HealDrop { item: 58, stack: 1 },
+                    tenth,
+                    halloween,
+                    xmas,
+                );
+            }
+        }
+        13 | 14 | 15 => {
+            if rng.next_range(0, 4) == 0 && life_below {
+                emit_heal_drop(
+                    &mut app.items,
+                    rng,
+                    npc,
+                    crate::npc_death_heals::HealDrop { item: 58, stack: 1 },
+                    tenth,
+                    halloween,
+                    xmas,
+                );
+            }
+        }
+        116 | 117 | 118 | 119 => {
+            if !expert || rng.next_range(0, 5) == 0 {
+                emit_heal_drop(
+                    &mut app.items,
+                    rng,
+                    npc,
+                    crate::npc_death_heals::HealDrop { item: 58, stack: 1 },
+                    tenth,
+                    halloween,
+                    xmas,
+                );
+            }
+        }
+        139 => {
+            if rng.next_range(0, 2) == 0 {
+                emit_heal_drop(
+                    &mut app.items,
+                    rng,
+                    npc,
+                    crate::npc_death_heals::HealDrop { item: 58, stack: 1 },
+                    tenth,
+                    halloween,
+                    xmas,
+                );
+            }
+        }
+        _ => {}
+    }
 }
 /// `NPC.NPCLoot_DropCommonLifeAndMana` (`NPC.cs:79531-79557`): the
 /// heart/star drops every hostile NPC rolls on death. Returns the item
