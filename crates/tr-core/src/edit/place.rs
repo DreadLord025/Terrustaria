@@ -16,6 +16,14 @@ use crate::world::World;
 /// Places a block/torch into an empty cell, preserving the wall. The caller checks
 /// reach, support and player overlap.
 pub fn place_tile(world: &mut World, x: i32, y: i32, kind: u16) -> bool {
+    // `WorldGen.cs:59349-59352` - `if (num >= TileID.Count) return false;`,
+    // the very first gate: an out-of-range kind from the net packet 17 read
+    // (`:1165-1174`, `e.value` is an arbitrary `i16`) used to land in the
+    // write below and then panic on `LARGE_FRAMES[kind]` during the re-frame
+    // (`framing.rs:1453`). Vanilla refuses before touching the cell.
+    if kind as usize >= crate::tiledata::TILE_COUNT {
+        return false;
+    }
     // S1-P-i42 — the torch family rides its own arm (`WorldGen.PlaceTile`
     // case 4, style 0): the support gate + the liquid gate + `frameY =
     // 22 * style` + `CheckTorch`, exactly like the item-use path
