@@ -52,6 +52,17 @@ pub struct PlayerEntry {
     /// (`Player.cs:54820-54824`, the read at `:55340-55362` ≥ 114) — the
     /// App's `favorite_slots` hydrate from these on Play (BUG-03).
     pub inv_favorites: u64,
+    /// `Player.playTime`'s `TimeSpan.Ticks` (`Player.cs:55150-55152`, read at
+    /// `player_file.rs:995`). The card formats `ticks / 10_000_000` seconds
+    /// (`UICharacterListItem.cs:376-379`, B3). `0` for the session/fake/damaged
+    /// entries (no saved play time).
+    pub play_time_ticks: i64,
+    /// `PlayerFileData.LastPlayed` (`PlayerFileData.cs:38`) —
+    /// `DateTime.FromBinary(Player.lastTimePlayerWasSaved)`, the same binary the
+    /// `player_file` tail reads (`player_file.rs:221`). The
+    /// `UICharacterSelect.cs:149-151` `LastPlayed descending` sort key. `0` for
+    /// disk-less/damaged entries (earliest, so they sort after real saves).
+    pub last_played: i64,
     /// The appearance the character-select preview draws
     /// (`UICharacter.cs:104-119`'s `Main.PlayerRenderer.DrawPlayer`, BUG-02).
     /// `PlayerFile`'s seven RGB triplets read at `player_file.rs:238-242`
@@ -356,6 +367,9 @@ pub fn list_players(
             // `new Player()`'s colour initializers (`Player.cs:2554-2566`).
             appearance: Appearance::default(),
             inv_favorites: 0,
+            // No `.plr` behind a fake: `TimeSpan.Zero` and no saved timestamp.
+            play_time_ticks: 0,
+            last_played: 0,
         });
     }
     let mut disk = Vec::new();
@@ -394,6 +408,9 @@ pub fn list_players(
                             path: Some(path),
                             appearance: Appearance::default(),
                             inv_favorites: 0,
+                            // The unreadable card has no saved tail.
+                            play_time_ticks: 0,
+                            last_played: 0,
                         });
                         continue;
                     }
@@ -420,6 +437,9 @@ pub fn list_players(
                             path: Some(path),
                             appearance: Appearance::default(),
                             inv_favorites: 0,
+                            // The unreadable card has no saved tail.
+                            play_time_ticks: 0,
+                            last_played: 0,
                         });
                         continue;
                     }
@@ -452,6 +472,11 @@ pub fn list_players(
                         ],
                     },
                     inv_favorites: file.inv_favorites,
+                    // `Player.playTime` ticks and `LastPlayed`
+                    // (`lastTimePlayerWasSaved`) ride the `.plr` tail
+                    // (`player_file.rs:995`/`:221`); B3/B4.
+                    play_time_ticks: file.play_time_ticks,
+                    last_played: file.last_saved_binary,
                 });
             }
         }
@@ -592,14 +617,15 @@ fn delete_if_exists(path: &Path) -> std::io::Result<()> {
 
 /// `UICharacterSelect.UpdatePlayersList` (`UICharacterSelect.cs:146-157`):
 /// `orderby x.IsFavorite descending, x.LastPlayed descending, x.Name,
-/// x.GetFileName()`. The port has no play times and `PlayerEntry` carries no
-/// filename — the list's own order (the `list_players` construction order)
-/// stands in for both keys, so the stable sort reduces to favourite-first,
-/// then name.
+/// x.GetFileName()`. `LastPlayed` is live from the `.plr` tail
+/// (`PlayerFileData.cs:38`), so the recency key sorts between favourite and
+/// name; the filename tie-break is still the insertion order (`F10`, out of
+/// this cluster), so the stable sort keeps that order on a full tie.
 pub fn sort_players(players: &mut [PlayerEntry]) {
     players.sort_by(|a, b| {
         b.is_favorite
             .cmp(&a.is_favorite)
+            .then_with(|| b.last_played.cmp(&a.last_played))
             .then_with(|| a.name.cmp(&b.name))
     });
 }
