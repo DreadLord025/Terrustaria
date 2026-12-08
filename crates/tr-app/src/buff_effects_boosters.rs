@@ -9,10 +9,13 @@
 //! `buff_effects_accessory.rs`/`buff_effects_misc.rs`. This module is a PURE
 //! effect table — `apply_booster_effect_arm` matches one `buffType[j]` id and
 //! folds its stat/flag writes into a `BoosterEffects` accumulator, exactly
-//! like the C# arm writes into the `Player` fields. The persistent counters
-//! (`beetleOrbs`, `solarShields`, the three nebula levels, the ice-barrier
-//! frame pair) live in `BoosterState` — the caller keeps them across ticks
-//! like the C# `Player` fields. The slot mutations (`buffTime[j] = 5`, the
+//! like the C# arm writes into the `Player` fields. The ice-barrier frame
+//! pair (`iceBarrierFrameCounter`/`iceBarrierFrame`) is the only genuinely
+//! per-player persistent counter; `beetleOrbs`, `solarShields` and the three
+//! nebula levels are re-zeroed by `ResetEffects` every frame
+//! (`Player.cs:18501-18505`, `:18755`), so [`BoosterState::reset_effects`]
+//! must run before each tick's scan, exactly as the C# does. The slot
+//! mutations (`buffTime[j] = 5`, the
 //! tier `DelBuff` sweeps, the nebula step-down, the ice-barrier delete) run
 //! on `BuffSlots` directly, the `update_summon_buff_arms` shape; the
 //! `player.rs` scan wiring rides the waves' merge step.
@@ -56,11 +59,14 @@ pub struct BoosterEffectContext {
     pub latest_mana_potion_duration: f32,
 }
 
-/// The persistent counters the block reads/writes across ticks — the C#
-/// `Player` fields `beetleOrbs`/`solarShields`/`nebulaLevel*`/
-/// `iceBarrierFrameCounter`/`iceBarrierFrame`. The caller keeps one of these
-/// per player; `ResetEffects` does NOT clear them in the C# (they persist
-/// while the buff family is absent), so the port does not either.
+/// The booster counters the block reads/writes — the C# `Player` fields
+/// `beetleOrbs`/`solarShields`/`nebulaLevel*`/`iceBarrierFrameCounter`/
+/// `iceBarrierFrame`. `ResetEffects` re-zeroes the three orb counters every
+/// frame (`Player.cs:18501-18505`, `:18755`), so callers must run
+/// [`BoosterState::reset_effects`] before seeding the tick; only the
+/// ice-barrier frame pair survives across ticks (no `ResetEffects` write
+/// touches it — `iceBarrier` itself is cleared at `:18446`, the frames are
+/// not).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct BoosterState {
     /// `beetleOrbs` (`:10365`/`:10430`) — shared by BOTH beetle families.
@@ -77,6 +83,23 @@ pub struct BoosterState {
     pub ice_barrier_frame_counter: i32,
     /// `iceBarrierFrame` (`:10473-10477`) — the 12-frame cycle.
     pub ice_barrier_frame: i32,
+}
+
+impl BoosterState {
+    /// The `ResetEffects` half of the contract (`Player.cs:18501-18505`,
+    /// `:18755`): the beetle/solar orbs and the three nebula levels start from
+    /// zero every frame. The ice-barrier frame pair is NOT reset (the C# only
+    /// clears the `iceBarrier` flag at `:18446`). The live wiring already
+    /// builds a fresh state per tick; this is the explicit contract for any
+    /// caller that stores one on `Player`.
+    #[allow(dead_code)]
+    pub fn reset_effects(&mut self) {
+        self.beetle_orbs = 0;
+        self.solar_shields = 0;
+        self.nebula_level_life = 0;
+        self.nebula_level_mana = 0;
+        self.nebula_level_damage = 0;
+    }
 }
 
 /// One tick's accumulated writes of the booster block. Flags OR, stats ADD
