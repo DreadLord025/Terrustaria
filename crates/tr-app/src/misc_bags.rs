@@ -35,8 +35,9 @@
 //!   each herb's stack is `Next(2,5)` + a 1/3-gated `Next(1,5)` add
 //!   (`:9434-9438`) — the add draw only inside the gate.
 //! - The Shadow Lockbox's weapon list swaps 112 → 683 on the remix
-//!   seed (`:9318-9321`); the pick is `NextFromList` = one
-//!   `Next(5)` (`UnifiedRandom.cs:1213-1216`).
+//!   seed (`:9318-9321`); the C# draws the classic list FIRST
+//!   (unconditionally) and only then redraws the remix list, so a remix
+//!   open consumes TWO `Next(5)` draws (`UnifiedRandom.cs:1213-1216`).
 //! - The Lock Box's `Next(7)` switch: 0 and the default BOTH map to
 //!   164 (the Handgun) — 164 lands 2/7 (`:9338-9347`); case 4 swaps
 //!   157 → 2623 on remix; the getGoodWorld gate (`:9356`) draws its
@@ -89,8 +90,15 @@ pub fn consume_item_loc(
         }
     }
     if let Some(vault) = void_bag {
+        // `Player.FindItem(type, collection)` (`Player.cs:56008-56017`)
+        // gates each vault slot on the INVENTORY slot at the same index
+        // being non-empty (`inventory[i].stack > 0`), not on the vault
+        // stack alone.
         for (i, s) in vault.iter().enumerate() {
-            if s.count > 0 && s.kind == kind {
+            if s.count > 0
+                && s.kind == kind
+                && inventory.get(i).is_some_and(|slot| slot.count > 0)
+            {
                 return Some(CarryLoc::VoidBag(i));
             }
         }
@@ -214,12 +222,12 @@ pub fn open_shadow_lockbox<R: PrefixRandom + ?Sized>(
     out: &mut Vec<BagGrant>,
 ) {
     // `:9314-9316` — the degenerate one-pass while.
-    // `:9317-9321` — NextFromList = one Next(5) over the list.
-    let item = if remix {
-        [274, 220, 683, 218, 3019][rng.next_max(5) as usize]
-    } else {
-        [274, 220, 112, 218, 3019][rng.next_max(5) as usize]
-    };
+    // `:9317-9321` — NextFromList = one Next(5); the classic pick is
+    // ALWAYS drawn, and a remix world then redraws from the remix list.
+    let mut item = [274, 220, 112, 218, 3019][rng.next_max(5) as usize];
+    if remix {
+        item = [274, 220, 683, 218, 3019][rng.next_max(5) as usize];
+    }
     quick_spawn(rng, out, item, 1);
     if rng.next_max(5) == 0 {
         quick_spawn(rng, out, 5010, 1); // Treasure Magnet (`:9323-9326`)
