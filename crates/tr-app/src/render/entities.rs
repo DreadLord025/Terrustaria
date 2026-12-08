@@ -618,9 +618,13 @@ pub(crate) struct NpcAssets {
     pub(crate) dd2_bombers: Option<BgTex>,
     pub(crate) dd2_bombers_t2: Option<BgTex>,
     pub(crate) dd2_bombers_t3: Option<BgTex>,
-    /// `NPC_561/562/563` — the DD2 javelin throwers (14-frame strips of
-    /// 84x76).
+    /// `NPC_561` — the DD2 javelin throwers' tier-1 sheet (14-frame strips
+    /// of 84x1064). `NPC_562`/`NPC_563` ship distinct tier-2/tier-3 art
+    /// (different bytes, not a lookup-table alias), so each tier loads its
+    /// own field.
     pub(crate) dd2_javelins: Option<BgTex>,
+    pub(crate) dd2_javelins_t2: Option<BgTex>,
+    pub(crate) dd2_javelins_t3: Option<BgTex>,
     /// `NPC_552/554` — the DD2 goblin tiers 1 and 3 (their own sheets).
     pub(crate) dd2_goblin_t1: Option<BgTex>,
     pub(crate) dd2_goblin_t3: Option<BgTex>,
@@ -1290,6 +1294,8 @@ pub(crate) fn make_npc_assets(atlas: &Atlas) -> NpcAssets {
         dd2_bombers_t2: npc_tex(atlas, "NPC_556"),
         dd2_bombers_t3: npc_tex(atlas, "NPC_557"),
         dd2_javelins: npc_tex(atlas, "NPC_561"),
+        dd2_javelins_t2: npc_tex(atlas, "NPC_562"),
+        dd2_javelins_t3: npc_tex(atlas, "NPC_563"),
         dd2_goblin_t1: npc_tex(atlas, "NPC_552"),
         dd2_goblin_t3: npc_tex(atlas, "NPC_554"),
         dd2_skeletons: npc_tex(atlas, "NPC_566"),
@@ -1708,8 +1714,12 @@ fn npc_add_height(n: &Npc) -> f32 {
         EaterOfSouls => 26.0,
         // `:22029-22032` 173 (the Crimera) 26.
         Crimera => 26.0,
+        // `:22033-22036` 94 (the Corruptor) 14.
+        Corruptor => 14.0,
         // `:22013-22016` 205 (the Moth) 8. The Moss Hornet (176) has no row.
         Moth => 8.0,
+        // `:22017-22020` 182 (the FloatyGross) 24.
+        FloatyGross => 24.0,
         // `:22037-22040` 7/8/9 (the Devourer's segments) 13. Zombie (3) has
         // NO arm — the default 0 (`Main.cs:22004`).
         DevourerHead | DevourerBody | DevourerTail => 13.0,
@@ -1717,12 +1727,19 @@ fn npc_add_height(n: &Npc) -> f32 {
         DiggerHead | DiggerBody | DiggerTail | SeekerHead | SeekerBody | SeekerTail => 13.0,
         // `NPC.cs:22065-22068`: SolarCrawltipede head/body/tail 18.
         SolarCrawltipedeHead | SolarCrawltipedeBody | SolarCrawltipedeTail => 18.0,
-        // `NPC.cs:22121-22124`: DesertScorpionWall (531) 10.
-        DesertScorpionWall => 10.0,
+        // `NPC.cs:22121-22124`: DesertScorpionWall (531) and the wall
+        // crawlers 165/237/238/240 all take the 10-px row.
+        DesertScorpionWall
+        | WallCreeperWall
+        | JungleCreeperWall
+        | BlackRecluseWall
+        | BloodCrawlerWall => 10.0,
         // `:22049-22052` 10/11/12 (the Giant Worm's segments) 8.
         GiantWormHead | GiantWormBody | GiantWormTail => 8.0,
         // `:22053-22056` 13/14/15 (the Eater of Worlds' segments) 26.
         EaterOfWorldsHead | EaterOfWorldsBody | EaterOfWorldsTail => 26.0,
+        // `:22057-22060` 175 (the AngryTrapper) 4.
+        AngryTrapper => 4.0,
         // `:22061-22064` 520 (the Martian Walker) 2.
         MartianWalker => 2.0,
         // `:22069-22072` 48 (the Harpy) 32.
@@ -1746,6 +1763,8 @@ fn npc_add_height(n: &Npc) -> f32 {
         IceBat | Lavabat | VampireBat => 10.0,
         // `:22113-22116` 152 (the Giant Flying Fox) 6.
         GiantFlyingFox => 6.0,
+        // `:22117-22120` 153/154 (the Giant/Ice Tortoise) 2.
+        GiantTortoise | IceTortoise => 2.0,
         // `:22089-22092` 65 (the Shark) 5.
         Shark => 5.0,
         // `:22093-22096` 69 (the Antlion) 4.
@@ -1766,6 +1785,10 @@ fn npc_add_height(n: &Npc) -> f32 {
         }
         // `:22133-22136` 134-136 (the Destroyer's segments).
         TheDestroyer | TheDestroyerBody | TheDestroyerTail => 30.0,
+        // `:22137-22140` 169 (the IceElemental) 8.
+        IceElemental => 8.0,
+        // `:22141-22144` 174 (the Herpling) 6.
+        Herpling => 6.0,
         // `:22145-22148` 369 (the Angler) 2.
         Angler => 2.0,
         // `:22149-22152` 376 (the Sleeping Angler) 6.
@@ -1776,6 +1799,13 @@ fn npc_add_height(n: &Npc) -> f32 {
         WaterStrider | GoldWaterStrider => 2.0,
         // `:22021-22024` 178 (the Steampunker) 2.
         Steampunker => 2.0,
+        // `:22161-22170` — the post-chain `switch` subtracts 2 from the
+        // five armored-bones kinds (269/270/271/274/277).
+        RustyArmoredBonesAxe
+        | RustyArmoredBonesFlail
+        | RustyArmoredBonesSword
+        | BlueArmoredBonesMace
+        | HellArmoredBones => -2.0,
         _ => 0.0,
     };
     // `:22174`: the `townNPC && ai[0] == 5` sitting row — a `num -= 4`
@@ -1897,8 +1927,9 @@ fn npc_anchor_nudge(n: &Npc) -> f32 {
     let mut num47 = npc_add_height(n);
     let mut num45 = 0.0;
     match n.kind {
-        // The vanilla's 124 — the port's `Mechanic` kind — at `:23000`.
-        Mechanic | BoundMechanic => num46 = 2.0,
+        // `:22995-22998` — the vanilla 108/124/625 (the Wizard, the
+        // Mechanic and the Sea Turtle): `num46 = 2`.
+        Mechanic | BoundMechanic | Wizard | SeaTurtle => num46 = 2.0,
         // W4-c10 roster tail — `:22999-23002`: the Worm 357's draw nudge
         // is its FindFrame `localAI[0]` marker (−2 flat, 0 on a slope —
         // `NPC.cs:72779`/`:72820`/`:72824`). ONLY 357 carries the arm;
@@ -1907,6 +1938,10 @@ fn npc_anchor_nudge(n: &Npc) -> f32 {
         // `num46 = 2` (`:23019-23021`) rides the shared row below (the
         // Mechanic/MoonLordCore reused-id precedent).
         Worm => num46 = n.local_ai[0],
+        // `:23007-23010` — 537 (the Sand Slime): `num46 = 2`.
+        SandSlime => num46 = 2.0,
+        // `:23015-23018` — 490 (the Drippler): `num46 = 4`.
+        Drippler => num46 = 4.0,
         // `:23020` — 484's `num46 = 2` (W4-c10: the EnchantedNightcrawler
         // shares the vanilla id — the C# switch keys on `type`).
         EnchantedNightcrawler => num46 = 2.0,
@@ -1920,6 +1955,11 @@ fn npc_anchor_nudge(n: &Npc) -> f32 {
         // group draws its own arm — the cited draw-side skip), so the
         // -6 stands alone here too.
         FlyingAntlion => num46 = -6.0,
+        // `:23035-23038` — 606 (the Maggot): `num46 -= 2` (net -2).
+        Maggot => num46 -= 2.0,
+        // `:23039-23042` — 612/613 (the water striders): `num46 -= 2`,
+        // which cancels the `NPCAddHeight` +2 and yields the C#'s 0.
+        WaterStrider | GoldWaterStrider => num46 -= 2.0,
         // W4-c3 — `:23100-23114`'s `case 694`: the Water Bolt Mimic's
         // `num46 -= 2`, plus the book-state adds (closed +16, wake-up the
         // `(int)(16 * num48)` fade). `num48 = 1 - clamp(frame.Y / 40 / 17)`
@@ -1952,6 +1992,11 @@ fn npc_anchor_nudge(n: &Npc) -> f32 {
         // 10 dry / 6 wet (the c4e research/148 keeper fold; the W4-d43
         // Orca kind exposes it).
         Orca => num46 = if n.wet { 6.0 } else { 10.0 },
+        // `:23060-23071` — 626/627 (the Seahorse pair): dry `num46 = 2`,
+        // wet `num46 = -2` (the wet `halfSize` pivot override is
+        // pivot-only — see `boss_half_size`'s contract — and these kinds
+        // do not rotate, so it has no draw-side effect).
+        Seahorse | GoldSeahorse => num46 = if n.wet { -2.0 } else { 2.0 },
         // `:23077-23091` — the `num47` adds of the same switch.
         Plantera => num47 += 26.0,
         BrainOfCthulhu => num47 += 50.0 * n.scale,
@@ -6045,11 +6090,17 @@ pub(crate) fn draw_npcs(
             NpcKind::MoonLordFreeEye => ml_origin_draw(assets.npc_sheet(400), 4, n, w, h, [40.0, 40.0]),
             NpcKind::MoonLordLeechBlob => generic_anchor(assets.npc_sheet(401), 1, n, w, h),
             // The javelin throwers: NPC_561/562/563 are 84x1064 with 14 rows
-            // (`Main.npcFrameCount[561..563] = 14`) — the v1 read the
-            // bombers' NPC_556 sheet and divided by 14, drawing a 52-px
-            // slice of a 46-px-wide sheet inside a 26x52 box.
-            NpcKind::DD2JavelinT1 | NpcKind::DD2JavelinT2 | NpcKind::DD2JavelinT3 => {
+            // (`Main.npcFrameCount[561..563] = 14`). The C# draws
+            // `TextureAssets.Npc[type]` (`Main.cs:23166-23168`), and the three
+            // tiers are distinct sheets, so each kind selects its own field.
+            NpcKind::DD2JavelinT1 => {
                 generic_anchor(assets.dd2_javelins.as_ref(), 14, n, w, h)
+            }
+            NpcKind::DD2JavelinT2 => {
+                generic_anchor(assets.dd2_javelins_t2.as_ref(), 14, n, w, h)
+            }
+            NpcKind::DD2JavelinT3 => {
+                generic_anchor(assets.dd2_javelins_t3.as_ref(), 14, n, w, h)
             }
             NpcKind::MartianWalker => (
                 assets.martian_walker_big.as_ref(),
