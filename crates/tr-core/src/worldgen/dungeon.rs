@@ -1111,6 +1111,13 @@ fn generate_hall(
                 if !in_world(world, m, n, 0) {
                     continue;
                 }
+                // `:689-696`: the existing dungeon wall is preserved and a
+                // `CanRemoveTileAt` miss (wall 350) skips the cell.
+                let pre_wall = world.tiles[world.index(m, n)].wall;
+                let keep_dungeon_wall = super::dungeon_features::is_dungeon_wall(pre_wall);
+                if !room_can_remove_tile(&world.tiles[world.index(m, n)]) {
+                    continue;
+                }
                 if cracked_flag {
                     let t = &world.tiles[world.index(m, n)];
                     if (t.active() || !super::dungeon_features::is_dungeon_wall(t.wall)) && n < uw {
@@ -1126,7 +1133,7 @@ fn generate_hall(
                     *t = Tile::default();
                     t.wall = wall_keep;
                 }
-                if n < uw {
+                if n < uw && !keep_dungeon_wall {
                     change_wall_type(tile_mut_at(world, m, n), wall, false);
                 }
             }
@@ -2745,13 +2752,20 @@ fn generate_entrance_hall(
     from: (f64, f64),
     to: (f64, f64),
     steps: i32,
-    strength: i32,
     brick: u16,
     cracked: u16,
     wall: u16,
     max_y: i32,
     r: &mut HallSeed,
 ) {
+    // `LegacyEntranceDungeonHall.cs:33`/`:38`: the per-hall seed ALWAYS draws
+    // `Next(5, 9)` (the strength) and `Next(10, 30)` (the steps) before the
+    // `calculated` override. The override then uses `base.Steps` (the
+    // `ceil(distance)` the caller passes) and this `Next(5, 9)` is the
+    // strength (`base.Strength` from `CalculateHall`).
+    let strength = r.range(5, 9);
+    let _drawn_steps = r.range(10, 30);
+    let strength = strength as i32;
     // `(EndPosition - StartPosition).SafeNormalize(Vector2D.UnitX)` — a zero
     // vector keeps the C#'s fallback of the unit X.
     let (vx, vy) = (to.0 - from.0, to.1 - from.1);
@@ -2841,7 +2855,7 @@ fn walk_entrance_hall(
     entrance: (f64, f64),
     dist: i32,
     amount_passed: &mut i32,
-    strength: i32,
+    _strength: i32,
     brick: u16,
     cracked: u16,
     wall: u16,
@@ -2857,6 +2871,11 @@ fn walk_entrance_hall(
         current.0 + (entrance.0 - current.0) * t,
         current.1 + (entrance.1 - current.1) * t,
     );
+    // `LegacyEntranceDungeonHall.cs:113-119`: the precalculated arm overrides
+    // the step count with `ceil(|End - Start|)`, so the first segment walks
+    // the whole straight line and a zero-length segment walks none (`:133`).
+    let (dx, dy) = (end.0 - current.0, end.1 - current.1);
+    let steps = (dx * dx + dy * dy).sqrt().ceil() as i32;
     // `:532` — the segment's fresh hall seed.
     let seed = gen_rand.next_i32();
     let mut hall = HallSeed::from_i32(seed);
@@ -2864,8 +2883,7 @@ fn walk_entrance_hall(
         world,
         current,
         end,
-        num,
-        strength,
+        steps,
         brick,
         cracked,
         wall,
