@@ -69,9 +69,12 @@ pub struct Settings {
     pub highlight_new_items: bool,
     /// `Main.MouseShowBuildingGrid`.
     pub tile_grid: bool,
-    /// `Main.GamepadDisableInstructionsDisplay`, persisted under the same name
-    /// (`Put` `Main.cs:4151`, `Get` `:4427`) — the port's old key was
-    /// `"GamepadInstructions"`.
+    /// "Gamepad instructions shown" — the negation of
+    /// `Main.GamepadDisableInstructionsDisplay` (`Main.cs:285`, default `false`),
+    /// which is persisted under that key (`Put` `Main.cs:4151`, `Get` `:4427`);
+    /// the port's old key was `"GamepadInstructions"`. `parse`/`to_json` invert
+    /// at the boundary so the field stays "shown" (true prints `menu[242]` "On",
+    /// `Main.cs:49935`), matching the row in `menu/pages.rs:333`.
     pub gamepad_instructions: bool,
     /// `Main.bgScroll` (`Main.cs:2429`, a plain static): the "Parallax" slider
     /// value, 0..=100 — the bar stores `(int)(value * 100f)` (`Main.cs:51642`)
@@ -340,6 +343,9 @@ impl Default for Settings {
             placement_preview: true,
             highlight_new_items: true,
             tile_grid: false,
+            // `!Main.GamepadDisableInstructionsDisplay` — the C# field defaults
+            // to `false` (`Main.cs:285`) and `:49935` prints `menu[242]` "On"
+            // for it; the port stores the shown bit.
             gamepad_instructions: true,
             parallax_scroll: 60,
             // `Main.FrameSkipMode = FrameSkipMode.Subtle` (`Main.cs:67204`), i.e.
@@ -473,7 +479,9 @@ impl Settings {
     /// included — to `false`, where vanilla's `Preferences.Get` would keep the
     /// field default on a `Convert.ChangeType` failure
     /// (`Terraria/IO/Preferences.cs:176-190`). That coercion is port-wide and
-    /// pre-existing, so each alias arm behaves exactly like its vanilla sibling.
+    /// pre-existing, so each alias arm behaves exactly like its vanilla sibling
+    /// (the one exception is `"GamepadInstructions"`, whose vanilla sibling is
+    /// the inverted "disable" flag — see that arm).
     pub fn parse(text: &str) -> Self {
         let mut me = Self::default();
         for line in text.lines() {
@@ -549,10 +557,14 @@ impl Settings {
                 "MouseShowBuildingGrid" => me.tile_grid = boolean(value),
                 // `configuration.Put("GamepadDisableInstructionsDisplay",
                 // Main.GamepadDisableInstructionsDisplay)` (`Main.cs:4151`),
-                // read back at `:4427`; the port's old key `"GamepadInstructions"`
-                // appears nowhere in the original — like every other legacy
-                // spelling paired here, it was the port's own invention.
-                "GamepadDisableInstructionsDisplay" => me.gamepad_instructions = boolean(value),
+                // read back at `:4427`. The stored flag is "disable" while this
+                // field is "shown" (true prints `menu[242]` "On", `:49935`), so
+                // the vanilla key inverts at the boundary. The port's old key
+                // `"GamepadInstructions"` appears nowhere in the original —
+                // like every other legacy spelling paired here, it was the
+                // port's own invention — and it already meant "shown", so it
+                // keeps the direct read.
+                "GamepadDisableInstructionsDisplay" => me.gamepad_instructions = !boolean(value),
                 "GamepadInstructions" => me.gamepad_instructions = boolean(value),
                 // `configuration.Get("BackgroundParallax", ref Main.bgScroll)`
                 // (`Main.cs:4407`); the slider only writes 0..=100 (`:51642`).
@@ -865,7 +877,8 @@ impl Settings {
             self.placement_preview,
             self.highlight_new_items,
             self.tile_grid,
-            self.gamepad_instructions,
+            // The field is "shown"; the key stores "disable" (`Main.cs:4151`).
+            !self.gamepad_instructions,
             self.parallax_scroll,
             self.frame_skip,
             // The stored byte is the C# ordinal, so Color (the port's 0) goes
