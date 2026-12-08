@@ -247,14 +247,23 @@ pub fn drain_retaliate(
             let (kind, strong) = bee_type(p, rng);
             let dmg = bee_damage(strong, base, rng);
             let kb = bee_kb(strong, 0.0);
-            pool.spawn(
+            // `Projectile.NewProjectile` runs `SetDefaults`, so the bee/giant
+            // bee rows (8x8 / 16x16, penetrate 3 / 4, extraUpdates 3,
+            // timeLeft 600 / 660, the 181 group-static pair) apply
+            // (`Projectile.cs:2673-2685`, `:6172-6184`). The raw `spawn`
+            // skipped them; the data helper is the same one the Bee Gun and
+            // Bee Arrow swarm use.
+            pool.spawn_with_data_ai_owned(
                 kind,
                 owner,
-                Vec2::new(req.x, req.y),
-                Vec2::new(vx, vy),
+                req.x,
+                req.y,
+                vx,
+                vy,
                 dmg,
                 kb,
-                false,
+                0.0,
+                0.0,
             );
         }
         // `:38515`: `AddBuff(48, 300)` — Honey.
@@ -374,6 +383,13 @@ pub fn drain_football(
             ) {
                 pool.set_ai1(idx, 1.0);
                 pool.set_ai2(idx, stack as f32);
+                // `Projectile.cs:8267-8274`: the 861 row has no `proj_data`
+                // entry, so apply its `SetDefaults` box here (10x10,
+                // friendly; aiStyle 2 is kind-keyed).
+                let p = &mut pool.slots_mut()[idx];
+                p.w = 10.0;
+                p.h = 10.0;
+                p.friendly = true;
             }
             *slot = crate::item::EMPTY_SLOT;
         }
@@ -391,6 +407,11 @@ pub fn drain_football(
         ) {
             pool.set_ai1(idx, 1.0);
             pool.set_ai2(idx, stack as f32);
+            // The 861 `SetDefaults` box (see the inventory arm above).
+            let p = &mut pool.slots_mut()[idx];
+            p.w = 10.0;
+            p.h = 10.0;
+            p.friendly = true;
         }
         *mouse_item = crate::item::EMPTY_SLOT;
     }
