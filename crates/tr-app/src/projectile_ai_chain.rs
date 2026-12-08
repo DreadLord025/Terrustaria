@@ -293,10 +293,13 @@ pub(crate) fn chain_step(
             // velocity reversal (only 3/109 reverse).
             p.ai[0] = 1.0;
             p.net_update = true;
-            // `:19571` — the Dig thud (the int-id overload).
-            if p.wants_sound.is_none() {
-                p.wants_sound = Some((0, 0, p.pos.x, p.pos.y, 0.0, 1.0));
-            }
+            // `:19571` — the Dig thud (the int-id overload). The C#
+            // plays it unconditionally after the AI body, so never gate
+            // on an empty slot: the only in-module cue the tick can
+            // park is the 262's Item14 burst, which lives in the return
+            // state — that state clears `tileCollide` above, so it
+            // cannot reach this block on the same tick.
+            p.wants_sound = Some((0, 0, p.pos.x, p.pos.y, 0.0, 1.0));
         }
     }
     // `UpdatePosition` (`:20445`): integrate the POST-bounce velocity.
