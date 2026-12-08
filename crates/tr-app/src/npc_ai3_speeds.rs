@@ -621,6 +621,8 @@ mod tests {
             below_surface: true,
             can_hit_target: true,
             def_damage: 20,
+            expert: false,
+            remix: false,
         }
     }
 
