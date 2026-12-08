@@ -302,21 +302,36 @@ fn lerp_value(from: f32, to: f32, t: f32) -> f32 {
 
 /// `NextHorizonRenderer.GetGradientRect` (`NextHorizonRenderer.cs:72-77`): the
 /// screen-space rect stretched over the sunrise/sunset sheets and the layer-3
-/// colorgradient wash. `view_top` is `Main.screenPosition.Y`.
-fn horizon_gradient_rect(view_top: f32, world_surface: f64, screen: Vec2) -> [f32; 4] {
+/// colorgradient wash. `view_top` is `Main.screenPosition.Y`. The C# rect is in
+/// the background's LOGICAL px (`screenWidth/Height = original / RenderZoom`) and
+/// is drawn under `BackgroundViewMatrix` (`zoom = bg_zoom`); the logical `top`
+/// and `400` are converted to the framebuffer the helper expects, while
+/// `screen.x/y` are already framebuffer px.
+fn horizon_gradient_rect(
+    view_top: f32,
+    world_surface: f64,
+    screen: Vec2,
+    zoom: f32,
+) -> [f32; 4] {
     let lerp = lerp_value(40.0, world_surface as f32, view_top / 16.0);
     let top = (((1.0 - lerp) * 400.0) as i32).max(0) - 400;
-    [0.0, top as f32, screen.x, screen.y + 400.0]
+    [0.0, top as f32 * zoom, screen.x, screen.y + 400.0 * zoom]
 }
 
 /// `BackgroundGradientDrawer.GetGradientRect` (`BackgroundGradientDrawer.cs:51-56`):
-/// the dither overlay's own rect (a slower vertical slide than the horizon).
-fn drawer_gradient_rect(view_top: f32, world_surface: f64, screen: Vec2) -> [f32; 4] {
+/// the dither overlay's own rect (a slower vertical slide than the horizon); same
+/// logical-to-framebuffer conversion as [`horizon_gradient_rect`].
+fn drawer_gradient_rect(
+    view_top: f32,
+    world_surface: f64,
+    screen: Vec2,
+    zoom: f32,
+) -> [f32; 4] {
     // The C# literal is `0.10000000149011612` (the f32 0.1 promoted to double).
     let val =
         ((world_surface * 16.0 - view_top as f64 - 2400.0) * 0.1f32 as f64) as i32;
     let top = val.max(0) - 400;
-    [0.0, top as f32, screen.x, screen.y + 400.0]
+    [0.0, top as f32 * zoom, screen.x, screen.y + 400.0 * zoom]
 }
 
 /// `Color * float` (`Color.cs`): each channel truncates, alpha included. The
@@ -436,13 +451,13 @@ fn draw_horizon(
     let idx = horizon_phase(world.moon_phase, day, time) % 4;
     let (sunset, sunrise) =
         horizon_visibilities(time, day, atmo, cloud_alpha, mushroom, eclipse);
-    let rect = horizon_gradient_rect(view_top, world.world_surface, screen);
+    let rect = horizon_gradient_rect(view_top, world.world_surface, screen, zoom);
     let rect_size = [rect[2], rect[3]];
 
     // `:93-96`: `foreach (BackgroundGradientDrawer drawer in SunGradients.BackgroundDrawers) drawer.Draw();`
     if background_enabled {
         if let Some(dither) = sky.colorgradient_dither {
-            let draw_rect = drawer_gradient_rect(view_top, world.world_surface, screen);
+            let draw_rect = drawer_gradient_rect(view_top, world.world_surface, screen, zoom);
             for (row, (color, slot, ids)) in background_gradient_drawers(world).iter().enumerate() {
                 let weight = bg_alpha_front[*slot];
                 if weight <= 0.0 {
@@ -534,7 +549,7 @@ fn draw_surface_layer(
     let idx = horizon_phase(world.moon_phase, day, time) % 4;
     let (sunset, sunrise) =
         horizon_visibilities(time, day, atmo, cloud_alpha, mushroom, eclipse);
-    let rect = horizon_gradient_rect(view_top, world.world_surface, screen);
+    let rect = horizon_gradient_rect(view_top, world.world_surface, screen, zoom);
     let size = [rect[2], rect[3]];
     // `:143-146`: `array[0] * num * visibility * 0.6f`, num = 1 at layer 3.
     let sunrise_first = sun_gradients::SUNRISES_FIRST[idx];
@@ -1182,8 +1197,10 @@ fn draw_cloud_pass(
         // the UNSCALED half-size offset cancels the origin, so the sprite's
         // top-left lands at `(X, cY)` and its centre is the UNSCALED half-size
         // point regardless of `scale`.
-        let w = tex.w * c.scale;
-        let h = tex.h * c.scale;
+        // C# cloud sprite sizes are logical px; `push_screen_rot` divides by
+        // `zoom`, so lift them to the framebuffer class here (B2).
+        let w = tex.w * c.scale * zoom;
+        let h = tex.h * c.scale * zoom;
         let uv = if c.flip {
             [tex.uv[2], tex.uv[1], tex.uv[0], tex.uv[3]]
         } else {
@@ -1317,6 +1334,9 @@ fn draw_hallow_holy_pair(
         return;
     }
     // `:59489-59493`: 18 tiled, 19 offset (+1900, +100) at `num12 * 0.9`.
+    // `num15`/`num16`/`num17` are C# logical px; `push_screen` divides by
+    // `zoom`, so the tiling stride/offsets and sprite sizes are lifted to the
+    // framebuffer class here (B2).
     for k in 0..bg_loops {
         let x = num17 + num16 as f32 * k as f32;
         push_screen(
@@ -1324,8 +1344,8 @@ fn draw_hallow_holy_pair(
             camera,
             zoom,
             screen,
-            [x, num15],
-            [far.w * num12, far.h * num12],
+            [x * zoom, num15 * zoom],
+            [far.w * num12 * zoom, far.h * num12 * zoom],
             far.uv,
             color,
         );
@@ -1335,8 +1355,11 @@ fn draw_hallow_holy_pair(
                 camera,
                 zoom,
                 screen,
-                [x + 1900.0, num15 + 100.0],
-                [near.w * num12 * 0.9, near.h * num12 * 0.9],
+                [(x + 1900.0) * zoom, (num15 + 100.0) * zoom],
+                [
+                    near.w * num12 * 0.9 * zoom,
+                    near.h * num12 * 0.9 * zoom,
+                ],
                 near.uv,
                 color,
             );
@@ -1658,7 +1681,7 @@ pub(crate) fn draw_sky(
                         zoom,
                         screen,
                         [px - s.fall_speed_x * jf * 0.4, py - s.fall_speed_y * jf * 0.4],
-                        [st.w * k * s.twinkle, st.h * k * s.twinkle],
+                        [st.w * k * s.twinkle * zoom, st.h * k * s.twinkle * zoom],
                         st.uv,
                         ghost.map(|c| c as f32 / 255.0),
                         s.rotation,
@@ -1678,7 +1701,9 @@ pub(crate) fn draw_sky(
                 zoom,
                 screen,
                 [px, py],
-                [st.w * k, st.h * k],
+                // C# star size is logical px; convert to the framebuffer class
+                // `push_screen_rot` divides by `zoom` (B2), like the other stars.
+                [st.w * k * zoom, st.h * k * zoom],
                 st.uv,
                 colorf,
                 s.rotation,
@@ -1752,7 +1777,9 @@ pub(crate) fn draw_sky(
                 if flag {
                     color2[3] = byte((sun_color[2] as f32 - 60.0) * num12);
                 }
-                let size = [tex.w * body.scale, tex.h * body.scale];
+                // C# sun/moon sprite sizes are logical px; the draw helpers
+                // divide by `zoom`, so scale the logical size back up (B2).
+                let size = [tex.w * body.scale * zoom, tex.h * body.scale * zoom];
                 let to_f = |c: [u8; 4]| c.map(|v| v as f32 / 255.0);
                 push_screen_rot(
                     r, camera, zoom, screen,
@@ -1783,7 +1810,7 @@ pub(crate) fn draw_sky(
                         push_screen_rot(
                             r, camera, zoom, screen,
                             [body.x, body.y],
-                            [f1.w * scale, f1.h * scale],
+                            [f1.w * scale * zoom, f1.h * scale * zoom],
                             f1.uv,
                             [strength, strength, strength, 0.0],
                             0.0,
@@ -1797,7 +1824,7 @@ pub(crate) fn draw_sky(
                         push_screen_rot(
                             r, camera, zoom, screen,
                             [body.x, body.y],
-                            [f2.w * scale, f2.h * scale],
+                            [f2.w * scale * zoom, f2.h * scale * zoom],
                             f2.uv,
                             [strength, strength, strength, 0.0],
                             0.0,
@@ -1856,13 +1883,13 @@ pub(crate) fn draw_sky(
                 let v0 = m.uv[1] + dv * phase;
                 [m.uv[0], v0, m.uv[2], v0 + dv]
             };
-            let size = [moon_w * body.scale, moon_w * body.scale];
+            let size = [moon_w * body.scale * zoom, moon_w * body.scale * zoom];
             if drunk {
                 if let Some(m) = sky.moon_smiley {
                     push_screen_rot(
                         r, camera, zoom, screen,
                         [body.x, body.y],
-                        [m.w * body.scale, m.h * body.scale],
+                        [m.w * body.scale * zoom, m.h * body.scale * zoom],
                         m.uv,
                         mc4,
                         body.rotation / 2.0 + std::f32::consts::PI,
@@ -2561,7 +2588,9 @@ pub(crate) fn draw_surface_bg(
     // +10-tiles` block and `BackgroundEnabled`). `bgLoops` is the value
     // `BackMountainsStep1` left (`screenWidth / (1024*2) + 2`).
     if mountains_block && metrics.holy_tile_count > 0 {
-        let step1_loops = (screen.x as i32 / 2048) + 2;
+        // `Main.screenWidth` (logical) / `bgWidthScaled` (2048) + 2
+        // (`Main.cs:59509`); `screen.x` is the backbuffer width.
+        let step1_loops = ((screen.x / zoom) as i32 / 2048) + 2;
         draw_hallow_holy_pair(
             r,
             camera,
@@ -2580,11 +2609,27 @@ pub(crate) fn draw_surface_bg(
         );
     }
 
-    // `DrawSurfaceBG_BackMountainsStep2`: near mountains, parallax 0.20, scale 2.3,
-    // in vanilla order: forest set 1 (0), desert (1), ocean (`Main.oceanBG`
+    // `DrawSurfaceBG_BackMountainsStep2`: near mountains. The sprite scale and
+    // parallax are the shared leftovers from the near-hill setup: `2.3/0.20`
+    // only when forest set 1 has a live near sheet (`treeMntBGSet1[1] > -1`),
+    // otherwise `BackMountainsStep1`'s `2.0/0.15` (`Main.cs:59496-59519`).
+    // Vanilla order: forest set 1 (0), desert (1), ocean (`Main.oceanBG`
     // from `setBG(7)`, 3), snow (4, `Main.snowMntBG[1]`), then forest sets
     // 2-4 (10/11/12) — the C# walks 0..6 first and the three extra forest
     // slots last (`Main.cs:59895-59962`).
+    let near_hill_set1 = forest_hills[0][1] > -1;
+    let (step2_scale, step2_parallax, step2_top) = if near_hill_set1 {
+        // `Main.cs:59496-59515`: the gate installs these shared values before
+        // the `BackgroundEnabled` check (`:59516`), so it wins over Step1.
+        (2.3, 0.20, magic * 1400.0 + 1260.0 + sc_adj + mountain_hack)
+    } else if background_enabled {
+        // `Main.cs:59806-59810`: Step1's leftovers when the gate is skipped.
+        (2.0, 0.15, magic * 1300.0 + 1090.0 + sc_adj + mountain_hack)
+    } else {
+        // Step1 never ran either; the closest-cloud pass sees the plain head
+        // `bgTopY` (`Main.cs:59328`).
+        (2.0, 0.15, magic * 1200.0 + 1190.0 + sc_adj)
+    };
     if mountains_block {
         // Step2's own `+16 px` gate (`Main.cs:59891`), like Step1's.
         let hills_visible = view_top < world_surface_px + TILE_PX;
@@ -2596,9 +2641,9 @@ pub(crate) fn draw_surface_bg(
                     zoom,
                     screen,
                     &near,
-                    2.3,
-                    0.20,
-                    magic * 1400.0 + 1260.0 + sc_adj + mountain_hack
+                    step2_scale,
+                    step2_parallax,
+                    step2_top
                         + layer_y_offset(forest_hills[0][1]),
                     false,
                     tint,
@@ -2616,9 +2661,9 @@ pub(crate) fn draw_surface_bg(
                     zoom,
                     screen,
                     &near,
-                    2.3,
-                    0.20,
-                    magic * 1400.0 + 1260.0 + sc_adj + mountain_hack,
+                    step2_scale,
+                    step2_parallax,
+                    step2_top,
                     false,
                     tint,
                     far_desert,
@@ -2635,9 +2680,9 @@ pub(crate) fn draw_surface_bg(
                     zoom,
                     screen,
                     &near,
-                    2.3,
-                    0.20,
-                    magic * 1400.0 + 1260.0 + sc_adj + mountain_hack
+                    step2_scale,
+                    step2_parallax,
+                    step2_top
                         + layer_y_offset(25),
                     false,
                     tint,
@@ -2657,9 +2702,9 @@ pub(crate) fn draw_surface_bg(
                     zoom,
                     screen,
                     &sea,
-                    2.3,
-                    0.20,
-                    magic * 1400.0 + 1260.0 + sc_adj + mountain_hack
+                    step2_scale,
+                    step2_parallax,
+                    step2_top
                         + layer_y_offset(world.ocean_bg()),
                     false,
                     tint,
@@ -2675,9 +2720,9 @@ pub(crate) fn draw_surface_bg(
                     zoom,
                     screen,
                     &near,
-                    2.3,
-                    0.20,
-                    magic * 1400.0 + 1260.0 + sc_adj + mountain_hack
+                    step2_scale,
+                    step2_parallax,
+                    step2_top
                         + layer_y_offset(world.snow_mountains()[1]),
                     false,
                     tint,
@@ -2696,9 +2741,9 @@ pub(crate) fn draw_surface_bg(
                     zoom,
                     screen,
                     &near,
-                    2.3,
-                    0.20,
-                    magic * 1400.0 + 1260.0 + sc_adj + mountain_hack
+                    step2_scale,
+                    step2_parallax,
+                    step2_top
                         + layer_y_offset(42),
                     false,
                     tint,
@@ -2714,9 +2759,9 @@ pub(crate) fn draw_surface_bg(
                     zoom,
                     screen,
                     &near,
-                    2.3,
-                    0.20,
-                    magic * 1400.0 + 1260.0 + sc_adj + mountain_hack
+                    step2_scale,
+                    step2_parallax,
+                    step2_top
                         + layer_y_offset(247),
                     false,
                     tint,
@@ -2736,9 +2781,9 @@ pub(crate) fn draw_surface_bg(
                         zoom,
                         screen,
                         &near,
-                        2.3,
-                        0.20,
-                        magic * 1400.0 + 1260.0 + sc_adj + mountain_hack
+                        step2_scale,
+                        step2_parallax,
+                        step2_top
                             + layer_y_offset(forest_hills[n][1]),
                         false,
                         tint,
@@ -2750,15 +2795,14 @@ pub(crate) fn draw_surface_bg(
     }
 
     // `DrawClouds_Closest` (`Main.cs:59644-59661`): `cY = y * (screenHeight /
-    // 600) - 100 + bgTopY * 1.01 - 150`, with `bgTopY` from the near-mountain
-    // setup (`Main.cs:59514`; the port always has the forest near layer) or,
-    // with parallax off, the plain `bgTopY` of `Main.cs:59328`.
+    // 600) - 100 + bgTopY * 1.01 - 150`, with `bgTopY` the shared leftover from
+    // the near-hill setup (`Main.cs:59514`, only when forest set 1 is live) or,
+    // otherwise, Step1's (`:59808`) or the plain head's (`:59328`) value.
     if cloud_block {
-        let closest_bg_top = if background_enabled {
-            magic * 1400.0 + 1260.0 + sc_adj + mountain_hack
-        } else {
-            magic * 1200.0 + 1190.0 + sc_adj
-        };
+        // `Main.cs:59514`/`:59646`: the closest clouds read the shared `bgTopY`
+        // the near-hill setup left (or Step1's / the plain head's) — the same
+        // value `step2_top` already resolves.
+        let closest_bg_top = step2_top;
         draw_cloud_pass(
             r,
             camera,
@@ -3306,7 +3350,10 @@ pub(crate) fn draw_surface_bg(
     let fog_power = fog_power(cloud_alpha, graveyard);
     if should_draw_surface && fog_power > 0.0 && view_top < world_surface_px + TILE_PX {
         if let Some(fog) = sky.fog {
-            let height = (screen.y + 210.0).max(fog.h);
+            // `Main.screenHeight + 210` / `backgroundHeight` are logical px; the
+            // `210` margin and the sheet height are lifted to the framebuffer
+            // class `push_screen` expects (B2).
+            let height = (screen.y + 210.0 * zoom).max(fog.h * zoom);
             // `:59614`: the fog re-derives the same `bgTopY` as the head.
             let fog_top = tr_core::sky::sky_bg_top_y(view_top, world.world_surface) as f32;
             let sky_bytes = [
@@ -3316,16 +3363,18 @@ pub(crate) fn draw_surface_bg(
                 255,
             ];
             let fog_tint = to_tint(mul_byte(mul_byte(sky_bytes, fog_power), atmo));
-            let loops = (screen.x / fog.w.max(1.0)) as i32 + 2;
+            // `Main.screenWidth / width + 2` (`Main.cs:59611`) is logical; the
+            // backbuffer `screen.x` is divided by `zoom` to match.
+            let loops = ((screen.x / zoom) / fog.w.max(1.0)) as i32 + 2;
             for m in 0..loops {
-                let x = fog.w * m as f32;
+                let x = fog.w * m as f32 * zoom;
                 push_screen(
                     r,
                     camera,
                     zoom,
                     screen,
-                    [x, fog_top],
-                    [fog.w, height],
+                    [x, fog_top * zoom],
+                    [fog.w * zoom, height],
                     fog.uv,
                     fog_tint,
                 );

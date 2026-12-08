@@ -68,8 +68,10 @@
 //!   bookkeeping, `TileDrawingBase.cs:25-50`) are profiler-only — the
 //!   batch restarts are kept as seam calls, the counters are dropped.
 //! * `DebugOptions.ShowUnbreakableWall` (`:517`, wall 350) and
-//!   `hideTiles`/`hideTiles2` have no port toggles — fed `false`/`true`
-//!   respectively by the caller, like g28's `devLightTilesCheat`.
+//!   `hideTiles`/`hideTiles2` have no port toggles — BOTH hide switches are
+//!   fed `false` by the caller (the neutral value: the C# gates are
+//!   `!DebugOptions.hideTiles`/`!hideTiles2`, `Main.cs:63341`/`:63372`),
+//!   like g28's `devLightTilesCheat`.
 //! * The legacy special-point cap (`MAX_SPECIALS_LEGACY` 1000, `:70`,
 //!   `:100-102`) drops the excess instead of throwing
 //!   `IndexOutOfRangeException` (the g30 9000-cap convention).
@@ -377,8 +379,10 @@ impl LegacySpecialPoints {
 
 /// `PostDrawTiles(false)`'s pass order (`TileDrawing.cs:421-433`) and
 /// `PostDrawTiles(true)`'s (`:438-439`). The non-solid list runs inside
-/// one `SpriteBatchBeginner` scope (`:419-420`), ends the batch (`:431`)
-/// and THEN runs the nature renderer's after-all-objects hook (`:433`).
+/// one `SpriteBatchBeginner` scope (`:419-420`, opened by the driver via
+/// [`TilePassSeams::begin_post_draw_batch`] — not an enum step), ends the
+/// batch (`:431`) and THEN runs the nature renderer's after-all-objects
+/// hook (`:433`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PostDrawStep {
     // --- non-solid, in order (:421-430) ---
@@ -584,6 +588,14 @@ pub(crate) struct DrawLayerInputs {
     pub scaled_position: [f32; 2],
     pub scaled_size: [f32; 2],
     pub screen_position: [f32; 2],
+    /// `Main.Camera.UnscaledPosition` (`TileDrawing.cs:471`) — the liquid
+    /// and per-cell sprite anchor, distinct from `screen_position`
+    /// (`Main.screenPosition`, the black-strip anchor, `:34`).
+    pub unscaled_position: [f32; 2],
+    /// `Draw(..., waterStyleOverride = -1)` (`TileDrawing.cs:465`) — the
+    /// per-frame liquid-style override. `DrawTile_LiquidBehindTile` stores
+    /// it into `Main.waterStyle` when it is not `-1` (`:4016-4018`).
+    pub water_style_override: i32,
     /// `FocusHelper.AllowTileDrawingToEmitEffects` (`:469`,
     /// `FocusHelper.cs:27` = `!WorldUpdateStepper.DrawnThisUpdate`) —
     /// the particle-emission gate the `DrawSingleTile` port reads.
@@ -633,10 +645,21 @@ pub(crate) trait TilePassSeams {
     /// cache's per-pass reset (the paint family's seam).
     fn reset_paint_lookup_key(&mut self);
     /// `Main.tileBatch.SetLayer(Layer_LiquidBehindTiles, 0)` +
-    /// `DrawTile_LiquidBehindTile(solidLayer, ...)` (`:521-525`) — the
-    /// SOLID-layer per-cell front step; binds to
-    /// `render/liquids.rs::draw_tile_liquid_behind`.
-    fn draw_tile_liquid_behind(&mut self, x: i32, y: i32);
+    /// `DrawTile_LiquidBehindTile(solidLayer, waterStyleOverride,
+    /// unscaledPosition, drawOffSet, x, y, tile)` (`:521-525`) — the
+    /// per-cell front step; binds to
+    /// `render/liquids.rs::draw_tile_liquid_behind`. `solid_layer` flips
+    /// `DrawPartialLiquid(!solidLayer)` and the shimmer `0.75` tint
+    /// (`:4133`/`:4147`/`:4149`); a non-`-1` `water_style_override` stores
+    /// `Main.waterStyle` (`:4016-4018`).
+    fn draw_tile_liquid_behind(
+        &mut self,
+        x: i32,
+        y: i32,
+        solid_layer: bool,
+        water_style_override: i32,
+        unscaled_position: [f32; 2],
+    );
     /// `Main.tileBatch.SetLayer(Layer_Tiles, 0)` (`:526`) + the
     /// classification switch (`:534-723`, g30) + `DrawSingleTile`
     /// (`:724`). The cell may feed the black helper (`:988-990`).
@@ -650,11 +673,22 @@ pub(crate) trait TilePassSeams {
     fn draw_tile_cracks(&mut self, site: CrackSite);
     /// `base.RestartSpriteBatch()` (`:734`, `TileDrawingBase.cs:42-50`).
     fn restart_sprite_batch(&mut self);
+    /// `Main.tileBatch.Restart()` (`TileDrawing.cs:446`) — the
+    /// `DrawLiquidBehindTiles` batch head. Default no-op so existing
+    /// bindings keep compiling; the real binding restarts the tile batch.
+    fn restart_tile_batch(&mut self) {}
+    /// `int value = Main.tileBatch.End()` (`TileDrawing.cs:461`) — flush
+    /// the background-liquid batch. Default no-op.
+    fn end_tile_batch(&mut self) {}
     /// `DrawSpecialTilesLegacy` (`:736`) — binds to
     /// `render/special_tiles.rs` (S1-G-1e).
     fn draw_special_tiles_legacy(&mut self);
     /// `TileObject.DrawPreview(opacity, ...)` (`:740`).
     fn draw_object_preview(&mut self, opacity: f32);
+    /// `SpriteBatchBeginner` create + `Begin(Main.spriteBatch)`
+    /// (`TileDrawing.cs:419-420`) — the non-solid scope the `EndBatch`
+    /// step (`:431`) closes. Default no-op; the real binding opens it.
+    fn begin_post_draw_batch(&mut self) {}
     /// One `PostDrawTiles` pass (`:421-439`) — binds to the g31/g32
     /// drains + the ported pylons/vines/foliage passes.
     fn post_draw_pass(&mut self, step: PostDrawStep);
@@ -758,7 +792,16 @@ pub(crate) fn draw_layer(
             // TileDrawing.cs:521-525 — the solid layer's liquid-behind
             // front step (SetLayer(Layer_LiquidBehindTiles, 0)).
             if inputs.solid_layer {
-                seams.draw_tile_liquid_behind(x, y);
+                // DrawTile_LiquidBehindTile's `solidLayer` (flips
+                // DrawPartialLiquid + the 0.75 shimmer), the override and
+                // the unscaled anchor ride into the seam (`:4133`/`:4147`).
+                seams.draw_tile_liquid_behind(
+                    x,
+                    y,
+                    inputs.solid_layer,
+                    inputs.water_style_override,
+                    inputs.unscaled_position,
+                );
             }
             // TileDrawing.cs:526-724 — SetLayer(Layer_Tiles, 0), the
             // texture-load probe (:530-533, the atlas is preloaded in
@@ -802,6 +845,8 @@ pub(crate) fn draw_liquid_behind_tiles(
     inputs: &DrawLayerInputs,
     seams: &mut impl TilePassSeams,
 ) {
+    // TileDrawing.cs:446 — the pass's own tile-batch scope.
+    seams.restart_tile_batch();
     let area = get_screen_draw_area(
         !inputs.draw_to_screen,
         inputs.scaled_position,
@@ -818,18 +863,32 @@ pub(crate) fn draw_liquid_behind_tiles(
         for x in x0..x1 {
             // TileDrawing.cs:453-458 — null check only; SetLayer(0u, 0).
             if world.tile(x, y).is_some() {
-                seams.draw_tile_liquid_behind(x, y);
+                // `:457` hard-codes `solidLayer: false` and forwards the
+                // override + `Main.Camera.UnscaledPosition` (`:447`).
+                seams.draw_tile_liquid_behind(
+                    x,
+                    y,
+                    false,
+                    inputs.water_style_override,
+                    inputs.unscaled_position,
+                );
             }
         }
     }
+    // TileDrawing.cs:461 — flush the background-liquid geometry.
+    seams.end_tile_batch();
 }
 
 /// `TileDrawing.PostDrawTiles(solidLayer)` (`TileDrawing.cs:414-442`) —
-/// the deferred-pass drain order. The non-solid list's batch scope
-/// (`:419-420`/`:431`) is the `EndBatch` step; the nature renderer's
+/// the deferred-pass drain order. The non-solid list's batch scope is
+/// opened by [`TilePassSeams::begin_post_draw_batch`] (`:419-420`) and
+/// closed by the `EndBatch` step (`:431`); the nature renderer's
 /// after-all-objects hook runs AFTER it (`:433`).
 pub(crate) fn post_draw_tiles(solid_layer: bool, seams: &mut impl TilePassSeams) {
     if !solid_layer {
+        // TileDrawing.cs:419-420 — the SpriteBatchBeginner open that the
+        // EndBatch step (:431) closes.
+        seams.begin_post_draw_batch();
         for step in POST_DRAW_NON_SOLID {
             seams.post_draw_pass(step);
         }
@@ -874,6 +933,8 @@ mod tests {
             scaled_position: [320.0, 320.0],
             scaled_size: [320.0, 320.0],
             screen_position: [320.0, 320.0],
+            unscaled_position: [320.0, 320.0],
+            water_style_override: -1,
             allow_emit_effects: true,
             sway_enabled: true,
             any_unfinished_sections: false,
@@ -914,7 +975,14 @@ mod tests {
         fn reset_paint_lookup_key(&mut self) {
             self.log.push("paintKey".into());
         }
-        fn draw_tile_liquid_behind(&mut self, x: i32, y: i32) {
+        fn draw_tile_liquid_behind(
+            &mut self,
+            x: i32,
+            y: i32,
+            _solid_layer: bool,
+            _water_style_override: i32,
+            _unscaled_position: [f32; 2],
+        ) {
             self.log.push(format!("liquid {x},{y}"));
         }
         fn classify_and_draw_cell(&mut self, x: i32, y: i32, _b: &mut DrawBlackHelper) {

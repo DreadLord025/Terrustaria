@@ -42,10 +42,16 @@ fn moon_lord_sky_intensity(npcs: &[Npc], cx: f32, cy: f32) -> Option<f32> {
     best.map(|d| 1.0 - ((d - 3000.0) / (6000.0 - 3000.0)).clamp(0.0, 1.0))
 }
 
-/// `WorldGen.SolidTile3` (`WorldGen.cs:70465-70483`): `nactive() &&
+/// `WorldGen.SolidTile3` (`WorldGen.cs:70465-70483`): the `InWorld(i, j, 1)`
+/// border guard (`:70467`, body `:9688-9695`) then `nactive() &&
 /// tileSolid[type] && !tileSolidTop[type]` — the loosest solid test (the
 /// `stray.rs` precedent; the null-tile arm maps to out-of-bounds false).
 fn solid_tile3(world: &World, x: i32, y: i32) -> bool {
+    // `WorldGen.InWorld(i, j, 1)`: row/column 0 and the last row/column are
+    // never in-world, so they are never solid here.
+    if x < 1 || x >= world.width - 1 || y < 1 || y >= world.height - 1 {
+        return false;
+    }
     let Some(t) = world.tile(x, y) else {
         return false;
     };
@@ -99,8 +105,11 @@ fn vampire_seed_sunlight_exposure(
     if flag && moon_lord_sky_intensity(npcs, cx, cy).is_some_and(|v| v > 0.5) {
         flag = false;
     }
-    // `:28686-28689` — wet players never burn.
-    if !flag || p.wet {
+    // `:28686-28689` — wet players never burn. `base.wet` is any liquid
+    // (`Collision.WetCollision`, `Collision.cs:1605-1623`), but the port
+    // splits it into `wet` (water) + the lava/honey/shimmer flags, so test
+    // the union (the `player.rs:8056` duplicate does the same).
+    if !flag || p.wet || p.lava_wet || p.honey_wet || p.shimmer_wet {
         return;
     }
     // `:28690-28698` — the Umbrella (946) / Tragic Umbrella (4707) shade the

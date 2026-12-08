@@ -80,10 +80,12 @@
 //!   `GenOptions::flags` — a classic world reads no flag and stays
 //!   byte-identical): the spider-cave attempt count (`WorldGen.cs:17378`),
 //!   the neon-moss x band (`:17503-17508`) and the neon-moss blob radius and
-//!   length (`:9802-9805`). Still unported: the remix, tenth-anniversary,
-//!   not-the-bees and dont-starve arms (alternative C# draw schedules, not
-//!   mere multipliers) and the secret-seed `noSpiderCaves` pair
-//!   (`:269-291`, `:2618`). The classic 0.38-0.62 neon-moss centre re-roll
+//!   length (`:9802-9805`). The tenth-anniversary arms are ported too: the
+//!   gem-cave ×1.5 (`:17435-17438`), the moss `num *= 2` (`:17483-17486`) and
+//!   its `Next(2)`/`randMoss(justNeon)` anchor draw (`:17496-17502`). Still
+//!   unported: the remix, not-the-bees and dont-starve arms (alternative C#
+//!   draw schedules, not mere multipliers) and the secret-seed `noSpiderCaves`
+//!   pair (`:269-291`, `:2618`). The classic 0.38-0.62 neon-moss centre re-roll
 //!   (`:17510-17516`) is now ported; the drunk arm skips it (the port's
 //!   drunk path is a single draw, exactly the C#).
 //! - no `GenVars.shimmerPosition`/`shimmerSafetyDistance` in the port
@@ -205,8 +207,11 @@ fn has_real_wall(world: &World, x: i32, y: i32) -> bool {
 }
 
 /// `WorldGen.SolidTile` (`WorldGen.cs:70111-70132`) — a null tile reads solid;
-/// an out-of-range tile reads false (the C#'s `catch`).
-fn solid_tile(world: &World, x: i32, y: i32) -> bool {
+/// an out-of-range tile reads false (the C#'s `catch`). `bubble_solid` models
+/// the `Main.tileSolid[379]` window: false from Spider Caves (`:17360`) until
+/// `:17844`, so the bubble tile is not solid for the pocket search and the
+/// cave-decor spreads, but is solid again for Stalac/Webs/LongMoss.
+fn solid_tile(world: &World, x: i32, y: i32, bubble_solid: bool) -> bool {
     let Some(t) = world.tile(x, y) else {
         return false;
     };
@@ -216,18 +221,23 @@ fn solid_tile(world: &World, x: i32, y: i32) -> bool {
         && !t.half_brick()
         && t.slope() == 0
         && (t.flags & crate::tile::FLAG_INACTIVE) == 0
-        // `WorldGen.cs:17360` sets `Main.tileSolid[379] = false` for the whole
-        // pass — the bubble tile is not solid for the pocket search.
-        && t.kind != 379
+        && (bubble_solid || t.kind != 379)
 }
 
-/// `WorldGen.SolidTile2` — the `SolidTile` without the half-brick / slope
-/// condition the C# uses for the pile seats (`WorldGen.cs:46841`).
+/// `WorldGen.SolidTile2` (`WorldGen.cs:70492-70509`) — the pile-seat solidity:
+/// `active && tileSolid && ((Platform && (halfBrick || topSlope)) || slope
+/// == 0) && !halfBrick && !inActive`. Unlike `SolidTile` it does not exclude
+/// `tileSolidTop`.
 fn solid_tile2(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
         return false;
     };
-    t.active() && TILE_SOLID.has(t.kind) && (t.flags & crate::tile::FLAG_INACTIVE) == 0
+    t.active()
+        && TILE_SOLID.has(t.kind)
+        && ((crate::tiledata::SET_PLATFORMS.has(t.kind) && (t.half_brick() || t.top_slope()))
+            || t.slope() == 0)
+        && !t.half_brick()
+        && (t.flags & crate::tile::FLAG_INACTIVE) == 0
 }
 
 // --- the pocket measure ------------------------------------------------------
@@ -267,12 +277,18 @@ pub(super) fn count_tiles(world: &World, x: i32, y: i32, lava_ok: bool, max: i32
             c.tiles = max;
             return c;
         }
-        if !seen.insert((x, y)) {
-            continue;
-        }
         let Some(t) = world.tile(x, y) else {
             continue;
         };
+        // `nextCount` records only OPEN cells in `CountedTiles`
+        // (`WorldGen.cs:9571-9573,9625-9627`): a solid boundary cell is never
+        // memoised, so it is re-counted once per adjacent open cell. The
+        // early-out must therefore run for open cells only; it sits before
+        // the wall/lava/shimmer gates exactly like the C# `ContainsKey` test.
+        let open = !solid_tile(world, x, y, false);
+        if open && !seen.insert((x, y)) {
+            continue;
+        }
         // The wall gate (the C# `!jungle` branch — every pass here runs with
         // `jungle: false`). See the module header for the baseline adaptation.
         if has_real_wall(world, x, y) || t.wall == WALL_LIVING_WOOD {
@@ -309,7 +325,7 @@ pub(super) fn count_tiles(world: &World, x: i32, y: i32, lava_ok: bool, max: i32
                 c.sand += 1;
             }
         }
-        if !solid_tile(world, x, y) {
+        if open {
             c.tiles += 1;
             stack.push((x - 1, y));
             stack.push((x + 1, y));
@@ -380,7 +396,7 @@ fn spread_gem(world: &mut World, rng: &mut Rng, x: i32, y: i32, gem: &[bool; 6])
             }
             // `hashSet.Add(item)` (`:3617`) — the return is ignored.
             seen.insert(item);
-            if solid_tile(world, item.0, item.1) || has_real_wall(world, item.0, item.1) {
+            if solid_tile(world, item.0, item.1, false) || has_real_wall(world, item.0, item.1) {
                 let kind = world.tile(item.0, item.1).map(|t| (t.active(), t.kind));
                 if let Some((active, tile_kind)) = kind {
                     if active {
@@ -446,10 +462,9 @@ fn gem_cave(world: &mut World, rng: &mut Rng, x: i32, y: i32) {
 /// `WorldGen.PlaceTight` (`WorldGen.cs:38303-38325`) → the stalactite.
 /// Generic over the pass stream ([`WorldGenRand`]) so the spider cave's
 /// `Rng` and the Stalac pass's `UnifiedRandom` share one port (W4-d106 R4).
-/// The `CheckStalactite` tail (`:38320-38323`) is the caller's responsibility:
-/// the spider pass's landed port skips it (its seats are pre-validated), the
-/// Stalac pass runs it ([`check_stalactite`]) — keeping the spider output
-/// byte-identical.
+/// The `CheckStalactite` tail (`:38320-38323`) runs for every caller; `spiders`
+/// also selects the pass's `Main.tileSolid[379]` window for the support checks
+/// (true only in `Spread.Spider`, `:3748`, where 379 is non-solid, `:17360`).
 ///
 /// KEEP-ONE GRAFTED (research-88 §3.2 / research-96 §3, the g41 stalactite
 /// 6-point FINAL; research-312 §2.1): g41's chain body wins — the validator
@@ -479,7 +494,7 @@ pub(crate) fn place_tight(
     // unsupported sac pops, a mismatched style re-rolls (the chain's only
     // RNG draw, `UpdateStalagtiteStyle` `:38665`).
     if world.tile(x, y).is_some_and(|t| t.active() && t.kind == TILE_STALACTITE) {
-        check_stalactite(world, rng, x, y);
+        check_stalactite_with(world, rng, x, y, !spiders);
     }
 }
 
@@ -622,7 +637,21 @@ fn update_stalagtite_style(world: &mut World, rng: &mut impl super::chest_stock:
 /// `WorldGen.CheckStalactite` (`WorldGen.cs:38996-39175`): the four frameY
 /// arms' support validation. A failed check kills the object's cells whose
 /// kind still matches the original (`destroyObject` kills — no cascade).
+///
+/// The worldgen caller (`PlaceTight`'s tail, `:38320-38323`) passes the pass's
+/// `Main.tileSolid[379]` window through [`check_stalactite_with`]; this wrapper
+/// is the runtime `edit::kill` entry point, where 379 is solid (boot table).
 pub(crate) fn check_stalactite(world: &mut World, rng: &mut impl super::chest_stock::WorldGenRand, x: i32, j: i32) {
+    check_stalactite_with(world, rng, x, j, true);
+}
+
+fn check_stalactite_with(
+    world: &mut World,
+    rng: &mut impl super::chest_stock::WorldGenRand,
+    x: i32,
+    j: i32,
+    bubble_solid: bool,
+) {
     let Some(tile) = world.tile(x, j) else {
         return;
     };
@@ -632,7 +661,7 @@ pub(crate) fn check_stalactite(world: &mut World, rng: &mut impl super::chest_st
     let mut num = j;
     if tile.frame_y == 72 {
         // The small hanging sac (`:39003-39036`).
-        let mut flag = !solid_tile(world, x, num - 1);
+        let mut flag = !solid_tile(world, x, num - 1, bubble_solid);
         if !flag && !update_stalagtite_style(world, rng, x, num) {
             flag = true;
         }
@@ -643,7 +672,7 @@ pub(crate) fn check_stalactite(world: &mut World, rng: &mut impl super::chest_st
     }
     if tile.frame_y == 90 {
         // The small rising sac (`:39037-39074`) — the boulder-seat veto.
-        let mut flag = !solid_tile(world, x, num + 1);
+        let mut flag = !solid_tile(world, x, num + 1, bubble_solid);
         if !flag && invalid_tile_for_piles_or_speleothems(world, x, num + 1) {
             flag = true;
         }
@@ -660,7 +689,7 @@ pub(crate) fn check_stalactite(world: &mut World, rng: &mut impl super::chest_st
         if tile.frame_y == 54 {
             num -= 1;
         }
-        let mut flag = !solid_tile(world, x, num + 2);
+        let mut flag = !solid_tile(world, x, num + 2, bubble_solid);
         let top = world.tile(x, num);
         let bot = world.tile(x, num + 1);
         if !top.is_some_and(|t| t.active())
@@ -692,7 +721,7 @@ pub(crate) fn check_stalactite(world: &mut World, rng: &mut impl super::chest_st
     if tile.frame_y == 18 {
         num -= 1;
     }
-    let mut flag = !solid_tile(world, x, num - 1);
+    let mut flag = !solid_tile(world, x, num - 1, bubble_solid);
     let top = world.tile(x, num);
     let bot = world.tile(x, num + 1);
     if !top.is_some_and(|t| t.active())
@@ -730,7 +759,13 @@ pub(crate) fn place_unchecked_stalactite(
     spiders: bool,
 ) {
     let variation = variation.clamp(0, 2);
-    let hanging = solid_tile(world, x, y - 1)
+    // `spiders` is true only for `Spread.Spider`'s `PlaceTight(…, spiders:true)`
+    // (`WorldGen.cs:3748`), i.e. inside the Spider Caves pass where
+    // `Main.tileSolid[379] = false` (`:17360`); outside that window 379 is
+    // solid. The two `SolidTile` seats below must see the same table state as
+    // the caller's own `solid_tile(…, false)` gate.
+    let bubble_solid = !spiders;
+    let hanging = solid_tile(world, x, y - 1, bubble_solid)
         && !world.tile(x, y).is_some_and(|t| t.active())
         && !world.tile(x, y + 1).is_some_and(|t| t.active());
     if hanging {
@@ -779,7 +814,7 @@ pub(crate) fn place_unchecked_stalactite(
     }
     // The rising branch (`:38507+`) — the stalactite on the floor.
     let rising = !spiders
-        && solid_tile(world, x, y + 1)
+        && solid_tile(world, x, y + 1, bubble_solid)
         && !world.tile(x, y).is_some_and(|t| t.active())
         && !world.tile(x, y - 1).is_some_and(|t| t.active());
     if rising {
@@ -1213,7 +1248,7 @@ fn spread_spider(
             // visit (the C# `list` re-reads it). The old `continue` dropped
             // the revisit's decor draws (chest/pot/egg-sac/pile rolls).
             seen.insert(item);
-            if solid_tile(world, item.0, item.1) || has_real_wall(world, item.0, item.1) {
+            if solid_tile(world, item.0, item.1, false) || has_real_wall(world, item.0, item.1) {
                 let active = world.tile(item.0, item.1).is_some_and(|t| t.active());
                 let wall = world.tile(item.0, item.1).map(|t| t.wall).unwrap_or(1);
                 if active && BASELINE_WALLS.contains(&wall) {
@@ -1233,7 +1268,7 @@ fn spread_spider(
                     t.clear_liquid_kind();
                 }
                 // The floor decor: the chest at 1/15, otherwise a pot.
-                let floored = solid_tile(world, item.0, item.1 + 1);
+                let floored = solid_tile(world, item.0, item.1 + 1, false);
                 if floored && rng.range(0, 3) == 0 {
                     if rng.range(0, 15) == 0 {
                         // `AddBuriedChest(x, y, 939, notNearOtherChests: true,
@@ -1272,9 +1307,9 @@ fn spread_spider(
                 }
                 let active = world.tile(item.0, item.1).is_some_and(|t| t.active());
                 if !active {
-                    if solid_tile(world, item.0, item.1 - 1) && rng.range(0, 3) == 0 {
+                    if solid_tile(world, item.0, item.1 - 1, false) && rng.range(0, 3) == 0 {
                         place_tight(world, rng, item.0, item.1, true);
-                    } else if solid_tile(world, item.0, item.1 + 1) {
+                    } else if solid_tile(world, item.0, item.1 + 1, false) {
                         let style = 9 + rng.range(0, 5);
                         place_framed(world, item.0, item.1, TILE_LARGE_PILES, style * 18);
                         if rng.range(0, 3) == 0 {
@@ -1350,7 +1385,7 @@ fn spread_moss(world: &mut World, x: i32, y: i32, moss_wall: u16, moss_tile: u16
             if !seen.insert(item) {
                 continue;
             }
-            if solid_tile(world, item.0, item.1) || has_real_wall(world, item.0, item.1) {
+            if solid_tile(world, item.0, item.1, false) || has_real_wall(world, item.0, item.1) {
                 if let Some(t) = world.tile_mut(item.0, item.1) {
                     if t.active() {
                         if BASELINE_WALLS.contains(&t.wall) {
@@ -1510,29 +1545,45 @@ fn spider_attempts(world: &World) -> i32 {
 /// The neon-moss anchor `num4` (`WorldGen.cs:17491-17516`): the C# chain is
 /// `remix → tenthAnniversary → getGoodWorldGen → else if !drunkWorldGen`.
 /// - remix: `Next(0.3w, 0.7w)` (`:17494`) — parked with the remix schedules;
-/// - tenthAnniversary: a `Next(2)` extra `randMoss` draw (`:17496-17502`) —
-///   parked;
+/// - tenthAnniversary: `if (Next(2) == 0) randMoss(justNeon: true)`
+///   (`:17496-17502`) — one `Next(2)` and, half the time, the `Next(4)`
+///   neon-list draw; that draw overwrites the live `neonMossType` (`:9766`),
+///   so the caller adopts it;
 /// - for-the-worthy: re-roll until outside 0.42-0.48 (`:17503-17508`);
 /// - **classic (`!drunk`)**: re-roll until outside 0.38-0.62
 ///   (`:17510-17516`) — the centre-band avoidance the old port skipped;
 /// - drunk: no re-roll (the port's one draw).
 fn neon_moss_x(rng: &mut Rng, width: i32, flags: crate::seeds::SeedFlags) -> i32 {
+    neon_moss_anchor(rng, width, flags).0
+}
+
+/// [`neon_moss_x`] plus the neon index drawn by the tenth-anniversary arm's
+/// `randMoss(justNeon: true)` (`WorldGen.cs:17496-17502,9764-9781`), if any.
+fn neon_moss_anchor(
+    rng: &mut Rng,
+    width: i32,
+    flags: crate::seeds::SeedFlags,
+) -> (i32, Option<usize>) {
     let mut x = rng.range(100, width - 100);
-    if !flags.contains(crate::seeds::SeedFlags::REMIX)
-        && !flags.contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY)
-    {
-        if flags.contains(crate::seeds::SeedFlags::FOR_THE_WORTHY) {
-            while (x as f64) > width as f64 * 0.42 && (x as f64) < width as f64 * 0.48 {
-                x = rng.range(100, width - 100);
-            }
-        } else if !flags.contains(crate::seeds::SeedFlags::DRUNK) {
-            // `:17510-17516`: the classic world avoids the central 0.38-0.62.
-            while (x as f64) > width as f64 * 0.38 && (x as f64) < width as f64 * 0.62 {
-                x = rng.range(100, width - 100);
-            }
+    let mut drawn_neon = None;
+    if flags.contains(crate::seeds::SeedFlags::REMIX) {
+        // `:17492-17495` — the remix re-draw is parked with its schedules.
+    } else if flags.contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY) {
+        // `:17496-17502` — `Next(2)`; on 0 an extra `randMoss(justNeon)`.
+        if rng.range(0, 2) == 0 {
+            drawn_neon = Some(rng.range(0, 4) as usize);
+        }
+    } else if flags.contains(crate::seeds::SeedFlags::FOR_THE_WORTHY) {
+        while (x as f64) > width as f64 * 0.42 && (x as f64) < width as f64 * 0.48 {
+            x = rng.range(100, width - 100);
+        }
+    } else if !flags.contains(crate::seeds::SeedFlags::DRUNK) {
+        // `:17510-17516`: the classic world avoids the central 0.38-0.62.
+        while (x as f64) > width as f64 * 0.38 && (x as f64) < width as f64 * 0.62 {
+            x = rng.range(100, width - 100);
         }
     }
-    x
+    (x, drawn_neon)
 }
 
 /// M5-SEED-2 `SecretSeed.Variations.noSpiderCavesActuallyNoSpiderCaves`
@@ -1670,12 +1721,14 @@ pub(crate) fn pass_gem_caves(
     if remix && rock_layer as i32 - 30 <= world_surface as i32 + 30 {
         return 0;
     }
-    let mut attempts = (world.width as f64 * 0.003) as i32;
-    // `:17436-17439`: tenth-anniversary ×1.5.
-    if tenth_anniversary {
-        attempts = (world.width as f64 * 0.003 * 1.5) as i32;
-    }
-    for _ in 0..attempts {
+    // `:17434-17443`: `double num = maxTilesX * 0.003`, ×1.5 on the tenth
+    // anniversary; `for (int i = 0; (double)i < num; i++)` compares the int to
+    // the double, so the loop runs ceil(num) — the old truncating `as i32`
+    // dropped the last attempt on every vanilla width.
+    let num = world.width as f64 * 0.003 * if tenth_anniversary { 1.5 } else { 1.0 };
+    let mut i = 0i32;
+    while (i as f64) < num {
+        i += 1;
         let mut tries = 0i32;
         let mut x = rng.range(200, world.width - 200);
         let mut y = rng.range(rock_layer as i32 + 30, world.height - 230);
@@ -1738,7 +1791,7 @@ pub(crate) fn pass_moss(
         }
     }
     let (moss_type, neon) = rand_moss(rng);
-    let neon_moss_type = NEON_MOSS[neon];
+    let mut neon_moss_type = NEON_MOSS[neon];
     let mut caves = 0u32;
     // Arm A — the neon moss biomes. W4-c29: the C#'s `num2`/`num3` ledger
     // (`:17554-17566`) — a rejected anchor bumps `num2` (the consecutive-reject
@@ -1746,11 +1799,27 @@ pub(crate) fn pass_moss(
     // passes `maxTilesX`; an accepted anchor RESETS `num2` and advances `num3`
     // at once. The draft advanced the placed count on every attempt, so a
     // reject-heavy world silently placed fewer biomes than the C#.
-    let wanted = (world.width / 2100) as i32;
+    // `:17478-17486`: `num = maxTilesX / 2100`, ×1.5 on remix (parked with
+    // the remix schedules) and ×2 on the tenth anniversary.
+    let wanted = {
+        let base = (world.width / 2100) as i32;
+        let remix = world.seeds.contains(crate::seeds::SeedFlags::REMIX);
+        let tenth = world
+            .seeds
+            .contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY);
+        if !remix && tenth {
+            base * 2
+        } else {
+            base
+        }
+    };
     let mut reject_streak = 0i32;
     let mut placed_count = 0i32;
     while placed_count < wanted {
-        let x = neon_moss_x(rng, world.width, world.seeds);
+        let (x, drawn_neon) = neon_moss_anchor(rng, world.width, world.seeds);
+        if let Some(k) = drawn_neon {
+            neon_moss_type = NEON_MOSS[k];
+        }
         let y = rng.range(rock_layer as i32 + 40, lava_line as i32 - 40);
         // The exclusion scan (`:17518-17553`) — the classic arm's set
         // (`:17545`): 70/60/367/368/161/147/396/397 plus `Main.tileDungeon`
@@ -1954,7 +2023,7 @@ pub(crate) fn pass_webs_and_honey(world: &mut World, rng: &mut Rng, _world_surfa
                     let mut nearby_solid = false;
                     'scan: for k in (i - spread)..=(i + spread) {
                         for l in (j - spread)..=(j + spread) {
-                            if solid_tile(world, k, l) {
+                            if solid_tile(world, k, l, true) {
                                 nearby_solid = true;
                                 break 'scan;
                             }
@@ -2187,7 +2256,7 @@ fn place_long_moss(world: &mut World, x: i32, y: i32, rng: &mut Rng) {
     let neighbours = [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)];
     let moss_side = neighbours.iter().any(|&(nx, ny)| {
         world.tile(nx, ny).is_some_and(|t| crate::tiledata::TILE_MOSS.has(t.kind))
-            && solid_tile(world, nx, ny)
+            && solid_tile(world, nx, ny, true)
     });
     if moss_side {
         let frame_y = rng.range(0, 3) * 18;
@@ -2203,7 +2272,7 @@ fn place_long_moss(world: &mut World, x: i32, y: i32, rng: &mut Rng) {
         world
             .tile(nx, ny)
             .is_some_and(|t| crate::tiledata::SET_CONVERSION_MOSS_BRICK.has(t.kind))
-            && solid_tile(world, nx, ny)
+            && solid_tile(world, nx, ny, true)
     });
     if brick_side {
         let frame_y = rng.range(0, 3) * 18;

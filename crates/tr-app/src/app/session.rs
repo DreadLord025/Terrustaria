@@ -101,7 +101,10 @@ impl App {
 
     /// The implicit session character as a card entry: the fresh `Player`
     /// defaults — difficulty 0 (`Player.cs:1654`), life 100 (`:1924`), mana 20
-    /// (`:56075`) — named by the port's seeded `player_name`, overridden by
+    /// (`:56075`) — with the live player's maxima taking over once it is
+    /// loaded (the card's life/mana lines read `_data.Player.statLifeMax`/
+    /// `statManaMax`, `UICharacterListItem.cs:338-342`), named by the port's
+    /// seeded `player_name`, overridden by
     /// the recorded creation draft once one is created
     /// (`FinishCreatingCharacter`'s port). No `.plr` backs it directly, so it
     /// is not deletable (`Main.ErasePlayer` needs a file) and always
@@ -114,7 +117,7 @@ impl App {
                 .map_or_else(|| self.player_name.clone(), |d| d.name.clone()),
             difficulty: self.session_draft.as_ref().map_or(0, |d| d.difficulty),
             life_max: self.player.as_ref().map_or(100, |p| p.max_hp),
-            mana_max: 20,
+            mana_max: self.player.as_ref().map_or(20, |p| p.mana_max),
             is_favorite: false,
             playable: true,
             load_status: 0,
@@ -197,12 +200,19 @@ impl App {
     }
 
     /// `Main.EraseWorld` (`Main.cs:4796-4813`): the `.trwld` and its sidecars
-    /// go (`save_list::erase_world`); the reopen's re-list then reads the
-    /// directory without it.
+    /// go (`save_list::erase_world`); the C# then re-lists (`Main.LoadWorlds`,
+    /// `:4812`), so the erased card leaves `self.worlds` immediately on a
+    /// successful delete (a failed delete keeps the list, the C# catch skips
+    /// the reload).
     pub(crate) fn erase_world_entry(&mut self, index: usize) {
         if let Some(path) = self.worlds.get(index).and_then(|w| w.path.clone()) {
-            if let Err(e) = ui::save_list::erase_world(&path) {
-                log::warn!("world erase failed: {e:#}");
+            match ui::save_list::erase_world(&path) {
+                Ok(()) => {
+                    if index < self.worlds.len() {
+                        self.worlds.remove(index);
+                    }
+                }
+                Err(e) => log::warn!("world erase failed: {e:#}"),
             }
         }
     }

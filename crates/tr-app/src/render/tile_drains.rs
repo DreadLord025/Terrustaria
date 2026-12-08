@@ -1030,6 +1030,9 @@ pub(crate) fn multi_tile_vines_in_wind(
     let mut flag2 = false;
     let mut flag3 = false;
     let mut num2 = 0.15f32;
+    // `offSet` (`:9443`): the 698 `offSet.X -= 10f` shifts the cell anchor
+    // (`vector3`), not the draw position (`vector`).
+    let mut off_set_x = 0.0f32;
     // The 592 glowmask (`:9434-9439`): `Glow_294`, white-alpha-0.
     let mut glow_592 = false;
     match kind {
@@ -1063,9 +1066,9 @@ pub(crate) fn multi_tile_vines_in_wind(
         698 => {
             num4 = 0.5;
             num5 = -1.0;
-            // `offSet.X -= 10f` (`:9443`) — the offSet is zero in the port's
-            // world-space plans, so the shift lands on the anchor instead.
-            vector[0] -= 10.0;
+            // `offSet.X -= 10f` (`:9443`) — applied to `vector3` below, like
+            // the C# offSet (an anchor shift, not the draw position).
+            off_set_x = -10.0;
             flag3 = true;
         }
         _ => {}
@@ -1105,9 +1108,10 @@ pub(crate) fn multi_tile_vines_in_wind(
             let base = base_light(light, i, j);
             let tint =
                 seam.cell_light(world, i, j, tile.kind, tile.frame_x, tile.frame_y, base, can_do_dust);
-            // `vector3 = (i*16, j*16 + tileTop) + vector2` (`:9493-9494`).
+            // `vector3 = (i*16, j*16 + tileTop) + offSet + vector2`
+            // (`:9493-9494`) — the 698 offSet lands here, on the anchor.
             let vector3 = [
-                i as f32 * 16.0 + vector2[0],
+                i as f32 * 16.0 + vector2[0] + off_set_x,
                 j as f32 * 16.0 + dd.top as f32 + vector2[1],
             ];
             // `vector4 = (windCycle*num4, |windCycle|*num5*num7)` (`:9495`).
@@ -1178,10 +1182,12 @@ pub(crate) fn multi_tile_vines_in_wind(
             let fd = tr_core::flame::tile_flame_data(
                 i, j, tile.kind, tile.frame_x, tile.frame_y, tile_frame_seed, global_time, disco,
             );
+            // `:9590-9593` — the latch runs for EVERY cell, even when
+            // `flameCount == 0`, so a count-0 top cell still seeds the tail.
+            if shared_seed == 0 {
+                shared_seed = fd.seed;
+            }
             if fd.count > 0 {
-                if shared_seed == 0 {
-                    shared_seed = fd.seed; // `:9590-9593`.
-                }
                 let mut seed = shared_seed;
                 let sheet = match tile.kind {
                     270 => DrainFlameSheet::FireflyJar,
@@ -1230,17 +1236,25 @@ fn drain_dead_cells_jar(
     jar_items: &mut Vec<DrainJarItem>,
     out: &mut Vec<DrainSprite>,
 ) {
-    // The TE item at the ANCHOR (`:9520` — `TryGetAt(topLeftX, topLeftY)`,
-    // not the per-cell position). The TE payload carries no rare/expert —
-    // fed 0/0 (the d57 TeItem-runtime deferral); an empty jar keeps the
-    // default `(150,150,255)` lid (`num12 = 1`).
-    let item = world
+    // The whole three-draw block is gated on
+    // `TileEntity.TryGetAt<TEDeadCellsDisplayJar>(topLeftX, topLeftY)`
+    // (`:9520`, the ANCHOR — not the per-cell position): without that TE the
+    // jar draws only its body (`:9512`), never the lid rows. The TE payload
+    // carries no rare/expert — fed 0/0 (the d57 TeItem-runtime deferral); an
+    // empty jar keeps the default `(150,150,255)` lid (`num12 = 1`).
+    let Some(entity) = world
         .tile_entities
         .get_at(top_left_x as i16, top_left_y as i16)
-        .and_then(|e| match &e.data {
-            tr_core::tile_entities::TeData::Item(Some(it)) if !it.is_air() => Some(*it),
-            _ => None,
-        });
+    else {
+        return;
+    };
+    if entity.kind != tr_core::tile_entities::TeKind::DeadCellsDisplayJar {
+        return;
+    }
+    let item = match &entity.data {
+        tr_core::tile_entities::TeData::Item(Some(it)) if !it.is_air() => Some(*it),
+        _ => None,
+    };
     // C# remaps the local first — `tileFrameX = (short)(tileFrameX / 18 * 38)`
     // (`:4590`) — and only then does `num9 = tileFrameX / 38` (`:9523`), so
     // `num9` is the frame COLUMN (`rawFrameX / 18`), not `rawFrameX / 38`.
