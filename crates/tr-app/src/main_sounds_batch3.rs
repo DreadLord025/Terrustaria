@@ -177,7 +177,7 @@ pub fn color_focus_tick(focus_before: i32, focus_after: i32) -> bool {
 /// hover rect, `if (Main.focusColor != (num70 + 1) * (num71 + 10))
 /// SoundEngine.PlaySound(12)` before `focusColor` is set to that id. `num70`
 /// is the row (0 = minus, 1 = plus), `num71` the channel (0 R, 1 G, 2 B), so
-/// the ids are 10/11/12 (minus) and 20/21/22 (plus). Fires once on the
+/// the ids are 10/11/12 (minus) and 20/22/24 (plus). Fires once on the
 /// hover-enter edge. Draw-free id 12.
 ///
 /// **W4-g23 wiring census: DEAD ARM — stays unwired.** The RGB block's
@@ -377,7 +377,9 @@ pub fn star_hit_reflect(
     let dx = star_pos[0] - mouse[0]; // `:63161`
     let dy = star_pos[1] - mouse[1];
     let len = (dx * dx + dy * dy).sqrt(); // `:63162` Normalize
-    // A zero-length vector normalizes to zero in XNA; guard the divide.
+    // XNA's `Vector2.Normalize` on a zero-length vector yields NaN (0 * inf), not
+    // zero. Returning (0,0) is a deliberate divergence: the port keeps the NaN out
+    // of `fallSpeed` (C# would leave the star with a NaN velocity).
     let (mut nx, mut ny) = if len > 0.0 { (dx / len, dy / len) } else { (0.0, 0.0) };
     nx *= 10.0; // `:63163`
     ny *= 10.0;
