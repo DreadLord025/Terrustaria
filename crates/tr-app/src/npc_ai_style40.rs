@@ -255,13 +255,19 @@ fn can_stick_to_walls_at(world: &World, cx: f32, cy: f32) -> bool {
 /// half can refuse.
 fn adjusted_walk_hitbox(npc: &Npc, world: &World) -> Option<(f32, f32)> {
     let (w, h) = npc.size();
+    // `Entity.Hitbox` (`Entity.cs:171-176`) is an integer `Rectangle`: the
+    // position is truncated before `TryChangingSizeFromBottomCenter`
+    // (`Collision.cs:2486`) and `TryMoveToTransformableSpaceInto` writes that
+    // integer `TopLeft()` back (`NPC.cs:81080`). Truncate the f32 probe and the
+    // result so this seam yields the same pixel-snapped top-left as the C#.
+    let top_left = [(npc.x as i32) as f32, (npc.y as i32) as f32];
     crate::collision::try_changing_size_from_bottom_center(
         world,
-        [npc.x, npc.y],
+        top_left,
         [w, h],
         [WALK_SIZE.0, WALK_SIZE.1],
     )
-    .map(|p| (p[0], p[1]))
+    .map(|p| ((p[0] as i32) as f32, (p[1] as i32) as f32))
 }
 
 /// `NPC.NPCCanStickToWalls(int transformID)` (`NPC.cs:55787-55810`):
