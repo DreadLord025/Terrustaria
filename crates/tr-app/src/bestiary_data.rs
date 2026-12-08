@@ -356,6 +356,17 @@ pub fn rarity(net_id: i32) -> i32 {
         172 => 4,                                   // RuneWizard
         195 | 196 | 205 | 534 | 536 | 687 => 2,     // LostGirl/Nymph/Moth/TorturedSoul/Bride/MysticFrog
         539 => 3,                                   // SquirrelGold
+        // B3: the first pass missed 541 (`NPC.cs:15910` rarity 2), so the
+        // Sand Elemental — a normal Enemy entry (`BestiaryEntry.Enemy`
+        // adds its `RareSpawnBestiaryInfoElement`) — never matched the rare
+        // filter nor the "rare" search. The three Critter/Town rows
+        // (`:13774`/`:14412`/`:17365`) are tabled for fidelity; the
+        // `has_rare_element` kind gate excludes them, so only 541 changes
+        // behaviour.
+        541 => 2,                                   // SandElemental (`NPC.cs:15910`)
+        374 => 4,                                   // TruffleWorm (`NPC.cs:13774`)
+        453 => 1,                                   // SkeletonMerchant (`NPC.cs:14412`)
+        661 => 4,                                   // PrismaticLacewing (`NPC.cs:17365`)
         _ => 0,
     }
 }
