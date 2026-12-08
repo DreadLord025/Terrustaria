@@ -4684,7 +4684,7 @@ fn step_surface_chests(
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
-    if opts.flags.contains(crate::seeds::SeedFlags::SKYBLOCK)
+    if skyblock_deny_some_generation(opts)
         || opts
             .micro_flags
             .contains(crate::seeds::MicroSeedFlags::NO_SURFACE)

@@ -328,11 +328,15 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
         );
         // Composite the layers onto the framebuffer in `DrawCapture` order
         // with the `captureEntities` arms interleaved at their C# sites:
-        // background (`:56921-56926`) → wall (`:56927`) → the mid entities
-        // (`:56928-56953`) → tile2 (`:56957-56963`) → the waterfalls
-        // (`:56964-56972`) → tile (`:56980-56988`) → the entity tail
-        // (`:56989-57017`) → water (`:57018-57027`).
+        // background-liquid (`:56895-56901`) → background (`:56921-56926`) →
+        // wall (`:56927`) → the mid entities (`:56928-56953`) → tile2
+        // (`:56957-56963`) → the waterfalls (`:56964-56972`) → tile
+        // (`:56980-56988`) → the entity tail (`:56989-57017`) → water
+        // (`:57018-57027`).
         let capture_entities = settings.capture_entities;
+        // `DrawLiquid(bg: true, ...)` (`:56895-56901`): the background liquid
+        // pass (the `BackWater` target) draws before `DrawBackground`/`DrawWalls`.
+        composite_capture(gpu, renderer, self.family, self.compositor, camera, screen, &fb, anim_time, SceneLayer::BackWater);
         composite_capture(gpu, renderer, self.family, self.compositor, camera, screen, &fb, anim_time, SceneLayer::Background);
         composite_capture(gpu, renderer, self.family, self.compositor, camera, screen, &fb, anim_time, SceneLayer::Wall);
         if let Some(ents) = self.entities.as_ref() {
@@ -464,9 +468,25 @@ fn render_capture_layer(
             };
             let (x0, y0, x1, y1) = capture_view_rect(cw.world, layer_cam, layer_screen);
             let draws = tr_core::liquid_draw::build(cw.world, x0, y0, x1, y1);
+            // `Main.cs:56899` (background) vs `:57026` (foreground): the
+            // capture's background liquid uses `Main.bloodMoon ? 9 :
+            // biome.WaterStyle`, while the foreground keeps the plain biome
+            // style. The C# `DrawLiquid` draws ONE style at alpha 1 (the
+            // `liquidAlpha` build at `:56701-56707` keys only the biome slot),
+            // so under the blood-moon override the fused `draw_waters` loop
+            // must see no other positive slot — an all-zero alpha array leaves
+            // `fading` false and the current style still draws at alpha 1.
+            let zero_alpha = [0.0f32; 15];
+            let (liquid_style, alpha) = if pass == crate::render::liquids::LiquidPass::Background
+                && cw.world.blood_moon
+            {
+                (9usize, &zero_alpha)
+            } else {
+                (ws, liquid_alpha)
+            };
             crate::render::liquids::draw_waters(
                 renderer, cw.world, cw.lookups, cw.atlas, cw.light, cw.style,
-                cw.anim_time, cw.liquid_frames, &draws, pass, ws, liquid_alpha,
+                cw.anim_time, cw.liquid_frames, &draws, pass, liquid_style, alpha,
                 cw.lava_opacity,
             );
             renderer.render_world_only(gpu, view, layer_cam.to_array(), cam.zoom, cw.anim_time, None);

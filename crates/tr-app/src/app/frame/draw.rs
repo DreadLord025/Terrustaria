@@ -222,17 +222,16 @@ impl App {
 
     /// `Main.cs:62150-62153`: the fullscreen map's draw head —
     /// `talkNPC >= 0 || sign >= 0 || (playerInventory &&
-    /// !CaptureManager.Instance.Active)` → `Player.ToggleInv()`. The port's
-    /// open paths already clear the dialog/inventory
-    /// (`try_open_fullscreen_map`), but a dialog or inventory opened WHILE
-    /// the map is up must close on the next drawn frame — the C# runs this
-    /// every draw, ahead of `DrawMap`. With the map already open the call
-    /// falls through `ToggleInv`'s first arm (`Player.cs:4972-4978`, the
-    /// map-close, reached only when the map is SHUT) to the talkNPC arm
-    /// (`:5005-5016`: `SetTalkNPC(-1)` + text clear + `playerInventory =
-    /// false`) or the inventory-close arm (`:5033-5056`) — both leave the
-    /// map open. The capture gate's `!Active` arm keeps the inventory while
-    /// a capture renders the interface; the sign editor has no port state.
+    /// !CaptureManager.Instance.Active)` → `Player.ToggleInv()`. The C# runs
+    /// this every draw, ahead of `DrawMap`; `ToggleInv`'s FIRST arm is
+    /// `if (Main.mapFullscreen) { Main.mapFullscreen = false; ... }`
+    /// (`Player.cs:4972-4981`), so with the map already open the call closes
+    /// THE MAP and leaves the dialog/inventory as they are.
+    /// The port currently inverts that: it keeps the map open and clears
+    /// `talk_npc`/`npc_chat_text`/`inventory_open` (audit #186 F2 — the W4-e18
+    /// test pins this interim state and must flip with the behaviour fix).
+    /// The capture gate's `!Active` arm keeps the inventory while a capture
+    /// renders the interface; the sign editor has no port state.
     pub(crate) fn close_dialog_behind_fullmap(&mut self) {
         if !self.settings.map_enabled || !self.map.as_ref().is_some_and(|m| m.open) {
             return;
@@ -4282,14 +4281,21 @@ impl App {
                             // and the zone flags.
                             // The reach (`Player.tileRangeX/Y` +
                             // `TileReachCheckSettings.Simple`): the Extendo Grip /
-                            // the Architect's Gizmo Pack, the held Toolbox, the
-                            // Journey mode's Far Placement Range power and the
-                            // artisan loaf.
+                            // the Architect's Gizmo Pack / the Hand of Creation
+                            // (5126), the equipped Toolbox, the Journey mode's Far
+                            // Placement Range power and the artisan loaf. The
+                            // accessory scan is `UpdateEquips`' 3..10 loop
+                            // (`Player.cs:13040-13044`); the Toolbox's +1/+1 rides
+                            // `ApplyEquipFunctional` on the equipped accessory,
+                            // not the cursor item (`Player.cs:14954-14958`).
                             let reach = player.as_ref().map_or((5, 3), |p| {
+                                let range_acc = p.equipped[3..10]
+                                    .iter()
+                                    .any(|k| matches!(k, 2215 | 3061 | 5126));
+                                let toolbox = p.equipped[3..10].contains(&1923);
                                 craft::tile_reach(
-                                    p.equipped[..10].contains(&2215)
-                                        || p.equipped[..10].contains(&3061),
-                                    self.mouse_item.kind == 1923,
+                                    range_acc,
+                                    toolbox,
                                     self.creative_powers.far_placement_range(),
                                     p.ate_artisan_bread,
                                 )
@@ -6189,14 +6195,6 @@ impl App {
         Some((stats, tile_stats))
     }
 
-    /// `Recipe.UpdateRecipeList`'s raw availableRecipe list
-    /// (`Recipe.cs:230-259`): the owned counts fold the inventory and the
-    /// in-range chests; the environment reads the adjacency scan and the
-    /// zone flags. `Main.focusRecipe` indexes THIS list
-    /// (`NewCraftingUI.cs:610`, `:622`, `:904`), not the filter-narrowed
-    /// grid. Extracted from the draw region (W4-f23 closeout item 2) so the
-    /// rebuild reads the same inputs from either C# draw site — the modern
-    /// grid (`:585`) and the classic pip-list arm (`Main.cs:41712`).
     /// The `UIWorldGenDebug` driver's per-frame feed (W4-f23 closeout item 1):
     /// the live job's per-step snapshot + the executed pipeline's descriptors.
     /// `None` when no generation job runs (the `TR_UI=worldload` preset parks a
@@ -6211,6 +6209,14 @@ impl App {
         })
     }
 
+    /// `Recipe.UpdateRecipeList`'s raw availableRecipe list
+    /// (`Recipe.cs:230-259`): the owned counts fold the inventory and the
+    /// in-range chests; the environment reads the adjacency scan and the
+    /// zone flags. `Main.focusRecipe` indexes THIS list
+    /// (`NewCraftingUI.cs:610`, `:622`, `:904`), not the filter-narrowed
+    /// grid. Extracted from the draw region (W4-f23 closeout item 2) so the
+    /// rebuild reads the same inputs from either C# draw site — the modern
+    /// grid (`:585`) and the classic pip-list arm (`Main.cs:41712`).
     pub(super) fn craft_raw_list(&self) -> Vec<usize> {
         self.craft_raw_and_owned().0
     }
@@ -6224,12 +6230,20 @@ impl App {
         &self,
     ) -> (Vec<usize>, std::collections::HashMap<u16, u32>) {
         // The reach (`Player.tileRangeX/Y` + `TileReachCheckSettings.Simple`):
-        // the Extendo Grip / the Architect's Gizmo Pack, the held Toolbox,
-        // the Journey mode's Far Placement Range power and the artisan loaf.
+        // the Extendo Grip / the Architect's Gizmo Pack / the Hand of Creation
+        // (5126), the equipped Toolbox, the Journey mode's Far Placement Range
+        // power and the artisan loaf. The accessory scan is `UpdateEquips`'
+        // 3..10 loop (`Player.cs:13040-13044`); the Toolbox's +1/+1 rides
+        // `ApplyEquipFunctional` on the equipped accessory, not the cursor
+        // item (`Player.cs:14954-14958`).
         let reach = self.player.as_ref().map_or((5, 3), |p| {
+            let range_acc = p.equipped[3..10]
+                .iter()
+                .any(|k| matches!(k, 2215 | 3061 | 5126));
+            let toolbox = p.equipped[3..10].contains(&1923);
             craft::tile_reach(
-                p.equipped[..10].contains(&2215) || p.equipped[..10].contains(&3061),
-                self.mouse_item.kind == 1923,
+                range_acc,
+                toolbox,
                 self.creative_powers.far_placement_range(),
                 p.ate_artisan_bread,
             )

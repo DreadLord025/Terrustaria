@@ -1,4 +1,7 @@
 #![recursion_limit = "512"]
+// The retail game is a Windows-subsystem `WinExe` (`Terraria.csproj:5`), so a
+// release Windows build hides its console; `--features debug` keeps it for logs.
+#![cfg_attr(all(windows, not(feature = "debug")), windows_subsystem = "windows")]
 
 //! Terraria-Rust: Vulkan renderer prototype for a native reimplementation.
 

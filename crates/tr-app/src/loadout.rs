@@ -7,8 +7,9 @@
 //! `serde_json::Value` walks rather than Newtonsoft's
 //! `EasyDeserializationJsonContractResolver` (the shipped files carry the
 //! plain PascalCase field names); the minion-respawn half's silent shot
-//! ports the summon-staff spawn arms only (`respawn_minions`) — the full
-//! `ItemCheck_Shoot` per-item tail stays on the use path.
+//! ports the summon-staff spawn arms plus the Clay Pot's generic-tail
+//! respawn (`respawn_minions`) — the rest of `ItemCheck_Shoot`'s per-item
+//! tail stays on the use path.
 //! `EquipmentLoadout` (`decompiled/Terraria/EquipmentLoadout.cs`) — the three
 //! swappable armor/dye sets behind the loadout buttons (`Main.DrawLoadoutButtons`,
 //! `Main.cs:41935-41991`).
@@ -103,67 +104,153 @@ pub fn buff_id_for_name(name: &str) -> i32 {
         .unwrap_or(0)
 }
 
-fn read_items(v: &serde_json::Value, key: &str) -> Vec<ItemRecord> {
+/// Newtonsoft's known list fields: a present value must be an array
+/// (`ScenarioTestLoadout.cs:41-65`); absent or `null` keeps the empty list.
+fn list_or_missing(v: &serde_json::Value, key: &str) -> bool {
+    v.get(key).is_none_or(|x| x.is_null() || x.is_array())
+}
+
+/// A known `string` field holding a container is the type mismatch
+/// Newtonsoft aborts the whole file on (`:195`, caught by
+/// `TryReadFromFilePath` `:234-237`); the walk below would skip it.
+fn scalar_or_missing(v: &serde_json::Value, key: &str) -> bool {
+    v.get(key).is_none_or(|x| !x.is_array() && !x.is_object())
+}
+
+/// Newtonsoft's `int` binding (`ScenarioTestLoadout.cs:14-53`): a JSON
+/// integer or a numeric string (`"5"` -> 5). A float, boolean, container,
+/// `null` or non-numeric string (`"Prefix":"x"`, the audit's example) is the
+/// mismatch it throws on (`:195`, caught by `TryReadFromFilePath` `:234-237`);
+/// the walk below would silently default it.
+fn int_value_of(x: &serde_json::Value) -> Option<i64> {
+    if let Some(i) = x.as_i64() {
+        Some(i)
+    } else if let Some(u) = x.as_u64() {
+        i64::try_from(u).ok()
+    } else {
+        x.as_str()?.parse::<i64>().ok()
+    }
+}
+
+fn int_or_missing(v: &serde_json::Value, key: &str) -> bool {
+    v.get(key).is_none_or(|x| int_value_of(x).is_some())
+}
+
+/// The bound `int` value; `None` for an absent key (the field's default).
+fn int_value(v: &serde_json::Value, key: &str) -> Option<i64> {
+    v.get(key).and_then(int_value_of)
+}
+
+/// A known `bool` field: the shipped files carry a JSON boolean, and null
+/// throws in Newtonsoft; the walk below would default it to `false`. The
+/// string/number coercion Newtonsoft also accepts (`"true"`, 1) is not
+/// reproduced (no shipped file uses it).
+fn bool_or_missing(v: &serde_json::Value, key: &str) -> bool {
+    v.get(key).is_none_or(|x| x.is_boolean())
+}
+
+fn read_items(v: &serde_json::Value, key: &str) -> Option<Vec<ItemRecord>> {
     let mut out = Vec::new();
     if let Some(arr) = v.get(key).and_then(|x| x.as_array()) {
         for e in arr {
+            let ints = ["Index", "Prefix", "Stack"];
+            if !e.is_object()
+                || !ints.iter().all(|k| int_or_missing(e, k))
+                || !scalar_or_missing(e, "Type")
+            {
+                return None; // a record the C# cannot bind
+            }
             let Some(kind_name) = e.get("Type").and_then(|x| x.as_str()) else {
                 continue;
             };
             out.push(ItemRecord {
-                index: e.get("Index").and_then(|x| x.as_u64()).unwrap_or(0) as usize,
+                index: int_value(e, "Index").unwrap_or(0) as usize,
                 kind_name: kind_name.to_string(),
-                prefix: e.get("Prefix").and_then(|x| x.as_u64()).unwrap_or(0) as u16,
-                stack: e.get("Stack").and_then(|x| x.as_u64()).unwrap_or(0) as u32,
+                prefix: int_value(e, "Prefix").unwrap_or(0) as u16,
+                stack: int_value(e, "Stack").unwrap_or(0) as u32,
             });
         }
     }
-    out
+    Some(out)
 }
 
 /// `ScenarioTestLoadout.Deserialize` (`:193-196`): the JSON object's fields.
 /// A non-object or malformed JSON answers `None` (the `TryReadFromFilePath`
-/// catch, `:234-237`).
+/// catch, `:234-237`), as does a known key whose JSON type Newtonsoft could
+/// not bind (it would throw, `:195`).
 pub fn deserialize(json: &str) -> Option<ScenarioTestLoadout> {
     let v: serde_json::Value = serde_json::from_str(json).ok()?;
     if !v.is_object() {
         return None;
     }
+    let scalar_keys = [
+        "TimeOfDay",
+        "SelectedItem",
+        "Life",
+        "LifeMax",
+        "Mana",
+        "ManaMax",
+    ];
+    if !bool_or_missing(&v, "DayTime") || !scalar_keys.iter().all(|k| int_or_missing(&v, k)) {
+        return None;
+    }
+    let list_keys = [
+        "Minions",
+        "Items_Inventory",
+        "Items_Ammo",
+        "Items_Armor",
+        "Items_Equipment",
+        "Buffs",
+    ];
+    if !list_keys.iter().all(|k| list_or_missing(&v, k)) {
+        return None;
+    }
     let mut minions = Vec::new();
     if let Some(arr) = v.get("Minions").and_then(|x| x.as_array()) {
         for e in arr {
+            let known = ["ItemType", "ItemPrefix"];
+            if !e.is_object() || !known.iter().all(|k| int_or_missing(e, k)) {
+                return None;
+            }
             minions.push(MinionRecord {
-                item_type: e.get("ItemType").and_then(|x| x.as_u64()).unwrap_or(0) as u16,
-                item_prefix: e.get("ItemPrefix").and_then(|x| x.as_u64()).unwrap_or(0) as u16,
+                item_type: int_value(e, "ItemType").unwrap_or(0) as u16,
+                item_prefix: int_value(e, "ItemPrefix").unwrap_or(0) as u16,
             });
         }
     }
     let mut buffs = Vec::new();
     if let Some(arr) = v.get("Buffs").and_then(|x| x.as_array()) {
         for e in arr {
+            let ints = ["Index", "Time"];
+            if !e.is_object()
+                || !ints.iter().all(|k| int_or_missing(e, k))
+                || !scalar_or_missing(e, "Type")
+            {
+                return None;
+            }
             let Some(kind_name) = e.get("Type").and_then(|x| x.as_str()) else {
                 continue;
             };
             buffs.push(BuffRecord {
-                index: e.get("Index").and_then(|x| x.as_u64()).unwrap_or(0) as usize,
+                index: int_value(e, "Index").unwrap_or(0) as usize,
                 kind_name: kind_name.to_string(),
-                time: e.get("Time").and_then(|x| x.as_i64()).unwrap_or(0) as i32,
+                time: int_value(e, "Time").unwrap_or(0) as i32,
             });
         }
     }
     Some(ScenarioTestLoadout {
         day_time: v.get("DayTime").and_then(|x| x.as_bool()).unwrap_or(false),
-        time_of_day: v.get("TimeOfDay").and_then(|x| x.as_i64()).unwrap_or(0) as i32,
-        selected_item: v.get("SelectedItem").and_then(|x| x.as_u64()).unwrap_or(0) as usize,
-        life: v.get("Life").and_then(|x| x.as_i64()).unwrap_or(0) as i32,
-        life_max: v.get("LifeMax").and_then(|x| x.as_i64()).unwrap_or(0) as i32,
-        mana: v.get("Mana").and_then(|x| x.as_i64()).unwrap_or(0) as i32,
-        mana_max: v.get("ManaMax").and_then(|x| x.as_i64()).unwrap_or(0) as i32,
+        time_of_day: int_value(&v, "TimeOfDay").unwrap_or(0) as i32,
+        selected_item: int_value(&v, "SelectedItem").unwrap_or(0) as usize,
+        life: int_value(&v, "Life").unwrap_or(0) as i32,
+        life_max: int_value(&v, "LifeMax").unwrap_or(0) as i32,
+        mana: int_value(&v, "Mana").unwrap_or(0) as i32,
+        mana_max: int_value(&v, "ManaMax").unwrap_or(0) as i32,
         minions,
-        items_inventory: read_items(&v, "Items_Inventory"),
-        items_ammo: read_items(&v, "Items_Ammo"),
-        items_armor: read_items(&v, "Items_Armor"),
-        items_equipment: read_items(&v, "Items_Equipment"),
+        items_inventory: read_items(&v, "Items_Inventory")?,
+        items_ammo: read_items(&v, "Items_Ammo")?,
+        items_armor: read_items(&v, "Items_Armor")?,
+        items_equipment: read_items(&v, "Items_Equipment")?,
         buffs,
     })
 }
@@ -175,31 +262,59 @@ pub fn try_read_from_file_path(path: &Path) -> Option<ScenarioTestLoadout> {
     deserialize(&text)
 }
 
+/// The `Directory.GetFiles(path, "*json")` pattern: the name ends with
+/// `json`, case-insensitively (the Win32 search pattern is).
+fn has_json_extension(path: &Path) -> bool {
+    path.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+        n.get(n.len().saturating_sub(4)..)
+            .is_some_and(|t| t.eq_ignore_ascii_case("json"))
+    })
+}
+
 /// `ScenarioTestLoadout.FindAll` (`:260-267`): `Directory.GetFiles(path,
-/// "*json")` — every `*json` file, in the OS directory order.
+/// "*json")` — every `*json` file, in the OS directory order. The C# never
+/// sorts (`UIDebugLoadoutsList.cs:136` iterates `FindAll()` directly), so
+/// neither does the port.
 pub fn find_all(dir: &Path) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
-    let mut out: Vec<PathBuf> = entries
+    entries
         .flatten()
         .map(|e| e.path())
-        .filter(|p| {
-            p.is_file()
-                && p.file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(|n| n.ends_with("json"))
-        })
-        .collect();
-    out.sort();
-    out
+        .filter(|p| p.is_file() && has_json_extension(p))
+        .collect()
+}
+
+/// `Item.Prefix(record.Prefix)` on the fresh item (`ScenarioTestLoadout.cs:
+/// 186`): `Item.cs:511-518` returns before any roll when `prefixWeWant == 0`
+/// or `!CanHavePrefixes()`, so a kind without a rollable prefix table keeps
+/// the fresh item's 0. The C# REROLLS a prefix that is invalid for the kind
+/// through `Main.rand` (`:552-568`); the port keeps it (a deliberate
+/// deviation — a reroll would add draws to the debug path's stream).
+fn normalised_prefix(kind: u16, prefix: u16) -> u16 {
+    if prefix == 0 || !crate::prefix::can_have_prefixes(kind) {
+        0
+    } else {
+        prefix
+    }
+}
+
+/// The fresh slot the C# `Apply` writes (`new Item(id)` + `Prefix` + `stack`,
+/// `ScenarioTestLoadout.cs:184-189`).
+fn record_slot(id: u16, record: &ItemRecord) -> ItemSlot {
+    ItemSlot {
+        kind: id,
+        name: crate::registry::name(id),
+        count: record.stack,
+        prefix: normalised_prefix(id, record.prefix),
+    }
 }
 
 /// `Apply(Item[] items, List<ItemRecord>)` (`:179-191`): a record whose
 /// type name resolves writes a fresh item at its index (unknown names are
-/// skipped, `TryGetId`'s false arm). The port's split arrays: inventory
-/// 0..49, ammo records target 54..57 (`inv::ammo_slot_index`), armor and
-/// equipment their own arrays.
+/// skipped, `TryGetId`'s false arm). `index_base` is subtracted from the
+/// record's vanilla absolute index.
 pub fn apply_items(slots: &mut [ItemSlot], records: &[ItemRecord], index_base: usize) {
     for record in records {
         let Some(id) = item_id_for_name(&record.kind_name) else {
@@ -209,14 +324,25 @@ pub fn apply_items(slots: &mut [ItemSlot], records: &[ItemRecord], index_base: u
             continue;
         };
         if local < slots.len() {
-            slots[local] = ItemSlot {
-                kind: id,
-                name: crate::registry::name(id),
-                count: record.stack,
-                prefix: record.prefix,
-            };
+            slots[local] = record_slot(id, record);
         }
     }
+}
+
+/// The C# applies both item lists to the WHOLE 59-slot `player.inventory`
+/// (`ScenarioTestLoadout.cs:100-101`; `Player.cs:1576`), so a record's
+/// `Index` is absolute. The port's split arrays cover the same space: grid
+/// `0..50` → `inventory`, coins `50..54` → `equip.coins`, ammo `54..58` →
+/// `equip.ammo` (`inv::INV_SLOTS`). `Prepare` only fills 0..10 and 54..58
+/// (`:81-82`), but `Apply` honours whatever a file carries.
+fn apply_inventory_records(
+    records: &[ItemRecord],
+    inventory: &mut [ItemSlot; crate::item::INV],
+    equip: &mut inv::EquipSlots,
+) {
+    apply_items(inventory, records, 0);
+    apply_items(&mut equip.coins, records, crate::item::INV);
+    apply_items(&mut equip.ammo, records, crate::item::INV + inv::COINS);
 }
 
 /// The row-preview twin of [`apply_items`] over a sparse `Option` array —
@@ -237,14 +363,31 @@ pub fn apply_items_sparse(
             continue;
         };
         if local < slots.len() {
-            slots[local] = Some(ItemSlot {
-                kind: id,
-                name: crate::registry::name(id),
-                count: record.stack,
-                prefix: record.prefix,
-            });
+            slots[local] = Some(record_slot(id, record));
         }
     }
+}
+
+/// `Item.IsAir` (`Item.cs:385-388`): `type <= 0 || stack <= 0`, read at a
+/// vanilla inventory index. The C# reads the whole 59-slot array
+/// (`Player.cs:498`), so the port's split arrays answer by index
+/// (`inv::INV_SLOTS`); an out-of-range index counts as air.
+fn is_air_at(
+    index: usize,
+    inventory: &[ItemSlot; crate::item::INV],
+    equip: &inv::EquipSlots,
+) -> bool {
+    let slot = match index {
+        i if i < crate::item::INV => inventory.get(i).copied(),
+        i if i < crate::item::INV + inv::COINS => {
+            equip.coins.get(i - crate::item::INV).copied()
+        }
+        i if i < inv::INV_SLOTS => {
+            equip.ammo.get(i - crate::item::INV - inv::COINS).copied()
+        }
+        _ => None,
+    };
+    slot.is_none_or(|s| s.kind == 0 || s.count == 0)
 }
 
 /// `ScenarioTestLoadout.Apply(Player)` (`:88-106`) over the port's state:
@@ -282,13 +425,22 @@ pub fn apply(
     player.mana = loadout.mana;
     player.mana_max = loadout.mana_max;
     // `selectedItemState.Select(SelectedItem)` (`:99`).
-    let air = inventory
-        .get(loadout.selected_item)
-        .is_none_or(|s| s.kind == 0);
-    selection.select(selected, loadout.selected_item, air);
-    // `:100-103`: inventory, ammo (indices 54..57), armor, misc equips.
-    apply_items(inventory, &loadout.items_inventory, 0);
-    apply_items(&mut equip.ammo, &loadout.items_ammo, 54);
+    let air = is_air_at(loadout.selected_item, inventory, equip);
+    // `:506` — the answer is the `Menu_Tick` cue. The audio handle is not
+    // part of this seam (the App owns it), so the flag is dropped here; the
+    // caller plays the cue (see the lane report's NOT DONE).
+    let _plays_cue = selection.select(selected, loadout.selected_item, air);
+    // `:515-516` — an air slot at 10+ returns at `:498` before the reset;
+    // anything else zeroes both counters (`hotbar::select` leaves the resets
+    // to its caller).
+    if loadout.selected_item < 10 || !air {
+        player.afk_counter = 0;
+        player.afk_counter_for_kiting = 0;
+    }
+    // `:100-101`: both lists write the whole 59-slot `player.inventory`
+    // (grid + coins + ammo), then the armor/equip arrays (`:102-103`).
+    apply_inventory_records(&loadout.items_inventory, inventory, equip);
+    apply_inventory_records(&loadout.items_ammo, inventory, equip);
     apply_items(&mut equip.armor, &loadout.items_armor, 0);
     apply_items(&mut equip.misc_equips, &loadout.items_equipment, 0);
     // `Apply(player, Minions)` (`:124-137`): every owned minion dies, then
@@ -351,9 +503,9 @@ fn respawn_minions(
 /// buffTime == 0 ? 3600 : buffTime)` (`:37-45`), then `SilentlyShootItem`
 /// (`Player.cs:47051-47054` — `ItemCheck_Shoot(whoAmI, item, 0,
 /// withAudioVisualFeedback: false)`). The port routes the shot through
-/// [`silently_shoot_summon`]; the non-summon per-item tail of
-/// `ItemCheck_Shoot` stays on the use path (a loadout's `Minions` records
-/// are `TrackMinionSpawnFromItemUse` spawns — summon staffs only).
+/// [`silently_shoot_summon`]; the rest of `ItemCheck_Shoot`'s per-item tail
+/// stays on the use path (a loadout's `Minions` records are
+/// `TrackMinionSpawnFromItemUse` spawns — summon staffs only).
 #[allow(clippy::too_many_arguments)]
 fn try_respawn(
     record: &MinionRecord,
@@ -404,6 +556,9 @@ fn try_respawn(
 /// point + reach clamp (`SpawnMinionOnCursor` `:49575-49577`) and the
 /// per-staff ai seeds (`:49582-49598`). The `Main.rand` kind picks draw
 /// from the caller's stream (the use path's `UpdatePlayers` convention).
+/// The Clay Pot (6161) has no `SpawnMinionOnCursor` arm, so it reaches
+/// `ItemCheck_Shoot`'s generic tail instead (`:49437,49442-49445`) — the
+/// last arm below ports that shape.
 /// NO minion-slot-cap check runs here — `SpawnMinionOnCursor` has none,
 /// and `FreeUpPetsAndMinions` rides the USE START (`Player.cs:42780`),
 /// which `SilentlyShootItem` bypasses; an over-cap respawn dies on the
@@ -430,8 +585,8 @@ fn silently_shoot_summon(
     let Some(proj) = def.projectile else {
         return; // `canShoot` false arm (`:47147`) — nothing to shoot
     };
-    if !def.summon || item.kind == 6161 {
-        return; // the Clay Pot rides the generic tail (the i25 gate)
+    if !def.summon {
+        return; // sentries/pets are not `Minions` records
     }
     let Some(row) = crate::projectile::proj_data(proj) else {
         return;
@@ -642,6 +797,37 @@ fn silently_shoot_summon(
         // `:48452-48456` — the Foxsparks staves: spawn, `localAI[0] = 30`.
         if let Some(slot) = spawn_minion(projectiles, proj, 0.0, 0.0) {
             projectiles.set_local_ai0(slot, 30.0);
+        }
+    } else if item.kind == 6161 {
+        // No `SpawnMinionOnCursor` arm covers the Clay Pot, so
+        // `ItemCheck_Shoot`'s generic tail runs (`:49437`): the projectile
+        // spawns at `RotatedRelativePoint(MountedCenter)` (`pointPosition`,
+        // `:47196` — the port's centre) with the AIM velocity (`num4/num5`,
+        // `:47277-47307`: normalized to shootSpeed, a zero aim falling back
+        // to the facing), `Damage` = the silent shot's weaponDamage 0 and
+        // `originalDamage` = the item damage (`:49442-49445`).
+        let aim = cursor_world - glam::Vec2::new(pcx, pcy);
+        let speed = fx.map_or(def.shoot_speed, |s| s.shoot_speed);
+        player.facing = if aim.x > 0.0 { 1 } else { -1 };
+        let (vx, vy) = if aim == glam::Vec2::ZERO {
+            (player.facing as f32 * speed, 0.0)
+        } else {
+            let n = aim.normalize_or_zero() * speed;
+            (n.x, n.y)
+        };
+        if let Some(slot) = projectiles.spawn_with_data_ai_owned(
+            proj,
+            my_player,
+            pcx - row.w * 0.5,
+            pcy - row.h * 0.5,
+            vx,
+            vy,
+            0,
+            fx_kb,
+            0.0,
+            0.0,
+        ) {
+            projectiles.set_original_damage(slot, unscaled);
         }
     } else {
         // The plain `SpawnMinionOnCursor` staves (`:49587-49596`): ai1 = 1
