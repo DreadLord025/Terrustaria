@@ -29,9 +29,11 @@
 //!   world seed instead of `DateTime.Now.Ticks` (the port's determinism
 //!   rule, same deviation class as `NamedRngs::global`). The sim book is
 //!   RNG-free (i29), so [`CrackStyles`] keeps the per-slot styles render-
-//!   side and rolls when a slot takes a NEW occupancy (the C# rolls on
-//!   `Clear`, i.e. just before the reuse — one roll per occupancy either
-//!   way; a clear that is never reused draws no roll in the port);
+//!   side and rolls when the slot's `clear_generation` advances — the C#
+//!   rolls on `Clear`, so a slot cleared and re-prepared inside one frame
+//!   still rerolls (the generation, not the `kind == 0` draw edge, is the
+//!   reuse detector; a clear that is never reused still draws no roll in
+//!   the port's lazy seam);
 //! - `Main.ShouldShowInvisibleBlocksAndWalls` (`Main.cs:58023-58030`) reads
 //!   the echo monolith / `CanSeeInvisibleBlocks` — the port stands it in
 //!   with the `TR_SHOW_INVISIBLE` pin (`env::show_invisible`, the pylons
@@ -190,11 +192,13 @@ pub(crate) fn crack_draw_plan(
 }
 
 /// One emitted crack sprite — the C#'s `spriteBatch.Draw` arguments
-/// (`Main.cs:61623`) minus the texture handle: the screen position
-/// (`x*16 - screenPosition.X`, the `drawToScreen` zero-vector arm), the
-/// `TileCrack` source rect (`:61618-61622`) and the `Lighting.GetColor`
-/// tint at alpha 1 (`Color` is opaque). The quad list is the sprite-draw
-/// witness seam (W4-g77): the emit is testable without a renderer.
+/// (`Main.cs:61623`) minus the texture handle: the world position
+/// (`x*16, y*16`; the C# `- (int)screenPosition` is the renderer's camera
+/// transform and the `offScreenRange` padding is the layer-target composite,
+/// `:61535-61539` — the batch consumes world pixels), the `TileCrack` source
+/// rect (`:61618-61622`) and the `Lighting.GetColor` tint at alpha 1
+/// (`Color` is opaque). The quad list is the sprite-draw witness seam
+/// (W4-g77): the emit is testable without a renderer.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct CrackQuad {
     pub(crate) pos: [f32; 2],
@@ -204,15 +208,18 @@ pub(crate) struct CrackQuad {
 
 /// The per-record sprite quads of one `DrawTileCracks` call
 /// (`Main.cs:61533-61626`): the plan walk in `hitter.data` index order,
-/// then the `:61623` draw arguments per drawing record. The
-/// `offScreenRange` vector (`:61535-61539`) is zero: the port draws the
-/// world range straight to the screen-range coordinate space (the wires
-/// pass's convention), so the C#'s `drawToScreen` arm is the one taken.
+/// then the `:61623` draw arguments per drawing record. `pos` is the cell's
+/// WORLD origin (`x*16, y*16`): this pass pushes into the world sprite batch,
+/// whose vertex shader subtracts the camera (`sprite.wgsl`), and the
+/// non-`drawToScreen` `offScreenRange` padding (`:61535-61539`) is the
+/// padded layer-target composite — so the C#'s screen-space arithmetic is
+/// already applied downstream, not per sprite. The `camera` argument is kept
+/// only for the call-site/test shape.
 pub(crate) fn crack_quads(
     world: &World,
     light: &LightMap,
     style: &LightStyle,
-    camera: Vec2,
+    _camera: Vec2,
     anim_time: f32,
     crack_type: i32,
     hitter: &[CrackRecord],
@@ -224,14 +231,10 @@ pub(crate) fn crack_quads(
             continue;
         };
         // `Lighting.GetColor(x, y)` tint (`:61623`) — the port's light
-        // style shade, the same seam every tile pass uses. The position is
-        // the C#'s `x * 16 - (int)screenPosition.X` (`:61623`).
+        // style shade, the same seam every tile pass uses.
         let c = style.shade(light.get(hit.x, hit.y), hit.x, hit.y, anim_time);
         out.push(CrackQuad {
-            pos: [
-                hit.x as f32 * TILE_PX - camera.x,
-                hit.y as f32 * TILE_PX - camera.y,
-            ],
+            pos: [hit.x as f32 * TILE_PX, hit.y as f32 * TILE_PX],
             src,
             tint: [c[0], c[1], c[2], 1.0],
         });
@@ -273,18 +276,22 @@ pub(crate) fn draw_tile_cracks(
 
 /// The render-side per-slot `crackStyle` memory (`HitTile.cs:23`): the sim
 /// book (`tr_core::hit_tile`) is RNG-free (i29), so the style rolls here
-/// when a slot takes a NEW occupancy — the C# rolls on
-/// `HitTileObject.Clear` (`HitTile.cs:40-45`), i.e. just before the reuse;
-/// one roll per occupancy either way (a clear that is never reused draws
-/// no roll in the port — the module deviation). Every new occupancy goes
-/// through `Clear` → `Prepare` (`HitObject`, `HitTile.cs:159-179`), so the
-/// `kind == 0` → `kind != 0` edge is the reuse detector; the style HOLDS
-/// through `AddDamage`, the TTL decay and `UpdatePosition` (the
-/// mannequin/weapon-rack redirects call `SetPosition` only, `:181-187` —
-/// no Clear, no roll). `styles[i] == -1` = the slot is/was unoccupied.
+/// against the slot's `clear_generation` — the C# rolls on
+/// `HitTileObject.Clear` (`HitTile.cs:40-45`), and every `clear()` site
+/// (ctor `:120-124`, `SortSlots` `:230-232`, the TTL/gone-tile prune
+/// `:285-333`) bumps that counter, so a same-frame clear + reuse rerolls
+/// too. A clear that is never reused still draws no roll in the port (the
+/// lazy seam deviation). The style HOLDS through `AddDamage`, the TTL
+/// decay and `UpdatePosition` (the mannequin/weapon-rack redirects call
+/// `SetPosition` only, `:181-187` — no Clear, no bump). `styles[i] == -1`
+/// = the slot is/was unoccupied.
 #[derive(Clone, Debug)]
 pub(crate) struct CrackStyles {
     pub(crate) styles: [i32; MAX_HITTILES + 1],
+    /// The `HitTileObject.clear_generation` each `styles[i]` was rolled
+    /// against. A bump rerolls before the next draw, even when the slot is
+    /// cleared and re-prepared inside one frame.
+    pub(crate) generations: [u32; MAX_HITTILES + 1],
     /// `HitTile.lastCrack` (`HitTile.cs:82`, static ctor `:473-476`
     /// initialises it to -1).
     pub(crate) last_crack: i32,
@@ -300,6 +307,7 @@ impl CrackStyles {
     pub(crate) fn new() -> Self {
         Self {
             styles: [-1; MAX_HITTILES + 1],
+            generations: [0; MAX_HITTILES + 1],
             last_crack: -1,
         }
     }
@@ -307,19 +315,25 @@ impl CrackStyles {
     /// Refresh the per-slot styles against the book and return the draw
     /// records in the C#'s `hitter.data` INDEX order (`Main.cs:61541` —
     /// NOT the LRU order walk; the draw is index-order and the overlap of
-    /// two records on one cell paints in slot order).
+    /// two records on one cell paints in slot order). A slot rerolls when
+    /// its `clear_generation` advances (the C#'s `Clear` roll,
+    /// `HitTile.cs:40-45`) — including a clear + reuse between two calls,
+    /// which the old `kind == 0` edge missed.
     pub(crate) fn records(&mut self, book: &HitTile, rng: &mut UnifiedRandom) -> Vec<CrackRecord> {
         let mut out = Vec::new();
         for i in 0..=MAX_HITTILES {
             let obj = &book.data[i];
             if obj.kind == 0 {
-                // `HitTileObject.Clear` zeroed the slot — the next
-                // `Prepare` rolls again (the C# rolls on the Clear itself).
+                // `HitTileObject.Clear` zeroed the slot. Sync the
+                // generation so the re-Prepare (which does not bump) is
+                // seen as the same clear, not a second one.
                 self.styles[i] = -1;
+                self.generations[i] = obj.clear_generation;
                 continue;
             }
-            if self.styles[i] < 0 {
+            if self.styles[i] < 0 || self.generations[i] != obj.clear_generation {
                 self.styles[i] = roll_crack_style(rng, &mut self.last_crack);
+                self.generations[i] = obj.clear_generation;
             }
             out.push(CrackRecord {
                 x: obj.x,

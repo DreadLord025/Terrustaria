@@ -15,7 +15,10 @@
 //! drawn. Both draws are therefore OUT of this module — the sim book takes
 //! no RNG, so the mining tick adds no draws to any stream (the C#'s
 //! `Main.rand` wobble draw rides the `UpdatePlayers` swap; its absence is
-//! recorded with the other render-only deviations).
+//! recorded with the other render-only deviations). The book still tracks
+//! WHEN the C# roll would have happened: `clear_generation` bumps in every
+//! `clear()` (`:40-45` sits inside `Clear`), so the render-side roll cannot
+//! miss a same-frame clear + reuse of one slot.
 
 /// `HitTileObject` (`HitTile.cs:11-68`) — the sim half.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -26,21 +29,33 @@ pub struct HitTileObject {
     /// `HitTileObject.type` — 0 = unused, 1 = tile, 2 = wall.
     pub kind: i32,
     pub time_to_live: i32,
-    /// `HitTileObject.crackStyle` — rolled by the render layer on Clear
+    /// `HitTileObject.crackStyle` — rolled by the render layer
     /// (the port's `render::tile_cracks::CrackStyles`, W4-g77); the book
     /// keeps the slot free of it.
     pub crack_style: i32,
+    /// The render layer's reuse detector. `HitTileObject.Clear`
+    /// (`HitTile.cs:29-46`) is the only place the C# rolls `crackStyle`,
+    /// so `CrackStyles` rerolls whenever this counter advances: a slot
+    /// cleared and re-prepared inside one frame still gets a fresh roll,
+    /// while a `SetPosition`/`UpdatePosition` move (`:55-59`, `:181-187`)
+    /// leaves it untouched. Every `clear()` site bumps it (the ctor
+    /// `:120-124`, `SortSlots` `:230-232`, the TTL/gone-tile prune
+    /// `:285-333`).
+    pub clear_generation: u32,
 }
 
 impl HitTileObject {
     /// `HitTileObject.Clear` (`HitTile.cs:29-46`) minus the crack-style
-    /// roll (the render layer owns it — see the module doc).
+    /// roll (the render layer owns it — see the module doc). Bumps
+    /// `clear_generation` so the lazy render roll still fires after a
+    /// same-frame clear + reuse (`HitTile.cs:40-45` rolls on the Clear).
     pub fn clear(&mut self) {
         self.x = 0;
         self.y = 0;
         self.damage = 0;
         self.kind = 0;
         self.time_to_live = 0;
+        self.clear_generation = self.clear_generation.wrapping_add(1);
     }
 
     /// `HitTileObject.Prepare` (`HitTile.cs:48-53`).
