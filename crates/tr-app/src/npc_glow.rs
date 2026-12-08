@@ -2,9 +2,11 @@
 //! overlay `Main.DrawNPC` draws (`Main.cs:23406-26297`). There is NO
 //! `NPC.glowMask` field and no static table in the C# — each type's draw arm
 //! hard-codes its sheet index(es), gate and colour; this module ports those
-//! RECORDS so the entity glow-draw pass binds exact data (the port's pillar
-//! ghosts `render/entities.rs:3347-3392` already draw; this table pins their
-//! ids and adds the missing census).
+//! RECORDS as a census of the sheet ids (the port's pillar ghosts
+//! `render/entities.rs:3347-3392` already draw their own hard-coded ids; this
+//! table pins their ids and completes the census). Census only: no render
+//! path reads [`NPC_GLOW_RECORDS`] yet — the entity glow-draw binding that
+//! will consume it is still pending.
 //!
 //! Census notes (verbatim source state, not port gaps):
 //! - The Firefly 355 / LightningBug 358 arms draw the NAMED sheets
@@ -22,7 +24,8 @@
 
 /// One NPC glow record: the type, its GlowMask sheet id(s) and the C# draw
 /// site. `masks` holds every sheet the arm draws (the town variants and the
-/// trail alternates included); `dynamic` marks the ids computed at draw time.
+/// trail alternates included); the per-row comments note which of those ids
+/// the draw arm selects at runtime.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NpcGlowRecord {
     pub npc: u16,
@@ -32,7 +35,8 @@ pub struct NpcGlowRecord {
 }
 
 /// The census, in `Main.DrawNPC` source order. Colour/gate detail rides the
-/// per-row comments; the draw pass (f15-adjacent entity work) consumes it.
+/// per-row comments. Census only: no render/draw pass reads this table yet
+/// (the entity glow-draw binding is still pending).
 pub const NPC_GLOW_RECORDS: &[NpcGlowRecord] = &[
     // :23409 — VortexHornet, (255-alpha) grey a0.
     NpcGlowRecord { npc: 427, masks: &[152], line: 23409 },
@@ -206,7 +210,9 @@ pub const NPC_GLOW_RECORDS: &[NpcGlowRecord] = &[
     NpcGlowRecord { npc: 209, masks: &[167, 350, 351], line: 26294 },
 ];
 // The census is COMPLETE for `Main.DrawNPC`'s GlowMask draws
-// (`Main.cs:23406-26297`): 76 records over 74 npc types. The named-sheet
+// (`Main.cs:23406-26297`): 76 records over 74 npc types. No draw pass reads
+// `NPC_GLOW_RECORDS` yet — it is the verified census that the pending
+// entity glow-draw binding will consume. The named-sheet
 // arms (Firefly/Lightningbug, Prime's Bone_Eyes/Bone_Laser/EyeLaser/Probe,
 // the Golem extras, the Wraith/Reaper eyes) and the non-glow twins (393,
 // 382, 516) are documented in the module header.
