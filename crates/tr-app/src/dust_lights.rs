@@ -53,7 +53,16 @@
 //! NPC feeds, after the step, in `Main.dust` slot order — the same order
 //! `UpdateDust` walks (`Dust.cs:431`). Slots past `maxDustToDraw` were
 //! already deactivated by the update pass (`Dust.cs:2393-2395`,
-//! `particles.rs`), so the active check is the whole gate.
+//! `particles.rs`), so for those the active check agrees. For the
+//! `i < maxDustToDraw` branch it does NOT: the C# body has no `continue`
+//! after its in-body kills (`:441-444` `scale > 10`, `:464` ChildSafety,
+//! `:2343-2346` below the screen, `:2388-2391` the `num86` floor), so a dust
+//! that dies during the tick still runs its light arm once. The post-update
+//! record carries no pre-kill flag — an inference from `!active` +
+//! scale/position would re-light long-dead slots every tick — so this feed
+//! cannot reproduce that final-tick light (LOW, cosmetic: one frame less
+//! light for a dying dust). Doing so needs a `lit`/was-active scratch
+//! written by `particles.rs`'s `update_dust`, not a change here.
 
 use tr_core::lighting::LightParams;
 use tr_core::particles::{DUST_SENTINEL, Dust, DustPool};
