@@ -46,7 +46,7 @@ use crate::npc::Npc;
 use crate::npc_ai_style24::{
     bird_that_can_poop, find_closest_player, roll_only_bad_luck_extreme, Style24Player,
 };
-use crate::npc_target::{target_closest, TargetCandidate};
+use crate::npc_target::{target_closest, TargetCandidate, NO_TARGET};
 use tr_core::tiledata::{TILE_SOLID, TILE_SOLID_TOP};
 use tr_core::{UnifiedRandom, World};
 
@@ -142,9 +142,10 @@ fn can_hit_boxes(world: &World, ax: f32, ay: f32, aw: f32, ah: f32, bx: f32, by:
 /// (`NPC.cs:77652`), `aiStyle` 68 (not the fighter 3, so the centre rule
 /// applies, `:77761`).
 fn select_target(npc: &mut Npc, world: &World, cands: &[TargetCandidate], ticker: u64) {
-    if !cands.is_empty() {
-        target_closest(npc, world, cands, true, 68, ticker);
-    }
+    // C# calls `TargetClosest()` unconditionally (`NPC.cs:34641`); an empty
+    // candidate slice falls back to the inactive dummy slot inside
+    // `set_target_tracking_values`, so the guard is NOT needed.
+    target_closest(npc, world, cands, true, 68, ticker);
 }
 
 /// The core of `NPC.Transform(type - 1, 0f, ai1)` (`NPC.cs:81084-81145`)
@@ -181,10 +182,10 @@ fn transform_core(npc: &mut Npc, world: &World, cands: &[TargetCandidate], ticke
     npc.max_hp = 5; // the walker rows' lifeMax
     // :81099 — `position.Y -= height` (the NEW height).
     npc.y -= 26.0;
-    // :81101 — TargetClosest on the new type (aiStyle 7).
-    if !cands.is_empty() {
-        target_closest(npc, world, cands, true, 7, ticker);
-    }
+    // :81101 — TargetClosest on the new type (aiStyle 7). C# calls it
+    // unconditionally (`NPC.cs:81101`); an empty candidate slice falls back
+    // to the inactive dummy slot inside `set_target_tracking_values`.
+    target_closest(npc, world, cands, true, 7, ticker);
     // :81106-81110 — the integer rescale, floored at 1.
     npc.hp = (old_life * npc.max_hp / old_life_max).max(1);
     // :81111-81114 — the ai overrides AFTER the reset (ai0 = 0f default).
@@ -338,25 +339,34 @@ pub fn ai_style_68(
         }
         // :34727-34734 — the proximity flutter: the player's int-truncated
         // rect vs the bird's rect grown 100 px on every side, XNA
-        // Rectangle.Intersects (strict edges), or any damage taken.
-        if let Some(p) = cands.get(npc.target.max(0) as usize) {
-            let (pw, ph) = (p.width, p.height);
-            let (px, py) = (p.x as i32, p.y as i32);
-            let (bx, by) = (npc.x as i32 - 100, npc.y as i32 - 100);
-            let (bw, bh) = (wi + 200, hi + 200);
-            let intersects = px < bx + bw && bx < px + pw && py < by + bh && by < py + ph;
-            if intersects || npc.hp < npc.max_hp {
-                npc.ai[0] = 1.0;
-                npc.vy -= 6.0; // :34731
-                npc.net_update = true;
-                npc.facing = -npc.facing;
-            }
+        // Rectangle.Intersects (strict edges), or any damage taken. C# reads
+        // `Main.player[this.target]` from the fixed 256-slot array, so a
+        // sentinel/stale target lands on the inactive dummy (position 0,
+        // stock 20×42) and the `life < lifeMax` arm still fires; the port's
+        // candidate slice may be shorter, so fall back to the same dummy
+        // instead of skipping the whole test.
+        let p = cands.get(npc.target.max(0) as usize).unwrap_or(&NO_TARGET);
+        let (pw, ph) = (p.width, p.height);
+        let (px, py) = (p.x as i32, p.y as i32);
+        let (bx, by) = (npc.x as i32 - 100, npc.y as i32 - 100);
+        let (bw, bh) = (wi + 200, hi + 200);
+        let intersects = px < bx + bw && bx < px + pw && py < by + bh && by < py + ph;
+        if intersects || npc.hp < npc.max_hp {
+            npc.ai[0] = 1.0;
+            npc.vy -= 6.0; // :34731
+            npc.net_update = true;
+            npc.facing = -npc.facing;
         }
     } else {
         // :34736-34878 — the flight.
-        // :34738-34741 — a dead target freezes the machine (an absent slot
-        // reads like the C#'s inactive default, dead=false).
-        if cands.get(npc.target.max(0) as usize).map_or(false, |p| p.dead) {
+        // :34738-34741 — a dead target freezes the machine. C# reads
+        // `Main.player[this.target]` (a fixed 256-slot array), so an absent
+        // slot is the inactive dummy whose `dead` is false.
+        if cands
+            .get(npc.target.max(0) as usize)
+            .unwrap_or(&NO_TARGET)
+            .dead
+        {
             return out;
         }
         // :34742-34747 — the 300-tick flight timer.
