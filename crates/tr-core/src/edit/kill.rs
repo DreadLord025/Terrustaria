@@ -3353,20 +3353,18 @@ fn check_orb(world: &mut World, x: i32, y: i32, rng: &mut UnifiedRandom) -> Opti
     let mut cells = Vec::with_capacity(4);
     for k in ox..ox + 2 {
         for l in oy..oy + 2 {
-            cells.push((k, l));
-            let expected_x = (if k == ox { 0 } else { 18 }) + if crimson { 36 } else { 0 };
-            let expected_y = if l == oy { 0 } else { 18 };
-            let ok = world.tile(k, l).is_some_and(|c| {
-                // `:54194` — `!tile.nactive()`: an actuated (active bit set,
-                // `inActive` set) cell is broken, not intact.
-                c.active()
-                    && !c.inactive()
-                    && c.kind == kind
-                    && c.frame_x as i32 == expected_x
-                    && c.frame_y as i32 == expected_y
-            });
+            let cell = world.tile(k, l);
+            // `:54194` — `!tile.nactive() || tile.type != type`: the C#
+            // integrity scan reads only the active bit and the kind (NO frame
+            // comparison — an off-frame orb is left standing).
+            let ok = cell.is_some_and(|c| c.active() && !c.inactive() && c.kind == kind);
             if !ok {
                 broken = true;
+            }
+            // `:54214-54223` — the kill loop takes only the `type == type`
+            // cells; a foreign cell inside the 2x2 survives.
+            if cell.is_some_and(|c| c.kind == kind) {
+                cells.push((k, l));
             }
         }
         // `:54204-54208` — the Life (12) / Mana (639) Crystal needs
@@ -3398,9 +3396,11 @@ fn check_orb(world: &mut World, x: i32, y: i32, rng: &mut UnifiedRandom) -> Opti
     // (`genRand.Next(100, 101)` ≡ 100, one draw) pairs app-side in
     // `break_drop_events` (the ObjectDrop carries the single item — the
     // two-item extension folds into the gun-id pairing, W4-g85).
-    let forced = !world.shadow_orb_smashed;
-    let roll = rng.next_range(0, 5);
-    let pick = if forced { 0 } else { roll };
+    // `:54237-54267` — ONLY case 31 draws `Main.rand.Next(5)`: the 12/639/696
+    // arms (`:54228-54236`) contain no draw. Hoisting it out of the match
+    // burned one extra draw on the shared stream for every crystal break
+    // (B2/F2). The forced first smash (`!shadowOrbSmashed`) still DRAWS the
+    // roll, then overrides it to 0.
     let item = match kind {
         // `:54228-54230` — the replica: `(!flag) ? 5469 : 5470`.
         696 => Some(if crimson { 5470 } else { 5469 }),
@@ -3409,20 +3409,32 @@ fn check_orb(world: &mut World, x: i32, y: i32, rng: &mut UnifiedRandom) -> Opti
         // `:54234-54236`.
         639 => Some(109),
         // `:54237-54291` — case 31, the crimson/orb 5-way tables.
-        _ if crimson => match pick {
-            0 => Some(800),  // The Undertaker
-            1 => Some(1256), // Crimson Rod
-            2 => Some(802),  // The Rotted Fork
-            3 => Some(3062), // Crimson Heart (the pet item)
-            _ => Some(1290), // Panic Necklace
-        },
-        _ => match pick {
-            0 => Some(96),  // The Musket
-            1 => Some(64),  // Vilethorn
-            2 => Some(162), // Ball O' Hurt
-            3 => Some(115), // Shadow Orb (the pet item)
-            _ => Some(111), // Band of Starpower
-        },
+        _ if crimson => {
+            let mut pick = rng.next_range(0, 5);
+            if !world.shadow_orb_smashed {
+                pick = 0;
+            }
+            match pick {
+                0 => Some(800),  // The Undertaker
+                1 => Some(1256), // Crimson Rod
+                2 => Some(802),  // The Rotted Fork
+                3 => Some(3062), // Crimson Heart (the pet item)
+                _ => Some(1290), // Panic Necklace
+            }
+        }
+        _ => {
+            let mut pick = rng.next_range(0, 5);
+            if !world.shadow_orb_smashed {
+                pick = 0;
+            }
+            match pick {
+                0 => Some(96),  // The Musket
+                1 => Some(64),  // Vilethorn
+                2 => Some(162), // Ball O' Hurt
+                3 => Some(115), // Shadow Orb (the pet item)
+                _ => Some(111), // Band of Starpower
+            }
+        }
     };
     // The 2x2's drop position: the orb's centre tile (`Item.NewItem`'s
     // spawn at the object centre).
@@ -3964,7 +3976,12 @@ fn check_bed_bathtub(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
     }
     Some(CheckPlan {
         drop: Some(ObjectDrop {
-            style: 0, tile_kind: kind,
+            // `:47486`/`:47494` — `GetItemDrop_Beds/Bathtubs(num3)`: the drop
+            // is STYLE-keyed by the `style_row` computed above. The registry
+            // arms for 79/90 are the remaining half (RISK:COMPILE — out of
+            // this file); this at least carries the correct style.
+            style: style_row,
+            tile_kind: kind,
             x,
             y,
             item: None,
