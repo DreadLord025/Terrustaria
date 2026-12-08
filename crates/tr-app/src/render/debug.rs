@@ -349,7 +349,10 @@ pub(crate) struct DebugWindowInput {
 pub(crate) fn cursor_tile(mouse: Vec2, screen: Vec2, camera: Vec2, zoom: f32) -> (i32, i32) {
     let world_x = camera.x + (mouse.x - screen.x * 0.5) / zoom.max(f32::EPSILON);
     let world_y = camera.y + (mouse.y - screen.y * 0.5) / zoom.max(f32::EPSILON);
-    ((world_x / TILE_PX) as i32, (world_y / TILE_PX) as i32)
+    // Floor (not truncate) to match the game's `(int)v >> 4` tile index
+    // (`Utils.cs:1807-1810`), so a cursor off the left/top edge reads a
+    // negative (off-world) column instead of the world's edge row.
+    ((world_x / TILE_PX).floor() as i32, (world_y / TILE_PX).floor() as i32)
 }
 
 /// Builds the debug window's text rows. Pure — no GPU, no `App` — so the
