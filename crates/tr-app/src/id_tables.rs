@@ -1950,8 +1950,12 @@ pub fn shoulders_always_in_the_back(body: i16) -> bool {
 /// `ShouldOverrideLegs_CheckPants` (`PlayerDrawLayers.cs:1177-1200`): the
 /// armor-leg slots whose pants layer is the armor set's own art, so the skin
 /// bottom and the `Player_0_11/12` pair are skipped (`:1152`, `:1243`,
-/// `:1452`, `:1527`, `:1711`).
-pub fn legs_override_pants(legs: i16) -> bool {
+/// `:1452`, `:1527`, `:1711`). The `CheckShoes` guard (`:1178-1181`) makes
+/// the function false while shoe 15 (Frog Leg) is equipped.
+pub fn legs_override_pants(legs: i16, shoe: i16) -> bool {
+    if shoe == 15 {
+        return false;
+    }
     matches!(legs, 55 | 63 | 67 | 106 | 138 | 140 | 143 | 217 | 222 | 226 | 228)
 }
 
