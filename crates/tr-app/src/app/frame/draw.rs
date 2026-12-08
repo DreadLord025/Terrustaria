@@ -828,11 +828,6 @@ impl App {
                     // (research/102). RNG-free.
                     (self.martian_light, self.martian_light_dir) =
                         bounce_oscillator(self.martian_light, self.martian_light_dir, 0.015);
-                    // The same fn's martianLight bounce (`Main.cs:18251-
-                    // 18261`): ±0.015 per frame, clamped at 1/0 with the
-                    // direction flip. Unconditional in C# (`:17145`) —
-                    // W4-g12 doc-sweep; feeds `_martianGlow` below.
-                    tick_martian_light(&mut self.martian_light, &mut self.martian_light_dir);
                     // `TileLightScanner.Update()`: one `NextSeed()` per frame, then
                     // `WithModifier(x, y)` per tile (done inside the scanner).
                     let mut light_rng = tr_core::tile_light::FastRandom::new(self.light_rng_seed);
@@ -6319,6 +6314,7 @@ impl App {
 /// the demon-torch half above it. Called per draw frame at the C#
 /// `:17145` site — UNCONDITIONALLY, no Martian-event gate (the
 /// `drawdata_cases_a.rs` "0 outside the event" note was wrong).
+#[cfg(test)]
 fn tick_martian_light(light: &mut f32, dir: &mut f32) {
     *light += *dir * 0.015;
     if *light > 1.0 {
