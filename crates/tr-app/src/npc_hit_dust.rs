@@ -107,7 +107,10 @@
 //!   ×50), the Tesla Turret 387 (`:84402-84411`, ×20), the Martian Walker
 //!   520 (`:84425-84434`, ×20), the Martian Drone 388 (`:84470-84479`) and
 //!   the Martian Probe 399 (`:84502-84511`): dust 226 at (-dir,-1),
-//!   post-spawn position Lerp(pos, Centre, 0.25) + scale 0.5.
+//!   post-spawn position Lerp(pos, Centre, 0.25) + scale 0.5. The Drone/
+//!   Probe rows guard the dust on `life > 0` and use the grunt divisor
+//!   (`:84474`/`:84506`); their `life == 0` gore sub-arm (605/606,
+//!   898/899) is the death lane's.
 //! Batch 6 (the solar pillar's gated-child live arms — ×20 dust 241 +
 //! the Next-gated dust-6 child, noGravity/scale 1.5/fadeIn 1/vel ×3):
 //! - 82791/82794 — 518/416 (`:82785-82800`), Next(4)==0.
@@ -1293,7 +1296,10 @@ pub fn replay_hit_dust(
         // Martian Probe 399 reuse the SAME dust-226 Lerp shape as the
         // ForceBubble/Turret/Walker, but their bound is the grunt divisor
         // `dmg / (lifeMax * 50)` (`NPC.cs:84474`/`:84506`), so they cannot
-        // ride `hit_count` (which multiplies) and get their own arm.
+        // ride `hit_count` (which multiplies) and get their own arm. Both
+        // rows sit under `if (this.life > 0)` (`NPC.cs:84472`/`:84504`) —
+        // the LIVE gate this fn already returns on above; the `life == 0`
+        // gore sub-arm (605/606, 898/899) is the death lane's.
         388 | 399 => {
             let bound = s.dmg / (s.life_max * 50) as f64;
             let mut count = 0u32;
