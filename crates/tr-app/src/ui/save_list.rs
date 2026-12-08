@@ -37,8 +37,10 @@ pub struct PlayerEntry {
     /// sidecar-less session entry is playable.
     pub playable: bool,
     /// `Player.loadStatus` (`StatusID.cs:25-31`, `Player.cs:55088-55094`):
-    /// 0 = Ok, 1 = LaterVersion. A non-zero status draws the gray card with the
-    /// `"(Status) "` name prefix (`UICharacterListItem.cs:324-330`, D3-4).
+    /// 0 = Ok, 1 = LaterVersion, 2 = UnknownError (an unreadable file its
+    /// `.bak` could not rescue, `:55097-55122`). A non-zero status draws the
+    /// gray card with the `"(Status) "` name prefix
+    /// (`UICharacterListItem.cs:324-330`, D3-4).
     pub load_status: i32,
     /// False for the implicit session entry and the fakes (nothing on disk to
     /// erase, `Main.ErasePlayer` `Main.cs:4772-4791` needs a file).
@@ -323,9 +325,10 @@ fn read_header(path: &Path) -> tr_core::binio::TrwldHeader {
 }
 
 /// `Main.LoadPlayers` (`Main.cs:4001-4030`): the `*.plr` scan, each file
-/// through `Player.GetFileData` (`Main.cs:4010-4017`) — files whose data
-/// cannot be loaded return null there and are skipped
-/// (`Player.cs:55862-55881`). `dir == None` (or a missing dir) yields only
+/// through `Player.GetFileData` (`Main.cs:4010-4017`) → `Player.LoadPlayer`
+/// — a file that cannot be read still lists as the gray `UnknownError` card
+/// (`Player.cs:55097-55122`); only a failed `.bak` promotion / reload yields
+/// no card (`:55871-55884`). `dir == None` (or a missing dir) yields only
 /// the entries below. A same-named session stand-in yields to its saved
 /// file: the disk card is the one vanilla lists (and erases) after
 /// `PlayerFileData.CreateAndSave`. `fake_count > 0` prepends `Player 1..n`
@@ -367,7 +370,9 @@ pub fn list_players(
                 .collect();
             paths.sort();
             for path in paths.into_iter().take(MAX_LOAD) {
-                    // `GetFileData`'s null-on-failure skip (`Player.cs:55862-55881`).
+                // `GetFileData` (`Player.cs:55862-55884`): the `.bak`
+                // promotion runs inside the reader; whatever still fails
+                // lists as the gray `UnknownError` card below.
                 let file = match crate::player_file::read_player_file(&path) {
                     Ok(file) => file,
                     // `LoadPlayer:55088-55094`: a later-version file still
@@ -392,7 +397,32 @@ pub fn list_players(
                         });
                         continue;
                     }
-                    Err(_) => continue,
+                    // `LoadPlayer`'s catch (`Player.cs:55097-55122`): a file
+                    // that still fails after the `.bak` promotion builds a
+                    // placeholder with `StatusID.UnknownError` and returns it,
+                    // so `GetFileData` lists the damaged character as the gray,
+                    // deletable card (`:55871-55884` returns null only when the
+                    // reload yields no player at all). The name is the header's
+                    // once it was read, else the path's first dot-separated
+                    // segment (`:55117-55122`).
+                    Err(_) => {
+                        let name = crate::player_file::read_player_name(&path)
+                            .unwrap_or_else(|| player_stem_name(&path));
+                        disk.push(PlayerEntry {
+                            name,
+                            difficulty: 0,
+                            life_max: 100, // the Player ctor (`Player.cs:1924`)
+                            mana_max: 20,  // `Player.cs:56075`
+                            is_favorite: crate::player_file::is_favorite_marker(&path),
+                            playable: false,
+                            load_status: 2, // StatusID.UnknownError
+                            deletable: true,
+                            path: Some(path),
+                            appearance: Appearance::default(),
+                            inv_favorites: 0,
+                        });
+                        continue;
+                    }
                 };
                 // `FileData`'s ctor pulls the state from `LocalFavoriteData`
                 // (`FileData.cs:35`), not from the file's dead metadata flag;
@@ -612,6 +642,18 @@ fn joinable_by_creative(active_is_creative: bool, world_game_mode: u8) -> bool {
 /// `None` for the port's disk-less entries.
 fn file_name(path: &Option<PathBuf>) -> Option<&OsStr> {
     path.as_deref().and_then(Path::file_name)
+}
+
+/// The damaged-file fallback name of `Player.LoadPlayer`'s catch
+/// (`Player.cs:55119-55122`): `array[array.Length - 1].Split('.')[0]` — the
+/// filename up to its first dot (`"hero.v2.plr"` -> `"hero"`), not the
+/// [`Path::file_stem`] `"hero.v2"`.
+fn player_stem_name(path: &Path) -> String {
+    let last = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    last.split('.').next().unwrap_or(last.as_str()).to_string()
 }
 
 #[cfg(test)]
