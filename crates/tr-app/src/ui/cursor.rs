@@ -112,11 +112,14 @@ impl CursorState {
     /// `Main.cursorColor` (`Main.cs:52490`), built from `mouseColor * alpha` with
     /// the pulse-written alpha `cursorAlpha * 0.3 + 0.7`.
     pub fn color(&self) -> [f32; 4] {
+        // `Main.cs:52490` builds a XNA `Color`, so every channel and the pulse
+        // alpha are truncated to a byte each tick before the renderer sees them.
+        let quantise = |v: f32| -> f32 { (v as u8) as f32 / 255.0 };
         [
-            self.mouse_color[0] as f32 / 255.0 * self.alpha,
-            self.mouse_color[1] as f32 / 255.0 * self.alpha,
-            self.mouse_color[2] as f32 / 255.0 * self.alpha,
-            self.alpha * 0.3 + 0.7,
+            quantise(self.mouse_color[0] as f32 * self.alpha),
+            quantise(self.mouse_color[1] as f32 * self.alpha),
+            quantise(self.mouse_color[2] as f32 * self.alpha),
+            quantise(255.0_f32 * (self.alpha * 0.3 + 0.7)),
         ]
     }
 }
@@ -130,19 +133,20 @@ pub fn hsl_to_rgb(hue: f32, saturation: f32, luminosity: f32) -> [f32; 4] {
         if c > 1.0 {
             c -= 1.0;
         }
-        if c < 1.0 / 6.0 {
+        if 6.0 * c < 1.0 {
             return t1 + (t2 - t1) * 6.0 * c;
         }
-        if c < 0.5 {
+        if 2.0 * c < 1.0 {
             return t2;
         }
-        if c < 2.0 / 3.0 {
+        if 3.0 * c < 2.0 {
             return t1 + (t2 - t1) * (2.0 / 3.0 - c) * 6.0;
         }
         t1
     };
     let (r, g, b) = if saturation == 0.0 {
-        let v = (luminosity as f64 * 255.0).round() as u8;
+        // `Math.Round` (`Main.cs:47897-47899`) is midpoint-to-even.
+        let v = (luminosity as f64 * 255.0).round_ties_even() as u8;
         (v, v, v)
     } else {
         let h = hue as f64;
@@ -158,9 +162,10 @@ pub fn hsl_to_rgb(hue: f32, saturation: f32, luminosity: f32) -> [f32; 4] {
         let g = hue2rgb(h, t1, t2);
         let b = hue2rgb(h - 1.0 / 3.0, t1, t2);
         (
-            (r * 255.0).round() as u8,
-            (g * 255.0).round() as u8,
-            (b * 255.0).round() as u8,
+            // `r = (byte)Math.Round(c * 255.0);` (`Main.cs:47912-47914`).
+            (r * 255.0).round_ties_even() as u8,
+            (g * 255.0).round_ties_even() as u8,
+            (b * 255.0).round_ties_even() as u8,
         )
     };
     [
