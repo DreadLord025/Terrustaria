@@ -131,13 +131,16 @@ fn target_closest(npc: &mut Npc, world: &World, player: &Player) {
 }
 
 /// `Vector2.SafeNormalize(v, Vector2.UnitY)` (`Utils.cs:1837-1844`) —
-/// the zero/NaN vector falls back to +Y (the dash's `:21728` default).
+/// the zero/NaN vector falls back to +Y (the dash's `:21728` default);
+/// otherwise `Vector2.Normalize` = `num = 1f / (float)Math.Sqrt(X*X +
+/// Y*Y); X *= num; Y *= num` — the sum widens to the double `Math.Sqrt`,
+/// the reciprocal and both multiplies stay f32.
 fn safe_normalize_unit_y(x: f32, y: f32) -> (f32, f32) {
     if (x == 0.0 && y == 0.0) || x.is_nan() || y.is_nan() {
         (0.0, 1.0)
     } else {
-        let d = (x * x + y * y).sqrt();
-        (x / d, y / d)
+        let num = 1.0f32 / ((x * x + y * y) as f64).sqrt() as f32;
+        (x * num, y * num)
     }
 }
 
@@ -350,7 +353,9 @@ fn style10_core(
             }
         } else {
             accel = 14.0;
-            let len = (npc.vx * npc.vx + npc.vy * npc.vy).sqrt();
+            // `base.velocity.Length() < 0.1f` — the f32 sum under the
+            // double `Math.Sqrt`, cast back (`Vector2.Length`).
+            let len = ((npc.vx * npc.vx + npc.vy * npc.vy) as f64).sqrt() as f32;
             let (bx, by) = if len < 0.1 {
                 (pcx - cx, pcy - cy)
             } else {
