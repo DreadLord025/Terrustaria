@@ -573,6 +573,20 @@ impl App {
         {
             return true;
         }
+        // B1 — the Journey powers chrome blocks world use exactly like the
+        // inventory: every drawn panel/strip/slider sets
+        // `Main.LocalPlayer.mouseInterface` while hovered
+        // (`UICreativeInfiniteItemsDisplay.Hover_OnUpdate` `:131-137`, the
+        // strips' `_hovered` latch `UICreativePowersMenu.cs:247-263`, the
+        // slider panels' `UpdateUseMouseInterface`
+        // `CreativePowersHelper.cs:186-192`).
+        if self.journey_available() && self.journey.enabled {
+            let (ts, ps, pis) = ui::journey::sheet_sizes(&self.lookups);
+            let l = ui::journey::layout(Vec2::new(sw, sh), true, ts, ps, pis);
+            if ui::journey::mouse_over_chrome(&l, &self.journey, self.hud_pointer()) {
+                return true;
+            }
+        }
         // L5-5 — the equipment columns (`Main.cs:41284-41289`: every
         // armour/vanity/dye/misc cell's `r.Contains` sets `mouseInterface`;
         // the misc rows :41236/:41269 and the column blocks :41434/:41471/

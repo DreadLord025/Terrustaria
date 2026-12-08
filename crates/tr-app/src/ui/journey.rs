@@ -408,6 +408,43 @@ pub fn layout(
     }
 }
 
+/// True when `mouse` is over any Journey powers chrome that the C# marks
+/// `Main.LocalPlayer.mouseInterface` while hovered, so a click on plain panel
+/// background is consumed instead of mining/using/placing behind the menu
+/// (`UICreativeInfiniteItemsDisplay.Hover_OnUpdate` `:131-137`, the strips'
+/// shared `_hovered` latch `UICreativePowersMenu.cs:247-263`, and each slider
+/// panel's `CreativePowersHelper.UpdateUseMouseInterface`
+/// `CreativePowersHelper.cs:186-192`). Mirrors the drawn blocking rects (B1).
+pub(crate) fn mouse_over_chrome(l: &Layout, m: &JourneyMenu, mouse: Vec2) -> bool {
+    // The main category strip is always drawn while the menu is open
+    // (`CreateMainPowerStrip`, `UICreativePowersMenu.cs:163-209`).
+    if in_rect(mouse, l.main_strip) {
+        return true;
+    }
+    match m.category {
+        // The `_infiniteItemsWindow` panel (duplication/research), which also
+        // contains the filter strip (`:151-158`,
+        // `UICreativeItemsInfiniteFilteringOptions.cs:40-44`).
+        CATEGORY_DUPLICATION | CATEGORY_RESEARCH => in_rect(mouse, l.window),
+        CATEGORY_TIME => {
+            in_rect(mouse, time_strip(l))
+                || (m.time_sub == 1 && in_rect(mouse, time_slider_panel(l)))
+        }
+        CATEGORY_WEATHER => {
+            in_rect(mouse, weather_strip(l))
+                || (m.weather_sub != 0 && in_rect(mouse, weather_slider_panel(l)))
+        }
+        CATEGORY_PERSONAL => {
+            in_rect(mouse, personal_strip(l))
+                || (m.personal_sub == 1 && in_rect(mouse, spawn_slider_panel(l)))
+        }
+        // The difficulty slider is the main strip's depth-1 subcategory
+        // (`EnemyStrengthSlider`, `UICreativePowersMenu.cs:205`).
+        5 => in_rect(mouse, difficulty_slider_panel(l)),
+        _ => false,
+    }
+}
+
 /// The sheet sizes the layout needs, with the retail fallbacks.
 pub fn sheet_sizes(lookups: &assets::Lookups) -> ([f32; 2], [f32; 2], [f32; 2]) {
     let size = |s: Option<SheetRect>, dw: f32, dh: f32| {
@@ -549,7 +586,12 @@ pub fn tick_animation(
     // `UpdateSacrificeAnimation` (`:487-493`) decrements in the display's
     // `OnUpdate`; the panel child's `OnUpdate` (`:325-328`) then computes the
     // visual frame against the ALREADY-decremented timer (`UpdateVisualFrame`).
-    if m.anim_left > 0 {
+    // `RefreshElementsOrder` (`UICreativePowersMenu.cs:426-474`) only appends
+    // the display (whose `OnUpdate` decrements the timer) for the duplication
+    // (1) and research (2) categories; every other category removes it, so the
+    // timer freezes off-page and resumes when you return (B2).
+    let display_in_tree = m.category == CATEGORY_DUPLICATION || m.category == CATEGORY_RESEARCH;
+    if display_in_tree && m.anim_left > 0 {
         m.anim_left -= 1;
     }
     if research_page {
