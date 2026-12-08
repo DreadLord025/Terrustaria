@@ -73,7 +73,7 @@
 
 use crate::npc::Npc;
 use crate::npc_target::{target_closest, TargetCandidate};
-use tr_core::tile::LiquidKind;
+use tr_core::tile::{LiquidKind, Tile};
 use tr_core::{UnifiedRandom, World};
 
 /// `NPCID.Snail` (`NPCID.cs:11395`) — the scale-rolled member.
@@ -132,6 +132,18 @@ pub struct SnailEvents {
     pub shimmer_transform: bool,
 }
 
+/// `Tile.shimmer()` (`Tile.cs:379-382`): `(bTileHeader & 0x60) == 0x60`, which is
+/// exactly `liquidType() == 3` (`Tile.cs:235-238`; `liquidType(3)` delegates to
+/// `shimmer(true)`, `:229-231`). The port packs the kind as `FLAG_LIQUID_SHIMMER`
+/// (`tile.rs:8-17`), so the faithful equivalent is `liquid_kind() == Shimmer` —
+/// the same kind-bit test, NOT a liquid-amount test. The caller's strict
+/// `liquid > 30` gate then makes a cell with the kind bit but no liquid negative
+/// in both encodings.
+#[inline]
+fn tile_shimmer(tile: &Tile) -> bool {
+    tile.liquid_kind() == LiquidKind::Shimmer
+}
+
 /// The aiStyle-67 arm (`NPC.cs:34348-34622`) — one snail's tick. The family
 /// reads no sibling NPCs, so this is a single-`Npc` pure fn (the hook's pool
 /// scan has no counterpart here). Returns the seam effects; the snail's
@@ -163,7 +175,9 @@ pub fn snail_ai_step(
         let num987 = ((cx / 16.0) as i32).clamp(0, world.width);
         let num988 = ((cy / 16.0) as i32).clamp(0, world.height);
         if let Some(tile) = world.tile(num987, num988) {
-            if tile.liquid_kind() == LiquidKind::Shimmer && tile.liquid > 30 {
+            // `tile != null && tile.shimmer() && tile.liquid > 30`
+            // (`NPC.cs:34355`); see [`tile_shimmer`] for the predicate mapping.
+            if tile_shimmer(tile) && tile.liquid > 30 {
                 // `GetShimmered` (`NPC.cs:91548`): the statue arm vs the
                 // transform-to-677 arm; both return immediately (`:34358`).
                 if npc.spawned_from_statue {
@@ -263,6 +277,12 @@ pub fn snail_ai_step(
         // `:34446-34451` — the ground probe behind the snail: integer
         // `width / 2 * -direction`, cast AFTER the add, int `/ 16`. A
         // non-topSlope tile under the feet + collideY decrements the timer.
+        // `world.tile` yields `Some` only for an in-bounds, populated cell; its
+        // `None` folds the C# `Main.tile[...] != null` skip (`:34448`) together
+        // with the out-of-range index where the fixed `Tile[,]`
+        // (`Main.cs:66984`) would throw `IndexOutOfRangeException`. The port
+        // deliberately skips both; the index is the NPC's own edge, so it stays
+        // in-bounds throughout normal play.
         let (w, h) = npc.size();
         let half_w = w as i32 / 2;
         let height = h as i32;
@@ -273,7 +293,9 @@ pub fn snail_ai_step(
             npc.ai[2] -= 1.0;
         }
         // `:34452-34457` — the ceiling-slope probe ahead: a bottomSlope tile
-        // flips the direction.
+        // flips the direction. The C# `Main.tile[...] != null` skip (`:34454`)
+        // folds into `world.tile`'s `None` exactly as in the ground probe above
+        // (OOB also yields `None`; C# would throw there).
         num993 = ((npc.y + height as f32 - 4.0) as i32) / 16;
         let num992 = ((cx + (half_w * npc.facing) as f32) as i32) / 16;
         if world.tile(num992, num993).is_some_and(|t| t.bottom_slope()) {
