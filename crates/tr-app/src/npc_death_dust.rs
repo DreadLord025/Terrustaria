@@ -104,8 +104,10 @@
 //! by the merge-verify wave, not executed here.
 
 //! W4-g59 — the NPC death DUST lane: `NPC.HitEffect`'s per-kind death-half
-//! dust bursts (`life <= 0`), kinds 1-230, batches 1-16 (129 wired C#
-//! match types covering 130 census kinds — the 40/41 BoneSerpent
+//! dust bursts (`life <= 0`), kinds 1-230 plus the shared `85|629` arm,
+//! batches 1-16 plus the remediation-wave siblings 64/166/173/181/629
+//! (129 wired C# match types at the batch-16 close, covering 130 census
+//! kinds — the 40/41 BoneSerpent
 //! segments ride the head's cs_id 39 via d34's Hide-fold; every
 //! dust-first clean kind the port's kind set carries, plus the 24 d35
 //! row-gated activations of the DOC-SWEEP phase (103's nested-row
@@ -290,7 +292,7 @@
 //! | 57 CorruptGoldfish | `:86381` | 10× type-5 (the piranha arm, d34) |
 //! | 61 Vulture | `:86617-86620` | 50× type-5 2×dir (d34) |
 //! | 62 Demon | `:89803` | 50× type-5 (the voodoo arm, d34) |
-//! | 63 BlueJellyfish | `:85554-85557` | 25× type-4 tinted (50,120,255,100), dust-only (d34; the shared arm's DEFAULT color row — 64 stays row-gated) |
+//! | 63 BlueJellyfish | `:85554-85557` | 25× type-4 tinted (50,120,255,100), dust-only (d34; the shared arm's DEFAULT color row — 64 PinkJellyfish rides its own (225,70,140,100) row) |
 //! | 157 Arapaima | `:86514-86517` | 50× type-5 2×dir (c4 `22cec16f`) |
 //! | 175 AngryTrapper | `:89769-89772` | 50× type-40 alpha/color scale-1.2 (d23 `19109424`, its own arm) |
 //! | 217/218/219 beetles | `:87462-87465` | 50× type-18 alpha/color/scale (d37 `750d8e44`) |
@@ -298,8 +300,8 @@
 //!
 //! All batch-12 gore tails draw NO arguments (the 84/86-88/93/94/94/
 //! 186/187/227/228 constants, the beetle ladder's `this.scale`, the
-//! snake's 317-319). The 64 PinkJellyfish tint (225,70,140) lands with
-//! its kind row (d36's band, unpushed).
+//! snake's 317-319). The 64 PinkJellyfish tint (225,70,140) is wired in
+//! its own arm (g8's row landed).
 //!
 //! ## Scope — batch 13 (the d37 tail, 3 kinds — the rowed set COMPLETE)
 //!
@@ -411,27 +413,30 @@
 //! 89244`) is the same shape (10×31 + 5 pairs + 4×Next(61,64) ARG
 //! draws). Both stay row-gated here; no double-consume.
 //!
-//! **43 census kinds stay row-gated UNWIRED** (the S1-F-9b convention):
+//! **40 census kinds stay row-gated UNWIRED** (the S1-F-9b convention):
 //! 13 base-present folds riding wired heads (8/9/11/12/14/15/88-92/
 //! 118/119 — no new activation needed; 105 activated batch 16) + 139
 //! Probe (the unwired Destroyer head, f5's keep-one) + 112 (g62's
-//! every-hit re-own) + 28 no-row kinds (68 DungeonGuardian + the d36
-//! band 141/148/149/153/154/155/159/163/166/167/168/170/171/173/176/
-//! 180/181/185/197/198/199/201-206 — d36's census `0eb4fee9` pushes
-//! NO kind rows yet).
+//! every-hit re-own) + 25 no-row kinds (68 DungeonGuardian + the d36
+//! band 141/148/149/153/154/155/159/163/167/168/170/171/176/
+//! 180/185/197/198/199/201-206 — d36's census `0eb4fee9` pushes
+//! NO kind rows yet; 166/173/181 are wired by the remediation wave).
 //! 64 PinkJellyfish is NOT in the dust-first clean census (its
 //! color-only nested `:85537` row is the g59_order artifact) — g8's
-//! row landed, it rides 63's arm shape with its own (225,70,140) tint
-//! when the merge composes; recorded, not activated here (the census
-//! exclusion stands). **129 wired match types / 130 census kinds**
-//! across 16 batches (the 40/41 fold accounts for the gap).
+//! row landed, so it is now activated with its own (225,70,140,100) arm
+//! (the census exclusion stands). **At batch 16's close: 129 wired C#
+//! match types / 130 census kinds** across 16 batches (the 40/41 fold
+//! accounts for the gap);
+//! the remediation wave then added 64/166/173/181 + the >230 sibling 629.
 //!
 //! **Boundary check (g60 research/110): every activated cs_id ≤ 229 ≤
-//! 230 — ZERO kinds > 230, the boundary stays CLEAN, nothing flags to
-//! the g60 lane.** The newly-rowed >230 siblings (f42's 546/580/581/
-//! 630, d120's 579 BartenderUnconscious, d42's 578-630 wave, d33's
-//! 595-601, c9's snails) are ALL g60's band — flagged here for the
-//! g60-lane per research/110, none activated.
+//! 230 — the boundary stays CLEAN for the g60 lane, with ONE explicit
+//! exception: Ice Mimic 629 (see below).** The newly-rowed >230 siblings
+//! (f42's 546/580/581/630, d120's 579 BartenderUnconscious, d42's 578-630
+//! wave, d33's 595-601, c9's snails) are ALL g60's band — flagged here
+//! for the g60-lane per research/110, none activated. 629 is not among
+//! them: the C# `85|629` arm shares the body and the g60 table has no
+//! 629 arm, so it stays with 85 here (re-audit at the g60 wiring).
 //!
 //! ## The lane's remainder (the census's absent kinds)
 //!
@@ -2998,11 +3003,12 @@ pub fn death_dust(
         }
         // ---- batch 9 (the d35 row-gated activations: the mimic / unicorn /
         // giant bat / corruptor / digger trio / seeker trio).
-        // `NPC.cs:88785-88788` — the Mimic (85): 20 puffs of the ai[3]
-        // selector type (`:88768-88776`: 2→10, 3→37, else 7), default
-        // args. The 61/62/63 gore tail `:88789-88794` is constant types +
-        // hitDirection (no argument draws).
-        85 => {
+        // `NPC.cs:88785-88788` — the Mimic (85) / Ice Mimic (629): 20 puffs
+        // of the ai[3] selector type (`:88768-88776`: 2→10, 3→37, else 7),
+        // default args. 629 shares this C# arm (`:88766`) even though it is
+        // >230 (the g60 table has no 629 arm). The 61/62/63 gore tail
+        // `:88789-88794` is constant types + hitDirection (no argument draws).
+        85 | 629 => {
             let mut ty = 7;
             if npc.ai[3] == 2.0 {
                 ty = 10;
@@ -3039,12 +3045,12 @@ pub fn death_dust(
                 );
             }
         }
-        // `NPC.cs:87512-87515` — the Corruptor (94): 50 type-18 puffs at
-        // dir/-2, `this.alpha`/`this.color`/`this.scale` (the EoSouls arm,
-        // batch 2's shape; the color stand-in is default — 94 writes no
-        // color). The 108/108/109/110 gore tail `:87516-87522` is constant
-        // types, no argument draws.
-        94 => {
+        // `NPC.cs:87512-87515` — the Corruptor (94) / Swamp Thing (166):
+        // 50 type-18 puffs at dir/-2, `this.alpha`/`this.color`/`this.scale`
+        // (the EoSouls arm, batch 2's shape; the color stand-in is default —
+        // 94/166 write no color). The 108/108/109/110 gore tail
+        // `:87516-87522` is constant types, no argument draws.
+        94 | 166 => {
             for _ in 0..50 {
                 dust.new_dust(
                     rng, ctx, world, pos, w, h, 18, dir, -2.0,
@@ -3095,8 +3101,8 @@ pub fn death_dust(
         // `NPC.cs:85554-85557` — the Green Jellyfish (103): 25 type-4
         // puffs at 2×dir/-2, alpha 0, tinted (70,225,140,100) (the shared
         // 63/64/103 arm `:85534-85558`'s 103 color row `:85541-85544`;
-        // 63/64 stay row-gated — their kinds are absent, the 50,120,255 /
-        // 225,70,140 tints land with them). Dust-only, zero gore. The
+        // 63's 50,120,255 and 64's 225,70,140 rows are wired beside it).
+        // Dust-only, zero gore. The
         // census's `:85541` color-only nested row is a selection, not a
         // second death arm (the g59_order dust>0 artifact).
         103 => {
@@ -3231,13 +3237,24 @@ pub fn death_dust(
         // `NPC.cs:85554-85557` — the Blue Jellyfish (63): 25 type-4 puffs
         // at 2×dir/-2, alpha 0, tinted (50,120,255,100) (the shared
         // 63/64/103 arm's DEFAULT color row `:85536` — 63 rides the d34
-        // row; 64 stays row-gated, its 225,70,140 tint lands with it; 103
-        // wired in batch 10). Dust-only, zero gore.
+        // row; 64's own tint row is the next arm; 103 wired in batch 10).
+        // Dust-only, zero gore.
         63 => {
             for _ in 0..25 {
                 dust.new_dust(
                     rng, ctx, world, pos, w, h, 4, 2.0 * dir, -2.0, 0,
                     Color::new(50, 120, 255, 100), 1.0,
+                );
+            }
+        }
+        // `NPC.cs:85554-85557` — the Pink Jellyfish (64): the same 25
+        // type-4 puffs at 2×dir/-2, alpha 0, with its own `:85537-85540`
+        // tint (225,70,140,100). Dust-only, zero gore.
+        64 => {
+            for _ in 0..25 {
+                dust.new_dust(
+                    rng, ctx, world, pos, w, h, 4, 2.0 * dir, -2.0, 0,
+                    Color::new(225, 70, 140, 100), 1.0,
                 );
             }
         }
@@ -3357,12 +3374,13 @@ pub fn death_dust(
                 );
             }
         }
-        // `NPC.cs:86419-86422` — the Herpling (174) / Floaty Gross (182):
-        // 50 type-5 puffs at 2×dir/-2, `this.alpha` (the shared `:86409`
-        // 173/174/181/182/268 arm; g8's rows; 173/181 stay row-gated —
-        // d36's band, 268 g60's). The 225/226 + 238/239 gore tails
-        // `:86428-86441` are constant types, no argument draws.
-        174 | 182 => {
+        // `NPC.cs:86419-86422` — the Herpling (174) / Floaty Gross (182) /
+        // Crimera (173) / Face Monster (181): 50 type-5 puffs at 2×dir/-2,
+        // `this.alpha` (the shared `:86409` 173/174/181/182/268 arm; the
+        // 173/181 sibling rows land here, 268 stays g60's). The 223/224,
+        // 225/226, 237 and 238/239 gore tails `:86423-86441` are constant
+        // types, no argument draws.
+        173 | 174 | 181 | 182 => {
             for _ in 0..50 {
                 dust.new_dust(
                     rng, ctx, world, pos, w, h, 5, 2.0 * dir, -2.0,
