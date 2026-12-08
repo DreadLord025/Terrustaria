@@ -22,17 +22,37 @@ fn in_world(world: &World, x: i32, y: i32, fluff: i32) -> bool {
     x >= fluff && x < world.width - fluff && y >= fluff && y < world.height - fluff
 }
 
-/// `WorldGen.SolidTile2(int, int)` via `SolidTile2(Tile)`
-/// (`WorldGen.cs:70134-70151`): a null/out-of-world tile reads as solid;
-/// active + `tileSolid` + no slope + no half brick + not actuated-inactive.
-/// No `tileSolidTop` exclusion (that is `SolidTile`'s extra term).
-fn solid_tile2(world: &World, x: i32, y: i32) -> bool {
+/// `WorldGen.SolidTile2(Tile)` (`WorldGen.cs:70134-70151`): the TILE
+/// overload — a null/out-of-world tile reads as solid; active + `tileSolid`
+/// + no slope + no half brick + not actuated-inactive. No `tileSolidTop`
+/// exclusion (that is `SolidTile`'s extra term) and NO platform exemption;
+/// only `place_2x2`'s default floor arm (`WorldGen.cs:51374`) passes a Tile.
+fn solid_tile2_tile(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
         return true;
     };
     t.active()
         && TILE_SOLID.has(t.kind)
         && t.slope() == 0
+        && !t.half_brick()
+        && !t.inactive()
+}
+
+/// `WorldGen.SolidTile2(int, int)` (`WorldGen.cs:70492-70509`): the
+/// COORDINATE overload every placement wrapper calls — the Tile terms plus
+/// the platform exemption: a platform (`TileID.Sets.Platforms`) passes with
+/// a half brick OR a top slope (slope 1/2, `Tile.cs`) instead of slope 0.
+/// A null tile reads solid (an out-of-range read throws to the C# catch and
+/// returns false; `world.tile` cannot distinguish the two).
+fn solid_tile2(world: &World, x: i32, y: i32) -> bool {
+    let Some(t) = world.tile(x, y) else {
+        return true;
+    };
+    t.active()
+        && TILE_SOLID.has(t.kind)
+        && ((crate::tiledata::SET_PLATFORMS.has(t.kind)
+            && (t.half_brick() || matches!(t.slope(), 1 | 2)))
+            || t.slope() == 0)
         && !t.half_brick()
         && !t.inactive()
 }
@@ -241,15 +261,15 @@ pub(crate) fn place_3x1(world: &mut World, x: i32, y: i32, kind: u16, style: i32
 }
 
 /// `WorldGen.SolidTile(Tile)` (`WorldGen.cs:69957-69974`): the TILE
-/// overload — null reads solid; active + `tileSolid` + NOT `tileSolidTop`
-/// + no half brick + no slope. NOTE: unlike the `(int, int)` overload
-/// (`:70111-70132`) this one has NO `inActive()` term — `CanPlaceSink`
-/// calls this form, so an actuated-inactive floor still passes.
+/// overload — null reads solid; `nactive()` (active AND not
+/// actuated-inactive) + `tileSolid` + NOT `tileSolidTop` + no half brick
+/// + no slope. `CanPlaceSink` passes a Tile, so the inactive veto applies.
 fn solid_tile_t(t: Option<&crate::tile::Tile>) -> bool {
     let Some(t) = t else {
         return true;
     };
     t.active()
+        && !t.inactive()
         && TILE_SOLID.has(t.kind)
         && !TILE_SOLID_TOP.has(t.kind)
         && !t.half_brick()
@@ -273,8 +293,8 @@ fn solid_tile(world: &World, x: i32, y: i32) -> bool {
 
 /// `WorldGen.CanPlaceSink` (`WorldGen.cs:51885-51910`): the 5-tile bounds
 /// gate, then the 2×2 body at `(x-1, y-1)` empty and both floor columns
-/// `(x-1, y+1)`/`(x, y+1)` active and `SolidTile` (the Tile overload —
-/// no inactive veto).
+/// `(x-1, y+1)`/`(x, y+1)` `nactive()` (active and not actuated-inactive)
+/// and `SolidTile` (the Tile overload).
 fn can_place_sink(world: &World, x: i32, y: i32) -> bool {
     if x < 5 || x > world.width - 5 || y < 5 || y > world.height - 5 {
         return false;
@@ -288,7 +308,7 @@ fn can_place_sink(world: &World, x: i32, y: i32) -> bool {
             }
         }
         let floor = world.tile(x + i, y + 2);
-        if !floor.is_some_and(|t| t.active()) || !solid_tile_t(floor) {
+        if !floor.is_some_and(|t| t.active() && !t.inactive()) || !solid_tile_t(floor) {
             result = false;
         }
     }
@@ -336,7 +356,10 @@ pub(crate) fn place_2x2(world: &mut World, x: i32, y: i32, kind: u16, style: i32
                 95 | 126 => {
                     let ceil = world.tile(i, y - 2);
                     if !ceil.is_some_and(|t| {
-                        t.active() && TILE_SOLID.has(t.kind) && !TILE_SOLID_TOP.has(t.kind)
+                        t.active()
+                            && !t.inactive()
+                            && TILE_SOLID.has(t.kind)
+                            && !TILE_SOLID_TOP.has(t.kind)
                     }) {
                         return;
                     }
@@ -346,8 +369,8 @@ pub(crate) fn place_2x2(world: &mut World, x: i32, y: i32, kind: u16, style: i32
                 // `:51371-51379` — the floor arm.
                 _ => {
                     let floor = world.tile(i, y + 1);
-                    let ok = floor.is_some_and(|t| t.active())
-                        && (solid_tile2(world, i, y + 1)
+                    let ok = floor.is_some_and(|t| t.active() && !t.inactive())
+                        && (solid_tile2_tile(world, i, y + 1)
                             || floor.is_some_and(|t| tile_table(t.kind)));
                     if !ok {
                         return;
@@ -362,7 +385,7 @@ pub(crate) fn place_2x2(world: &mut World, x: i32, y: i32, kind: u16, style: i32
         let mut flag = true;
         for col in [x - 1, x] {
             let floor = world.tile(col, y + 1);
-            if !floor.is_some_and(|t| t.active())
+            if !floor.is_some_and(|t| t.active() && !t.inactive())
                 || !(solid_tile2(world, col, y + 1) || floor.is_some_and(|t| tile_table(t.kind)))
             {
                 flag = false;
@@ -448,7 +471,10 @@ pub(crate) fn place_3x2(world: &mut World, x: i32, y: i32, kind: u16, style: i32
             // solidTop-with-frameY-0 alternative floor.
             285 | 286 | 298 | 299 | 310 | 361 | 362 | 363 | 364 | 582 | 619 => {
                 let solid_top_ok = floor.is_some_and(|t| {
-                    t.active() && TILE_SOLID_TOP.has(t.kind) && t.frame_y == 0
+                    t.active()
+                        && !t.inactive()
+                        && TILE_SOLID_TOP.has(t.kind)
+                        && t.frame_y == 0
                 });
                 if !solid_tile2(world, i, y + 1) && !solid_top_ok {
                     flag2 = false;
@@ -553,12 +579,16 @@ pub(crate) fn place_on_table_1x1(
     }
     let empty = !world.tile(x, y).is_some_and(|t| t.active());
     let below = world.tile(x, y + 1);
-    let table_arm =
-        empty && below.is_some_and(|t| t.active() && tile_table(t.kind));
+    let table_arm = empty
+        && below.is_some_and(|t| t.active() && !t.inactive() && tile_table(t.kind));
     let book_arm = kind == 78
         && empty
         && below.is_some_and(|t| {
-            t.active() && TILE_SOLID.has(t.kind) && !t.half_brick() && t.slope() == 0
+            t.active()
+                && !t.inactive()
+                && TILE_SOLID.has(t.kind)
+                && !t.half_brick()
+                && t.slope() == 0
         });
     if table_arm || book_arm {
         let i = world.index(x, y);
@@ -690,9 +720,12 @@ pub(crate) fn place_6x3(world: &mut World, x: i32, y: i32, kind: u16) {
                 flag = false;
             }
         }
-        let solid_top_ok = world
-            .tile(i, y + 1)
-            .is_some_and(|t| t.active() && TILE_SOLID_TOP.has(t.kind) && t.frame_y == 0);
+        let solid_top_ok = world.tile(i, y + 1).is_some_and(|t| {
+            t.active()
+                && !t.inactive()
+                && TILE_SOLID_TOP.has(t.kind)
+                && t.frame_y == 0
+        });
         if !solid_tile2(world, i, y + 1) && !solid_top_ok {
             flag = false;
         }
@@ -800,9 +833,11 @@ pub(crate) fn place_3x4(world: &mut World, x: i32, y: i32, kind: u16, style: i32
 
 /// `WorldGen.Place5x4` (`WorldGen.cs:51963-52020`): the 5-wide, 4-tall
 /// object — body `(x-2..=x+2, y-3..=y)` empty, `SolidTile2` under all five
-/// columns; the 5-tile bounds gate. The frame columns are CENTRED on
-/// `54 * style`: `num-36, num-18, num, num+18, num+36` (the style-0 sheet
-/// offset goes negative — kept verbatim, the C# writes the same).
+/// columns; the 5-tile bounds gate. The C# writes `x-2, x-1, x, x+1` and
+/// then `x+1` AGAIN with `num + 36` (`:52014-52017`): `x+2` is scanned by
+/// the body loop but never written, and the `x+1` cell ends on `num + 36`.
+/// The style-0 sheet offset of `x-2` goes negative (`num - 36`), kept
+/// verbatim.
 pub(crate) fn place_5x4(world: &mut World, x: i32, y: i32, kind: u16, style: i32) {
     if x < 5 || x > world.width - 5 || y < 5 || y > world.height - 5 {
         return;
@@ -827,7 +862,7 @@ pub(crate) fn place_5x4(world: &mut World, x: i32, y: i32, kind: u16, style: i32
                 (x - 1, num - 18),
                 (x, num),
                 (x + 1, num + 18),
-                (x + 2, num + 36),
+                (x + 1, num + 36),
             ] {
                 let i = world.index(col, y + k);
                 let t = &mut world.tiles[i];
@@ -881,7 +916,9 @@ pub(crate) fn place_3x3(world: &mut World, x: i32, y: i32, kind: u16, style: i32
         for k in (x - 1)..(x + 2) {
             // `:53562` — the 753-on-753 stacking exemption.
             let stack_ok = kind == 753
-                && world.tile(k, y + 1).is_some_and(|t| t.active() && t.kind == 753);
+                && world
+                    .tile(k, y + 1)
+                    .is_some_and(|t| t.active() && !t.inactive() && t.kind == 753);
             if !stack_ok && !solid_tile2(world, k, y + 1) {
                 flag = false;
                 break;
@@ -897,7 +934,10 @@ pub(crate) fn place_3x3(world: &mut World, x: i32, y: i32, kind: u16, style: i32
         }
         let ceil = world.tile(x, y - 1);
         if !ceil.is_some_and(|t| {
-            t.active() && TILE_SOLID.has(t.kind) && !TILE_SOLID_TOP.has(t.kind)
+            t.active()
+                && !t.inactive()
+                && TILE_SOLID.has(t.kind)
+                && !TILE_SOLID_TOP.has(t.kind)
         }) {
             flag = false;
         }
@@ -996,7 +1036,7 @@ pub(crate) fn place_1x1(world: &mut World, rng: &mut Rng, x: i32, y: i32, kind: 
     let below = world.tile(x, y + 1);
     if kind == 324 {
         // `:45206` — the floor solid OR an active table top.
-        let table_top = below.is_some_and(|t| t.active() && tile_table(t.kind));
+        let table_top = below.is_some_and(|t| t.active() && !t.inactive() && tile_table(t.kind));
         if solid_tile2(world, x, y + 1) || table_top {
             // `:45208-45211` — the plain Next(3) variant roll.
             let frame_x = (22 * rng.range(0, 3)) as i16;
