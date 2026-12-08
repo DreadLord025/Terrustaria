@@ -608,8 +608,17 @@ pub fn handle_slider_horizontal_input(
         let t = (stick_x.abs() - dead_zone) / (1.0 - dead_zone);
         (sensitivity / 60.0) * t * stick_x.signum()
     };
-    // `:90` — MathHelper.Clamp is min(max(v, min), max) with no NaN guard.
-    let frac = ((current_value - min) / (max - min) + x).min(1.0).max(0.0);
+    // `:90` — MathHelper.Clamp is the `if (value > max) … else if (value < min)`
+    // form, which passes NaN through; `f32::min`/`max` would instead map NaN to
+    // a range end, so spell it out for exact parity.
+    let v = (current_value - min) / (max - min) + x;
+    let frac = if v > 1.0 {
+        1.0
+    } else if v < 0.0 {
+        0.0
+    } else {
+        v
+    };
     frac * (max - min) + min
 }
 

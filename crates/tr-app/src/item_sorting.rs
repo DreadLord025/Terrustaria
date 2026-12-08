@@ -23,9 +23,10 @@
 //!   layer" index — [`layer_of_table`] precomputes it once. The C# build asserts
 //!   the `LastNotTrash` whitelist is empty (`:1409`); the port's
 //!   `setup_whitelists_covers_every_item` test asserts the same invariant.
-//! * `withFeedback` only drives `ItemSlot.SetGlow` (`:1584-1587`); the resulting
-//!   order is identical without it, and the port has no glow system, so it is
-//!   accepted and ignored (docs/ANALYSIS.md).
+//! * `withFeedback` drives `ItemSlot.SetGlow` (`:1584-1587`); the resulting
+//!   order is identical without it. The chest path applies the glow pairs the
+//!   sorter returns; the player-inventory path (`sort_inventory`) still drops
+//!   them and emits no ammo-row glow (B4), so its feedback is inert.
 
 use std::cmp::Ordering;
 use std::sync::OnceLock;
@@ -745,13 +746,22 @@ static SETUP_LAYERS: [Layer; 52] = [
         name: "Last - Materials",
         filter: |s| {
             let d = def(s.kind);
-            d.tile.is_none() && d.wall.map_or(true, |w| w < 1) && d.rare != -1
+            // `inv[i].rare` is the live (prefix-modified) value, not the
+            // content sample (`ItemSorting.cs:1129`).
+            let rare = crate::prefix::prefixed_stats_of(d, s.prefix).rare;
+            d.tile.is_none() && d.wall.map_or(true, |w| w < 1) && rare != -1
         },
         compare: |a, b| {
             let (da, db) = (def(a.kind), def(b.kind));
+            // `OriginalRarity` is the content sample (`:1137`); `value` is the
+            // live prefix-scaled instance value (`:1140`).
+            let (va, vb) = (
+                crate::prefix::prefixed_stats_of(da, a.prefix).value,
+                crate::prefix::prefixed_stats_of(db, b.prefix).value,
+            );
             db.rare
                 .cmp(&da.rare)
-                .then(db.value.cmp(&da.value))
+                .then(vb.cmp(&va))
                 .then(b.count.cmp(&a.count))
         },
     },
@@ -791,10 +801,11 @@ static SETUP_LAYERS: [Layer; 52] = [
         name: "Last - Trash",
         filter: |_s| true,
         compare: |a, b| {
-            def(b.kind)
-                .value
-                .cmp(&def(a.kind).value)
-                .then(b.count.cmp(&a.count))
+            // `inv[y].value` is the live prefix-scaled instance value
+            // (`ItemSorting.cs:1221`).
+            let va = crate::prefix::prefixed_stats_of(def(a.kind), a.prefix).value;
+            let vb = crate::prefix::prefixed_stats_of(def(b.kind), b.prefix).value;
+            vb.cmp(&va).then(b.count.cmp(&a.count))
         },
     },
 ];
@@ -1290,7 +1301,8 @@ fn clear_ammo_slot_spaces(inv: &mut InvView<'_>, fav: &dyn Fn(usize) -> bool) {
 /// `ItemSorting.FillAmmoFromInventory` (`ItemSorting.cs:1688-1748`): refill the
 /// occupied ammo stacks from the grid, then fill the empty ammo rows — first
 /// with grid stacks of an already-accepted ammo type, then with any
-/// `FitsAmmoSlot` kind. `SetGlow` (`:1695`) is the port's no-op glow deviation.
+/// `FitsAmmoSlot` kind. The C# arms `ItemSlot.SetGlow(i, 0.31f, chest: false)`
+/// on the four ammo rows (`:1695`); that emission is not wired yet (B4).
 fn fill_ammo_from_inventory(inv: &mut InvView<'_>, fav: &dyn Fn(usize) -> bool) {
     let mut accepted: Vec<u16> = Vec::new();
     let mut empty: Vec<usize> = Vec::new();

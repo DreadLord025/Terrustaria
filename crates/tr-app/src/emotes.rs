@@ -7,15 +7,15 @@
 //! The port anchors the bubbles to the local player only (the NPC reactions
 //! need the town NPCs — `CheckForNPCsToReactToEmoteBubble` `ai[0] = 19`
 //! stays out with M4-TOWN); the emote NAMES are the `EmoteID` const names
-//! (the localized `EmojiName` table lands with M6-LOCALIZE).
+//! looked up through the localized `EmojiName.<const>` rows (`resolve`).
 
 /// `EmoteID.Count` (`EmoteID.cs:317`).
 pub const EMOTE_COUNT: i32 = 151;
 /// `EMOTE_SHEET_VERTICAL_FRAMES` (`EmoteBubble.cs:1071`).
 pub const SHEET_ROWS: i32 = 2 + (EMOTE_COUNT - 1) / 4;
 
-/// The `EmoteID` const names by id (`EmoteID.Search.GetName` — the port
-/// reads the const table).
+/// The `EmoteID` const names by id (`EmoteID.Search.GetName`); `resolve`
+/// keys the `/emoji` name form off the localized `EmojiName.<const>` rows.
 pub const EMOTE_NAMES: [(i32, &str); 151] = [
 (0, "EmotionLove"),
     (1, "EmotionAnger"),
@@ -722,7 +722,9 @@ pub fn bubble_unflips(emote: i32, flip: bool) -> bool {
 /// `Lang.GetEmojiName(i)`; `LocalizedText.EqualsCommand` lower-cases the
 /// argument and compares `Value`/`EnglishValue`).
 pub fn resolve(arg: &str) -> Option<i32> {
-    if let Ok(id) = arg.parse::<i32>() {
+    // `int.TryParse` (`EmojiCommand.cs:54`) uses `NumberStyles.Integer`,
+    // which allows leading/trailing whitespace: `" 4"` resolves to 4.
+    if let Ok(id) = arg.trim().parse::<i32>() {
         return (0..EMOTE_COUNT).contains(&id).then_some(id);
     }
     let lower = arg.to_ascii_lowercase();

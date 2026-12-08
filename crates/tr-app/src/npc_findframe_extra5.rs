@@ -24,16 +24,18 @@
 //! (`ID/NPCID.cs:11185-11235`). The next ids (278/279/280/281/…) ride
 //! the next slice. Landed 5 kinds per commit.
 //!
-//! Shape: the kinds are NOT in `NpcKind` yet (their AI/spawn machines
-//! are later rounds), so — like `npc_findframe_a.rs` /
-//! `npc_findframe_b.rs` (S1-D-3 waves A/B) and the f26/f27 extra waves —
-//! the frame machines land first as pure functions over a small
-//! [`FrameState`]/[`FrameInput`] pair. The wiring seam is
-//! [`find_frame_kind_extra5`] (the f27 precedent): when a kind joins
-//! `NpcKind`, its `find_frame` arm copies `row`/`counter`/`sprite_dir`
-//! out, runs one tick and copies them back (the
-//! `Npc::find_frame_wave_a` bridge precedent). No arm draws
-//! `Main.rand`, so the wiring cannot move a stream.
+//! Shape: the kinds ARE in `NpcKind` and their live `find_frame` arms
+//! sit inline in `npc.rs`; this file lands the frame machines first as
+//! pure functions over a small [`FrameState`]/[`FrameInput`] pair, like
+//! `npc_findframe_a.rs` / `npc_findframe_b.rs` (S1-D-3 waves A/B) and
+//! the f26/f27 extra waves. The bridge seam is
+//! [`find_frame_kind_extra5`] (the f27 precedent): it copies
+//! `row`/`counter`/`sprite_dir` out, runs one tick and copies them back
+//! (the `Npc::find_frame_wave_a` precedent). The bridge is NOT
+//! dispatched yet — no call site reaches `find_frame_wave_extra5`, the
+//! inline `npc.rs` arms are live, and this module is dead code
+//! meanwhile. No arm draws `Main.rand`, so wiring it cannot move a
+//! stream.
 //!
 //! Row convention: the port tracks frame ROW indices, not pixels —
 //! the C#'s `num` (the sheet height / `Main.npcFrameCount[type]`,
@@ -52,15 +54,15 @@
 //!   d45/e14's 103 and f27's 242 (the same machine, keep-one);
 //! * the Armored Bones group's `type == 140` idle row-1 branch
 //!   (`NPC.cs:75849-75853`) is DEAD inside the 269..280 case list (140
-//!   has its own humanoid-group label, `:68562`, wave-B's
+//!   has its own humanoid-group label, `:68567`, wave-B's
 //!   PossessedArmor) — not carried; the group's idle always snaps
 //!   row 0;
 //! * none of this wave's arms writes `rotation` — the field is not
 //!   even in [`FrameState`] (the f26 extra-3 shape before the floater
 //!   batches added it).
 
-// The wiring is a later round (the kinds are not in `NpcKind` yet) —
-// the `npc_findframe_a.rs`/`npc_findframe_b.rs` precedent.
+// The bridge is not dispatched yet: the kinds' live `find_frame` arms
+// are inline in `npc.rs` (this file stays dead code until they call it).
 #![allow(dead_code)]
 
 /// The extra-wave-5 kinds, keyed by their VANILLA `NPC.type`

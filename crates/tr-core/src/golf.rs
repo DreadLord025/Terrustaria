@@ -132,10 +132,26 @@ pub fn calculate_shot_strength(shot_vector: Vec2, club: ClubProperties) -> ShotS
     let value = shot_vector.length();
     let max = find_vector_on_oval(shot_vector, club.maximum_strength).length();
     let min = find_vector_on_oval(shot_vector, club.minimum_strength).length();
-    let num3 = value.clamp(min, max);
+    // `MathHelper.Clamp` is two comparisons, so a NaN bound (the zero-length
+    // shot makes both ovals NaN) passes `value` through; `f32::clamp` would
+    // panic on its `min <= max` assert instead.
+    let mut num3 = value;
+    if num3 > max {
+        num3 = max;
+    }
+    if num3 < min {
+        num3 = min;
+    }
+    // `Math.Max` propagates NaN while `f32::max` discards it, so the C#'s NaN
+    // `relative` must stay NaN rather than falling to the `0.001` floor.
+    let relative = (num3 - min) / (max - min);
     ShotStrength {
         absolute_strength: num3 * 32.0,
-        relative_strength: ((num3 - min) / (max - min)).max(0.001),
+        relative_strength: if relative.is_nan() {
+            relative
+        } else {
+            relative.max(0.001)
+        },
         rough_land_resistance: club.rough_land_resistance,
     }
 }

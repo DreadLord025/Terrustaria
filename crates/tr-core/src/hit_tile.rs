@@ -206,10 +206,13 @@ impl HitTile {
 
     /// `HitTile.SortSlots` (`HitTile.cs:208-238`): the buffer slot promotes
     /// to order[0] (the old tail becomes the new buffer, cleared), any
-    /// other slot bubbles up to order[1]. The C#'s `order[1] = tileId`
-    /// after the not-found walk writes index 501 on a missing slot (an
-    /// out-of-bounds the runtime never reaches — `AddDamage` only sorts
-    /// slots `HitObject` returned); the port guards it.
+    /// other slot bubbles up to order[1]. The C# then writes
+    /// `order[1] = tileId` unconditionally (`:236`), so a found slot that
+    /// already sits at order[0] is duplicated to order[1]; the port mirrors
+    /// that. Only the unreachable not-found walk (`num > MAX_HITTILES`) is
+    /// skipped — its C# bubble would read `order[501]` out of bounds, and
+    /// `AddDamage` only ever sorts a slot `HitObject` returned, which is
+    /// always present in `order`.
     fn sort_slots(&mut self, tile_id: usize) {
         if tile_id == self.buffer_location {
             self.buffer_location = self.order[MAX_HITTILES];
@@ -231,7 +234,7 @@ impl HitTile {
                 self.order[num] = num2;
                 num -= 1;
             }
-            if num == 1 {
+            if num <= 1 {
                 self.order[1] = tile_id;
             }
         }

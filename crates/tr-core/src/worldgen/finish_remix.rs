@@ -67,8 +67,9 @@
 //!   §"QuickWater activation addendum".
 //! - **The tree bridge**: `AddTrees`' density rolls draw the host stream;
 //!   the `TryGrowingTreeByType`/`GrowTree` calls take ONE `UnifiedRandom`
-//!   seeded from it (the `not_the_bees.rs` tree-bridge precedent). The
-//!   kind-5 arm calls `grow_tree` directly (the NTB `:25788` precedent).
+//!   seeded from it (the `not_the_bees.rs` tree-bridge precedent) AFTER the
+//!   two density draws, so the cloud/conversion sweeps keep the C# order.
+//!   The kind-5 arm calls `grow_tree` directly (the NTB `:25788` precedent).
 //! - **`TileFrame`/`SquareTileFrame`** ride the post-pipeline framer (the
 //!   M5-STRUCT-5 idiom) — the 82/83/84 herb re-frames and the pad-move
 //!   re-frames draw nothing in-pass.
@@ -205,9 +206,6 @@ pub(crate) fn finish_remix_world(world: &mut World, gv: &GenVars, rng: &mut Rng,
     if !flags.contains(SeedFlags::REMIX) {
         return;
     }
-    // The tree bridge (the module note): one UnifiedRandom seeded from the
-    // host stream, shared by every AddTrees growth call.
-    let mut tree_rng = UnifiedRandom::new(rng.next_u32() as i32);
     let (width, height) = (world.width, world.height);
     let micro = opts.micro_flags;
     let drunk = flags.contains(SeedFlags::DRUNK);
@@ -409,7 +407,7 @@ pub(crate) fn finish_remix_world(world: &mut World, gv: &GenVars, rng: &mut Rng,
     }
 
     // `:26633` — AddTrees(undergroundOnly: true) (`:31365-31447`).
-    add_trees_underground(world, rng, &mut tree_rng, tenth);
+    add_trees_underground(world, rng, tenth);
 
     // `:26634-26717` — the dungeon repaint (!tenth || ftw).
     if !tenth || ftw {
@@ -562,11 +560,17 @@ fn place_hallow_plant(world: &mut World, rng: &mut Rng, k: i32, l: i32) {
 /// head `NextDouble` draws run even under `undergroundOnly` (the surface
 /// loop is skipped); the remix underground loop walks
 /// `worldSurface..maxTilesY-300` growing vanity trees on grass-2 at 1/7
-/// (anniversary: always) else the kind-5 forest tree.
-fn add_trees_underground(world: &mut World, rng: &mut Rng, tree_rng: &mut UnifiedRandom, tenth: bool) {
+/// (anniversary: always) else the kind-5 forest tree. The tree bridge
+/// `UnifiedRandom` is seeded here (after the two density draws) so the
+/// host stream keeps the C# order through the upstream sweeps.
+fn add_trees_underground(world: &mut World, rng: &mut Rng, tenth: bool) {
     // `:31366-31367` — the two beach densities, drawn and discarded.
     let _palm_left = 0.1 + rng.next_f64() * 0.35;
     let _palm_right = 0.1 + rng.next_f64() * 0.35;
+    // The tree bridge (the module note): one UnifiedRandom seeded from the
+    // host stream after the two density draws, so the moved draw lands where
+    // the C# reaches `AddTrees` (F5; bundle-586).
+    let mut tree_rng = UnifiedRandom::new(rng.next_u32() as i32);
     // `:31420-31446` — the remix-only underground loop.
     let y0 = world.world_surface as i32;
     let y1 = world.height - 300;
@@ -575,13 +579,13 @@ fn add_trees_underground(world: &mut World, rng: &mut Rng, tree_rng: &mut Unifie
             let grass = world.tile(k, l).is_some_and(|t| t.active() && t.kind == TILE_GRASS);
             if grass && (tenth || rng.range(0, 7) == 0) {
                 if rng.range(0, 2) == 0 {
-                    try_growing_tree_by_type(world, 616, k, l, tree_rng);
+                    try_growing_tree_by_type(world, 616, k, l, &mut tree_rng);
                 } else {
-                    try_growing_tree_by_type(world, 596, k, l, tree_rng);
+                    try_growing_tree_by_type(world, 596, k, l, &mut tree_rng);
                 }
             } else {
                 // The kind-5 arm dispatches to GrowTree (the NTB precedent).
-                grow_tree(world, k, l, tree_rng);
+                grow_tree(world, k, l, &mut tree_rng);
             }
         }
     }

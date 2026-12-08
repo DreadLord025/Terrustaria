@@ -9,13 +9,10 @@
 //! the pages are shelf-packed into 8192x8192 array layers and sampled as
 //! `Bc2RgbaUnormSrgb`, reproducing the vanilla pixels exactly.
 //!
-//! Pages land at PAD-aligned shelf positions like [`crate::atlas::Atlas`]'s
+//! Pages land at block-aligned shelf positions like [`crate::atlas::Atlas`]'s
 //! shelf builder, so the layout is reproducible across runs (the glyph UVs
 //! derive from it).
 
-/// The shelf padding between packed sheets, matching [`crate::atlas::Atlas`]'s
-/// `PAD` so glyph rects keep the same 1 px guard band.
-const PAD: u32 = 1;
 /// One packed layer's edge (`Atlas::build`'s `max_width`).
 const LAYER_SIZE: u32 = 8192;
 
@@ -41,7 +38,7 @@ pub struct PageRect {
 /// One layer's shelf cursor plus its packed BC2 bytes. The cursor and the
 /// page positions work in 4x4 block units — a compressed texture can only be
 /// written at block-aligned origins, so the packer rounds every position to
-/// a block boundary (the `PAD` guard band is one block, 4 px).
+/// a block boundary (the guard band is one block, 4 px).
 struct Layer {
     x_blocks: u32,
     y_blocks: u32,
@@ -72,10 +69,20 @@ impl Layer {
         }
         let bw = page.width / 4;
         let bh = page.height / 4;
+        // A page wider than a whole layer can never fit at any block origin.
+        if bw > BLOCKS {
+            return None;
+        }
         if self.x_blocks + bw + 1 > BLOCKS {
             self.x_blocks = 1;
             self.y_blocks += self.row_height_blocks + 1;
             self.row_height_blocks = 0;
+            // A full-width page leaves no room for the trailing guard on a
+            // fresh row, so pin it to the row origin to keep the copy inside
+            // the stride (`bw == BLOCKS` would otherwise write past the row).
+            if bw + 1 > BLOCKS {
+                self.x_blocks = 0;
+            }
         }
         if self.y_blocks + bh + 1 > BLOCKS {
             return None;
