@@ -65,11 +65,19 @@
 //! The 1081's blocked arm (`:19829-19847`): a Y-block while falling steps
 //! and kills; any other block zeroes a negative vy and latches
 //! `localAI[0]` with the one-shot Dig cue (`PlaySound(0)`). Every other
-//! kind takes the default `position += velocity; Kill()` (`:19849-19853`)
-//! — the port's single-step `kill_step` stand-in (the C# `UpdatePosition`
-//! `:20445` steps a second time after the default arm; the exact death
-//! pixel can differ by the resolved span while the kill does not — the
-//! recorded `kill_step` deviation).
+//! kind takes the default `position += velocity; Kill()` (`:19849-19853`).
+//! That one step is the C# `Kill()`'s placement position: every falling
+//! kind runs `Kill_ExplodeTiles`'s aiStyle-10 block (`:77258-77262`,
+//! `:77387-77390`) synchronously at the one-step, collision-corrected
+//! position (`:17609`), and only THEN does `UpdatePosition` (`:19858` →
+//! `:20445`) add the velocity again. The port's death hook is deferred to
+//! the pool but reads that same one-step `pos` (the `death_place` call at
+//! `projectile.rs:43563-43569`), so the landing cell, the placed tile and
+//! the item drop are exact. The post-death second step is unobservable
+//! here (a dead slot is not drawn, and the `SwitchTiles` `:19859-19864`,
+//! the `netUpdate` sends and the slope pass are the documented skips);
+//! stepping twice before the hook would instead sink the placement one
+//! tick's correction into the tile.
 //!
 //! Death (`Kill_ExplodeTiles`'s aiStyle-10 arm, `:77387-77570`): the
 //! centre-cell tile place map (proj → (tile, item)), the 1081 side-slide
@@ -370,7 +378,12 @@ pub(crate) fn step(
             // `:19829-19847` — the 1081's blocked arm.
             if last.y != p.vel.y && last.y > 0.0 {
                 // `:19831-19835` — a Y-block while falling: one last step
-                // and the kill (the single-step `kill_step` stand-in).
+                // into the tile and the kill. The step lands on the
+                // collision-corrected velocity (`:17609`) — the position
+                // the C# `Kill()` → `Kill_ExplodeTiles` places from
+                // (`:19834` → `:77258-77262`, `:77389-77390`); the
+                // post-death `UpdatePosition` step (`:19858`) follows the
+                // placement and is unobservable in the port (module doc).
                 p.pos += p.vel;
                 kill(p);
                 return;
@@ -387,9 +400,10 @@ pub(crate) fn step(
             }
         } else {
             // `:19849-19853` — the blocked-move default: one last step
-            // into the tile and the kill (the `kill_step` stand-in — the
-            // C#'s post-chain `UpdatePosition` steps again, the recorded
-            // death-pixel deviation).
+            // into the tile and the kill. As in the 1081 arm this is the
+            // C# `Kill()`'s placement position (the falling kinds place in
+            // `Kill_ExplodeTiles` `:77387`, before the post-death
+            // `UpdatePosition` step — module doc).
             p.pos += p.vel;
             kill(p);
             return;
