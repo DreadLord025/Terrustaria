@@ -58,7 +58,10 @@
 //!   independent ifs; a zero delta keeps the old rotation).
 //! * the bounce (`:22751-22776`): collideX/Y → `netUpdate = true`,
 //!   `velocity = oldVelocity * -0.7f` with the strict ±2 floors.
-//! * the client return (`:22777-22780`) folds away (single-player).
+//! * the client return (`:22777-22780`): `net_mode == 1` returns before
+//!   the firing-distance flag and both shot/spawn arms; the single-player
+//!   [`ai_style13`] entry folds it away, [`ai_style13_net`] threads the
+//!   real `Main.netMode`.
 //! * the Clinger 101's cursed-flame shot (`:22782-22809`): gated on a
 //!   LIVE player; `justHit` zeroes `localAI[0]`, then `++`; at `>= 120`
 //!   the `(!SolidCollision & flag23) && CanHit` gate fires the 10-speed
@@ -79,7 +82,9 @@
 //! `integrate_no_tile_collide` seam). The shot/spawn leave as
 //! [`Style13Out`] requests (the `wants_hostile_shot`/`wants_sphere`
 //! shape); the spore's `NewNPC` Bottom semantics (`NPC.cs:80770`) are
-//! the wiring's resolve. `Main.netMode != 1` folds true.
+//! the wiring's resolve. The 101/260 arms are host-side only: a client
+//! (`net_mode == 1`) returns at `:22777-22780`, so its `Main.rand`
+//! stream sees neither of the two jitters.
 //!
 //! ## RNG census
 //!
@@ -161,10 +166,12 @@ pub struct Style13Out {
     pub fungi_spore: Option<FungiSporeSpawn>,
 }
 
-/// The aiStyle-13 arm (`NPC.cs:22615-22847`). One fixed step; the shot/
-/// spawn jitters ride the caller's stream on their qualifying ticks.
-/// `npc_type` is the VANILLA type (the arm's `this.type` branches);
-/// `get_good_world` is `Main.getGoodWorld` (the 43 rows).
+/// The aiStyle-13 arm (`NPC.cs:22615-22847`), single-player fold. One
+/// fixed step; the shot/spawn jitters ride the caller's stream on their
+/// qualifying ticks. `npc_type` is the VANILLA type (the arm's
+/// `this.type` branches); `get_good_world` is `Main.getGoodWorld` (the
+/// 43 rows). This is [`ai_style13_net`] with `net_mode == 0` (the
+/// `Main.netMode == 1` client return never fires here).
 pub fn ai_style13(
     npc: &mut Npc,
     world: &World,
@@ -172,6 +179,32 @@ pub fn ai_style13(
     ticker: u64,
     npc_type: i32,
     get_good_world: bool,
+    rng: &mut UnifiedRandom,
+) -> Style13Out {
+    ai_style13_net(
+        npc,
+        world,
+        players,
+        ticker,
+        npc_type,
+        get_good_world,
+        0,
+        rng,
+    )
+}
+
+/// The aiStyle-13 arm with `Main.netMode` threaded in. A client
+/// (`net_mode == 1`) returns at `:22777-22780`, before the
+/// firing-distance flag and the Clinger/GiantFungiBulb arms, so it
+/// draws none of their `Main.rand` jitters and resolves no requests.
+pub fn ai_style13_net(
+    npc: &mut Npc,
+    world: &World,
+    players: &[TargetCandidate],
+    ticker: u64,
+    npc_type: i32,
+    get_good_world: bool,
+    net_mode: i32,
     rng: &mut UnifiedRandom,
 ) -> Style13Out {
     let mut out = Style13Out::default();
@@ -236,7 +269,10 @@ pub fn ai_style13(
     let pcy = p.y + p.height as f32 / 2.0;
     let mut num215 = pcx - (w as i32 / 2) as f32 - anchor_x;
     let mut num216 = pcy - (h as i32 / 2) as f32 - anchor_y;
-    let mut num217 = (num215 * num215 + num216 * num216).sqrt();
+    // `:22672` — `(float)Math.Sqrt(num215 * num215 + num216 * num216)`:
+    // the sum computes in f32, then widens for the double sqrt and
+    // casts back (the port's widen-then-sqrt convention).
+    let mut num217 = ((num215 * num215 + num216 * num216) as f64).sqrt() as f32;
     if num217 > num214 {
         num217 = num214 / num217;
         num215 *= num217;
@@ -276,17 +312,18 @@ pub fn ai_style13(
     };
     npc.vx = npc.vx.clamp(-cap, cap);
     npc.vy = npc.vy.clamp(-cap, cap);
-    // `:22734-22750` — the facing/rotation.
+    // `:22734-22750` — the facing/rotation (`(float)Math.Atan2`, the
+    // double widening then the f32 cast).
     if npc_type == 259 || npc_type == 260 {
-        npc.rotation = num216.atan2(num215) + 1.57;
+        npc.rotation = (num216 as f64).atan2(num215 as f64) as f32 + 1.57;
     } else {
         if num215 > 0.0 {
             npc.sprite_dir = 1;
-            npc.rotation = num216.atan2(num215);
+            npc.rotation = (num216 as f64).atan2(num215 as f64) as f32;
         }
         if num215 < 0.0 {
             npc.sprite_dir = -1;
-            npc.rotation = num216.atan2(num215) + 3.14;
+            npc.rotation = (num216 as f64).atan2(num215 as f64) as f32 + 3.14;
         }
     }
     // `:22751-22763` — the collideX bounce (the strict ±2 floors).
@@ -311,7 +348,11 @@ pub fn ai_style13(
             npc.vy = -2.0;
         }
     }
-    // `:22777-22780` — the client return folds away (single-player).
+    // `:22777-22780` — the client return: a client never runs the
+    // firing-distance flag or the 101/260 shot/spawn arms.
+    if net_mode == 1 {
+        return out;
+    }
     // `:22781` — the firing-distance flag (targetPos = the player's
     // centre, shootPos = the NPC's centre — the C# named-arg order).
     let (cx, cy) = npc.center();
@@ -339,7 +380,7 @@ pub fn ai_style13(
                 let sy = npc.y + h * 0.5;
                 let mut ax = p.x + p.width as f32 * 0.5 - sx + rng.next_range(-10, 11) as f32;
                 let mut ay = p.y + p.height as f32 * 0.5 - sy + rng.next_range(-10, 11) as f32;
-                let k = num218 / (ax * ax + ay * ay).sqrt();
+                let k = num218 / ((ax * ax + ay * ay) as f64).sqrt() as f32;
                 ax *= k;
                 ay *= k;
                 // `:22800-22802` — CursedFlame 96, classic damage 22
@@ -386,7 +427,7 @@ pub fn ai_style13(
             num221 = 0.0;
         }
         let mut ay = p.y + p.height as f32 * 0.5 - sy + rng.next_range(-10, 11) as f32 - num221;
-        let k = num220 / (ax * ax + ay * ay).sqrt();
+        let k = num220 / ((ax * ax + ay * ay) as f64).sqrt() as f32;
         ax *= k;
         ay *= k;
         // `:22837-22841` — NewNPC(261) at the INT centre; the velocity
