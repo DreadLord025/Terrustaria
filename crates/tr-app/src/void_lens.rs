@@ -21,7 +21,7 @@
 //! gamepad arms (`PlayerInput.UsingGamepad`), `Player.cursorItemIcon*`
 //! (no port cursor-icon surface — the `noThrow` half lands), the
 //! `tileInteractAttempted/Happened`/`releaseUseTile` writes (the port's
-//! press-edge consume is `ui_right_press`/`place_prev_down`), and
+//! press-edge consume is `drop_right_edge`, the pre-tick press latch), and
 //! `ItemSlot.SetGlowForChest` (the glow-array resize the port's glow system
 //! does not carry — the `ui/chest.rs` module doc's same skip).
 
@@ -128,12 +128,9 @@ pub(crate) fn try_interacting(app: &mut App, index: usize) -> u8 {
     let Some(p) = app.player.as_ref() else {
         return 0;
     };
-    if p.dead {
-        // The C# reads `IsProjectileInteractableAndInInteractionRange`
-        // only; a dead player's reach still answers, but the interface
-        // is hidden — the port's HUD gate keeps the draw off anyway.
-        return 0;
-    }
+    // No dead-player gate: `TryInteractingWithVoidLens` (`Main.cs:37673`)
+    // tests only `gamePaused || gameMenu`, the range probe and the hover —
+    // the C# opens the vault even while the death screen is up.
     let proj = app.projectiles.slots()[index].clone();
     if !lens_in_interaction_range(p, &proj) {
         return 0; // `:37682-37685`
@@ -159,10 +156,19 @@ pub(crate) fn try_interacting(app: &mut App, index: usize) -> u8 {
     // unported; the throw lockout lands).
     app.no_throw = 2;
     // `:37707-37735` — the right press (`Main.mouseRight &&
-    // Main.mouseRightRelease` — the port's press edge;
-    // `Player.BlockInteractionWithProjectiles` is net-only, 0 here).
-    if app.place_down && !app.place_prev_down {
-        app.ui_right_press = false; // the press is consumed (`mouseRightRelease = false`)
+    // Main.mouseRightRelease`; `Player.BlockInteractionWithProjectiles` is
+    // net-only, 0 here). `place_prev_down` is refreshed inside the sim tick
+    // (editing.rs), so at this draw-time read it already equals `place_down`
+    // and `!place_prev_down` was always false — the press never reached the
+    // toggle (F1). Read `drop_right_edge` instead: the players phase latches
+    // the same pre-tick press edge (`Main.mouseRight && Main.mouseRightRelease`
+    // outside every UI slot, frame/world.rs:331) BEFORE the sim overwrites
+    // `place_prev_down`.
+    if app.drop_right_edge {
+        // The press is consumed (`mouseRightRelease = false`, `:37709`);
+        // clearing the latch also keeps the toggle from repeating on the
+        // extra draw frames that share one step interval.
+        app.drop_right_edge = false;
         let chest = app.player.as_ref().map_or(-1, |p| p.chest);
         if chest == -5 {
             // `:37713-37717` — the re-click closes, Item130.
@@ -234,9 +240,8 @@ pub(crate) fn hovering_lens(app: &App) -> bool {
     let Some(p) = app.player.as_ref() else {
         return false;
     };
-    if p.dead {
-        return false;
-    }
+    // No dead-player gate: `Main.HoveringAnInteractable` (`Main.cs:2861-2870`)
+    // has none, so a hovering dead player still answers (F5).
     let (sw, sh) = app.screen_size();
     let world_mouse = app.camera + (app.mouse_pos - Vec2::new(sw * 0.5, sh * 0.5)) / app.zoom;
     let mx = world_mouse.x as i32;
