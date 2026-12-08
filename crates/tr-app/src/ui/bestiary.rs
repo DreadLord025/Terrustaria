@@ -343,7 +343,8 @@ const MOON_LORD_NET_ID: i32 = 398;
 /// that carries a `GetBackgroundColor`, regardless of which image won
 /// (`:71-75`) — White when none does.
 /// Returns `(sheet_name, tint)`; `None` when the entry draws no backdrop
-/// (the `Slot_Back` alone, the pre-remainder state).
+/// image (the grid card then keeps its `Slot_Back` plate, the info page its
+/// flat panel — only `UIBestiaryEntryButton.cs:40` appends that plate).
 ///
 /// The port's providers are the entry's tag rows (the generated
 /// `bestiary_tags` bg/bg_color data) plus the Moon Lord's own provider; the
@@ -410,7 +411,9 @@ pub fn portrait_backdrop(net_id: i32) -> Option<(&'static str, [u8; 4])> {
 /// NotKnownAtAll_0;` guards the WHOLE backdrop/overlay construction. At tier
 /// 0 the portrait element is built with a null background and an empty
 /// overlay list (`:85`), so only `UIBestiaryEntryIcon`'s `Icon_Locked` draws
-/// inside the bare `Slot_Back`. Returns `(backdrop, overlays)`.
+/// inside the bare portrait element (the page panel; the grid card's
+/// `Slot_Back` comes from `UIBestiaryEntryButton.cs:40`). Returns
+/// `(backdrop, overlays)`.
 fn portrait_decorations(
     net_id: i32,
     state: UnlockState,
@@ -1590,6 +1593,24 @@ fn humanoid_frame(
         .unwrap_or((38.0, 48.0))
 }
 
+/// `NPC.SetFrameSize`'s frame (`NPC.cs:66661-66669`) for an entry whose sheet
+/// is loaded: `frame = (0, 0, tex.Width(), tex.Height() / npcFrameCount)`.
+/// The division is integer (`(170/3) == 56`), the same form as
+/// `humanoid_frame`. `fallback` is the `SetDefaults` box that stays as the
+/// anchor while the sheet is deferred (the draw returns early then).
+fn npc_frame_size(
+    lookups: &Lookups,
+    entry: &crate::bestiary::BestiaryEntryDef,
+    fallback: (f32, f32),
+) -> (f32, f32) {
+    entry_sheet(lookups, entry)
+        .map(|s| {
+            let rows = crate::render::entities::npc_rows(entry.net_id as u16).max(1);
+            (s.width as f32, (s.height / rows) as f32)
+        })
+        .unwrap_or(fallback)
+}
+
 /// The entry button's inner container — `Width/Height (-4, 1)` centred in
 /// the 72 px cell (`UIBestiaryEntryButton.cs:30-38`): the 68 px box, inset
 /// 2 px per side. The `OverflowHidden` scissor rect and the icon box are
@@ -1745,10 +1766,11 @@ fn draw_portrait(
         return;
     };
     let (dw, dh) = (w * scale, h * scale);
-    // `DrawNPCDirect` draws at `npc.Center` with origin = frame/2 and
-    // `npc.scale` (`Main.cs:22513+`): the scaled frame stays centred on the
-    // NPC's unscaled box centre (`position + (width, height)/2`).
-    let (x, y) = (x + (hit_w - dw) * 0.5, y + (hit_h - dh) * 0.5);
+    // `DrawNPCDirect`'s generic arm (`Main.cs:25511-25512`): the X centres the
+    // scaled frame on the hitbox; the Y is the hitbox bottom minus the scaled
+    // frame plus the source's `4f` lift (`UpdatePosition` already put `y` at
+    // `iconbox.bottom - height - 8`, `UnlockableNPCEntryIcon.cs:120`).
+    let (x, y) = (x + (hit_w - dw) * 0.5, y + hit_h - dh + 4.0);
     // `DrawNPCDirect` draws the NPC's single `npc.frame` rect
     // (`UnlockableNPCEntryIcon.cs:194-207`), never the whole animation
     // sheet: `FindFrame` leaves `frame.Height` at one frame and the idle
@@ -3005,8 +3027,9 @@ fn portrait_data(
         }
         // W4-d41 — the solar fragments have no bestiary entries (the
         // catalog never shows them); the arms exist for the match's
-        // exhaustiveness — the SetDefaults box.
-        (NpcKind::SolarFlare, _) | (NpcKind::SolarGoop, _) => {
+        // exhaustiveness — the SetDefaults box. SolarFlare's own arm is
+        // above (`:2853`), so only SolarGoop remains here.
+        (NpcKind::SolarGoop, _) => {
             (sheet_i, 26.0, 26.0, 26.0, white)
         }
         // W4-d41 — the ancient orbs have no bestiary entries (the
@@ -3405,7 +3428,13 @@ fn portrait_data(
         // boxes on their own sheets (the WyvernHead literal-size
         // precedent - the sheets are deferred, the index folds to 0).
         (NpcKind::DD2LightningBug, _) => (sheet_i, 24.0, 30.0, 24.0, white),
-        (NpcKind::WalkingAntlion, _) => (sheet_i, 26.0, 26.0, 26.0, white),
+        // The Walking Antlion's sheet is loaded (NPC_580): the frame is the
+        // sheet's own 66x32 row (`Main.npcFrameCount[580] = 6`,
+        // `Main.cs:67082`), not the 26x26 `SetDefaults` box.
+        (NpcKind::WalkingAntlion, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (26.0, 26.0));
+            (sheet_i, h, w, h, white)
+        }
         (NpcKind::LarvaeAntlion, _) => (sheet_i, 18.0, 18.0, 18.0, white),
         // W4-d42 - the roster's portraits rest the kinds' SetDefaults
         // boxes on their own sheets (the WyvernHead literal-size
@@ -3416,26 +3445,17 @@ fn portrait_data(
         // precedent - the sheets are deferred, the index folds to 0).
         (NpcKind::TorchZombie, _) => (sheet_i, 40.0, 18.0, 40.0, white),
         (NpcKind::GoldGoldfishWalker, _) => (sheet_i, 20.0, 18.0, 20.0, white),
-        // W4-d42 - the roster's portraits rest the kinds' SetDefaults
-        // boxes on their own sheets (the WyvernHead literal-size
-        // precedent - the sheets are deferred, the index folds to 0).
-        // W4-d42 - the roster's portraits rest the kinds' SetDefaults
-        // boxes on their own sheets (the WyvernHead literal-size
-        // precedent - the sheets are deferred, the index folds to 0).
+        // The Seagull's sheet is NPC_602, a 15-row 44x540 strip: the drawn
+        // frame is the sheet's own 44x36 (`NPC.SetFrameSize`,
+        // `Main.cs:67082`), not the 22x26 `SetDefaults` box.
         (NpcKind::Seagull, _) => {
-            let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 15.0)
-                .unwrap_or(26.0);
-            (sheet_i, h, 22.0, 26.0, white)
+            let (w, h) = npc_frame_size(lookups, entry, (22.0, 26.0));
+            (sheet_i, h, w, h, white)
         }
-        // W4-d42 - the roster's portraits rest the kinds' SetDefaults
-        // boxes on their own sheets (the WyvernHead literal-size
-        // precedent - the sheets are deferred, the index folds to 0).
+        // The Grebe's sheet is NPC_608 (52x600, 15 rows): the 52x40 frame.
         (NpcKind::Grebe, _) => {
-            let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 15.0)
-                .unwrap_or(26.0);
-            (sheet_i, h, 22.0, 26.0, white)
+            let (w, h) = npc_frame_size(lookups, entry, (22.0, 26.0));
+            (sheet_i, h, w, h, white)
         }
         // W4-d42 - the roster's portraits rest the kinds' SetDefaults
         // boxes on their own sheets (the WyvernHead literal-size
@@ -3451,7 +3471,13 @@ fn portrait_data(
         (NpcKind::Turtle, _) => (sheet_i, 20.0, 22.0, 20.0, white),
         (NpcKind::TurtleJungle, _) => (sheet_i, 20.0, 22.0, 20.0, white),
         (NpcKind::BloodNautilus, _) => (sheet_i, 100.0, 100.0, 100.0, white),
-        (NpcKind::BloodSquid, _) => (sheet_i, 44.0, 44.0, 44.0, white),
+        // F2 — the Blood Squid's sheet is NPC_619, a 6-row 48x444 strip:
+        // `SetFrameSize` makes the frame 48x74 (`Main.npcFrameCount[619] = 6`,
+        // `Main.cs:67145`), not the literal 44x44 box.
+        (NpcKind::BloodSquid, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (44.0, 44.0));
+            (sheet_i, h, w, h, white)
+        }
         // The Shimmerfly (W4-c9's arm, adopted by W4-g62): the portrait
         // rests the kind's `SetDefaults` box (`NPC.cs:17581-17582`), the
         // wave-A shape.
@@ -3469,40 +3495,36 @@ fn portrait_data(
         (NpcKind::GoldSeahorse, _) => (sheet_i, 20.0, 16.0, 20.0, white),
         (NpcKind::Dandelion, _) => (sheet_i, 40.0, 22.0, 40.0, white),
         (NpcKind::IceMimic, _) => (sheet_i, 24.0, 24.0, 24.0, white),
-        // W4-d42 - the roster's portraits rest the kinds' SetDefaults
-        // boxes on their own sheets (the WyvernHead literal-size
-        // precedent - the sheets are deferred, the index folds to 0).
-        (NpcKind::BloodMummy, _) => (sheet_i, 40.0, 18.0, 40.0, white),
-        // W4-c8 — the crawling critters' portraits: the sheet's own row
-        // height over `Main.npcFrameCount[type]` (357/448/484 two
-        // frames, 485/486/487 four — `Main.cs:67082`), the anchor box the
-        // `SetDefaults` width/height (`NPC.cs:13545-13557`, `:14332-14589`).
+        // The Blood Mummy's sheet (NPC_630, 40x896, 16 rows): the 40x56
+        // frame, not the 18x40 `SetDefaults` box.
+        (NpcKind::BloodMummy, _) => {
+            let (w, h) = npc_frame_size(lookups, entry, (18.0, 40.0));
+            (sheet_i, h, w, h, white)
+        }
+        // W4-c8 — the crawling critters' portraits: the sheet's own frame
+        // width and row height over `Main.npcFrameCount[type]` (357/448/484
+        // two frames, 485/486/487 four — `Main.cs:67082`); the SetDefaults
+        // width/height stays the anchor box (`NPC.cs:13545-13557`,
+        // `:14332-14589`).
         (NpcKind::Worm | NpcKind::GoldWorm | NpcKind::EnchantedNightcrawler, _) => {
-            let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 2.0)
-                .unwrap_or(10.0);
-            (sheet_i, h, 10.0, 4.0, white)
+            let (w, h) = npc_frame_size(lookups, entry, (10.0, 4.0));
+            (sheet_i, h, w, h, white)
         }
         (NpcKind::Maggot, _) => {
-            let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 2.0)
-                .unwrap_or(10.0);
-            (sheet_i, h, h, h, white)
+            let (w, h) = npc_frame_size(lookups, entry, (10.0, 10.0));
+            (sheet_i, h, w, h, white)
         }
-        // W4-d42 — the waterfowl: the 15-row strips (`Main.cs:67082`) over
-        // the walkers' 22x26 and the swimmers' 28x22 SetDefaults boxes
-        // (`NPC.cs:13613-13660`, `:16739-16832`).
+        // The waterfowl's 15-row strips (`Main.cs:67082`): the frame is the
+        // sheet's own width x height/15, not the walkers' 22x26 or the
+        // swimmers' 28x22 SetDefaults boxes (`NPC.cs:13613-13660`,
+        // `:16739-16832`).
         (NpcKind::Duck | NpcKind::DuckWhite, _) => {
-            let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 15.0)
-                .unwrap_or(26.0);
-            (sheet_i, h, 22.0, 26.0, white)
+            let (w, h) = npc_frame_size(lookups, entry, (22.0, 26.0));
+            (sheet_i, h, w, h, white)
         }
         (NpcKind::Duck2 | NpcKind::DuckWhite2 | NpcKind::Seagull2 | NpcKind::Grebe2, _) => {
-            let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 15.0)
-                .unwrap_or(26.0);
-            (sheet_i, h, 28.0, 22.0, white)
+            let (w, h) = npc_frame_size(lookups, entry, (28.0, 22.0));
+            (sheet_i, h, w, h, white)
         }
         // W4-c9/c10 — the gold critters' SetDefaults boxes (`NPC.cs:14247-
         // 14345`) over their own strip lengths (`Main.cs:67082`).
@@ -3542,11 +3564,11 @@ fn portrait_data(
                 .unwrap_or(12.0);
             (sheet_i, h, 14.0, 12.0, white)
         }
+        // The grub trio's sheets are NPC_485/486/487 (18x72, four rows): the
+        // 18x18 frame, not the 10x4 `SetDefaults` box.
         (NpcKind::Grubby | NpcKind::Sluggy | NpcKind::Buggy, _) => {
-            let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 4.0)
-                .unwrap_or(10.0);
-            (sheet_i, h, 10.0, 4.0, white)
+            let (w, h) = npc_frame_size(lookups, entry, (10.0, 4.0));
+            (sheet_i, h, w, h, white)
         }
         // The four town kinds (SantaClaus/Truffle/Steampunker/Cyborg) are
         // covered by the shared humanoid arm above. The bound Tavernkeep
@@ -3907,9 +3929,10 @@ fn draw_info_row(
             let card = [content[0] + 4.0, ty, NPC_PORTRAIT_SIZE[0], NPC_PORTRAIT_SIZE[1]];
             let inner = npc_portrait_inner(card);
             r.push_clip(inner);
-            if let Some(back) = lookups.ui_bestiary_slot_back {
-                push_whole(r, lookups, &back, inner, [1.0; 4]);
-            }
+            // F3 — vanilla's `NPCPortraitInfoElement`/`UIBestiaryNPCEntryPortrait`
+            // never append `Slot_Back` (only the grid button does,
+            // `UIBestiaryEntryButton.cs:40`); the page panel shows behind the
+            // portrait (NPCPortraitInfoElement.cs:85-89).
             // The biome backdrop (`UIBestiaryNPCEntryPortrait.cs:30-41`):
             // the preference-picked provider's image, `ScaleToFit` over the
             // inner box, tinted by the portrait color. `UIImage.ScaleToFit`
@@ -3918,7 +3941,7 @@ fn draw_info_row(
             // "uniform scale" reading does not hold against the source).
             // `:35-84`: tier 0 builds neither the backdrop nor the overlays
             // (the whole block is inside `if (flag)`), so a locked entry
-            // shows only `Slot_Back` + `Icon_Locked`.
+            // shows only `Icon_Locked` over that panel.
             let (backdrop, overlays) = portrait_decorations(entry.net_id, state);
             let portrait_color = backdrop
                 .map(|(_, tint)| tint)
