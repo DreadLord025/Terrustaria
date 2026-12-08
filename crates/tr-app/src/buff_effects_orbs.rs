@@ -66,9 +66,8 @@ pub const ORB_BUFF_TIME: i32 = 5;
 #[derive(Clone, Copy, Debug, Default)]
 pub struct OrbContext {
     /// `beetleDefense` (`Player.cs:10366`) тАФ `ApplySetBonus_BeetleDefense`
-    /// (`:16499-16501`, the Beetle Shell chestpiece; unported until the
-    /// armor-set lane lands, so the endurance arms zero + delete exactly
-    /// like the C# without the set).
+    /// (`:16499-16501`, the Beetle Shell chestpiece, armed by the armor-set
+    /// lane before the scan).
     pub beetle_defense: bool,
     /// `beetleOffense` (`:10433`) тАФ `ApplySetBonus_BeetleDamage`
     /// (`:16529-16532`, the Beetle Scale Mail chestpiece).

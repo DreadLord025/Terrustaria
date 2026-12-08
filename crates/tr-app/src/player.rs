@@ -9189,11 +9189,11 @@ impl Player {
     /// zeros. The port runs this at the `UpdateArmorSets` seam inside
     /// `update_with_grapple` (after the set flags re-arm in the armor-set
     /// match) — the C# runs the ladder in `UpdateBuffs` and the machines in
-    /// `UpdateArmorSets`, both inside `Player.Update`; the re-derivation is
-    /// idempotent per tick, so the relative order of the count reads is
-    /// preserved.
+    /// `UpdateArmorSets`, both inside `Player.Update`. The ladder itself runs
+    /// once, in `buff_frame_wiring`'s orb arm; this pass keeps only the
+    /// recharge machines (calling the old re-derivation here would double-add
+    /// the Beetle Might stats and re-run the delete/rescan walk).
     pub fn update_beetle_solar_sets(&mut self, rng: &mut dyn tr_core::loot::DropRng) {
-        self.rederive_beetle_solar_buffs();
         // The Solar recharge machine runs ONCE through the armor-set
         // dispatcher (`armor_sets.rs` `SetFlag::Solar` →
         // `apply_set_bonus_solar`, `Player.cs:16366`); the merged tree had
@@ -14437,14 +14437,13 @@ impl Player {
         // the gameplay tier; the equip rows + the vanity pass re-arm it.
         self.no_knockback = false;
         // W4-e1 — `ResetEffects`' second-batch dust-host clears: `shinyStone`
-        // (`:18454`), `yoraiz0rEye` (`:18402`), `setSolar` (`:25620`, the
-        // post-UpdateBuffs block). The equip / armor-set / buff passes below
-        // re-arm them per tick. (`solarShields`' `:18505` clear is NOT here:
-        // it rides the ResetEffects head — a second zero after the buff scan
-        // wiped the live tier before `ApplySetBonus_Solar`'s dash grant.)
+        // (`:18454`), `yoraiz0rEye` (`:18402`). The equip / armor-set / buff
+        // passes below re-arm them per tick. (`setSolar`'s clear is NOT here:
+        // its `Player.cs:25620` clear runs after `UpdateBuffs`, modelled at the
+        // buff-timer head (`:12572`), so the orb scan sees the live flag.)
+        // (`solarShields`' `:18505` clear is likewise not here.)
         self.shiny_stone = false;
         self.yoraiz0r_eye = 0;
-        self.set_solar = false;
         // `set_vortex` was already cleared at the `:18743` chain above
         // (before the armor-set match re-derives it) — no second zero here.
         // `:18777`: `hasPaladinShield = false` — the wave-C pass
