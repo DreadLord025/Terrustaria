@@ -2683,14 +2683,15 @@ impl MountState {
     }
 
     /// `Mount.UpdateFrame` (`Mount.cs:3581-4506`) — the ground subset: the
-    /// head (state change, the idle timer, the walking grace) plus cases 0-4
-    /// (standing/idle, running, in-air, flying, swimming). Case 5 (dashing)
-    /// waits for the dash mounts (M2-MOUNT-4) — the state selector below
-    /// never emits it for this table. The per-type extras of
-    /// `:3637-4142` (drill rotation, bee wings, chillet dust) run in
-    /// [`Self::frame_extras`]; the in-air overrides are ported inline in the
-    /// `FRAME_IN_AIR` arm. `grappling` is `Player.grappling[0] >= 0` (the
-    /// Velociraptor (54) in-air arm reads it, `:4406`).
+    /// head (state change, the idle timer, the walking grace) plus the frame
+    /// table arms standing/idle, running, in-air, flying, swimming and
+    /// dashing (the state selector never emits 5; [`Self::frame_extras`]
+    /// re-routes the dash mounts' running tick to it). The ported per-type
+    /// extras of `:3637-4142` (the dash-window latches and their dust
+    /// emitters) live in [`Self::frame_extras`]; the in-air frame overrides
+    /// (`:4347-4457`) are ported inline in the `FRAME_IN_AIR` arm. `grappling`
+    /// is `Player.grappling[0] >= 0` (the Velociraptor (54) in-air arm reads
+    /// it, `:4406`).
     pub(crate) fn update_frame(
         &mut self,
         state: i32,
