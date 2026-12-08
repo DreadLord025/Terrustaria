@@ -6446,14 +6446,16 @@ fn fire_non_ammo_shot(
         };
         // W4-d9 wiring — `Player.ItemCheck_Shoot`'s ClingerStaff arm
         // (`Player.cs:48591-48642`): the cursed-flame wall. The point
-        // walks from the spawn along the aim while the line of sight to
-        // it holds, clamped to the reachable cursor; the down/up tile
+        // walks from the exact `RotatedRelativePoint(MountedCenter)`
+        // (`Player.cs:47196` — the anchor, NO generic `+dir*10` lead)
+        // along the aim while the line of sight to it holds, clamped to
+        // the reachable cursor; the down/up tile
         // scans find the ceiling/floor gap (≤30 tiles each, platforms +
         // the planter box 380 break the down scan); the wall's height
         // caps at 15 tiles and its top rides `ai0`, the height `ai1`
         // (the aiStyle-87 arm pins them, `Projectile.cs:31903-31904`).
         // No solid ceiling/floor → no spawn (`flag8`). The C# `return`s.
-        let mut point = spawn;
+        let mut point = Vec2::new(pcx, pcy);
         let target = limit_point_to_player_reachable_area(
             Vec2::new(pcx, pcy),
             world_pos,
@@ -6779,8 +6781,17 @@ fn fire_non_ammo_shot(
         }
         _ => {}
     }
+    // `Player.cs:43280` — the whole consumable arm is gated on the action's
+    // FIRST tick (`itemTimeMax != 0 && itemTime == itemTimeMax &&
+    // item.consumable && !context.SkipItemConsumption`). The port has no
+    // `item_time_max`; the only `fire_non_ammo_shot` call made before the
+    // use-start arms the swing (`app.swing == 0`) is the press tick, so that
+    // is the first-tick stand-in — the mid-swing volley / channel refill
+    // calls run with a live swing and must NOT consume or re-roll (vanilla
+    // consumes once per action, not per volley shot).
+    let first_tick = app.swing <= 0.0;
     let mut consume = true;
-    if def.ranged {
+    if first_tick && def.consumable && def.ranged {
         if huntress90 && loot_rng.next_range(0, 10) == 0 {
             consume = false;
         }
@@ -6794,16 +6805,17 @@ fn fire_non_ammo_shot(
             consume = false;
         }
     }
-    if def.consumable && consume {
+    // `IsACoin` / `ItemID.Sets.ForceConsumption` / `CanConsumeConsumableItem`
+    // are unmodelled — the port's consumable rows take the default arm.
+    if first_tick && def.consumable && consume {
         // `if (item.stack > 0) item.stack--` (`:43317-43320`).
         app.inventory[app.selected].count =
             app.inventory[app.selected].count.saturating_sub(1);
         // `if (item.stack <= 0) itemTime = itemAnimation` (`:43321-43324`):
-        // the last throw locks the action cadence to the remaining animation
-        // so the empty slot cannot re-fire. The seam fires on the press
-        // frame; the use-start caller arms the swing right after, so the
-        // latch reads the swing it just armed (the mid-swing volley reads
-        // the live one).
+        // the empty stack's cadence latch. This arm now runs only on the
+        // press tick (`app.swing == 0`), so the running-swing write below is
+        // inert; the use-start caller re-arms `item_time = useTime` right
+        // after this call (the port's `itemAnimation` stand-in).
         if app.inventory[app.selected].count == 0 && app.swing > 0.0 {
             app.item_time = app.swing;
         }
@@ -6959,9 +6971,11 @@ fn try_petting(
 /// tick in `world_sim/npcs.rs::update_npcs` (the real loop runs it ahead
 /// of this pass). Returns true when
 /// the held item took the swing path AND owns the tick (a pure melee item —
-/// the caller skips the mining arms); false lets the mining arms run (the
-/// tile-first diversion) or the shoot/volley arms run (a projectile melee
-/// weapon — the C# melee-hit block never consumes `ItemCheck`).
+/// the caller skips the mining arms); false lets the mining arms run (a tool
+/// that fell through after its scan) or the shoot/volley arms run (a
+/// projectile melee weapon — the C# melee-hit block never consumes
+/// `ItemCheck`). Tools are NOT diverted from the scan (F4): the mining arm
+/// and the melee-hit block are independent arms of `ItemCheck`.
 fn melee_swing_tick(
     app: &mut App,
     thrust_took: bool,
@@ -6970,7 +6984,7 @@ fn melee_swing_tick(
     prev_mine_released: bool,
     prev_mine_down: bool,
     cursor_blocked: bool,
-    world_pos: Vec2,
+    _world_pos: Vec2,
 ) -> bool {
     if thrust_took || held_use_ammo != 0 {
         return false;
@@ -6990,8 +7004,9 @@ fn melee_swing_tick(
     // `:51657-51698`): the press edge or the held button on autoReuse, the
     // timers clear, the cursor unblocked. The cursor gates the START only —
     // the C# melee-hit block runs every animation tick cursor-free. The
-    // start precedes the tile-first diversion below: the C# use-start
-    // (`:42733`) runs ahead of `ItemCheck_UseMiningTools` (`:43593`).
+    // start precedes the scan below: the C# use-start (`:42733`) runs ahead
+    // of `ItemCheck_UseMiningTools` (`:43593`) AND the melee-hit block
+    // (`:43648`).
     let reuse_ready = def.auto_reuse || (prev_mine_released && !prev_mine_down);
     let mut melee_started = false;
     if app.mine_down
@@ -7032,26 +7047,21 @@ fn melee_swing_tick(
         121 => p.spawn_volcano_explosion,
         _ => false,
     });
-    // The tile-first order (the old cursor arm's gate, kept for the tools):
-    // a tool whose cursor cell is a tile it can work mines instead
-    // (`ItemCheck_UseMiningTools`, `Player.cs:43593` ahead of `:43648`) —
-    // the hit SCAN yields to the mining arm (return false so the mining
-    // arms below run); the started swing keeps ticking (its own countdown
-    // owns the animation).
+    // `Player.cs:43644` — the melee-hit block runs every animation tick; with
+    // no live swing there is no scan (the mining arms still run, since the
+    // C# melee-hit block is one arm of `ItemCheck`, never a return).
     if app.swing <= 0.0 {
         return false;
     }
     // `Player.cs:43664`: `UpdateMeleeHitCooldowns` — one decrement per
-    // damage tick, BEFORE the NPC scan (`:43681`), even when the tile-first
-    // order below diverts the scan to the mining arm (the C# block is
-    // cursor-free).
+    // damage tick, BEFORE the NPC scan (`:43681`). The C# melee-hit block is
+    // cursor-free and runs alongside the mining arm (`ItemCheck_UseMiningTools`,
+    // `:43593`); they are INDEPENDENT arms of `ItemCheck`, so a tool in the
+    // minable pose still scans NPCs (F4: the dropped tile-first diversion).
     if let Some(p) = app.player.as_mut() {
         for cd in p.melee_npc_hit_cooldown.values_mut() {
             *cd -= 1;
         }
-    }
-    if !held_weapon && cursor_cell_is_tile_target(app, world_pos) {
-        return false;
     }
     // The no-player bail: the scan needs the placement reads; the mining
     // arms below still run (the C# block is one arm of `ItemCheck`, never a
@@ -7328,8 +7338,9 @@ fn item_use_arms(
     // intersects ALL NPCs in slot order (`ItemCheck_MeleeHitNPCs`,
     // `Player.cs:44241-44253`), one `resolve_melee_strike` per hit. The
     // press starts the use (`StartActualUse` `:51657-51698`), every
-    // animation tick scans the rect cursor-free; the tile-first order for
-    // the tools and the ammo-shooter/useStyle-3 exclusions ride inside.
+    // animation tick scans the rect cursor-free; the ammo-shooter/useStyle-3
+    // exclusions ride inside (no tile-first diversion — the mining arm and
+    // the melee-hit block are independent arms of `ItemCheck`, F4).
     // Phase 2 (pacing census): the seam decays ONLY the per-NPC locks
     // (`:43664`); `attack_cd` decays once per tick in `update_npcs`
     // (`world_sim/npcs.rs:4070`) — no double-decrement.
@@ -7917,6 +7928,14 @@ fn item_use_arms(
             // dispatch (`:53396-53398`, the ammo categories).
             let mult = p.weapon_damage_multiplier_with_ammo(class, held.kind, held_use_ammo);
             let weapon_damage = (w_dmg as f32 * mult + 5e-6) as i32;
+            // The ammo-side add uses the PICKED AMMO item's own multiplier
+            // (`Player.cs:53554`: `GetWeaponDamageMultiplier(item)`), not the
+            // weapon's — a classless sand block falls to 1f (`Item.cs:3453-3465`;
+            // the Sandgun 266 is a specialist WEAPON but fires classless sand).
+            let ammo_mult = match ammo_def {
+                Some(d) => p.weapon_damage_multiplier_with_ammo(d.class, ammo_kind, d.ammo),
+                None => 1.0,
+            };
             let mut damage = weapon_damage as f32;
             let mut speed = resolved.speed;
             let mut knock_back = w_kb;
@@ -7935,9 +7954,9 @@ fn item_use_arms(
             } else {
                 if resolved.damage > 0 {
                     // `Damage += (int)(num * GetWeaponDamageMultiplier(item))`
-                    // (`:53552-53555`) — the AMMO-side contribution the
-                    // resolver fused, truncated on its own.
-                    damage += (resolved.damage as f32 * mult) as i32 as f32;
+                    // (`:53552-53555`) — the AMMO-side contribution, scaled by
+                    // the ammo item's own multiplier, truncated on its own.
+                    damage += (resolved.damage as f32 * ammo_mult) as i32 as f32;
                 }
                 if resolved.projectile == 285 {
                     // `:53556-53559`: the Nanite-bullet arm scales the FUSED
