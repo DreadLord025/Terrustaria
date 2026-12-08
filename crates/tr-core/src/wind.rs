@@ -10,10 +10,12 @@
 //!
 //! Deliberate simplifications:
 //! * The original draws randomness from `Main.rand` (`UnifiedRandom`) for the
-//!   target walk and from `FastRandom.CreateWithRandomSeed()` in
-//!   `ResetWindCounter`. The shared xorshift64 core (`crate::rng::Xorshift64`)
-//!   replaces both; the *order* of the draws is the original one, so a seed
-//!   fully determines the history.
+//!   target walk and from an independent `FastRandom.CreateWithRandomSeed()`
+//!   in `ResetWindCounter`. The shared xorshift64 core
+//!   (`crate::rng::Xorshift64`) replaces both: the *relative* order of the
+//!   `Main.rand` draws is preserved, and the `ResetWindCounter` draws (which
+//!   consumed no `Main.rand` in the original) are folded into the same
+//!   stream, so a seed fully determines the history.
 //! * This module is the single-player/server branch. The creative-power freeze
 //!   is [`Wind::frozen`], an early-out AFTER the drift — only the target walk
 //!   skips (`Main.cs:58853-58854`); the Lantern Night early-out has its own
@@ -665,10 +667,15 @@ impl Wind {
         }
         // `Utils.CenteredRectangle(center, size).Intersects(hitbox)`: the
         // two rects overlap on both axes.
-        let cam_left = camera_center.0 - camera_size.0 * 0.5;
-        let cam_right = camera_center.0 + camera_size.0 * 0.5;
-        let cam_top = camera_center.1 - camera_size.1 * 0.5;
-        let cam_bottom = camera_center.1 + camera_size.1 * 0.5;
+        // `Utils.CenteredRectangle(center, size)` (`Utils.cs:947-950`) builds
+        // an integer `Rectangle`: `(int)(center - size/2)` origin and
+        // `(int)size` extent, and `Intersects` is an integer test.
+        let cam_left = (camera_center.0 - camera_size.0 * 0.5) as i32;
+        let cam_top = (camera_center.1 - camera_size.1 * 0.5) as i32;
+        let cam_right = cam_left + camera_size.0 as i32;
+        let cam_bottom = cam_top + camera_size.1 as i32;
+        let (cam_left, cam_top) = (cam_left as f32, cam_top as f32);
+        let (cam_right, cam_bottom) = (cam_right as f32, cam_bottom as f32);
         if bottom_right_px.0 <= cam_left
             || top_left_px.0 >= cam_right
             || bottom_right_px.1 <= cam_top

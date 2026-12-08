@@ -1738,8 +1738,11 @@ impl Wiring {
         };
         // `:1302-1315`: the per-tile cooldown and the request — the static
         // cooldown is assigned before the shot, so a blocked bunny shot still
-        // leaves it standing.
-        if self.check_mech(num33, num34, time) && flag2 {
+        // leaves it standing. `Wiring.cs:1330` uses the bitwise `&`: with
+        // `flag2 == false` (styles 3/4 off the firing column) the C# still
+        // calls `CheckMech`, arming the 30-tick entry, so evaluate it first.
+        let mech = self.check_mech(num33, num34, time);
+        if mech && flag2 {
             match num36 {
                 0 => self.cannon_cooldown = 120,
                 1 => self.bunny_cannon_cooldown = 480,
@@ -1916,8 +1919,9 @@ impl Wiring {
             ai1: 0.0,
             deferred_roll: false,
         });
-        // `:62175-62177`: both fixture tiles deactivate.
-        for (tx, ty) in [(i, j), (i, j + 1)] {
+        // `:62175-62177`: both fixture tiles deactivate at the ADJUSTED `y`
+        // (the C# `y--` above), not the hit `j`.
+        for (tx, ty) in [(i, y), (i, y + 1)] {
             if let Some(t) = world.tile_mut(tx, ty) {
                 t.flags &= !crate::tile::FLAG_ACTIVE;
             }

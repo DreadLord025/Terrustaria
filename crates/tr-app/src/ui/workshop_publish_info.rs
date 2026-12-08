@@ -288,12 +288,18 @@ impl WorkshopPublishInfoState {
 
     /// `SetTagsFromFoundEntry` (`:179-199`): no entry → nothing; a null
     /// `tags` array leaves the selection alone but STILL imports the
-    /// publicity (`:193` runs outside the `:185` gate).
+    /// publicity (`:193` runs outside the `:185` gate). The C# also re-runs
+    /// `SetColor(..., 1f)` for every tag in the `info.tags != null` branch
+    /// (`:189-190`), so every tag button's opacity rises from the ctor 0.7 to
+    /// 1.0.
     pub fn set_tags_from_found_entry(&mut self, info: Option<&FoundWorkshopEntryInfo>) {
         let Some(info) = info else { return };
         if let Some(tags) = &info.tags {
             for (i, tag) in self.tags.iter().enumerate() {
                 self.tag_selected[i] = tags.contains(&tag.internal_name_for_apis);
+                // `SetColor(..., 1f)` (`:190`) → `_opacity = 1f`
+                // (`GroupOptionButton.cs:271-275`).
+                self.tag_touched[i] = true;
             }
         }
         self.option_publicity = info.publicity;
@@ -393,9 +399,12 @@ impl WorkshopPublishInfoState {
     /// `ShowOptionDescription` (`:491-518`): the hovered element's
     /// description key lands in the strip. Publicity buttons carry their
     /// `Description` key; tag buttons `NameKey + "Description"` (`:414`);
-    /// the preview plate `Workshop.PreviewImagePathDescription` (`:165`);
-    /// the disclaimer `Workshop.SteamDisclaimerDescrpition` (`:512` — the
-    /// source's own typo, kept).
+    /// the preview plate `Workshop.PreviewImagePathDescription` (`:165`).
+    /// PORT DEVIATION: the source never reaches the disclaimer arm — the
+    /// hover target is the description-less `GroupOptionButton`, so its
+    /// `Description` is null and the strip is left unchanged (`:502-517`).
+    /// The port keeps the `Workshop.SteamDisclaimerDescrpition` arm (the
+    /// typo is the source's) as an intentional UX fix.
     pub fn show_option_description(&mut self, hovered: HoveredOption) {
         self.description_key = match hovered {
             HoveredOption::Publicity(i) => PUBLICITY_OPTIONS[i].2.to_string(),
@@ -584,9 +593,13 @@ pub fn form_layout(screen: Vec2, tag_count: usize) -> FormLayout {
         outer[2],
         [0.0; 4],
     );
+    // `UIPanel()`'s ctor `SetPadding(_cornerSize)` with `_cornerSize = 12`
+    // (`UIPanel.cs:10,22-33`): every child resolves against the panel's
+    // INNER rect (`UIElement.cs:287` — `Parent.GetInnerDimensions()`).
+    let panel_inner = uistate::inner(panel, [12.0; 4]);
     // `_uiListRect`: Width 100%, Height -2-76 (`:307-315`).
     let list_container = uistate::resolve(
-        panel,
+        panel_inner,
         Style::px(0.0),
         Style::px(0.0),
         Style::new(0.0, 1.0),
@@ -595,7 +608,7 @@ pub fn form_layout(screen: Vec2, tag_count: usize) -> FormLayout {
         0.0,
         0.0,
         0.0,
-        panel[2],
+        panel_inner[2],
         [0.0; 4],
     );
     // `UIList`: Width -10, Height -4, HAlign/VAlign .5 (`:325-332`).
@@ -615,7 +628,7 @@ pub fn form_layout(screen: Vec2, tag_count: usize) -> FormLayout {
     // `UIScrollbar`: HAlign 1, Width 0/1 (capped by MaxWidth 20), Height
     // -14-76, Top 6 (`:336-344`).
     let scrollbar = uistate::resolve_with_max_h(
-        panel,
+        panel_inner,
         Style::px(0.0),
         Style::px(6.0),
         Style::new(0.0, 1.0),
@@ -625,23 +638,23 @@ pub fn form_layout(screen: Vec2, tag_count: usize) -> FormLayout {
         0.0,
         0.0,
         20.0,
-        panel[3],
+        panel_inner[3],
         [0.0; 4],
     );
     // `AddHorizontalSeparator(uIPanel, 0)` then `Top = -70+3` (`:94`) — a
-    // full-width line `panel.bottom - 67`.
+    // full-width line `inner.bottom - 67`.
     let sep_h = 4.0;
     let separator = [
-        panel[0],
-        panel[1] + panel[3] - 67.0,
-        panel[2],
+        panel_inner[0],
+        panel_inner[1] + panel_inner[3] - 67.0,
+        panel_inner[2],
         sep_h,
     ];
     // `AddDescriptionPanel(uIPanel, 64)` VAlign 1, Top 2 (`:553-581`).
     let description = [
-        panel[0],
-        panel[1] + panel[3] - DESCRIPTION_HEIGHT + 2.0,
-        panel[2],
+        panel_inner[0],
+        panel_inner[1] + panel_inner[3] - DESCRIPTION_HEIGHT + 2.0,
+        panel_inner[2],
         DESCRIPTION_HEIGHT,
     ];
     // `AddBackButton`/`AddPublishButton`: Width -10/0.5, Height 50, VAlign 1,
@@ -940,14 +953,14 @@ pub fn click_at(
     None
 }
 
-/// `UIList.ScrollWheel` (`UIList.cs:107-114`) over the form's list +
-/// attached bar. Returns whether the wheel was consumed (the screen owns the
-/// wheel whether or not the list moved, like the other workshop screens).
+/// `UIList.ScrollWheel` (`UIList.cs:107-114`) over the form's list. Returns
+/// whether the wheel was consumed (the screen owns the wheel whether or not
+/// the list moved, like the other workshop screens). The attached
+/// `UIScrollbar` is a SIBLING of the `UIList` (`:296`) with no wheel handler,
+/// so the wheel over the bar only bubbles to `_uiListRect` and never scrolls.
 pub fn wheel(l: &FormLayout, state: &mut WorkshopPublishInfoState, mouse: Vec2, delta: i32) -> bool {
     let can_scroll = l.content_height > l.list[3];
-    if crate::ui::in_rect(mouse, effective_list(l, can_scroll))
-        || (can_scroll && crate::ui::in_rect(mouse, l.scrollbar))
-    {
+    if crate::ui::in_rect(mouse, effective_list(l, can_scroll)) {
         state.scroll = crate::ui::char_select::scroll_wheel(
             state.scroll,
             delta,
@@ -1235,9 +1248,10 @@ pub fn draw_form(
         4.0,
         dim([255; 4], 0.7),
     );
-    // `UISlicedImage`/`OverflowHidden` (`:314`): clip the rows to the narrowed
-    // list container (`UpdateScrollbar`, `:284-300`).
-    r.push_clip(list_container);
+    // `UIList` sets `OverflowHidden = true` (`UIList.cs:59`); its `Draw`
+    // clips children to the LIST's own inner rect (`UIElement.cs:222-229`),
+    // which is the narrowed `effective_list`, not the outer `_uiListRect`.
+    r.push_clip(list);
     for (i, item) in items.iter().enumerate() {
         let rect = scrolled(*item, state.scroll);
         if rect[3] <= 0.0 {
@@ -1277,11 +1291,11 @@ pub fn draw_form(
                 // `Width/Height -4` (`:148-156`).
                 let inner = [frame[0] + 2.0, frame[1] + 2.0, frame[2] - 4.0, frame[3] - 4.0];
                 if let Some(sheet) = lookups.workshop_default_preview {
-                    let fit = fit_rect(
-                        [sheet.width as f32, sheet.height as f32],
-                        inner,
-                    );
-                    super::push_whole(r, lookups, &sheet, fit, [1.0; 4]);
+                    // `UIImage.ScaleToFit` (`UIImage.cs:82-86`) is a
+                    // `SpriteBatch.Draw(tex, Rectangle, src, colour)` STRETCH:
+                    // no aspect ratio is preserved, so the source fills the
+                    // whole 68x68 box.
+                    super::push_whole(r, lookups, &sheet, inner, [1.0; 4]);
                 }
                 // `Achievement_Borders` centred (`:157-161`).
                 if let Some(border) = lookups.ach_borders {
@@ -1480,19 +1494,6 @@ fn draw_category_plate(
         [1.0; 4],
         &title,
     );
-}
-
-/// `UIImage.ScaleToFit` (`UIImage.cs:70-85`): the union scale that fits
-/// `src` inside `dst`, centred.
-fn fit_rect(src: [f32; 2], dst: [f32; 4]) -> [f32; 4] {
-    let scale = (dst[2] / src[0]).min(dst[3] / src[1]);
-    let (w, h) = (src[0] * scale, src[1] * scale);
-    [
-        dst[0] + (dst[2] - w) * 0.5,
-        dst[1] + (dst[3] - h) * 0.5,
-        w,
-        h,
-    ]
 }
 
 /// `AWorkshopPublishInfoState.steamDisclaimerText_OnMouseOut/Over`

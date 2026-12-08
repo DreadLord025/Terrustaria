@@ -282,7 +282,9 @@ pub(crate) fn fill_terrain(
     // `num8` analogue; the ≥20 recentering at `:217-228` is not modelled.
     let rock_raw = (height as f64 * 0.43).max(world_surface + 65.0);
     let rock_layer = world_surface + ((rock_raw - world_surface) / 6.0).floor() * 6.0;
-    let hell_top = (height - 170) as i32;
+    // `Main.UnderworldLayer => Main.maxTilesY - 200` (`Main.cs:2790`): the ash
+    // band and every "below the underworld layer" test use this line.
+    let hell_top = (height - 200) as i32;
     // The `GenVars` quartet (`TerrainPass.cs:73-76,88-91`): min/max of the
     // per-column surface (num5/num6) and of the per-column rock start (num7/num8).
     // The model's per-column rock start is the dirt→stone transition `top +
