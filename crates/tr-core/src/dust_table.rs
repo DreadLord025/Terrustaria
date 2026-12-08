@@ -110,6 +110,18 @@ pub fn get_alpha(d: &Dust, new_color: Color) -> Color {
     if d.full_bright {
         return Color::WHITE;
     }
+    // B557-1: type 157 has no globals-free C# arm - it always reads
+    // `Main.mouseTextColor` (`Dust.cs:2630`) - so reaching this pure entry
+    // with it would draw the default fade instead of the mouse-text tint.
+    // Every caller must route 157 through `get_alpha_with_globals`;
+    // full-bright is exempt because it returns above before the C# reads the
+    // colour. (327 is intentionally NOT asserted: the C# arm is gated on
+    // `!Main.dayTime`, so by day the original falls through to the default
+    // formula and the globals seam legitimately delegates 327-by-day here.)
+    debug_assert!(
+        d.dust_type != 157,
+        "pure get_alpha must not see dust 157; route it through get_alpha_with_globals",
+    );
     // `:2431` - the alpha fraction the default path folds in.
     let num = (255 - d.alpha) as f32 / 255.0;
     // `:2432-2455` - the switch.
@@ -290,8 +302,11 @@ pub fn get_alpha(d: &Dust, new_color: Color) -> Color {
     }
     // `:2627-2651` (type 157, `Main.mouseTextColor`) and `:2658-2676` (type
     // 327, `Main.rand` + `Main.Disco*` + `Main.dayTime`) need Main globals —
-    // they are ported at `get_alpha_with_globals` (G3/G4); this pure entry
-    // falls through to the default formula below for those two types.
+    // they are ported at `get_alpha_with_globals` (G3/G4). Type 327 is gated
+    // on `!Main.dayTime`, so by day the C# itself falls through to the
+    // default formula below — that fall-through is correct, not a gap. Type
+    // 157 has no such gate: the C# always reads `Main.mouseTextColor`, so the
+    // invariant `dust_type != 157` is asserted at the top of this fn (B557-1).
     if d.dust_type == 284 {
         // `:2652-2657` - the Vector4 product; the alpha is overwritten.
         let [r, g, b] = mul_rgb(new_color, d.color);
