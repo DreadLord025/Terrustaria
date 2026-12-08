@@ -642,6 +642,11 @@ pub(crate) fn unicorn_step(
     npc.old_x = npc.x;
     npc.old_y = npc.y;
     npc.old_direction = npc.facing;
+    // `base.oldPosition = base.position` (`NPC.cs:92605`) — latched BEFORE
+    // the collision move, so next tick's stuck check reads the position the
+    // body started this tick at (not the end-of-tick value, which would make
+    // the frozen-x gate always true).
+    npc.unicorn_stuck_x = npc.x;
     let nx = npc.x + npc.vx;
     if !crate::player::collides_rect(world, nx, npc.y, w, h) {
         npc.x = nx;
@@ -662,9 +667,8 @@ pub(crate) fn unicorn_step(
         npc.y = (ty + 1) as f32 * TILE_PX;
         npc.vy = 0.0;
     }
-    // `base.oldPosition = base.position` (`NPC.cs:92605`, the movement
-    // tail's latch — the stuck block above reads it next tick).
-    npc.unicorn_stuck_x = npc.x;
+    // (The `unicorn_stuck_x` latch now rides the pre-move oldPosition block
+    // above — the C# `:92605` position, not the end-of-tick one.)
 }
 
 #[cfg(test)]
