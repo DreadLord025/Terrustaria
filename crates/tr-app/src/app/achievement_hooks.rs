@@ -96,14 +96,15 @@ fn dye_slot_unlocked(p: &Player, slot: usize) -> bool {
 /// (`:148-195`) completes the named rows off the loaded stats/equips.
 pub(crate) fn on_player_entered_world(app: &mut App) {
     use crate::achievements::CondKind;
-    // `:98-133`: inventory 0..58 (grid + coins + ammo + trash), armor, dye,
-    // miscEquips, miscDyes, bank..bank4. The `Loadouts` walk (`:134-146`)
-    // has no port system — recorded deviation.
+    // `:98-133`: inventory 0..57 (grid + coins + ammo), armor, dye,
+    // miscEquips, miscDyes, bank..bank4. The C# loop stops at `i < 58`
+    // (`AchievementsHelper.cs:100`), so the trash slot (inventory[58],
+    // `Player.cs:1576`) is deliberately NOT swept. The `Loadouts` walk
+    // (`:134-146`) has no port system — recorded deviation.
     let mut kinds: Vec<u16> = Vec::new();
     kinds.extend(app.inventory.iter().map(|s| s.kind));
     kinds.extend(app.equip.coins.iter().map(|s| s.kind));
     kinds.extend(app.equip.ammo.iter().map(|s| s.kind));
-    kinds.push(app.equip.trash.kind);
     kinds.extend(app.equip.armor.iter().map(|s| s.kind));
     kinds.extend(app.equip.dye.iter().map(|s| s.kind));
     kinds.extend(app.equip.misc_equips.iter().map(|s| s.kind));

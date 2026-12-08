@@ -255,7 +255,14 @@ fn equip_tint(context: i32, inv_back: [f32; 4], loadout: usize, flash: f32) -> [
         12 => 2,
         _ => return inv_back,
     };
-    let c = LOADOUT_SLOT_COLORS[loadout.min(2)][idx];
+    // `ItemSlot.cs:2799-2805`: `TryGetSlotColor` returns `false` for an
+    // out-of-range loadout index, so `GetColorByLoadout` keeps
+    // `color = Color.White` (`:2780`) — the plain `inventoryBack` gradient,
+    // no palette row. (Negative indexes cannot reach here: the caller's
+    // `usize` field.)
+    let c = LOADOUT_SLOT_COLORS
+        .get(loadout)
+        .map_or([1.0, 1.0, 1.0], |row| row[idx]);
     let base = [
         c[0] * inv_back[0],
         c[1] * inv_back[1],
@@ -576,6 +583,27 @@ pub fn sort_button_hit(mouse: Vec2) -> bool {
 /// shared helper.
 fn hit_test(mouse: Vec2, x: f32, y: f32, scale: f32, cell: f32) -> bool {
     mouse.x >= x && mouse.x <= x + cell * scale && mouse.y >= y && mouse.y <= y + cell * scale
+}
+
+/// `ChatManager.DrawColorCodedStringWithShadow` (`ChatManager.cs:333-353`): the
+/// four `±1.5` px black copies then the text — `ChestUI.cs:164` (title) and
+/// `:245` (buttons). The same helper is private to `ui/chest.rs` and
+/// `ui/crafting.rs`; the shared `text.rs` version is a cleanup outside this
+/// cluster's file scope.
+fn hud_text_shadowed(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    x: f32,
+    y: f32,
+    scale: f32,
+    color: [f32; 4],
+    txt: &str,
+) {
+    let shadow = [0.0, 0.0, 0.0, color[3]];
+    for (dx, dy) in [(-1.0f32, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] {
+        text::hud_text(r, lookups, x + dx * 1.5, y + dy * 1.5, scale, shadow, txt);
+    }
+    text::hud_text(r, lookups, x, y, scale, color, txt);
 }
 
 /// The equipment cell under `mouse` as `(context, index)` — the three
@@ -1464,8 +1492,17 @@ pub fn draw(
         };
         let context = if chest == -5 { 32 } else { 4 };
         // `ChestUI.cs:159-164`: `(504, invBottom)`, scale 1, opaque
-        // mouseTextColor-tinted (K1-16 review fix — NOT the inventory labels).
-        text::hud_text(r, lookups, 504.0, chest::INV_BOTTOM, 1.0, chest_label_color(pulse), &title);
+        // mouseTextColor-tinted (K1-16 review fix — NOT the inventory labels);
+        // `ChatManager.DrawColorCodedStringWithShadow` (`:164`).
+        hud_text_shadowed(
+            r,
+            lookups,
+            504.0,
+            chest::INV_BOTTOM,
+            1.0,
+            chest_label_color(pulse),
+            &title,
+        );
         // The transfer button row (`ChestUI.DrawButton`, `ChestUI.cs:187-233`):
         // the labels stacked top-to-bottom from `(506, invBottom+40)`, 26 px
         // apart. RenameChest (5) is bank-hidden (:198 — `chest < -1`); the
@@ -1483,15 +1520,41 @@ pub fn draw(
         ] {
             let label = crate::lang::inter(key);
             let p = bank_button_pos(id);
-            let ready = hit.hovered.is_none()
-                && hit_test(mouse, p.x, p.y, 1.0, BANK_BUTTON_HIT[0]);
+            // `ChestUI.cs:230`: `MeasureString(text)` feeds both the width and
+            // the vertical centring; `text::line_height` is its Y (the bitmap
+            // fallback's 8 px cell, `ui/text.rs:160-167`).
+            let w = text::hud_text_width(r, lookups, &label, 1.0);
+            let h = text::line_height(lookups);
+            // `ChestUI.cs:204,234-235,245`: the resting `ButtonScale` (0.75). The
+            // `X += num2` advance (`:234-235`) and the `origin = vector/2` draw
+            // (`:245`) cancel, so the label's left edge stays on x=506 and it is
+            // vertically centred on the row anchor (not the old top-left 0.85
+            // draw). The hover/`ButtonHovered` animation state lives in
+            // `ui/chest.rs`'s panel; the bank row has no shared
+            // `ChestUI.ButtonScale` array here, so the static resting scale is
+            // used (see the report).
+            let num = chest::BUTTON_SCALE_MIN;
+            let x = p.x + (w * num / 2.0) as i32 as f32;
+            // `ChestUI.cs:236`: the row's own box is `(X - num2, Y - 12,
+            // vector.X * num, 24)` (the `X += num2` at `:234-235` cancels against
+            // the centred draw at `:245`), so the 26 px-spaced rows cannot
+            // overlap and the label's whole height is live.
+            let ready = hit.hovered.is_none() && bank_button_hit(mouse, p, w * num);
             let tint = if ready {
-                [1.0; 4]
+                BANK_BUTTON_HOVER_COLOR // `ChestUI.cs:243` = `Main.OurFavoriteColor`
             } else {
                 let c = chest_label_color(pulse);
                 [c[0] * 0.97, c[1] * 0.97, c[2] * 0.97, 1.0]
             };
-            text::hud_text(r, lookups, p.x, p.y, 0.85, tint, &label);
+            hud_text_shadowed(
+                r,
+                lookups,
+                x - w * num / 2.0,
+                p.y - h * num / 2.0,
+                num,
+                tint,
+                &label,
+            );
             if ready {
                 hit.hovered = Some(HoverRef::BankButton(id));
             }
@@ -1549,7 +1612,11 @@ pub fn draw(
             .and_then(|s| s.as_ref())
             .map(|s| (s.width as f32, s.height as f32))
             .unwrap_or((30.0, 30.0));
-        let stack_hover = quick_stack_button_hit(mouse, stack_size);
+        // `Main.cs:41842`: the hover (and its `DoStatefulTickSound` edge) is
+        // gated on `!Main.LocalPlayerHasPendingInventoryActions()` — inert while
+        // the cursor carries a stack. `mouse_air` is `Main.mouseItem.IsAir`; the
+        // `CraftingRequests.HasPendingRequests` half is unported (see clicks.rs).
+        let stack_hover = mouse_air && quick_stack_button_hit(mouse, stack_size);
         let frame = (if stack_hover { 1 } else { 0 }) + (stack_to_chests_mode as usize) * 2;
         if let Some(rect) = lookups.chest_stack.get(frame).and_then(|s| s.as_ref()) {
             let (uv, w, h) = super::chrome::sheet_frame(rect, lookups.atlas_size);
@@ -1566,7 +1633,8 @@ pub fn draw(
             }
         }
         // The sort button (`:41869-41897`): `InventorySort[hover ? 1 : 0]`.
-        let sort_hover = sort_button_hit(mouse);
+        // `Main.cs:41878`: the same pending-action gate as the quick-stack row.
+        let sort_hover = mouse_air && sort_button_hit(mouse);
         if let Some(rect) = lookups.inventory_sort[if sort_hover { 1 } else { 0 }].as_ref() {
             let (uv, w, h) = super::chrome::sheet_frame(rect, lookups.atlas_size);
             r.push_ui_sprite([534.0, 244.0], [w, h], uv, [1.0; 4]);
@@ -1589,12 +1657,34 @@ pub fn draw(
 /// `(73, invBottom=258)` at `CHEST_SCALE`, title `(504, invBottom)`, buttons
 /// `(506, invBottom+40 + id*26)` (`ChestUI.cs:157-191,345-397`).
 pub(crate) const BANK_COLS: usize = 10;
-/// The transfer-button row: x 506 (the vanilla's `DrawButton` x, :191),
-/// the 26 px pitch (:203), the 120x16 hit box.
-pub(crate) const BANK_BUTTON_HIT: [f32; 2] = [120.0, 16.0];
+/// The transfer-button row: x 506 (`ChestUI.cs:191`), the 26 px pitch (`:203`),
+/// and `[width, height]` of the hit box. C#'s width is the measured label
+/// (`:236`); the stateless click path [`bank_button_at`] has no renderer/font to
+/// measure with, so it keeps the legacy coarse 120 px width (a pre-existing
+/// approximation, not C#'s value) while the draw path passes the measured width.
+/// The height is C#'s fixed 24 (`:236`).
+pub(crate) const BANK_BUTTON_HIT: [f32; 2] = [120.0, 24.0];
+/// `Main.OurFavoriteColor` (`Main.cs:66748`): the `ChestUI.DrawButton` hover
+/// tint (`ChestUI.cs:243`) — gold, not white.
+const BANK_BUTTON_HOVER_COLOR: [f32; 4] = [1.0, 231.0 / 255.0, 69.0 / 255.0, 1.0];
 
 fn bank_button_pos(id: u8) -> Vec2 {
     Vec2::new(506.0, chest::INV_BOTTOM + 40.0 + id as f32 * 26.0)
+}
+
+/// `ChestUI.cs:236`: `Utils.FloatIntersect(mouse, 0, 0, X - num2, Y - 12,
+/// vector.X * num, 24f)` — the `X += num2` advance (`:234-235`) cancels against
+/// the centred draw, so the rect starts at the resting x and spans the measured
+/// label width by the fixed 24 px height. The already-hovered form (`:239`)
+/// widens it by (−10, +16) under `ChestUI.ButtonHovered`; this row has no hover
+/// animation state, so the base rect is used. Not the square `hit_test` cell —
+/// that would put the `26` px-spaced rows all inside button 0's box.
+fn bank_button_hit(mouse: Vec2, p: Vec2, w: f32) -> bool {
+    let half_h = BANK_BUTTON_HIT[1] * 0.5;
+    mouse.x >= p.x
+        && mouse.x <= p.x + w
+        && mouse.y >= p.y - half_h
+        && mouse.y <= p.y + half_h
 }
 
 /// The transfer button under `mouse` (`None` off the row). `id` is the
@@ -1602,12 +1692,9 @@ fn bank_button_pos(id: u8) -> Vec2 {
 /// 4 Sort — W4-g56 added the bank Sort row, `ItemSorting.cs:1629-1653`).
 pub(crate) fn bank_button_at(mouse: Vec2) -> Option<u8> {
     for id in 0..5u8 {
-        let p = bank_button_pos(id);
-        if mouse.x >= p.x
-            && mouse.x <= p.x + BANK_BUTTON_HIT[0]
-            && mouse.y >= p.y
-            && mouse.y <= p.y + BANK_BUTTON_HIT[1]
-        {
+        // No font in this stateless path: pass the coarse click width (see
+        // [`BANK_BUTTON_HIT`]); the draw path passes the measured label width.
+        if bank_button_hit(mouse, bank_button_pos(id), BANK_BUTTON_HIT[0]) {
             return Some(id);
         }
     }

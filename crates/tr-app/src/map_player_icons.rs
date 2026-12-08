@@ -20,8 +20,8 @@
 //!
 //! W4-e17 draw-side lane. The `MapOverlayDrawContext` transform
 //! (`(position - mapPosition) * mapScale + mapOffset`) is shared with
-//! `map_layers.rs`; the misc/revenge passes floor the transformed position
-//! (`Main.cs:56480`/`:56501`/`:56522`) and clip through
+//! `map_layers.rs`; the misc passes truncate the transformed position via
+//! `Utils.Floor` (`Main.cs:56480`/`:56501`/`:56522`) and clip through
 //! `Rectangle.Contains(point)` — the half-open `[x, x+w)` integer test.
 
 use glam::Vec2;
@@ -145,10 +145,10 @@ pub(crate) fn utils_floor(v: [f32; 2]) -> [f32; 2] {
 /// on the corner AND the size.
 pub(crate) fn centered_rect(center: [f32; 2], size: [f32; 2]) -> [f32; 4] {
     [
-        // `(int)(center - size/2)` with the witness's rounding convention
-        // (the .95 truncation boundary lands on the upper pixel).
-        (center[0] - size[0] / 2.0).round(),
-        (center[1] - size[1] / 2.0).round(),
+        // `(int)(center - size/2)` — truncate toward zero, not round
+        // (`Utils.cs:949`).
+        (center[0] - size[0] / 2.0) as i32 as f32,
+        (center[1] - size[1] / 2.0) as i32 as f32,
         size[0] as i32 as f32,
         size[1] as i32 as f32,
     ]
@@ -386,12 +386,6 @@ fn draw_return_portal(
         ((pos.0) / 16.0 - map_top_left[0]) * map_scale + map_offset[0],
         ((pos.1 - player_height / 2.0) / 16.0 - map_top_left[1]) * map_scale + map_offset[1],
     ]);
-    let v = [
-        (((pos.0) / 16.0 - map_top_left[0]) * map_scale + map_offset[0]).floor(),
-        (((pos.1 - player_height / 2.0) / 16.0 - map_top_left[1]) * map_scale
-            + map_offset[1])
-            .floor(),
-    ];
     if let Some(c) = clip {
         if !rect_contains_point(c, v) {
             return None;
@@ -434,10 +428,6 @@ fn draw_golf_marker(
         (ball.center.x / 16.0 - map_top_left[0]) * map_scale + map_offset[0],
         (ball.center.y / 16.0 - map_top_left[1]) * map_scale + map_offset[1],
     ]);
-    let v = [
-        ((ball.center.x / 16.0 - map_top_left[0]) * map_scale + map_offset[0]).floor(),
-        ((ball.center.y / 16.0 - map_top_left[1]) * map_scale + map_offset[1]).floor(),
-    ];
     if let Some(c) = clip {
         if !rect_contains_point(c, v) {
             return None;

@@ -1208,7 +1208,8 @@ pub(crate) fn multi_tile_vines_in_wind(
 /// The 698 jar's lid rows + item icon (`TileDrawing.cs:9520-9584`). The jar
 /// texture draws three stacked rects (base, +46, +92); the bottom two carry
 /// the rarity-derived colours. The item icon's centre is the rotated
-/// `(-2, 24+num11)` offset. `num9 = tileFrameX / 38` picks the lid style.
+/// `(-2, 24+num11)` offset. `num9 = tileFrameX / 38` on the `/18*38`-remapped
+/// local (`:4590`) picks the lid style.
 /// The TE lookup is at the ANCHOR `(top_left_x, top_left_y)` (`:9520`).
 #[allow(clippy::too_many_arguments)]
 fn drain_dead_cells_jar(
@@ -1240,7 +1241,11 @@ fn drain_dead_cells_jar(
             tr_core::tile_entities::TeData::Item(Some(it)) if !it.is_air() => Some(*it),
             _ => None,
         });
-    let num9 = frame_x as i32 / 38; // `:9523`.
+    // C# remaps the local first — `tileFrameX = (short)(tileFrameX / 18 * 38)`
+    // (`:4590`) — and only then does `num9 = tileFrameX / 38` (`:9523`), so
+    // `num9` is the frame COLUMN (`rawFrameX / 18`), not `rawFrameX / 38`.
+    let remapped_fx = dd.frame_x_override.unwrap_or(frame_x);
+    let num9 = remapped_fx as i32 / 38; // `:9523`.
     let (num10, num11) = match num9 {
         1 => (18.0f32, 0i32),
         2 => (20.0, 0),

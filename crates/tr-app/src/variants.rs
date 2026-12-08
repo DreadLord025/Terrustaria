@@ -43,7 +43,7 @@ impl SeedFlags {
         Self {
             remix_world: world.seeds.contains(tr_core::seeds::SeedFlags::REMIX),
             get_good_world: world.seeds.contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY),
-            mechdusa: world.seeds.contains(tr_core::seeds::SeedFlags::EVERYTHING_DEPS),
+            mechdusa: world.seeds.mechdusa(),
             skyblock_world: world.seeds.contains(tr_core::seeds::SeedFlags::SKYBLOCK),
         }
     }
