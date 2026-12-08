@@ -58,6 +58,11 @@ use crate::world_sim::items::spawn_item_drop;
 /// `NPC.goldCritterChance` (`NPC.cs:95159`).
 const GOLD_CRITTER_CHANCE: i32 = 400;
 
+/// `Main.maxNPCs` (`InitData.cs:9`): `NPC.NewNPC`'s `GetAvailableNPCSlot`
+/// (`NPC.cs:80799-80819`) returns `Main.maxNPCs` and spawns nothing when no
+/// slot is free.
+const MAX_NPCS: usize = 200;
+
 /// `Main.halloween` — no port state (the seasonal flags are constants-off,
 /// the `shop.rs` halloween-row convention). The `:63215`/`:63297` gates
 /// still DRAW their genRand rolls, then fall through.
@@ -289,8 +294,19 @@ pub(super) fn shake_tree_loot(
             } else {
                 442
             };
+            // `NPC obj3 = Main.npc[NPC.NewNPC(...)]; obj3.velocity =
+            // Main.rand.NextVector2CircularEdge(3f, 3f)` (`WorldGen.cs:
+            // 63307-63308`): the spawn draws first (its getGood `Next(3)`),
+            // then the velocity — and the velocity draw is unconditional,
+            // even when an unported kind spawned nothing.
+            let spawned = spawn_shake_npc(app, rng, ty, px as f32 * TILE_PX, py as f32 * TILE_PX, None, flags.get_good);
             let vel = next_vector2_circular_edge(rng, 3.0, 3.0);
-            spawn_shake_npc(app, rng, ty, px as f32 * TILE_PX, py as f32 * TILE_PX, Some(vel), flags.get_good);
+            if spawned {
+                if let Some(n) = app.npcs.last_mut() {
+                    n.vx = vel.x;
+                    n.vy = vel.y;
+                }
+            }
         }
         return;
     }
@@ -440,6 +456,14 @@ fn spawn_shake_npc(app: &mut App, rng: &mut UnifiedRandom, net_id: i32, x: f32, 
     // never match a shake kind).
     if get_good {
         let _ = rng.next_max(3);
+    }
+    // `GetAvailableNPCSlot` (`NPC.cs:80799-80819`): when no slot is free
+    // `NewNPC` returns `Main.maxNPCs` and spawns nothing. The port's
+    // compacting pool models the 200 cap only; the reverse-search /
+    // `CannotSpawnInSlot0` slot policy is unported (the spawner convention,
+    // `world_sim/npcs.rs:12052-12054`).
+    if app.npcs.len() >= MAX_NPCS {
+        return false;
     }
     let resolved = if net_id < 0 {
         // `NPCID.NetIdMap` (`NPCID.cs`): -11 → 6, -22 → 173.
