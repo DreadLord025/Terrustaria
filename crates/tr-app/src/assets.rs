@@ -3269,19 +3269,6 @@ pub fn load_static_sheets(dir: &Path) -> Vec<AtlasImage> {
             images.push(img);
         }
     }
-    // `TextureAssets.Coin[0..3]` (`AssetInitializer.cs:367-370`,
-    // `Images/Coin_<i>`): the copper/silver/gold/platinum coin SPIN strips
-    // (8 vertical frames each) `CoinSlot.DrawItemCoin` draws
-    // (`CoinSlot.cs:242-243`, `Frame(1, 8, 0, coinFrame)`). Distinct from
-    // the single-frame `Item_71..74` icons the inventory grid uses — the
-    // shop savings pile (`ItemSlot.DrawSavings` → `DrawMoney`,
-    // `Main.cs:41791`) draws these strips (W4-g58 D5).
-    for i in 0..4u16 {
-        let name = format!("Coin_{i}");
-        if let Ok(img) = load_png(dir, &name, SheetLayout::Raw) {
-            images.push(img);
-        }
-    }
     if let Ok(img) = load_png(dir, "UI/BuilderIcons", SheetLayout::Raw) {
         images.push(img);
     }
