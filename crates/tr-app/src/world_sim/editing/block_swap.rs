@@ -449,7 +449,9 @@ fn campfire_drop_item(style: i32) -> u16 {
 /// ED-05 wires it into `break_tile_inner`; the C# `fossilBreak` static guard
 /// becomes a thread-local so the nested `KillTile` cannot re-enter.
 pub(crate) fn attempt_fossil_shattering(app: &mut App, x: i32, y: i32, old: &tr_core::tile::Tile) {
-    if old.kind != 404 || FOSSIL_BREAK.with(|f| f.get()) {
+    // `WorldGen.cs:63486` — `if (tileCache.type != 404 || Main.netMode == 1 ||
+    // fossilBreak) return;`: a client leaves the shatter to the server.
+    if old.kind != 404 || app.is_client() || FOSSIL_BREAK.with(|f| f.get()) {
         return;
     }
     FOSSIL_BREAK.with(|f| f.set(true));
@@ -694,8 +696,14 @@ pub(super) fn try_replacing_tiles(app: &mut App, tx: i32, ty: i32, can_use: bool
     attempt_fossil_shattering(app, ax, ay, &old);
     // The rigged-chest trip (`WorldGen.cs:62586-62590`) — the
     // DoActualReplacement HEAD, AFTER the kill-effects and BEFORE the
-    // write; the C# trips on the OLD tile at the anchor (netMode != 1).
-    if td::SET_BASIC_CHEST.has(target) && crate::app::netglue::is_rigged(&app.world, ax, ay) {
+    // write; the C# trips on the OLD tile at the anchor and only when
+    // `Main.netMode != 1` (`if (WorldGen.IsChestRigged(...) && Main.netMode
+    // != 1)`): a client skips the local trip + the hit-switch send entirely
+    // (the server trips it from the 17 replacement it receives).
+    if !app.is_client()
+        && td::SET_BASIC_CHEST.has(target)
+        && crate::app::netglue::is_rigged(&app.world, ax, ay)
+    {
         app.wiring.hit_switch(&mut app.world, ax, ay);
         for (px, py) in app.wiring.take_switch_clicks() {
             app.audio.play_switch_click(
@@ -788,12 +796,17 @@ pub(super) fn try_replacing_tiles(app: &mut App, tx: i32, ty: i32, can_use: bool
 }
 
 /// `Player.BiomeCampfirePlaceStyle` (`Player.cs:40348-40401`): the biome
-/// campfire style for a plain campfire with the Torch God's favour. The
-/// ZoneShimmer/ZoneUndergroundDesert arms read fields the port's `Zones`
-/// does not carry — skipped in place (the `biome_torch_place_style`
-/// precedent).
+/// campfire style for a plain campfire with the Torch God's favour. The arm
+/// order is the C# verbatim — the shimmer arm (style 15) comes FIRST, then
+/// glowshroom, temple, dungeon, …; the desert arm carries both the surface
+/// half and `ZoneUndergroundDesert` (the `Zones` snapshot has both flags; the
+/// `biome_torch_place_style` sibling is the precedent).
 fn biome_campfire_place_style(p: &crate::player::Player, world: &World) -> i32 {
     let z = p.zones;
+    // `:40352-40355` — the shimmer arm FIRST (the Shimmer campfire, style 15).
+    if z.shimmer {
+        return 15;
+    }
     if z.glowshroom {
         return 14;
     }
@@ -822,7 +835,9 @@ fn biome_campfire_place_style(p: &crate::player::Player, world: &World) -> i32 {
     if z.jungle {
         return 13;
     }
-    if z.desert && (p.y as f64) < world.world_surface * 16.0 {
+    // `:40392-40395` — `(ZoneDesert && position.Y < worldSurface * 16.0) ||
+    // ZoneUndergroundDesert`.
+    if (z.desert && (p.y as f64) < world.world_surface * 16.0) || z.underground_desert {
         return 8;
     }
     if z.desert && world.seeds.contains(tr_core::seeds::SeedFlags::REMIX) {

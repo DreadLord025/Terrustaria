@@ -1,14 +1,15 @@
 //! `ProjectileID` (`ProjectileID.cs`) — the verbatim id walk (S1-F-5): every
-//! constant the C# carries as `(id, const name)`, no gaps and no invented
-//! spellings (`ProjectileID.Count` = 1136, `ProjectileID.cs:2832`). The
-//! constant spellings are also the localization keys
-//! (`Lang.FillNameCacheArray("Projectile", ...)`, `Lang.cs:477`).
+//! `short` constant the C# carries as `(id, const name)`, no gaps and no
+//! invented spellings (`ProjectileID.Count` = 1136, `ProjectileID.cs:2832`).
+//! The constant spellings are also the localization keys
+//! (`Lang.FillNameCacheArray<ProjectileID, short>("ProjectileName", ...)`,
+//! `Lang.cs:516`).
 
-/// `ProjectileID`'s constants verbatim — `(id, const name)`; the C# keeps
-/// the 60 pair aliased (`FixedDamageForRockets` = `MythrilDrill`), so the
-/// walk carries both spellings at the one id.
+/// `ProjectileID`'s `short` constants — `(id, const name)`; the name cache
+/// filters on `FieldType == typeof(short)` (`Lang.cs:456-458`, `:516`), so
+/// the `int` alias `FixedDamageForRockets` (`ProjectileID.cs:46`) is
+/// excluded and id 60 keeps `MythrilDrill` (`ProjectileID.cs:674`).
 pub const PROJECTILE_ID: &[(i32, &str)] = &[
-    (60, "FixedDamageForRockets"),
     (0, "None"),
     (1, "WoodenArrowFriendly"),
     (2, "FireArrow"),
@@ -1172,7 +1173,7 @@ pub fn is_hook_projectile(id: i32) -> bool {
             | 396
             | 403
             | 446
-            | 489
+            | 486..=489
             | 646..=649
             | 652
             | 753

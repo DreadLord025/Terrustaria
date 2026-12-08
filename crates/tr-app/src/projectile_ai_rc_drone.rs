@@ -255,14 +255,15 @@ pub(crate) fn ai_remote_control_car(
             }
             p.rot = math_helper_lerp(wrap_angle(p.rot), value3, 0.3);
             p.vel.x *= 0.97;
-            // `:38316-38332` — the facing from the input.
-            let num16 = if flag5 {
-                -1
-            } else if flag6 {
-                1
-            } else {
-                0
-            };
+            // `:38316-38332` — the facing from the input. C# uses two
+            // independent `if`s, so Right (flag6) wins when both are held.
+            let mut num16 = 0;
+            if flag5 {
+                num16 = -1;
+            }
+            if flag6 {
+                num16 = 1;
+            }
             if num16 != 0 {
                 if p.sprite_direction != num16 {
                     p.local_ai[1] = 0.0;

@@ -183,10 +183,9 @@ pub(crate) fn biome_torch_hold_style(
 /// `Player.BiomeCampfireHoldStyle` (`Player.cs:40403-40458`): the campfire
 /// 966's biome conversion under `UsingBiomeTorches` — the cursor icon pass
 /// (`DrawInterface_40_InteractItemIcon`, `Main.cs:45053`) reads it. The arm
-/// order is the C#'s verbatim; `ZoneShimmer` (`:40409`) and
-/// `ZoneUndergroundDesert` (`:40449`) read fields the port's `Zones` does
-/// not carry and are skipped in place (the `biome_torch_hold_style`
-/// precedent), the remaining arms keep their order.
+/// order is the C#'s verbatim; all arms live — `Zones` carries `shimmer`
+/// (`:40409`) and `underground_desert` (`:40449`) (the
+/// `biome_torch_hold_style` snapshot precedent).
 pub(crate) fn biome_campfire_hold_style(
     kind: u16,
     using_biome_torches: bool,
@@ -197,6 +196,10 @@ pub(crate) fn biome_campfire_hold_style(
     // `:40405` — `!UsingBiomeTorches || itemType != 966` returns unchanged.
     if !using_biome_torches || kind != 966 {
         return kind;
+    }
+    // `:40409-40412` — the shimmer (Aether) arm comes FIRST.
+    if zones.shimmer {
+        return 5357;
     }
     // `:40413-40416` — the glowshroom arm comes BEFORE the temple/dungeon
     // (the torch chain's order differs here).
@@ -232,10 +235,11 @@ pub(crate) fn biome_campfire_hold_style(
     if zones.jungle {
         return 4694; // `:40445-40448`
     }
-    // `:40449-40452` — the surface-desert half reads the zone flag and the
-    // world-surface line like the C#; `ZoneUndergroundDesert` is unported
-    // (the `Zones` struct carries no such flag — documented skip).
-    if zones.desert && pos_y < world.world_surface as f32 * TILE_PX {
+    // `:40449-40452` — `(ZoneDesert && position.Y < worldSurface * 16.0) ||
+    // ZoneUndergroundDesert`; the `Zones` snapshot carries both flags.
+    if (zones.desert && pos_y < world.world_surface as f32 * TILE_PX)
+        || zones.underground_desert
+    {
         return 4689;
     }
     // `:40453-40456` — `ZoneDesert && Main.remixWorld`.
@@ -279,8 +283,11 @@ fn torch_id_for_hold_style(style: u16) -> i32 {
 /// except 4952 has `holdStyle = 1` (Item.cs SetDefaults), so the generic
 /// arm (`:50400-50414`) places them — the same anchor the draw layer uses
 /// (`render/player_layers.rs::hold_item_placement`). The glowstick
-/// nudges (`:50403-50412`) are the C#'s: 282/286/3112/4776/5643 shift
-/// `-2·dir, +4`, the Spelunker Glowstick 3002 `-4·dir, +2`.
+/// X nudges (`:50405`/`:50410`) are the C#'s: 282/286/3112/4776/5643 shift
+/// `-2·dir`, the Spelunker Glowstick 3002 `-4·dir`. The `Y += 4`/`Y += 2`
+/// in that block (`:50406`/`:50411`) are dead — `:50414` unconditionally
+/// sets `itemLocation.Y = position.Y + 24 + mountOffset` after it, so the
+/// Y is the same for every kind.
 /// **4952 has `holdStyle = 6`** (Item.cs case 4952): its location comes
 /// from the `:50563-50573` arm — `Center.X + 8·dir`,
 /// `position.Y + 40 − 2 + mountOffset`, plus the headgear-row offset
@@ -298,19 +305,18 @@ fn rest_item_location(p: &Player, kind: u16, frame_w: f32) -> Vec2 {
         );
     }
     let mut x = p.x + WIDTH * 0.5 + (frame_w * 0.5 + 2.0) * dir;
-    let mut y = p.y + 24.0;
     match kind {
         282 | 286 | 3112 | 4776 | 5643 => {
             x -= dir * 2.0; // `:50405`
-            y += 4.0; // `:50406`
         }
         3002 => {
             x -= 4.0 * dir; // `:50410`
-            y += 2.0; // `:50411`
         }
         _ => {}
     }
-    Vec2::new(x, y)
+    // `:50414` — the unconditional `Y = position.Y + 24 + mountOffset`
+    // (mountOffset folds to 0) discards the block's `Y += 4`/`+= 2`.
+    Vec2::new(x, p.y + 24.0)
 }
 
 /// The `AddLight(Vector2, …)` overload's tile form (`Lighting.cs:140-143`):

@@ -1826,13 +1826,38 @@ pub fn steam_minecart_puff(
 /// dustType)`; `noGravity`, `fadeIn = 0.6`, `scale = 1.2`,
 /// `velocity *= 0.2`, and `num < 1` subtracts `0.5*direction` X.
 /// `dust_type` is 31 (the exhaust cart 32, :5128). `num2` decrements
-/// BEFORE each spawn (the `while` body's first statement).
+/// BEFORE each spawn (the `while` body's first statement). `center` is the
+/// raw `mountedPlayer.Center`; the drain folds every per-puff anchor
+/// through the player's `RotatedRelativePoint` (`Mount.cs:4750`).
 #[allow(clippy::too_many_arguments)]
 pub fn exhaust_minecart_smoke(
     center: Vec2,
     facing: i32,
     vel: Vec2,
     dust_type: i32,
+    rng: &mut UnifiedRandom,
+    dust: &mut DustPool,
+    ctx: &SpawnCtx,
+    world: &World,
+) {
+    // Identity fold: this arity is what the in-file witnesses call; the live
+    // drain uses `exhaust_minecart_smoke_folded` with the player's
+    // `RotatedRelativePoint`.
+    exhaust_minecart_smoke_folded(
+        center, facing, vel, dust_type, std::convert::identity, rng, dust, ctx, world,
+    );
+}
+
+/// The live entrance for `Mount.cs:4750`: `fold` is the player's
+/// `rotated_relative_point(p, 0)`, applied to each `Center + vector2 +
+/// vector` puff before the spawn.
+#[allow(clippy::too_many_arguments)]
+fn exhaust_minecart_smoke_folded(
+    center: Vec2,
+    facing: i32,
+    vel: Vec2,
+    dust_type: i32,
+    fold: impl Fn(Vec2) -> Vec2,
     rng: &mut UnifiedRandom,
     dust: &mut DustPool,
     ctx: &SpawnCtx,
@@ -1854,7 +1879,7 @@ pub fn exhaust_minecart_smoke(
             anchor += vel * (num2 / 3) as f32; // `:4746-4749` — integer div.
         }
         let idx = dust.new_dust_perfect(
-            rng, ctx, world, center + anchor + offset, dust_type, None, 0,
+            rng, ctx, world, fold(center + anchor + offset), dust_type, None, 0,
             Color::default(), 1.0,
         );
         let d = dust.slot_mut(idx);
@@ -1879,12 +1904,36 @@ pub fn exhaust_minecart_smoke(
 /// when `num2 > 0`), then `NewDustPerfect(RotatedRelativePoint(Center +
 /// anchor + offset), 139 + Next(4))`; `noGravity`, `fadeIn = 0.6`,
 /// `scale = 0.5 + num3/2`, `velocity *= 0.2`, `num < 1` subtracts
-/// `0.5*direction` X. `num2` decrements BEFORE each spawn.
+/// `0.5*direction` X. `num2` decrements BEFORE each spawn. `center` is the
+/// raw `mountedPlayer.Center`; the drain folds every per-puff anchor
+/// through the player's `RotatedRelativePoint` (`Mount.cs:4782`).
 #[allow(clippy::too_many_arguments)]
 pub fn confetti_minecart_burst(
     center: Vec2,
     facing: i32,
     vel: Vec2,
+    rng: &mut UnifiedRandom,
+    dust: &mut DustPool,
+    ctx: &SpawnCtx,
+    world: &World,
+) {
+    // Identity fold: this arity is what the in-file witnesses call; the live
+    // drain uses `confetti_minecart_burst_folded` with the player's
+    // `RotatedRelativePoint`.
+    confetti_minecart_burst_folded(
+        center, facing, vel, std::convert::identity, rng, dust, ctx, world,
+    );
+}
+
+/// The live entrance for `Mount.cs:4782`: `fold` is the player's
+/// `rotated_relative_point(p, 0)`, applied to each `Center + vector2 +
+/// vector` puff before the spawn.
+#[allow(clippy::too_many_arguments)]
+fn confetti_minecart_burst_folded(
+    center: Vec2,
+    facing: i32,
+    vel: Vec2,
+    fold: impl Fn(Vec2) -> Vec2,
     rng: &mut UnifiedRandom,
     dust: &mut DustPool,
     ctx: &SpawnCtx,
@@ -1913,7 +1962,7 @@ pub fn confetti_minecart_burst(
         }
         let ty = 139 + rng.next_max(4); // `:4782` — the type ARGUMENT draw.
         let idx = dust.new_dust_perfect(
-            rng, ctx, world, center + anchor + offset, ty, None, 0, Color::default(), 1.0,
+            rng, ctx, world, fold(center + anchor + offset), ty, None, 0, Color::default(), 1.0,
         );
         let d = dust.slot_mut(idx);
         d.no_gravity = true; // `:4783`
@@ -2856,10 +2905,13 @@ pub(crate) enum MountDustRequest {
     GemSparkle { spawn_point: Vec2, dust_type: i32 },
     /// `Mount.cs:4719` — the steam-minecart puff (`Center + (-10,-4)*Dir`).
     SteamPuff { spawn_point: Vec2, dust_type: i32, vx: f32, frame: i32 },
-    /// `Mount.cs:4750` — the exhaust-minecart smoke (the caller folds the
-    /// per-dust anchor; `anchor_base` = `Center + (-18,20)*Dir` rotated).
+    /// `Mount.cs:4750` — the exhaust-minecart smoke. `center` is the raw
+    /// `Center`; the drain folds each per-puff anchor through the player's
+    /// `RotatedRelativePoint`.
     ExhaustSmoke { center: Vec2, facing: i32, vel: Vec2, dust_type: i32 },
-    /// `Mount.cs:4782` — the confetti-minecart burst.
+    /// `Mount.cs:4782` — the confetti-minecart burst. `center` is the raw
+    /// `Center`; the drain folds each per-puff anchor through the player's
+    /// `RotatedRelativePoint`.
     ConfettiBurst { center: Vec2, facing: i32, vel: Vec2 },
     /// `Mount.cs:4824` — the Witch Broom trinket sparkle (the caller folds
     /// the trinket swing through `RotatedRelativePoint`).
@@ -2965,10 +3017,18 @@ pub(crate) fn drain_mount_dust(
                 steam_minecart_puff(spawn_point, dust_type, vx, frame, rng, dust, ctx, world);
             }
             MountDustRequest::ExhaustSmoke { center, facing, vel, dust_type } => {
-                exhaust_minecart_smoke(center, facing, vel, dust_type, rng, dust, ctx, world);
+                exhaust_minecart_smoke_folded(
+                    center, facing, vel, dust_type,
+                    |p| player.rotated_relative_point(p, 0),
+                    rng, dust, ctx, world,
+                );
             }
             MountDustRequest::ConfettiBurst { center, facing, vel } => {
-                confetti_minecart_burst(center, facing, vel, rng, dust, ctx, world);
+                confetti_minecart_burst_folded(
+                    center, facing, vel,
+                    |p| player.rotated_relative_point(p, 0),
+                    rng, dust, ctx, world,
+                );
             }
             MountDustRequest::BroomSparkle { trinket_point } => {
                 broom_trinket_sparkle(trinket_point, rng, dust, ctx, world);
