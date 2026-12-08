@@ -648,8 +648,8 @@ fn can_item_slot_accept_pickup(
 /// gate. `IsAPickup` kinds always fit; the `uniqueStack && HasItem` refusal
 /// (`:39159-39162`) is unreachable in vanilla — `uniqueStack` is only ever
 /// written `false` (`Item.cs:49046`, no `true` site in the decompile); then
-/// the grid scan (coins would scan 0..54 — the coin routing is i50's, the
-/// port's coins live in `App.coins`), the `ammo > 0 && !notAmmo` ammo-slot
+/// the grid scan (`num = 54` for a coin, 50 otherwise — the coin rows are the
+/// caller's [`item_space_with_coins`] slice), the `ammo > 0 && !notAmmo` ammo-slot
 /// arm (`CanGoIntoAmmoOnPickup`, `:39237-39244`), the ungated same-kind ammo
 /// merge scan (`:39185-39191`), and the Cofveve void-vault scan
 /// (`ItemSpaceForCofveve`, `:39199-39218`). `vault` is `Some` only when
@@ -665,11 +665,77 @@ pub(crate) fn item_space(
     vault: Option<&crate::bank::BankStore>,
     vault_favorite: impl Fn(usize) -> bool,
 ) -> ItemSpaceStatus {
+    item_space_scan(
+        inventory,
+        ammo,
+        None,
+        kind,
+        prefix,
+        favorite,
+        vault,
+        vault_favorite,
+    )
+}
+
+/// The coin-aware [`item_space`]: `Player.ItemSpace` sets `num = 54` for an
+/// `IsACoin` and scans the coin rows `inventory[50..54]` too
+/// (`Player.cs:39163-39168`). The port keeps the four coin rows in
+/// `EquipSlots::coins`, so the grab-pass pull gate must feed them here; the
+/// plain [`item_space`] entry stops at the 50-slot grid (the deposit walk in
+/// `chest.rs` probes the coin rows itself).
+pub(crate) fn item_space_with_coins(
+    inventory: &[ItemSlot; INV],
+    ammo: &[ItemSlot; crate::inv::AMMO],
+    coins: &[ItemSlot; crate::inv::COINS],
+    kind: u16,
+    prefix: u16,
+    favorite: impl Fn(usize) -> bool,
+    vault: Option<&crate::bank::BankStore>,
+    vault_favorite: impl Fn(usize) -> bool,
+) -> ItemSpaceStatus {
+    item_space_scan(
+        inventory,
+        ammo,
+        Some(coins),
+        kind,
+        prefix,
+        favorite,
+        vault,
+        vault_favorite,
+    )
+}
+
+fn item_space_scan(
+    inventory: &[ItemSlot; INV],
+    ammo: &[ItemSlot; crate::inv::AMMO],
+    coins: Option<&[ItemSlot; crate::inv::COINS]>,
+    kind: u16,
+    prefix: u16,
+    favorite: impl Fn(usize) -> bool,
+    vault: Option<&crate::bank::BankStore>,
+    vault_favorite: impl Fn(usize) -> bool,
+) -> ItemSpaceStatus {
     if is_a_pickup(kind) {
         return ItemSpaceStatus { can_take: true, to_void_vault: false };
     }
-    for i in 0..INV {
-        if can_item_slot_accept_pickup(&inventory[i], kind, prefix, favorite(i)) {
+    // `int num = 50; if (newItem.IsACoin) num = 54;` (`:39163-39168`). With
+    // the coin slice the grid scan continues into the four coin rows.
+    let grid_len = if registry::is_coin(kind) { INV + crate::inv::COINS } else { INV };
+    for i in 0..grid_len {
+        let accept = if i < INV {
+            can_item_slot_accept_pickup(&inventory[i], kind, prefix, favorite(i))
+        } else {
+            coins.is_some_and(|coins| {
+                let j = i - INV;
+                can_item_slot_accept_pickup(
+                    &coins[j],
+                    kind,
+                    prefix,
+                    favorite(crate::inv::coin_slot_index(j)),
+                )
+            })
+        };
+        if accept {
             return ItemSpaceStatus { can_take: true, to_void_vault: false };
         }
     }
@@ -1065,7 +1131,10 @@ pub(crate) fn rects_intersect(
 /// `GrabItems`' expanded grab rectangle (`Player.cs:34926`):
 /// `new Rectangle((int)position.X - itemGrabRange, (int)position.Y -
 /// itemGrabRange, width + itemGrabRange * 2, height + itemGrabRange * 2)`
-/// against the drop's 16x16 hitbox.
+/// against the drop's 16x16 hitbox. The C# truncates `position` to int
+/// BEFORE subtracting the integer `itemGrabRange`; pre-subtracting in `f32`
+/// shifts the left/top edge by one near the world origin (truncation of a
+/// negative rounds toward zero).
 pub(crate) fn grab_rect_intersects(
     px: f32,
     py: f32,
@@ -1075,8 +1144,8 @@ pub(crate) fn grab_rect_intersects(
     drop_pos: Vec2,
 ) -> bool {
     rects_intersect(
-        px - range,
-        py - range,
+        (px as i32 - range as i32) as f32,
+        (py as i32 - range as i32) as f32,
         pw + range * 2.0,
         ph + range * 2.0,
         drop_pos.x,
