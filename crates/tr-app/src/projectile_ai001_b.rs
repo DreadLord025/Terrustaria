@@ -26,15 +26,16 @@
 //!    (`:56912`), the 680 arm (`:57471`), the 686 ladder (`:57522`) and the
 //!    generic `ai[0] >= 15` arm (`:57568`) are mutually exclusive,
 //! 5. the rotation tail (`:57582-57752`),
-//! 6. the ±16 clamp (`:57753-57768`) + movement.
+//! 6. the upper-bound clamp (`:57753-57768`) + movement.
 //!
 //! Movement is NOT in `AI_001` — it rides `HandleMovement`; the port's
 //! established stand-in is `ai_style1_flight`'s tail (projectile.rs:5064-5080:
-//! the ±16 clamp, the default rotation, the kill-on-tile integration). This
-//! module replicates that tail verbatim in [`finish_flight`] so the 680/686/962
-//! kinds can substitute their OWN gravity arms (the shared flight's generic
-//! `ai[0] >= 15` gravity would double-apply). The replication is cited at both
-//! ends; the generic path in projectile.rs is untouched.
+//! the upper-bound clamp, the default rotation, the kill-on-tile integration).
+//! This module replicates that tail in [`finish_flight`] (rotation before the
+//! `+16` clamp, as the C# orders it) so the 680/686/962 kinds can substitute
+//! their OWN gravity arms (the shared flight's generic `ai[0] >= 15` gravity
+//! would double-apply). The replication is cited at both ends; the generic
+//! path in projectile.rs is untouched.
 //!
 //! CODE-ONLY MODE (S1-D-5 slice B): the witness tests at the bottom are
 //! WRITTEN NOT RUN (no compiler invoked on this branch); they were verified
@@ -52,11 +53,16 @@
 //!   such layers in the pool. SOUND now rides the `wants_sound` seam
 //!   (S1-E-21h d76): the 601 portal pair, the 259/438/462/389/980 latch
 //!   chain, the 270 skull, the 581 vortex dart and the 686 Betsy Item20.
-//! - The Harpy-charm tail (`:57769-57793`, `AI_001_Features`) — no charm
-//!   feature in the port.
-//! - The port's clamp is ±16 (projectile.rs:5064) where the C# clamps the
-//!   upper bound only for non-1006 kinds (`:57760-57767`); the module keeps
-//!   the PORT convention so the shared tail stays byte-identical.
+//! - The Harpy-charm tail (`:57769-57793`, `AI_001_Features`) is NOT called
+//!   from this module: the ported feature exists
+//!   (`projectile_harpy_charm::charm_tail`, slice A calls it), but [`step`]
+//!   has no `npcs`/`immune` parameters and the only call site
+//!   (projectile.rs:37203) does not thread them — BLOCKED on that dispatch
+//!   signature (reported c1056).
+//! - The clamp is the C# 's upper bound only for non-1006 kinds
+//!   (`:57760-57767`): no slice-B kind sets `flag4`, so `-16` never applies
+//!   here. The rotation is computed before the clamp, matching `:57582` then
+//!   `:57753`.
 
 use glam::Vec2;
 use tr_core::World;
@@ -121,16 +127,24 @@ fn counts_flight(kind: u16) -> bool {
     )
 }
 
-/// The shared flight tail — a verbatim replication of
+/// The shared flight tail — a replication of
 /// `Projectile::ai_style1_flight`'s body below the gravity
-/// (projectile.rs:5064-5080): the ±16 Y clamp, the default rotation
-/// (`AI_001`'s `:57750` `atan2(vy, vx) + 1.57f`) and the movement's
-/// kill-on-tile integration (the port's `HandleMovement` stand-in). The
-/// per-kind rotation tails overwrite `rot` AFTER this call, exactly as
-/// `ai_style1_rider` does (projectile.rs:5154-5157).
+/// (projectile.rs:5064-5080): the default rotation (`AI_001`'s `:57750`
+/// `atan2(vy, vx) + 1.57f`), the `:57753-57768` upper clamp and the
+/// movement's kill-on-tile integration (the port's `HandleMovement`
+/// stand-in). The C# order is rotation (`:57582-57752`) THEN clamp
+/// (`:57753-57768`); no slice-B kind sets `flag4`/`flag8`, so only the
+/// `+16` bound applies (`-16` is 1006-only). The per-kind rotation tails
+/// overwrite `rot` AFTER this call, exactly as `ai_style1_rider` does
+/// (projectile.rs:5154-5157); they must read the pre-clamp velocity.
 fn finish_flight(p: &mut Projectile, world: &World) {
-    p.vel.y = p.vel.y.clamp(-16.0, 16.0);
+    // `:57582-57750` — the rotation tail runs first, before the clamp.
     p.rot = p.vel.y.atan2(p.vel.x) + 1.57;
+    // `:57753-57768` — `flag8` is true and `flag4` false for every
+    // slice-B kind, so the C# clamps the upper bound only.
+    if p.vel.y > 16.0 {
+        p.vel.y = 16.0;
+    }
     // W4-d8 DOC-SWEEP (3) — `HandleMovement`'s Martian-laser arm
     // (`:18278-18286`): on the FIRST blocked move the 440/449/606 latch
     // `ai[1] = 1`, take one last full-velocity step and restore the
@@ -373,13 +387,13 @@ pub(crate) fn step(
     }
     // `:55660-55671` — the speed-scaled alpha fade group (242/302/438/
     // 462/592); the slice-B members are 438 + 462.
-    // `alpha -= (byte)((double)speed * 0.9)` — the double product
-    // truncated toward zero by the byte cast (the product is < 256 for
-    // every reachable speed, so the i32 cast is exact).
+    // `alpha -= (byte)((double)speed * 0.9)` — the double product is
+    // truncated toward zero then wrapped mod 256 by the byte cast; a
+    // saturating float→u8 cast would only differ above speed 284.
     if p.kind == RAY_GUNNER || p.kind == PHANTASMAL_BOLT {
         let speed = (p.vel.x * p.vel.x + p.vel.y * p.vel.y).sqrt();
         if p.alpha > 0 {
-            p.alpha -= (speed as f64 * 0.9) as i32;
+            p.alpha -= ((speed as f64 * 0.9) as i64 & 0xff) as i32;
         }
         if p.alpha < 0 {
             p.alpha = 0;
@@ -525,8 +539,8 @@ pub(crate) fn step(
     } else if p.kind == BETSY_FIREBALL {
         // `:57522-57541` (the 686/711 arm): +0.1 from ai[0] >= 10, another
         // +0.1 from >= 20, the counter pinned at 20, the X drag 0.99 and
-        // the Y cap 32 (the ±16 clamp below still caps Y afterwards, as in
-        // the C# `:57764-57767` — kept verbatim for order).
+        // the Y cap 32 (the upper-bound clamp below still caps Y afterwards,
+        // as in the C# `:57764-57767` — kept verbatim for order).
         if p.ai[0] >= 10.0 {
             p.vel.y += 0.1;
         }
@@ -553,6 +567,10 @@ pub(crate) fn step(
     }
 
     // ---- 5/6. The shared tail + the per-kind rotation overwrite -----------
+    // `:57582-57752` — the rotation tail reads the PRE-clamp velocity (the
+    // `:57753` clamp follows it in the C#), so capture y here for the
+    // per-kind overwrites below: `finish_flight` clamps it.
+    let pre_clamp_y = p.vel.y;
     finish_flight(p, world);
     // `:57597-57608` — the 270/601 group: `spriteDirection = direction`,
     // the rotation faces the flight (the direction < 0 flip). The
@@ -560,24 +578,24 @@ pub(crate) fn step(
     if p.kind == SKULL || p.kind == CANNON_EXPLOSIVE {
         p.sprite_direction = if p.vel.x < 0.0 { -1 } else { 1 };
         p.rot = if p.vel.x < 0.0 {
-            (0.0 - p.vel.y).atan2(0.0 - p.vel.x)
+            (0.0 - pre_clamp_y).atan2(0.0 - p.vel.x)
         } else {
-            p.vel.y.atan2(p.vel.x)
+            pre_clamp_y.atan2(p.vel.x)
         };
     } else if p.kind == BRAIN_SCRAMBLER {
         // `:57662-57670` — the velocity angle + π, plus another π when
         // direction == −1.
-        p.rot = p.vel.y.atan2(p.vel.x) + std::f32::consts::PI;
+        p.rot = pre_clamp_y.atan2(p.vel.x) + std::f32::consts::PI;
         if p.vel.x < 0.0 {
             p.rot += std::f32::consts::PI;
         }
     } else if p.kind == FLAMING_WOOD {
         // `:57744-57747` — the velocity angle − π/2.
-        p.rot = p.vel.y.atan2(p.vel.x) - std::f32::consts::FRAC_PI_2;
+        p.rot = pre_clamp_y.atan2(p.vel.x) - std::f32::consts::FRAC_PI_2;
     } else if p.kind == BETSY_FIREBALL || p.kind == BALLISTA_SHOT {
         // `:57658-57661` (the 680/684/686/711/712/1097 arm) — the velocity
         // angle + π/2.
-        p.rot = p.vel.y.atan2(p.vel.x) + std::f32::consts::FRAC_PI_2;
+        p.rot = pre_clamp_y.atan2(p.vel.x) + std::f32::consts::FRAC_PI_2;
     }
     // 259/389/438/449/462/581/606/622/962/980 keep the default rotation
     // (`:57750`) the shared tail already wrote.

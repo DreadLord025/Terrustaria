@@ -166,6 +166,22 @@ pub(crate) fn ai001_slice_a_dust(
     npcs: &[Npc],
     immune: &[i32],
 ) {
+    // `Projectile.cs:55603-55634` — the shared `alpha -= 15` fade switch
+    // runs above the per-type hooks. The slice-A members of its case list
+    // are 14/83/84/100/180/389 (`:55605-55625`); 180/389 spawn at alpha 255
+    // (`:2668`, `:4742`) and fade in over 17 calls. The other slice-A kinds
+    // take their own fades below (259 `-10`, 325 `-100`, 436 `-40`).
+    if matches!(
+        p.kind,
+        MUSKET_BALL | EYE_LASER | PROBE_LASER | DESTROYER_LASER | PIRATE_ARROW | MINI_RETINA_LASER
+    ) {
+        if p.alpha > 0 {
+            p.alpha -= 15;
+        }
+        if p.alpha < 0 {
+            p.alpha = 0;
+        }
+    }
     match p.kind {
         // `:55950` case 14 — no per-type hook at all: the musket ball is
         // a straight bullet (the generic flight's gravity was the bug).
@@ -316,11 +332,12 @@ pub(crate) fn ai001_slice_a_dust(
             // `:55660-55671` — the speed-scaled fade: `num109 =
             // (float)Math.Sqrt(vx*vx + vy*vy)` (a DOUBLE sqrt cast back
             // to float), `alpha -= (byte)((double)num109 * 0.9)` while
-            // positive, clamp 0. The byte cast truncates; speeds stay
-            // under the ±16 clamp so the product never wraps 256.
+            // positive, clamp 0. The `byte` cast truncates toward zero and
+            // keeps the low 8 bits (unchecked wrap mod 256); a saturating
+            // float→u8 cast would only differ above speed 284.
             let speed = ((p.vel.x * p.vel.x + p.vel.y * p.vel.y) as f64).sqrt() as f32;
             if p.alpha > 0 {
-                p.alpha -= (speed as f64 * 0.9) as u8 as i32;
+                p.alpha -= ((speed as f64 * 0.9) as i64 & 0xff) as i32;
             }
             if p.alpha < 0 {
                 p.alpha = 0;
