@@ -235,8 +235,9 @@ fn blob_count(scale: f64, tier: i32, generation: i32, count_scale: f64) -> i32 {
 /// The y draw for one blob (`WorldGen.cs:49045-49067`): the CLASSIC band
 /// `[(int)num8, maxTilesY − 150)` is drawn unconditionally (`:49055`), then a
 /// remix world draws a SECOND y over the inverted band `[worldSurface + 15,
-/// (int)num9)` (`:49067`). The degenerate-world guard stands in for the C#
-/// `Next(min, max)` throw on a reversed band.
+/// (int)num9)` (`:49067`). Both go through [`UnifiedRandom::next_range`], whose
+/// `min <= max` assertion mirrors the C# `Next(min, max)` throw on a reversed
+/// band and which still spends the `Sample()` on an empty (`min == max`) band.
 fn smash_y(world: &World, ore: i32, remix: bool, rng: &mut UnifiedRandom) -> i32 {
     // The band floor per the PLACED ore (`:49046-49054`) — the drunk flips
     // move the ore between bands, so the floor reads `ore`, not the tier.
@@ -249,11 +250,9 @@ fn smash_y(world: &World, ore: i32, remix: bool, rng: &mut UnifiedRandom) -> i32
     }
     let j_lo = num8 as i32;
     let j_hi = world.height - 150;
-    let mut j2 = if j_lo < j_hi {
-        rng.next_range(j_lo, j_hi)
-    } else {
-        j_lo
-    };
+    // `:49055` — unconditional, even when the band is degenerate (`min == max`
+    // still draws from `Sample()`, `UnifiedRandom.cs:120-131`).
+    let mut j2 = rng.next_range(j_lo, j_hi);
     // The remix inverted band (`:49056-49067`).
     if remix {
         let mut num9 = world.width as f64 - 350.0;
@@ -265,11 +264,8 @@ fn smash_y(world: &World, ore: i32, remix: bool, rng: &mut UnifiedRandom) -> i32
         }
         let inv_lo = world.world_surface as i32 + 15;
         let inv_hi = num9 as i32;
-        j2 = if inv_lo < inv_hi {
-            rng.next_range(inv_lo, inv_hi)
-        } else {
-            inv_lo
-        };
+        // `:49067` — the same unconditional draw over the inverted band.
+        j2 = rng.next_range(inv_lo, inv_hi);
     }
     j2
 }
