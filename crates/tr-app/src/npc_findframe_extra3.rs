@@ -45,15 +45,15 @@
 //!   182; the 210/211 double-increment + `vx * 0.2` tilt
 //!   (`:74859-74863`) and the 49/51/60/634 `num292--` (`:74867-74870`)
 //!   are other kinds' too (182 flaps the FULL 5 rows every 6 ticks);
-//! * the humanoid group's town `ai[0]` sit/talk/attack pose zones
-//!   (`:68662-69488`, including their chat-bubble `Main.rand` draws)
-//!   — the port's town machines do not model them (the
-//!   `npc.rs::humanoid_town_frame` / W4-e14 Santa precedent); the
-//!   walk/idle/air tail (`:69489-69655`) IS carried. The aiStyle-3
-//!   fighters (185/196/198/201/202/203) never leave `ai[0]` 0/1 (the
-//!   turn counter, `NPC.cs:57381-57397` — the wave-B note); the
-//!   Cyborg (209) is the town member whose poses the town machine
-//!   owns.
+//! * the humanoid group's town `ai[0]` pose zones' chat-bubble
+//!   `Main.rand` draws (`:69412`/`:69436`, the 637/638/656 talk pairs
+//!   only — the port's `npc_findframe_pet` owns those kinds). The
+//!   Cyborg (209) is the town member here: his 20-22 zone
+//!   (`:68680-68917`) has no case block, so the current row is held
+//!   and [`find_frame_extra3`] carries that hold; the walk/idle/air
+//!   tail (`:69489-69655`) is carried too. The aiStyle-3 fighters
+//!   (185/196/198/201/202/203) never leave `ai[0]` 0/1 (the turn
+//!   counter, `NPC.cs:57381-57397` — the wave-B note).
 
 // The wiring is a later round (the kinds are not in `NpcKind` yet) —
 // the `npc_findframe_a.rs`/`npc_findframe_b.rs` precedent.
@@ -418,11 +418,12 @@ pub fn find_frame_extra3(kind: FindFrameExtra3Kind, s: &mut FrameState, i: &Fram
         // band wraps at row 26 - 10 = 16 (rows 2..15). He is not a
         // town slime (`num108` = 6, `num109` = row 2), not the
         // 140/489 idle-row-1 pair (idle snaps to row 0), and NOT in
-        // the `:69647` air pin list (the air holds row 1). The town
-        // `ai[0]` sit/talk/attack pose zones (`:68662-69488`, with
-        // their chat-bubble `Main.rand` draws) are the documented
-        // skip — the `npc.rs::humanoid_town_frame` / W4-e14 Santa
-        // precedent.
+        // the `:69647` air pin list (the air holds row 1). The `ai[0]`
+        // 20-22 pose zone (`:68680-68917`) has no case block for 209
+        // (not a 637/638/656 pet, not a town slime), so the C# keeps
+        // the row it already had (`num62` → `frame.Y = num62 * num`)
+        // and leaves the counter alone; the chat-bubble `Main.rand`
+        // draws belong to the pet kinds' pair (`:69412`/`:69436`).
         FindFrameExtra3Kind::Cyborg => {
             if i.vy == 0.0 {
                 // `:68649-68656` — only direction ±1 writes.
@@ -432,7 +433,10 @@ pub fn find_frame_extra3(kind: FindFrameExtra3Kind, s: &mut FrameState, i: &Fram
                 if i.direction == -1 {
                     s.sprite_dir = -1;
                 }
-                if i.vx == 0.0 {
+                if (20.0..=22.0).contains(&i.ai[0]) {
+                    // `:68680-68917` — the pose zone: hold the current
+                    // row and counter (no case block matches 209).
+                } else if i.vx == 0.0 {
                     // `:69515-69519`.
                     s.row = 0;
                     s.counter = 0.0;

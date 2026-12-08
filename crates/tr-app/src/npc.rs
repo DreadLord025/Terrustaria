@@ -16140,10 +16140,20 @@ impl Npc {
     /// grounded rows ride the walk accumulator (`|vx| * 2 + 1`, the
     /// `num108` stride, wrap back to row 2), airborne writes row 1 with a
     /// reset counter, and the `:69647` type list pins row 0 in the air.
-    /// The sit/talk/attack `ai[0]` zones (`:68666-69519`) ride the AI
-    /// states the port's town machines do not model — the follow-up.
+    /// The town `ai[0]` 20-22 pose zone (`:68680-68917`) holds the current
+    /// row and counter for the regular town kinds (142/209 and the rest)
+    /// — they are neither 637/638/656 pets nor town slimes, whose blocks
+    /// live in `npc_findframe_pet`. The remaining `ai[0]` states (2/3/4/
+    /// 5/… up to 25) still ride the AI states the port's town machines do
+    /// not model — the follow-up.
     fn humanoid_town_frame(&mut self) {
         if self.vy == 0.0 {
+            // `:68680-68917` — the pose zone: no case block matches the
+            // regular town kinds, so `frame.Y = num62 * num` re-writes the
+            // row it already had and the counter is untouched.
+            if (20.0..=22.0).contains(&self.ai[0]) {
+                return;
+            }
             // The wrap band stops before the `ExtraFramesCount` attack rows
             // (`NPC.cs:69534`'s `num57` and the `frame.Y / num >=
             // npcFrameCount - num57` wrap below it).
