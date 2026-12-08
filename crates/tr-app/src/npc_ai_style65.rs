@@ -83,7 +83,8 @@
 //! 3. `ai[3] == 0` (`:44971-44974`): ONE `Next(75, 111)` — the scale
 //!    latch, drawn every tick until latched.
 //! 4. rearm expiry (`:44976-45013`): `Next(90, 240)` (the timer,
-//!    AFTER the RNG-free `TargetClosest()`), then the FAR branch:
+//!    BEFORE the RNG-free `TargetClosest()`; C# draws `:44978` then
+//!    calls it `:44979`), then the FAR branch:
 //!    `Next(50, 151)` / `Next(150, 201)` (>1000) / `Next(100, 151)`
 //!    (>850), `Next(100, 251)` (direction-scaled X), `Next(-50, 51)`,
 //!    the CONDITIONAL `Next(100, 251)` Y-bias (only when
@@ -162,7 +163,7 @@
 
 use crate::npc::Npc;
 use crate::npc_ai_style64::{rect_distance, Ai64NpcView};
-use crate::npc_target::{target_closest, TargetCandidate};
+use crate::npc_target::{target_closest, TargetCandidate, NO_TARGET};
 use tr_core::particles::{Color, DustPool, SpawnCtx, DUST_SENTINEL};
 use tr_core::scene::get_lerp_value;
 use tr_core::tiledata::TILE_SOLID;
@@ -457,8 +458,11 @@ pub fn ai_065_butterflies(
         // RNG-free — the npc_target.rs port, unmodified).
         npc.local_ai[0] = rng.next_range(90, 240) as f32;
         target_closest(npc, world, ctx.players, true, 65, ctx.ticker);
-        // `:44980` — the horizontal gap to the (possibly new) target.
-        let p = &ctx.players[npc.target as usize];
+        // `:44980` — the horizontal gap to the (possibly new) target. A
+        // sentinel/stale `target` (255) or an empty player slice reads the
+        // C# inactive dummy slot instead of panicking (`Main.player` is a
+        // fixed 256 slots, `Main.cs:67021`).
+        let p = ctx.players.get(npc.target as usize).unwrap_or(&NO_TARGET);
         let (cx, _cy) = npc.center();
         let num17 = (cx - (p.x + p.width as f32 / 2.0)).abs();
         // `:44981-45001` — the FAR wander (>700, near-latch unset).

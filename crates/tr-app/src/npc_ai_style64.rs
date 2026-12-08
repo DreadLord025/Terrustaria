@@ -140,7 +140,7 @@
 #![allow(dead_code)] // WIRED by W4-c7 (the pool pass + axis 64); the witnesses stay as the audit cross-check
 
 use crate::npc::Npc;
-use crate::npc_target::{target_closest, TargetCandidate};
+use crate::npc_target::{target_closest, TargetCandidate, NO_TARGET};
 use tr_core::tiledata::TILE_SOLID;
 use tr_core::unified_random::UnifiedRandom;
 use tr_core::World;
@@ -324,8 +324,10 @@ pub fn ai_064_step(
         // `:34033`.
         npc.local_ai[0] = rng.next_range(60, 180) as f32;
         // `:34034` — the horizontal gap to the (possibly new) target's
-        // Center.X (float halves).
-        let p = &ctx.players[npc.target as usize];
+        // Center.X (float halves). A sentinel/stale `target` (255) or an
+        // empty player slice reads the C# inactive dummy slot instead of
+        // panicking (`Main.player` is a fixed 256 slots, `Main.cs:67021`).
+        let p = ctx.players.get(npc.target as usize).unwrap_or(&NO_TARGET);
         let (cx, _cy) = npc.center();
         let num960 = (cx - (p.x + p.width as f32 / 2.0)).abs();
         // `:34035-34055` — the FAR wander: > 700 px and the near-latch
