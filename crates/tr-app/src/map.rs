@@ -199,11 +199,13 @@ pub struct MapQuad {
 }
 
 /// The fullscreen map origin (`num`/`num2`, `Main.cs:55425-55430`): `pos` in tiles,
-/// `scale` in px/tile, `screen` in px.
+/// `scale` in px/tile, `screen` in px. The half-screen terms are the C#
+/// **integer** `Main.screenWidth / 2` / `screenHeight / 2` division
+/// (`:55427-55428`; the overlay repeats it at `:55575-55576`), not `screen * 0.5`.
 pub fn map_origin(pos: [f32; 2], scale: f32, screen: Vec2) -> [f32; 2] {
     [
-        screen.x * 0.5 - pos[0] * scale + 10.0 * scale,
-        screen.y * 0.5 - pos[1] * scale + 10.0 * scale,
+        ((screen.x as i32) / 2) as f32 - pos[0] * scale + 10.0 * scale,
+        ((screen.y as i32) / 2) as f32 - pos[1] * scale + 10.0 * scale,
     ]
 }
 
@@ -599,8 +601,11 @@ pub(crate) fn fullscreen_hover_name(
     let origin = map_origin(map.pos, map.scale, screen);
     let x = ((mouse.x - origin[0]) / map.scale + 10.0) as i32;
     let y = ((mouse.y - origin[1]) / map.scale + 10.0) as i32;
-    // `:55786-55802`: the drawable window `[10, width-10) x [10, height-19)`.
-    if x < 10 || x >= world.width - 10 || y < 10 || y >= world.height - 19 {
+    // `Main.cs:55295-55304,55601-55608,55787-55802`: the fullscreen draw
+    // window is `[10, maxTilesX-11) x [10, maxTilesY-20)` — the post-`num14`
+    // /`num15` bounds (`num14 = num8 - 1` then `num8 = min(num8, num14)`), not
+    // the minimap's `width-10`/`height-19`.
+    if x < 10 || x >= world.width - 11 || y < 10 || y >= world.height - 20 {
         return None;
     }
     let cell = map.tiles[world.index(x, y)];
@@ -698,7 +703,8 @@ pub struct WorldMap {
     /// the icon block (`:55625`).
     pub overlay_alpha: f32,
     /// `Main.mapTime` (`Main.cs:803`) — the countdown that gates the
-    /// lighting → map export (`LegacyLighting.cs:349`).
+    /// _legacy_ lighting → map export (`LegacyLighting.cs:349`); the modern
+    /// engine never reads it (`LightingEngine.cs:79-112`).
     map_time: i32,
     /// `Main.mapTimeMax` (`Main.cs:801`) — the refresh budget the countdown
     /// re-arms from; the gfx-quality loop writes it (`Main.cs:16995-17000`).
@@ -710,6 +716,14 @@ pub struct WorldMap {
     /// engine owns its own copy (`LegacyLighting.map_delay`, S1-E-19 wave B);
     /// this one gates the Color path's [`Self::update`].
     map_delay: i32,
+    /// `LightingEngine._state` (`LightingEngine.cs:13-20`, `:79-112`): the
+    /// 4-state `ProcessArea` cycle the modern engine advances every draw
+    /// (`MinimapUpdate` → `ExportMetrics` → `Scan` → `Blur`).
+    /// `ExportToMiniMap` runs only on `MinimapUpdate` (state 0) — once per 4
+    /// draws — so the Color path never reads the legacy `mapTime` budget;
+    /// `mapTime` stays for [`Self::legacy_light_export`]. Starts at 0
+    /// (`LightingEngine.cs:241`).
+    minimap_state: u8,
     /// Tiles revealed/changed since the last `take_dirty` (Task 6 uploads these).
     dirty: Vec<(i32, i32)>,
     /// The world-sized map texture exists (`ensure_map_texture` has run).
@@ -822,6 +836,7 @@ impl WorldMap {
             map_time: 0,
             map_time_max: 0,
             map_delay: 2, // `Main.cs:66504` (static ctor), `WorldGen.cs:6947`
+            minimap_state: 0, // `LightingEngine.cs:241`
             dirty: Vec::new(),
             uploaded: false,
             needs_full_upload: false,
@@ -879,7 +894,8 @@ impl WorldMap {
         self.overlay_alpha = map_alpha_clamp(self.overlay_alpha);
     }
 
-    /// Reveals from `light` on the `mapTime` cadence — the
+    /// Reveals from `light` on the `ProcessArea` 4-state cadence (export on
+    /// `MinimapUpdate`) — the
     /// `LightingEngine.ExportToMiniMap` rect (`LightingEngine.cs:246-270`):
     /// the engine's processed area shrunk 28 tiles on every side, intersected
     /// with the world bounds inset 40 and the scene area
@@ -914,27 +930,27 @@ impl WorldMap {
         scene: Option<&tr_core::scene::SceneMetrics>,
     ) {
         let _ = dt;
-        // `LightingEngine.cs:82-89`: the `MinimapUpdate` state's first-frames
-        // skip — while `mapDelay > 0` the engine decrements it INSTEAD of
-        // exporting (the static ctor arms 2, `Main.cs:66504`; the world-load
-        // reset re-arms it, `WorldGen.cs:6947`). The port's `update` is the
-        // Color path's export cadence, so the countdown rides its head.
+        // `LightingEngine.cs:79-112`: `ProcessArea` advances a 4-state cycle
+        // (`MinimapUpdate` → `ExportMetrics` → `Scan` → `Blur`) and calls
+        // `ExportToMiniMap` only on the `MinimapUpdate` state — once per 4
+        // draws. The modern engine never reads the legacy `mapTime` budget
+        // (its only reader is `LegacyLighting.cs:349`). The old gate re-armed
+        // `mapTime` from the gfx-quality budget (`Main.cs:16995-17000`), so it
+        // stalled the reveal up to `mapTimeMax + 1` frames at quality < 0.8 and
+        // ran 4× too often when `mapTimeMax == 0` (`Main.cs:61818-61821`).
+        if self.minimap_state != 0 {
+            self.minimap_state = (self.minimap_state + 1) % 4;
+            return;
+        }
+        self.minimap_state = 1;
+        // `LightingEngine.cs:81-89`: on the `MinimapUpdate` tick the engine
+        // decrements `Main.mapDelay` INSTEAD of exporting (the static ctor
+        // arms 2, `Main.cs:66504`; the world-load reset re-arms it,
+        // `WorldGen.cs:6947`).
         if self.map_delay > 0 {
             self.map_delay -= 1;
             return;
         }
-        // `Main.cs:61818-61821` — the C# decrements `mapTime` once per frame;
-        // `ExportToMiniMap` (`LightingEngine.cs:246-270`) is what the legacy
-        // engine runs when `mapTime == 0` (`LegacyLighting.cs:349`), re-arming
-        // it from `mapTimeMax` (`Main.cs:16995-17000`, the gfx-quality budget:
-        // 0 above quality 0.8). The port's frame calls this once per update, so
-        // the frame counter is the gate — the old `dt`-based 0.25 s timer was a
-        // fixed cadence that ignored the quality budget.
-        if self.map_time > 0 {
-            self.map_time -= 1;
-            return;
-        }
-        self.map_time = self.map_time_max;
         // `LightingEngine.cs:248`: `!Main.mapEnabled || processed area empty`.
         if !map_enabled || light.w <= 0 || light.h <= 0 {
             return;
@@ -1313,6 +1329,10 @@ impl WorldMap {
     /// Loads the explored tiles from `<world>.map` (`MapHelper.LoadMap`, invoked
     /// at world load). Returns `false` when the file is absent or does not match
     /// this world. The whole map texture is re-uploaded on the next `prepare`.
+    /// `WorldMap.Load`'s `!Main.mapEnabled` early return (`WorldMap.cs:180-183`)
+    /// is enforced by the live callers (`saveglue::load_map`,
+    /// `saveglue.rs:1072-1074`); moving it behind this seam would need a new
+    /// `map_enabled` parameter (a public signature change).
     pub fn load(&mut self, world: &World, path: &std::path::Path) -> bool {
         // `WorldMap.Load`'s `Lighting.Clear()` head (`WorldMap.cs:178`) is the
         // lighting engine's reset — the port's world-load path builds a fresh
@@ -1563,9 +1583,13 @@ impl WorldMap {
         // `Main.cs:55431-55485`: the wooden scroll frame (928x248).
         if let Some(uv) = r.uv("Map", 0.0, 0.0, 928.0, 248.0) {
             let rect = map_frame_rect(self.pos, self.scale, screen, world);
+            // `Main.cs:55484`: `new Rectangle((int)num27, (int)num28,
+            // (int)num29, (int)num30)` — XNA truncates every component toward
+            // zero; the sprite pos/size reach the GPU vertices raw, so the
+            // truncation has to happen here.
             r.push_map_back_sprite(
-                [rect[0], rect[1]],
-                [rect[2], rect[3]],
+                [rect[0] as i32 as f32, rect[1] as i32 as f32],
+                [rect[2] as i32 as f32, rect[3] as i32 as f32],
                 uv,
                 [1.0; 4],
             );
@@ -1600,6 +1624,11 @@ impl WorldMap {
 /// Version2) is rewritten here as v326, so the next save upgrades it in place
 /// (the C# never rewrites on load itself — it marks `loadMap` and the normal
 /// world save does the same upgrade).
+///
+/// `MapHelper.SaveMap`'s `!Main.mapEnabled` gate (`MapHelper.cs:3009`) is
+/// enforced by the live caller (`saveglue::save_map`, `saveglue.rs:1028-1030`);
+/// moving it behind this seam would need a new `map_enabled` parameter (a
+/// public signature change).
 pub fn save_map_file(
     world: &World,
     map: &[MapTile],
