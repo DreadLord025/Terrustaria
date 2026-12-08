@@ -313,15 +313,22 @@ fn item_span(text: &str, options: &str, original: &str) -> ChatSpan {
         if part.is_empty() {
             continue;
         }
-        let (kind, value) = part.split_at(1);
+        // `array[i][0]` + `array[i].Substring(1)` (`ItemTagHandler.cs:75-94`):
+        // the split is one CHARACTER, not one byte. A multi-byte first char
+        // (`[i/é:2]`) made `split_at(1)` panic on a non-char-boundary.
+        let mut chars = part.chars();
+        let Some(kind) = chars.next() else {
+            continue;
+        };
+        let value = chars.as_str();
         match kind {
-            "s" | "x" => {
+            's' | 'x' => {
                 if let Ok(v) = value.parse::<i64>() {
                     // `Utils.Clamp(result3, 1, item.maxStack)` (`:85-88`).
                     stack = v.clamp(1, def.max_stack.max(1) as i64) as u32;
                 }
             }
-            "p" => {
+            'p' => {
                 if let Ok(v) = value.parse::<i64>() {
                     // `Utils.Clamp(result2, 0, PrefixID.Count)` (`:95-98`);
                     // the C# accepts Count itself, so the setter's byte cast
