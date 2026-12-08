@@ -58,9 +58,13 @@
 //! The AI arm draws ZERO `Main.rand`. The kept draws, all on the
 //! `UpdateProjectiles` stream (`Main.cs:17775-17777`):
 //! - `StatusNPC` (`:11492`): ONE `Next(2,5)` — Venom 70, `60 *` the roll.
-//! - `Kill()` (`:75527`): 5× dust 171, each ONE `Next(1,10)` scale draw
-//!   (the bodies are the documented dust skip; the 377 SpiderHiver shares
-//!   the arm — the wiring caller gates the kind).
+//! - `Kill()` (`:75526-75532`): 5× dust 171. Each `Dust.NewDust` body
+//!   spends the six `Dust.cs:170-190` draws, then the C# line's explicit
+//!   `Next(1,10)` scale is the seventh — 35 per Kill. The bodies are the
+//!   documented visual skip; the stream still advances. The 377
+//!   SpiderHiver shares the arm (the wiring caller gates the kind); its
+//!   66×50 box only changes the discarded position values, because
+//!   `Next(n)` is one `Sample()` step for any `n`.
 //! - The egg hatch (`:77242-77251`): `Next(2,4)` count, `Next(5)` bonus
 //!   gate, then per spawn the X jitter `Next(-20,21)` BEFORE the Y jitter
 //!   (the C# named-argument list evaluates SpeedX then SpeedY).
@@ -92,7 +96,27 @@ fn kill(p: &mut Projectile) {
 /// `owner_active` is `Main.player[this.owner].active` (the port's
 /// single-player fold: the dispatch simulates only owner-matched slots,
 /// so the wiring caller passes the local player's presence).
+///
+/// The per-tick `gfxOffY` decay (`:16740-16764`) runs FIRST here: the C#
+/// applies it in `Update` before `this.AI()` (`:16775`), so it must see the
+/// pre-AI velocity and precede the arm's `Collision.StepUp` (`:29380`),
+/// which is what lifts `gfxOffY`. It therefore also runs on the
+/// owner-inactive kill tick, exactly as the C# does.
 pub fn spider_step(p: &mut Projectile, world: &World, npcs: &[Npc], owner_active: bool) {
+    // `:16740-16764` — the StepUp draw-lift decay (pre-AI, pre-StepUp).
+    let num = 1.0 + p.vel.x.abs() / 3.0;
+    if p.gfx_off_y > 0.0 {
+        p.gfx_off_y -= num * p.step_speed;
+        if p.gfx_off_y < 0.0 {
+            p.gfx_off_y = 0.0;
+        }
+    } else if p.gfx_off_y < 0.0 {
+        p.gfx_off_y += num * p.step_speed;
+        if p.gfx_off_y > 0.0 {
+            p.gfx_off_y = 0.0;
+        }
+    }
+    p.gfx_off_y = p.gfx_off_y.clamp(-16.0, 16.0);
     // `:29320-29324` — the owner-inactive kill (direct, not Kill()).
     if !owner_active {
         p.active = false;
@@ -219,28 +243,16 @@ pub fn spider_bounce(p: &mut Projectile, last_vel: Vec2) {
 /// bounce ([`spider_bounce`], `:18453-18463`, reached through the
 /// `!correctSlopeCollision` gate `:18398` — 379 is not `projPet`), then
 /// `UpdatePosition`'s `position += velocity` (`:19858`/`:20445`, 63 is not in
-/// the `:20435` skip list). The `gfxOffY` decay (`:16740-16764`) rides here
-/// per tick (the `pirate_movement` precedent). SKIPPED (ANALYSIS, the
-/// `pirate_movement`/sentry precedents): the `!correctSlopeCollision` slope
+/// the `:20435` skip list). The `gfxOffY` decay (`:16740-16764`) does NOT
+/// live here: the C# runs it in `Update` before `AI()`, so it belongs to
+/// [`spider_step`]'s preamble (ahead of the StepUp that lifts the value).
+/// SKIPPED (ANALYSIS, the `pirate_movement`/sentry precedents): the
+/// `!correctSlopeCollision` slope
 /// passes (`:17656-17698`/`:17850-17892` — the port's `tile_collision` is
 /// slope-aware in one pass), the `SwitchTiles` plate presses, the
 /// `ignoreDoors`/hoik parameters, and the blocked-move tile-cut prologue
 /// (`CanCutTiles` excludes 379, `:15329`, so it draws nothing there).
 pub fn spider_movement(p: &mut Projectile, world: &World) {
-    // `:16740-16764` — the StepUp draw-lift decay.
-    let num = 1.0 + p.vel.x.abs() / 3.0;
-    if p.gfx_off_y > 0.0 {
-        p.gfx_off_y -= num * p.step_speed;
-        if p.gfx_off_y < 0.0 {
-            p.gfx_off_y = 0.0;
-        }
-    } else if p.gfx_off_y < 0.0 {
-        p.gfx_off_y += num * p.step_speed;
-        if p.gfx_off_y > 0.0 {
-            p.gfx_off_y = 0.0;
-        }
-    }
-    p.gfx_off_y = p.gfx_off_y.clamp(-16.0, 16.0);
     if !p.tile_collide {
         // `:17476`'s gate — no tile pass, just the integrate.
         p.pos += p.vel;
@@ -276,12 +288,29 @@ pub fn spider_status_npc(npc: &mut Npc, rng: &mut dyn DropRng) {
 }
 
 /// `Kill()`'s 379/377 dust census (`Projectile.cs:75522-75532`): 5× dust
-/// 171, each drawing ONE `Next(1,10)` for its scale (`* 0.1f`). The dust
-/// BODIES are the documented skip (no draw layer); the five scale draws
-/// stay on the stream. The wiring caller gates the kind pair.
+/// 171. Each `Dust.NewDust` body spends the six `Dust.cs:170-190` draws
+/// (position X `Next(w-4)`, position Y `Next(h-4)`, velocity `Next(-20,21)`
+/// ×2, frame `Next(3)`, scale `Next(-20,21)`), then the C# line's explicit
+/// `Next(1,10)` scale is the seventh — 35 draws per Kill. The dust visuals
+/// are the documented skip; the stream advances none the less. The position
+/// ranges are the 379 box (14×10, [`SPIDER_DEFAULTS`]); the 377
+/// SpiderHiver's 66×50 box only changes the discarded values, because
+/// `Next(n)` is one `Sample()` step for any `n` — the count and stream
+/// position are box-independent. The wiring caller gates the kind pair.
 pub fn spider_kill_draws(rng: &mut dyn DropRng) {
+    // `Dust.cs:153-154` + `:165-168` — `num2 = max(width, 5)`,
+    // `num3 = max(height, 5)`.
+    let w = (SPIDER_DEFAULTS.0 as i32).max(5) - 4;
+    let h = (SPIDER_DEFAULTS.1 as i32).max(5) - 4;
     for _ in 0..5 {
-        let _ = rng.next_range(1, 10);
+        // `Dust.cs:170-190` — the six `Dust.NewDust` body draws.
+        let _ = rng.next_max(w); // position X (:170)
+        let _ = rng.next_max(h); // position Y (:171)
+        let _ = rng.next_range(-20, 21); // velocity X (:172)
+        let _ = rng.next_range(-20, 21); // velocity Y (:173)
+        let _ = rng.next_max(3); // frame.Y = 10 * Next(3) (:175)
+        let _ = rng.next_range(-20, 21); // scale (:190)
+        let _ = rng.next_range(1, 10); // the arm's own scale draw (`:75527`)
     }
 }
 
