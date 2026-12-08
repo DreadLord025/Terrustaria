@@ -10,8 +10,7 @@ use crate::npc::{Npc, NpcKind};
 
 /// The `NPCPortraits` rows for the ported roster: `(NPCID, base sheet
 /// stem, has a _shimmer variant)`. The bound/sleeping forms, the pets,
-/// the town slimes and the unported town humans (OldMan 37, Santa 142,
-/// SkeletonMerchant 453, Steampunker 178, Truffle 160, Pirate 229,
+/// the town slimes and the three unported town humans (Steampunker 178,
 /// Tavernkeep 550, Cyborg 209) have no ported kind — their rows ride the
 /// roster lanes. The Zoologist's four-way lycanthrope selector
 /// (`:6010-6012`) resolves in [`portrait_sheet_name`].
@@ -21,19 +20,24 @@ pub(crate) const PORTRAIT_ROWS: &[(u16, &str, bool)] = &[
     (19, "Portrait_ArmsDealer", true),
     (20, "Portrait_Dryad", true),
     (22, "Portrait_Guide", true),
+    (37, "Portrait_OldMan", true),
     (38, "Portrait_Demolitionist", true),
     (54, "Portrait_Clothier", true),
     (107, "Portrait_GoblinTinkerer", true),
     (108, "Portrait_Wizard", true),
     (124, "Portrait_Mechanic", true),
+    (142, "Portrait_Santa", true),
+    (160, "Portrait_Truffle", true),
     (207, "Portrait_DyeTrader", true),
     (208, "Portrait_PartyGirl", true),
     (227, "Portrait_Painter", true),
     (228, "Portrait_WitchDoctor", true),
+    (229, "Portrait_Pirate", true),
     (353, "Portrait_Stylist", true),
     (368, "Portrait_TravellingMerchant", true),
     (369, "Portrait_Angler", true),
     (441, "Portrait_TaxCollector", true),
+    (453, "Portrait_SkeletonMerchant", true),
     (588, "Portrait_Golfer", true),
     (633, "Portrait_Zoologista", true),
     (663, "Portrait_Princess", true),

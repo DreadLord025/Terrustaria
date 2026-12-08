@@ -289,8 +289,9 @@ fn parse_with_sections_created(data: &[u8], created: Option<i64>) -> Result<Load
 
 /// The shared body of [`parse`]/[`parse_with_sections`]: the world sections
 /// (header, tiles), the pointer sanity walk, then the load side of the
-/// section table. `importance` moves out of the table last, so it stays
-/// available to the pointer checks.
+/// section table. `table.importance` (the file's own bitmap) keys the tile
+/// decoder only; the persistent `World.frame_important` mirror is seeded from
+/// the compiled table (`Main.tileFrameImportant`, B3).
 fn parse_table(table: &mut SectionTable<'_>, created: Option<i64>) -> Result<LoadedWorld> {
     let data = table.data;
     let version = table.version;
@@ -395,7 +396,17 @@ fn parse_table(table: &mut SectionTable<'_>, created: Option<i64>) -> Result<Loa
     // --- the eight sections past the tiles (`LoadWorld_Version2:1781-1850`) --
     let sections = load_sections_checked(table, &world.name, world.world_id)?;
 
-    world.frame_important = std::mem::take(&mut table.importance);
+    // `Main.tileFrameImportant` (`Main.cs:1429`, filled at `:7232+`) is the
+    // persistent truth: `LoadFileFormatHeader` reads the file's bitmap into a
+    // LOCAL array that only keys the tile decoder (`WorldFile.cs:1929-1947`,
+    // passed to `LoadWorldTiles(reader, importance)` at `:1776`), while
+    // `SaveFileFormatHeader` writes the compiled table (`:1186`). Mirror the
+    // compiled table, not the file's per-version bitmap — otherwise a stale
+    // bitmap would drive the next save and every runtime `frame_important`
+    // test (B3).
+    world.frame_important = (0..crate::tiledata::TILE_COUNT)
+        .map(|kind| crate::tileobject::frame_important(kind as u16))
+        .collect();
     // `WorldFile.LoadWorld_LastMinuteFixes` (`WorldFile.cs:1854-1860`): a
     // pre-258 file still stores Illuminant as paint id 31 — the load converts
     // it to the Glow-coating bits before anything draws or lights the world
@@ -567,16 +578,42 @@ fn convert_old_tile_entities(world: &mut World) {
     }
 }
 
+/// `WorldGen.KillTile`'s reset tail (`WorldGen.cs:63885-63919`): clear the
+/// BLOCK state only — type, both frames, half-brick, block paint, block
+/// coating/glow (`ClearBlockPaintAndCoating`, `Tile.cs:904-909`) and the slope
+/// (the trailing `SquareTileFrame` clears it for an inactive cell,
+/// `WorldGen.cs:81338-81343`). The background wall, `wall_frame`, the liquid
+/// with its kind bits, the wires and the wall paint/coatings are never assigned
+/// by KillTile and survive (`WorldGen.cs:63885-63919`). Frame X/Y stay `-1`,
+/// the port's "recompute" sentinel.
+fn kill_tile_reset(world: &mut World, idx: usize) {
+    let t = world.tiles[idx];
+    let mut cleared = Tile {
+        wall: t.wall,
+        wall_frame: t.wall_frame,
+        liquid: t.liquid,
+        flags: t.flags & (FLAG_LIQUID_LAVA | FLAG_LIQUID_HONEY | FLAG_LIQUID_SHIMMER),
+        ..Default::default()
+    };
+    cleared.frame_x = -1;
+    cleared.frame_y = -1;
+    world.tiles[idx] = cleared;
+    // `ClearBlockPaintAndCoating` clears the block's Echo coat (extras `0x20`)
+    // but not `invisibleWall` (`0x40`) / `fullbrightWall` (`0x80`), which belong
+    // to the wall that survives (`Tile.cs:904-916`).
+    let extras = world.extras_at(idx);
+    world.set_extras_at(idx, extras & !0x20);
+}
+
 /// `WorldFile.ClearTempTiles` (`WorldFile.cs:629-641`): the transient
-/// `MagicalIceBlock` (127) and `MysticSnakeRope` (504) tiles are killed after
-/// a load (D1-17) — `WorldGen.KillTile` leaves air here, which is what the
-/// next save writes.
+/// `MagicalIceBlock` (127) and `MysticSnakeRope` (504) tiles are killed after a
+/// load (D1-17). `WorldGen.KillTile` removes only the block — the wall, the
+/// liquid and the wall paint/coatings behind it stay (`WorldGen.cs:63885-63919`).
 fn clear_temp_tiles(world: &mut World) {
     for i in 0..world.tiles.len() {
         let t = world.tiles[i];
         if t.active() && (t.kind == 127 || t.kind == 504) {
-            world.tiles[i] = Tile::default();
-            world.extras.remove(&(i as u32));
+            kill_tile_reset(world, i);
         }
     }
 }
@@ -618,7 +655,7 @@ fn fix_heart(world: &mut World, x: i32, y: i32) {
             && !crate::tiledata::TILE_SOLID.has(t.kind)
             && crate::tileobject::tile_cut(t.kind)
         {
-            world.tiles[idx] = Tile::default();
+            kill_tile_reset(world, idx);
         }
     }
     let mut a = world.tiles[below];
@@ -659,14 +696,15 @@ fn fix_heart(world: &mut World, x: i32, y: i32) {
 }
 
 /// `WorldGen.DestroyHeart` (`WorldGen.cs:52572-52590`): kills every active
-/// type-12 tile in the 2x2 heart block.
+/// type-12 tile in the 2x2 heart block. `KillTile` keeps the wall/liquid, so
+/// the reset is [`kill_tile_reset`], not a whole-`Tile` wipe.
 fn destroy_heart(world: &mut World, x: i32, y: i32) {
     for k in x..x + 2 {
         for l in y..y + 2 {
             if k < world.width && l < world.height {
                 let idx = world.index(k, l);
                 if world.tiles[idx].active() && world.tiles[idx].kind == 12 {
-                    world.tiles[idx] = Tile::default();
+                    kill_tile_reset(world, idx);
                 }
             }
         }

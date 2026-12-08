@@ -110,11 +110,13 @@ pub(crate) const SKYBLOCK_DENY_ALL_PASSES: &[&str] = &[
     "Water Plants",                   // :21973
 ];
 
-/// `Skyblock.denySomeGeneration` (`WorldGen.cs:3133-3147`) — the 22 passes
+/// `Skyblock.denySomeGeneration` (`WorldGen.cs:3133-3147`) — the 21 passes
 /// whose body gates on it. They run under a skyblock world ONLY when one of
 /// the eight micro-seeds below is on, or extraLivingTrees with none of them.
+/// `SmoothWorld` (`:16419`) is NOT one of them: its body has no
+/// `denySomeGeneration` wrapper (only its `addTeleporters` sub-branch does),
+/// so it runs on every skyblock world.
 pub(crate) const SKYBLOCK_DENY_SOME_PASSES: &[&str] = &[
-    "Smooth World",                       // WorldGen.cs:16419
     "Waterfalls",                         // :16610
     "Ice",                                // :16667
     "Life Crystals",                      // :16755
@@ -1599,7 +1601,7 @@ mod tests {
         assert!(!deny_some_generation(sky, trees));
         // A classic world never prunes via denySome.
         assert!(!deny_some_generation(SeedFlags::none(), MicroSeedFlags::none()));
-        assert_eq!(SKYBLOCK_DENY_SOME_PASSES.len(), 22);
+        assert_eq!(SKYBLOCK_DENY_SOME_PASSES.len(), 21);
     }
 
     /// spawnSolidifier/spawnShimmerPool: tenthAnniversary forces true,

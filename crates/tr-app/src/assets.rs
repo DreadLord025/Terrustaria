@@ -708,6 +708,19 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "Background_27",
         "Background_112",
         "Background_113",
+        // J5-5/6: the world-independent far-mountain rows `DrawSurfaceBG`
+        // asks for — the hallow "holy tiles" pair (`Main.cs:59487-59492`) and
+        // the corruption/crimson/hallow-3 Step1/2 rows (`Main.cs:59852,
+        // 59858, 59876, 59908, 59914, 59931, 59937`). Requested by
+        // `render/sky.rs:954-963`; before J5-5/6 these ids were never packed
+        // and every optional handle stayed `None`.
+        "Background_18",
+        "Background_19",
+        "Background_24",
+        "Background_25",
+        "Background_42",
+        "Background_246",
+        "Background_247",
         "Sun",
         // `DrawSunAndMoon`'s event suns (`Main.cs:62930-62937`): Sun3 the
         // eclipse sun, Sun2 the Sunglasses head (head == 12) sun; Extra_280
@@ -1106,6 +1119,11 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "Acc_Shield_10",
         "Acc_Shield_11",
         "Acc_Shield_12",
+        // The beard slots (`TextureAssets.AccBeard`, `ArmorIDs.Beard.Count`
+        // = 5, `AssetInitializer.cs:235-238`; files 1..4, index 0 empty). No
+        // draw arm consumes them yet, but the port carries the slot data
+        // (`id_tables.rs`'s `ARMOR_BEARD`), so the atlas must agree.
+        "Acc_Beard_1", "Acc_Beard_2", "Acc_Beard_3", "Acc_Beard_4",
         // The slot-driven accessory families (F6-23): `Images/Acc_Back_{n}`,
         // `Acc_Waist_{n}`, `Acc_Face_{n}`, `Acc_HandsOff_{n}`,
         // `Acc_HandsOn_{n}`, `Acc_Shoes_{n}`, `Acc_Balloon_{n}`,
@@ -1635,6 +1653,11 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "Extra_211",
         "UI/Cursor_0",
         "UI/Cursor_1",
+        // `TextureAssets.Cursors[2]` — the chat-share grab cursor
+        // (`ItemSlot.cs:611-614` sets `cursorOverride = 2` while
+        // `Main.drawingPlayerChat` and `canShareAt[context]`; drawn by the
+        // `case 2` arm of `Main.cs:45285-45309`).
+        "UI/Cursor_2",
         // The cursor-override sheets (`Main.cs:45285-45309`): 3 favourite,
         // 6 trash, 7 unequip/backpack, 8 from-chest, 9 to-chest, 10 sell
         // (`ItemSlot.cs:213-218`'s AlternateClickAction ids). W4-e19.
@@ -3442,7 +3465,11 @@ pub fn load_fonts() -> LoadedFonts {
         };
     };
 
-    let mut decoded: Vec<(String, tr_content::DynamicSpriteFont)> = Vec::new();
+    // One slot per name (the C# keeps five independent `FontAssets` slots —
+    // `AssetInitializer.cs:89-93`), so a failed decode leaves that slot empty
+    // instead of shifting every later font up by one.
+    let mut decoded: Vec<Option<tr_content::DynamicSpriteFont>> =
+        Vec::with_capacity(names.len());
     for name in names {
         let path = fonts_dir.join(format!("{name}.xnb"));
         match tr_content::load_font(&path) {
@@ -3453,12 +3480,15 @@ pub fn load_fonts() -> LoadedFonts {
                     font.pages.iter().map(|p| p.glyphs.len()).sum::<usize>(),
                     font.line_spacing
                 );
-                decoded.push((name.to_string(), font));
+                decoded.push(Some(font));
             }
-            Err(e) => log::warn!("font {name}: {e:#}"),
+            Err(e) => {
+                log::warn!("font {name}: {e:#}");
+                decoded.push(None);
+            }
         }
     }
-    if decoded.is_empty() {
+    if decoded.iter().all(Option::is_none) {
         return LoadedFonts {
             atlas: None,
             ui: None,
@@ -3473,7 +3503,7 @@ pub fn load_fonts() -> LoadedFonts {
     // sorts for packing but returns rects in input order), then bind each
     // font's glyphs to its pages' rects.
     let mut pages = Vec::new();
-    for (_, font) in &decoded {
+    for font in decoded.iter().flatten() {
         for pg in &font.pages {
             pages.push(tr_render::FontPageData {
                 width: pg.width,
@@ -3484,14 +3514,13 @@ pub fn load_fonts() -> LoadedFonts {
     }
     let font_atlas = tr_render::FontAtlas::build(pages);
     let mut rect_cursor = 0usize;
-    let mut bound = Vec::new();
-    for (_, font) in &decoded {
-        bound.push((build_ui_font(&font_atlas, font, rect_cursor), font));
+    let mut slots: [Option<UiFont>; 5] = [None, None, None, None, None];
+    for (i, font) in decoded.iter().enumerate() {
+        let Some(font) = font else { continue };
+        slots[i] = build_ui_font(&font_atlas, font, rect_cursor);
         rect_cursor += font.pages.len();
     }
-    let mut slots = bound.into_iter();
-    let [ui, item, death, combat_text, combat_crit] =
-        std::array::from_fn(|_| slots.next().and_then(|(f, _)| f));
+    let [ui, item, death, combat_text, combat_crit] = slots;
     LoadedFonts {
         atlas: Some(font_atlas),
         ui,
@@ -3874,9 +3903,13 @@ pub struct WallTex {
     pub frames: Vec<Option<FrameTex>>,
 }
 
-/// Wall autotile table dimensions (columns 0..=12, rows 0..=4).
+/// Wall autotile table dimensions (columns 0..=12, rows 0..=6). The
+/// `wallFrameLookup` cells fill 13 columns × 7 rows: the fourth cell of every
+/// mask (variant 3, the large-frame walls) sits at source row 5 or 6
+/// (`Framing.cs:119-138`, `Tile.wallFrameY` is `(bTileHeader3 & 7) * 36`,
+/// `Tile.cs:486`), so a 5-row table can never draw it.
 pub const WALL_COLS: usize = 13;
-pub const WALL_ROWS: usize = 5;
+pub const WALL_ROWS: usize = 7;
 
 /// Tree canopy + branch sheets for one foliage style.
 #[derive(Clone, Copy, Debug)]
@@ -4385,8 +4418,10 @@ pub struct Lookups {
     /// `GetBossHeadTextureIndex` resolves for it (`NPC.cs:7557-7585`).
     pub ui_boss_head: Option<tr_render::SheetRect>,
     /// `Images/UI/Cursor_0` / `Cursor_1`: the vanilla mouse cursor
-    /// (`Main.DrawCursor`; `[0]` normal, `[1]` smart).
-    pub cursor: [Option<tr_render::SheetRect>; 2],
+    /// (`Main.DrawCursor`; `[0]` normal, `[1]` smart). `[2]` is
+    /// `TextureAssets.Cursors[2]`, the chat-share grab cursor the click code
+    /// selects with `cursorOverride = 2` (`ItemSlot.cs:611-614`).
+    pub cursor: [Option<tr_render::SheetRect>; 3],
     /// `Images/UI/Cursor_{3,6,7,8,9,10}`: the cursor-override sheets
     /// (`Main.cs:45285-45309`), indexed by the override id minus 3 with the
     /// 4/5 gap collapsed — see [`Lookups::cursor_override`]. W4-e19.
@@ -4860,10 +4895,16 @@ pub struct Lookups {
 
 impl Lookups {
     /// The cursor-override sheet for a `Main.cursorOverride` id
-    /// (`Main.cs:45285-45309`): 3 favourite, 6 trash, 7 unequip/backpack,
-    /// 8 from-chest, 9 to-chest, 10 sell. Ids 4/5 (the grab/smart cursors)
-    /// are not override ids; anything else answers `None`. W4-e19.
+    /// (`Main.cs:45285-45309`): 2 the chat-share grab cursor
+    /// (`ItemSlot.cs:611-614`), 3 favourite, 6 trash, 7 unequip/backpack,
+    /// 8 from-chest, 9 to-chest, 10 sell. Ids 4/5 are not override ids;
+    /// anything else answers `None`. W4-e19.
     pub fn cursor_override(&self, id: i32) -> Option<tr_render::SheetRect> {
+        // Id 2 is the raw `TextureAssets.Cursors[2]` slot, not one of the
+        // collapsed override rows below.
+        if id == 2 {
+            return self.cursor[2];
+        }
         let slot = match id {
             3 => 0,
             6 => 1,
@@ -5083,7 +5124,7 @@ impl Lookups {
             ui_health_bar2: atlas.sheet("HealthBar2").copied(),
             ui_boss_bar: atlas.sheet("UI/UI_BossBar").copied(),
             ui_boss_head: atlas.sheet("NPC_Head_Boss_7").copied(),
-            cursor: [0, 1].map(|i| atlas.sheet(&format!("UI/Cursor_{i}")).copied()),
+            cursor: [0, 1, 2].map(|i| atlas.sheet(&format!("UI/Cursor_{i}")).copied()),
             cursor_overrides: [3, 6, 7, 8, 9, 10]
                 .map(|i| atlas.sheet(&format!("UI/Cursor_{i}")).copied()),
             wire_ui: std::array::from_fn(|i| atlas.sheet(&format!("UI/Wires_{i}")).copied()),
