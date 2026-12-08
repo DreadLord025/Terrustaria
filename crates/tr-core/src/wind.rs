@@ -18,9 +18,9 @@
 //!   is [`Wind::frozen`], an early-out AFTER the drift — only the target walk
 //!   skips (`Main.cs:58853-58854`); the Lantern Night early-out has its own
 //!   [`Wind::lanterns_up`] gate (`Main.cs:58856-58859`). The C# client sync /
-//!   menu pause returns BEFORE the drift (`Main.cs:58849-58852`) and is *not*
-//!   folded here: no client path exists in the port, and wiring one needs its
-//!   own early return above the easing.
+//!   menu pause returns AFTER the drift (`Main.cs:58850-58853`) and is *not*
+//!   folded here: no client path exists in the port, so wiring one needs its
+//!   own early return between the drift and the target walk.
 //! * [`Wind::update_rain`] takes the real 0..1 `Main.maxRaining` intensity
 //!   (`Main.cs:58832`); the world tick feeds it per dayRate iteration.
 //! * `world_surface` defaults to +infinity, which is treated as "not
@@ -77,9 +77,10 @@ pub struct Wind {
     /// While false the walk caps `|speed_target|` at 0.35.
     pub any_player_120_life: bool,
     /// Creative wind freeze: skip the target walk, but keep the drift above it
-    /// (`Main.cs:58853-58854`). This is *not* the C# client/menu early-out
-    /// (`Main.cs:58849-58852`), which returns before the drift — the port has
-    /// no client path, so wiring one needs its own return above the easing.
+    /// (`Main.cs:58854`). This is *not* the C# client/menu early-out
+    /// (`Main.cs:58850-58853`), which also returns after the drift — the port
+    /// has no client path, so wiring one needs its own return between the drift
+    /// and the target walk.
     pub frozen: bool,
     /// `LanternNight.LanternsUp` (`Main.cs:58856-58859`): the lantern-night
     /// early-out — its own return AFTER the creative-freeze gate, so the
@@ -225,7 +226,7 @@ impl Wind {
         // `if (!CreativePowerManager.Instance.GetPower<...>().Enabled) { ... }`
         // (`Main.cs:58853-58854`): the creative freeze skips the target walk
         // but not the drift above. The C# client/menu early-out
-        // (`Main.cs:58849-58852`) returns BEFORE the drift and is NOT folded
+        // (`Main.cs:58850-58853`) returns AFTER the drift and is NOT folded
         // here — no client path exists in the port (see `Wind::frozen`).
         if self.frozen {
             return;
