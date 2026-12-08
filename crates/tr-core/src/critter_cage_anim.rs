@@ -1285,8 +1285,8 @@ fn step_pufferfish(t: &mut CageTable, rand: &mut UnifiedRandom) {
             continue;
         }
         let num24 = 7;
-        let num25 = 5 * num24 * 5 + 8; // 133
-        let num26 = num25 - 8; // 125
+        let num25 = 5 * num24 * 5 + 8; // 183
+        let num26 = num25 - 8; // 175
         t.counter[i] += 1;
         if t.counter[i] < num26 {
             let mut num27 = t.counter[i] / num24;
