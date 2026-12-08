@@ -237,7 +237,8 @@ pub fn paint_coat_tile(world: &mut World, x: i32, y: i32, paint_coat_id: u8) -> 
             let i = world.index(x, y);
             world.tiles[i].flags &= !crate::tile::FLAG_FULLBRIGHT;
             world.set_invisible_block(x, y, false);
-            crate::framing::reframe_area(world, x, y, 1, false);
+            // `:44153` — `SquareTileFrame` (tile half only, no `Framing.WallFrame`).
+            crate::framing::reframe_tiles_area(world, x, y, 1, false);
         }
         1 => {
             if glow {
@@ -251,7 +252,8 @@ pub fn paint_coat_tile(world: &mut World, x: i32, y: i32, paint_coat_id: u8) -> 
                 return false;
             }
             world.set_invisible_block(x, y, true);
-            crate::framing::reframe_area(world, x, y, 1, false);
+            // `:44168` — `SquareTileFrame` (tile half only, no `Framing.WallFrame`).
+            crate::framing::reframe_tiles_area(world, x, y, 1, false);
         }
         _ => return false,
     }
@@ -281,7 +283,8 @@ pub fn paint_coat_wall(world: &mut World, x: i32, y: i32, paint_coat_id: u8) -> 
             }
             world.set_fullbright_wall(x, y, false);
             world.set_invisible_wall(x, y, false);
-            crate::framing::reframe_area(world, x, y, 1, false);
+            // `:44201` — `SquareWallFrame` (wall half only, no `WorldGen.TileFrame`).
+            crate::framing::reframe_walls_area(world, x, y, 1, false);
         }
         1 => {
             if glow {
@@ -294,7 +297,8 @@ pub fn paint_coat_wall(world: &mut World, x: i32, y: i32, paint_coat_id: u8) -> 
                 return false;
             }
             world.set_invisible_wall(x, y, true);
-            crate::framing::reframe_area(world, x, y, 1, false);
+            // `:44216` — `SquareWallFrame` (wall half only, no `WorldGen.TileFrame`).
+            crate::framing::reframe_walls_area(world, x, y, 1, false);
         }
         _ => return false,
     }
@@ -1075,11 +1079,18 @@ fn tile_frame_rect(world: &mut World, x: i32, y: i32, mx: std::ops::RangeInclusi
 /// `refuse_cue` is `Some` only on `ShiftTrapdoor`'s fall-through (`:51594`,
 /// the 9 at the clicked cell) — the in-arm `return false` refusals and the
 /// tall gate's refusals play NOTHING and leave it `None`.
+/// `wire_skips` carries the `Wiring.SkipWire` cells of the three
+/// `ShiftTrapdoor` blocks (`:51459-51464`, `:51501-51506`, `:51556-51561`).
+/// The C# only performs them when `Main.netMode != 1 && Wiring.running`; the
+/// port has no wiring flood on the interaction/MP-message callers, so they
+/// ride this seam (the `open_door` `wire_skips` convention) and the app layer
+/// inserts them only while `Wiring.running`.
 #[derive(Default)]
 pub struct ShiftResult {
     pub shifted: bool,
     pub object_drops: Vec<ObjectDrop>,
     pub refuse_cue: Option<(i32, i32)>,
+    pub wire_skips: Vec<(i32, i32)>,
 }
 
 /// `WorldGen.ShiftTrapdoor` (`WorldGen.cs:51447-51596`): the 2x2 open
@@ -1092,9 +1103,11 @@ pub struct ShiftResult {
 /// `cue_pos`); the fall-through refuse plays 9 (`:51594`) at the SNAPPED
 /// `(x, y)` — the refuse position is the caller's clicked cell for the
 /// wrong-kind fall-through (the snap only runs inside the arms). The
-/// `Wiring.SkipWire` quads (`:51459-51464` etc.) are the standing no-wiring
-/// skip; `cell_blocked` is the `Collision.EmptyTile(ignoreTiles: true)`
-/// entity half.
+/// The `Wiring.SkipWire` quads (`:51459-51464`, `:51501-51506`,
+/// `:51556-51561`) are collected into [`ShiftResult::wire_skips`] (the
+/// `open_door` seam); the caller inserts them only while `Wiring.running`
+/// (`Main.netMode != 1 && Wiring.running`). `cell_blocked` is the
+/// `Collision.EmptyTile(ignoreTiles: true)` entity half.
 pub fn shift_trapdoor(
     world: &mut World,
     x: i32,
@@ -1118,6 +1131,10 @@ pub fn shift_trapdoor(
             if !validate_tile_square(world, sx, sy, 2, 2, 386, &mut out.object_drops, &mut _gen_rng) {
                 return (out, None);
             }
+            // `:51459-51464` — `Wiring.SkipWire` x4 (the `netMode != 1 &&
+            // Wiring.running` block; collected for the caller's skip set).
+            out.wire_skips
+                .extend([(sx, sy), (sx, sy + 1), (sx + 1, sy), (sx + 1, sy + 1)]);
             if cell_blocked(sx, sy + 1) || cell_blocked(sx + 1, sy + 1) {
                 return (out, None);
             }
@@ -1146,8 +1163,8 @@ pub fn shift_trapdoor(
                 }
             }
             ensure_frame_important(world, 387);
-            // `:51486-51492` — the 4x3 TileFrame ring (m -1..=2, l -1..=2).
-            tile_frame_rect(world, sx, sy, -1..=2, -1..=2);
+            // `:51486-51492` — the 4x3 TileFrame ring (k -1..=2, l 0..=2).
+            tile_frame_rect(world, sx, sy, -1..=2, 0..=2);
             out.shifted = true;
             return (out, Some(cue));
         }
@@ -1159,6 +1176,9 @@ pub fn shift_trapdoor(
             if !validate_tile_square(world, sx, sy, 2, 2, 386, &mut out.object_drops, &mut _gen_rng) {
                 return (out, None);
             }
+            // `:51501-51506` — `Wiring.SkipWire` x4 on the TOP row pair.
+            out.wire_skips
+                .extend([(sx, sy - 1), (sx, sy), (sx + 1, sy - 1), (sx + 1, sy)]);
             if cell_blocked(sx, sy) || cell_blocked(sx + 1, sy) {
                 return (out, None);
             }
@@ -1219,6 +1239,10 @@ pub fn shift_trapdoor(
                 }
             }
         }
+        // `:51556-51561` — `Wiring.SkipWire` x4 (both open cells + the
+        // closing row's pair).
+        out.wire_skips
+            .extend([(sx, sy), (sx, sy + num3), (sx + 1, sy), (sx + 1, sy + num3)]);
             // `:51563` — the cue at (x*16+16, y*16).
             let cue = (sx * 16 + 16, sy * 16);
             // `:51564-51571` — the cut/drip tiles in the closing row die.
@@ -1542,7 +1566,10 @@ pub fn shift_tall_gate_with_drops(
     let Some(def) = crate::tileobject::def_for_tile(388) else {
         return false;
     };
-    let Some(data) = crate::tileobject::get_tile_data(def, style, 1) else {
+    // `:51733` — the C# 2-arg `GetTileData(388, point.X)` overload uses the
+    // default `alternate = 0` (the base def; `alternate--` makes it -1, so no
+    // alternate is selected, `TileObjectData.cs:5126,5150`).
+    let Some(data) = crate::tileobject::get_tile_data(def, style, 0) else {
         return false;
     };
     let full_h = data.coordinate_full_height();
@@ -1577,10 +1604,11 @@ pub fn shift_tall_gate_with_drops(
             touch(world, x, top + l);
         }
     }
-    // :51767-51773 — the `WorldGen.TileFrame` 3×(height+2) neighbourhood:
-    // gate cells keep their frames (frame-important), neighbours re-derive.
+    // :51767-51773 — the `WorldGen.TileFrame` ring: m -1..=1 (3 columns),
+    // n -1..=height (height + 2 rows); gate cells keep their frames
+    // (frame-important), neighbours re-derive.
     ensure_frame_important(world, target);
-    framing::reframe_area(world, x, top + height / 2, 2, false);
+    tile_frame_rect(world, x, top, -1..=1, -1..=height);
     true
 }
 
