@@ -97,10 +97,13 @@ fn npc_light_anchor(
         // `num111 = Remap(ai[0], 0, 60, 0, 1)`, squared, then
         // `AddLight(base.Top, num111*0.91, num111*0.82, num111*0.57)`
         // while positive. The ai[0] cycle counter scales the light.
+        // The C# gate is `if (num111 > 0f)`, so a NaN `ai[0]` (NaN fails
+        // every comparison) emits nothing — write the positive test, not
+        // its `<= 0` negation, to keep that NaN parity.
         NpcKind::LibrarianSkeleton => {
             let mut t = crate::projectile::get_lerp_value(0.0, 60.0, ai0);
             t *= t;
-            if t <= 0.0 {
+            if !(t > 0.0) {
                 return None;
             }
             (XAnchor::Top, [t * 0.91, t * 0.82, t * 0.57])
