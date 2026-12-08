@@ -1439,13 +1439,15 @@ pub struct WaterWetState {
 /// research/94 §6) — the C# quirks kept verbatim.
 ///
 /// RNG: the pass itself draws NOTHING — the case-19 pitch draw rides the
-/// caller (`Audio::play_liquid_change`), which draws it BEFORE `prepare`
-/// runs the attenuation gate and the playing guard. That is one extra
-/// draw on an out-of-range/muted merge vs the C# (which draws none); the
-/// stream is the seeded unobservable `style_random` stand-in
-/// (`docs/ANALYSIS.md`), so it has no gameplay impact. The C# order is
-/// gate-then-draw (`LegacySoundPlayer.cs:415,433,883-885`); the caller is
-/// the place to fix it.
+/// caller's `play` closure (`Audio::play_splash_sound`, wired to the
+/// `npcs_rng` `UpdateNPCs` stream at `world_sim/npcs.rs:9620-9622`),
+/// which runs the attenuation gate FIRST (`audio.rs:3646` `return None`
+/// on `play_sound(19, …).is_none()`), then the playing guard
+/// (`splash_case19` returns `None` before any draw, `sound.rs:552-555`),
+/// then the pitch draw (`sound.rs:564/567`). That is exactly the C#
+/// gate-then-draw order (`LegacySoundPlayer.cs:411-436`, then `:872-874`,
+/// then `:884/888`) with NO extra draw on an out-of-range/muted or
+/// playing-slot refusal.
 /// The dust bursts (`:93096-93118` etc.) are the documented visual skip
 /// (the dust lanes' territory, the E21f player-splash precedent); the
 /// exit velocity.X halving (`:93179`) rides [`WaterWetState::vx`] (the
