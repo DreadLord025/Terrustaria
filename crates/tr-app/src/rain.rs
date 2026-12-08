@@ -1878,13 +1878,15 @@ pub(crate) fn dust_in_cull_rect(position: Vec2, rect: (i32, i32, i32, i32)) -> b
 // `Main.snowing()` gates on `SceneMetrics.SnowTileCount`/`SurfaceAtmospherics`
 // (`Main.cs:13040`), not a camera-column probe.
 
-/// `Lighting.GetColor` for a world-space point, clamped to the computed light rect.
+/// `Lighting.GetColor` for a world-space point. A sample outside the processed
+/// light rect returns `Vector3.Zero` in the C# (`LightingEngine.cs:65-74`) —
+/// [`LightMap::get`] already does that, so the coordinates are not clamped.
 pub(crate) fn light_at(light: &LightMap, p: Vec2) -> [f32; 3] {
     if light.w <= 0 || light.h <= 0 {
         return [1.0; 3];
     }
-    let tx = ((p.x / tr_core::TILE_PX) as i32).clamp(light.x0, light.x0 + light.w - 1);
-    let ty = ((p.y / tr_core::TILE_PX) as i32).clamp(light.y0, light.y0 + light.h - 1);
+    let tx = (p.x / tr_core::TILE_PX) as i32;
+    let ty = (p.y / tr_core::TILE_PX) as i32;
     light.get(tx, ty)
 }
 

@@ -304,12 +304,14 @@ pub(crate) fn plan(
         let anchor = to_screen(d.position);
         if t == 331 {
             // `:38978-38990`: the four `±2` halo copies take
-            // `GetAlpha(dust.color)`, then the white centre copy.
+            // `GetAlpha(dust.color)`, then the white centre copy. The C# adds
+            // `zero` to the world position (`:38980-38999`) and scales it by
+            // the sprite transform, so the offset is `±2 * zoom` screen px.
             let halo =
                 tr_core::dust_table::get_alpha_with_globals(&d, d.color, globals, rng);
             for off in [[2.0f32, 0.0], [-2.0, 0.0], [0.0, 2.0], [0.0, -2.0]] {
                 out.push(quad_at(
-                    [anchor[0] + off[0], anchor[1] + off[1]],
+                    [anchor[0] + off[0] * zoom, anchor[1] + off[1] * zoom],
                     size,
                     uv,
                     halo,
