@@ -23,8 +23,9 @@
 //!    PhoenixQuivered/SeraphNecklaced per the itemID), the 300-tick
 //!    timeLeft cap. The `NetMessage.SendData(27)` (`:57818`) folds to
 //!    `net_update = true` (the pool's sync convention); the
-//!    `ParticleOrchestrator` request (`:57819-57823`) is the particle
-//!    layer's skip (no port layer, draws nothing).
+//!    `ParticleOrchestrator` request (`:57819-57823`) spawns no port
+//!    particle layer, but its cue and its `Main.rand` draws are kept —
+//!    see [`apply_harpy_charm`].
 //! 5. [`charm_tail`] (`Projectile.cs:57769-57793`): the AI_001 tail —
 //!    while charmed-and-unconsumed, the per-sub-step π turn toward the
 //!    1600-px LOS target, the <1 normalize and the <12 ×1.05 accel; a
@@ -37,14 +38,19 @@
 //! patterns survive the float round-trip exactly (1.4e-45 .. 1.1e-44,
 //! far from any arithmetic the ai[2] slot sees elsewhere).
 //!
-//! RNG: the producer and the tail draw NOTHING (`FindTargetWithLineOf-
-//! Sight` is a deterministic scan, `rotateTowards` pure trig) — the
-//! `UpdatePlayers`/`UpdateProjectiles` streams are untouched BY
-//! CONSTRUCTION. The PhoenixQuivered dust gate (`Projectile.cs:54005-
-//! 54011`, the `Next(3)` + the `NextVector2Circular(3,3)` pair + the
-//! `NextFloat` scale) is the ONE draw site the bits feed; it stays
-//! SKIPPED with the dust layer (the ai001_a/b/c/d/e convention — the
-//! 26f riders census row), so the bit-2 write is state-only here.
+//! RNG: the scan and the tail draw NOTHING (`FindTargetWithLineOf-
+//! Sight` is a deterministic scan, `rotateTowards` pure trig). The
+//! charm application is NOT draw-free, though: the landed
+//! `ParticleOrchestrator.Spawn_HarpyCharm` burns 36 (6166) / 71 (6180,
+//! 6181) `Main.rand` values (`ParticleOrchestrator.cs:529-532`,
+//! `:551-554`, `:561`), so [`apply_harpy_charm`] consumes the same
+//! count on the `UpdatePlayers` stream (its cue draws nothing —
+//! `Variations == 1`). The PhoenixQuivered dust gate
+//! (`Projectile.cs:54005-54011`, the `Next(3)` + the
+//! `NextVector2Circular(3,3)` pair + the `NextFloat` scale) is a
+//! separate draw site the bits feed; it stays SKIPPED with the dust
+//! layer (the ai001_a/b/c/d/e convention — the 26f riders census row),
+//! so the bit-2 write is state-only here.
 //!
 //! Wiring: [`charm_tail`] rides the END of every aiStyle-1 flight body
 //! (after the `flag8` clamp `:57753-57768`, before the movement — the
@@ -57,8 +63,9 @@
 //! port's split-frame fold, the `grant_ammo_mastery` precedent).
 
 use glam::Vec2;
-use tr_core::World;
+use tr_core::{UnifiedRandom, World};
 
+use crate::audio::Audio;
 use crate::npc::Npc;
 use crate::player::Player;
 use crate::projectile::{
@@ -84,18 +91,22 @@ pub(crate) fn bits(p: &Projectile) -> u32 {
 /// decrements while positive; at zero the effect scan runs. Called from
 /// `Player.Update`'s `Main.myPlayer == i` block (`:24558-24570`), between
 /// `Update_SnappingStone` (`:24564`, unported — the snapping-stone lane)
-/// and `Update_AmmoCycler` (`:24566`).
+/// and `Update_AmmoCycler` (`:24566`). `rng` is the `UpdatePlayers`
+/// stream `Main.rand` (the landed charm's `Spawn_HarpyCharm` draws,
+/// `ParticleOrchestrator.cs:529-561`); `audio` plays its cue (`:512`).
 pub(crate) fn update_harpy_charm(
     p: &mut Player,
     pool: &mut ProjectilePool,
     world: &World,
     npcs: &[Npc],
     local_owner: u8,
+    rng: &mut UnifiedRandom,
+    audio: &Audio,
 ) {
     if p.acc_harpy_charm_cooldown > 0 {
         p.acc_harpy_charm_cooldown -= 1;
     } else {
-        harpy_charm_effect(p, pool, world, npcs, local_owner);
+        harpy_charm_effect(p, pool, world, npcs, local_owner, rng, audio);
     }
 }
 
@@ -112,6 +123,8 @@ fn harpy_charm_effect(
     world: &World,
     npcs: &[Npc],
     local_owner: u8,
+    rng: &mut UnifiedRandom,
+    audio: &Audio,
 ) {
     // `:28450-28453` — the flag/cooldown gate.
     if !p.acc_harpy_charm || p.acc_harpy_charm_cooldown > 0 {
@@ -178,6 +191,8 @@ fn harpy_charm_effect(
             npcs,
             best_target as usize,
             item_id,
+            rng,
+            audio,
         );
         // `:28488` — the cooldown arms only on a landed charm.
         p.acc_harpy_charm_cooldown = cooldown;
@@ -189,8 +204,17 @@ fn harpy_charm_effect(
 /// `velocity *= 1f` no-op (`:57802`), the bit writes (`:57803-57813`)
 /// and the 300-tick life cap (`:57814-57817`). The `SendData(27)`
 /// (`:57818`) folds to `net_update`; the particle request (`:57819-
-/// 57823`) is the particle-layer skip (no draws).
-pub(crate) fn apply_harpy_charm(p: &mut Projectile, npcs: &[Npc], target: usize, item_id: u16) {
+/// 57823`) spawns no port particle layer, but keeps `Spawn_HarpyCharm`'s
+/// cue (`ParticleOrchestrator.cs:512`) and its `Main.rand` draws
+/// (`:529-532`, `:551-554`, `:561`).
+pub(crate) fn apply_harpy_charm(
+    p: &mut Projectile,
+    npcs: &[Npc],
+    target: usize,
+    item_id: u16,
+    rng: &mut UnifiedRandom,
+    audio: &Audio,
+) {
     let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
     // `:57798-57801` — maxChange π, the turn toward the NPC centre.
     p.vel = rotate_towards(center, p.vel, npc_center(&npcs[target]), std::f32::consts::PI);
@@ -212,6 +236,52 @@ pub(crate) fn apply_harpy_charm(p: &mut Projectile, npcs: &[Npc], target: usize,
     }
     // `:57818` — the sync send folds to the flag.
     p.net_update = true;
+    // `:57819-57823` — the `ParticleOrchestrator` request. The body is
+    // unported, but `Spawn_HarpyCharm` plays its cue
+    // (`ParticleOrchestrator.cs:512`) and then burns `Main.rand` in the
+    // fading/sparkle loops (`:529-532`, `:551-554`, `:561`), so those
+    // draws run here on the `UpdatePlayers` stream. Phoenix (6181) →
+    // `PhoenixQuiver` (Item20, 71 draws); Seraph (6180) →
+    // `SeraphNecklace` (Item39, 71 draws); else `HarpyCharm` (Item39,
+    // 36 draws).
+    play_harpy_charm_sound(audio, center, item_id);
+    harpy_charm_particle_draws(rng, item_id);
+}
+
+/// `ParticleOrchestrator.Spawn_HarpyCharm`'s cue
+/// (`ParticleOrchestrator.cs:478-485`, `:512`): `SoundID.Item39` at the
+/// arrow centre, or `SoundID.Item20` for the Phoenix Quiver (itemID
+/// 6181); the Seraph Necklace (6180) keeps Item39. Draw-free: both
+/// styles have `Variations == 1` and no pitch variance (`soundid.rs`),
+/// so the cue rolls no `Main.rand`.
+fn play_harpy_charm_sound(audio: &Audio, center: Vec2, item_id: u16) {
+    let cue = if item_id == 6181 { "Item20" } else { "Item39" };
+    audio.play_at(cue, center.x, center.y, 1.0);
+}
+
+/// `ParticleOrchestrator.Spawn_HarpyCharm`'s `Main.rand` draws
+/// (`ParticleOrchestrator.cs:472-591`), kept for stream parity although
+/// the particle bodies themselves are unported.
+///
+/// Per fading particle (`num2` loop `:514-535`, `num3` loop `:536-557`):
+/// `movementVector.RotatedByRandom` = 2 `NextDouble` (`Utils.cs:1697-
+/// 1700`) + `NextFloat` (`:529`/`:551`) + `NextFloat` (`:531`/`:553`) +
+/// `NextFloatDirection` (`:532`/`:554`) = 5 draws. `num2`=4 / `num3`=3
+/// (6166) and 8 / 6 (6180, 6181 — each `*= 2` at `:500-511`), plus the
+/// pretty sparkle's `Next(20, 40)` (`:561`): **36 draws (6166) / 71
+/// draws (6180, 6181)**. The two loops draw identically, so one
+/// `num2 + num3` pass preserves the count and order.
+fn harpy_charm_particle_draws(rng: &mut UnifiedRandom, item_id: u16) {
+    let doubled = item_id == 6180 || item_id == 6181;
+    let (num2, num3): (i32, i32) = if doubled { (8, 6) } else { (4, 3) };
+    for _ in 0..(num2 + num3) {
+        rng.next_double(); // RotatedByRandom (`Utils.cs:1697-1700`)
+        rng.next_double(); // RotatedByRandom
+        rng.next_float(); // `:529`/`:551` — the velocity scale
+        rng.next_float(); // `:531`/`:553` — the rotation
+        rng.next_float_direction(); // `:532`/`:554` — the rotation velocity
+    }
+    rng.next_range(20, 40); // `:561` — the pretty sparkle's time to live
 }
 
 /// `AI_001`'s Harpy-charm tail (`Projectile.cs:57769-57793`): the
