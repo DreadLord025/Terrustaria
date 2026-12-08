@@ -828,9 +828,10 @@ pub fn shimmer_clean_up(
                 if let Some(cell) = world.tile_mut(j, i) {
                     cell.wall = 0;
                 }
-                // `:34760` — Convert(j, i, 0, 3): the cleanse, size 3.
-                let mut _gen_rng = crate::UnifiedRandom::new(world.seed as i32);
-                crate::spread::convert_cleanse(world, j, i, 3, &mut _gen_rng);
+                // `:34760` — Convert(j, i, 0, 3): the cleanse, size 3, on the
+                // SAME Final Cleanup `genRand` stream as the jitter above
+                // (`:34761` -> `:55535`/`:55584`), not a per-cell re-seed.
+                crate::spread::convert_cleanse(world, j, i, 3, &mut rng.0);
             }
         }
     }
