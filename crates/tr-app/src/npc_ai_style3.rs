@@ -1,4 +1,4 @@
-//! W4-d22 (NPC aiStyle 3) — the shared `AI_003_Fighters` core
+﻿//! W4-d22 (NPC aiStyle 3) — the shared `AI_003_Fighters` core
 //! (`NPC.cs:55856-60298`), the phases the per-family walkers deferred:
 //!
 //! - the head `directionY` level-edge flip (`:55858-55861`);
@@ -126,7 +126,10 @@ pub(crate) fn claims(kind: NpcKind) -> bool {
             // Golem, Psycho, Possessed, Nailhead, Fritz, DrManFly,
             // GreekSkeleton, IceGolem, Eyezor, Gnome, ZombieMerman,
             // ChaosElemental, CreatureFromTheDeep, the Bone Throwers) are
-            // NO LONGER claimed — see the module header's F1 list.
+            // NO LONGER claimed — see the module header's F1 list. (This
+            // includes NpcKind::DesertScorpionWalk and the other style-40
+            // walk forms named by the anchors canary; their per-type arms
+            // are unported.)
             | NpcKind::PossessedArmor
             | NpcKind::AngryBones
             | NpcKind::BoneLee
@@ -590,3 +593,4 @@ mod tests {
         }
     }
 }
+
