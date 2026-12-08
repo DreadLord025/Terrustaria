@@ -54,9 +54,11 @@
 //!   `UpdateCollision` AFTER the arm) — the tail's velocity writes land on
 //!   the NEXT tick's integration (a one-tick lag on the wet buoyancy only;
 //!   the volley reads pre-integration velocity either way, the same value).
-//! * `Collision.CanHit(this, targetData)` folds to the port's centre-only
-//!   `can_hit_line` probe (`npc.rs:10065`'s convention — the target box
-//!   collapses to its centre point).
+//! * `Collision.CanHit(this, targetData)` is ported as the shared
+//!   `projectile::can_hit` Manhattan walk (`Collision.cs:376-379` →
+//!   `:386-478`) over the session candidate's full box, matching the
+//!   base-Hornet path (`npc.rs`'s `hornet_stinger_ladder`); it is not the
+//!   DDA `can_hit_line` and not a centre-point probe.
 //! * The `Item17` cue rides `wants_item_sounds` → the sim's POST-TICK drain
 //!   (the W-10 unicorn-tails placement), NOT the C#'s mid-AI call position
 //!   (`:50756`, before the same tick's charge rolls): the cue's pitch draw
@@ -85,8 +87,9 @@ use crate::npc_target::{target_closest, TargetCandidate};
 use tr_core::{UnifiedRandom, World};
 
 /// The tail arms' environment seam (the `Style14Env` shape): the session
-/// player slice for the wet arms' `TargetClosest`, the target reads for the
-/// volley's gates. `target_*` mirror `GetTargetData()`'s Player arm
+/// player slice for the wet arms' `TargetClosest` and the volley's
+/// `Collision.CanHit` box, the target reads for the volley's gates.
+/// `target_*` mirror `GetTargetData()`'s Player arm
 /// (`NPC.cs:50293-50301`); `target_is_player` false models
 /// `NPCTargetType.None` (flag2 stays true, the stealth gate skips, the
 /// fire gate's `Type != None` term fails).
@@ -194,7 +197,34 @@ pub fn style5_tail(npc: &mut Npc, env: &Style5TailEnv<'_>, rng: &mut UnifiedRand
         true
     };
     let (tcx, tcy) = env.target_center;
-    let can_hit = crate::projectile::can_hit_line(env.world, npc.x, npc.y, w, h, tcx, tcy, 0.0, 0.0);
+    // `Collision.CanHit(this, targetData)` (`Collision.cs:376-379`) forwards to
+    // the Manhattan `CanHit(Point…)` walk (`:386-478`), over the target's full
+    // `Position`/`Width`/`Height` box (`NPCAimedTarget`'s Player arm) — NOT the
+    // DDA `CanHitLine` and not a centre-point probe. The session candidate is
+    // the env's `target_center` source (single-player: slot 0 is the live
+    // player), so its box is the `targetData` box.
+    let can_hit = if env.target_is_player {
+        match env.players.first() {
+            Some(p) => crate::projectile::can_hit(
+                env.world,
+                npc.x,
+                npc.y,
+                w,
+                h,
+                p.x,
+                p.y,
+                p.width as f32,
+                p.height as f32,
+            ),
+            // No box carried: `Center = Position + Size/2`, so the full-box
+            // start cell is the same tile the centre point lands on.
+            None => crate::projectile::can_hit(env.world, npc.x, npc.y, w, h, tcx, tcy, 0.0, 0.0),
+        }
+    } else {
+        // `targetData.Type == None`: the gate's `Type != None` term already
+        // fails, and there is no target box to probe.
+        false
+    };
     if !(env.target_is_player && flag2 && can_hit) {
         npc.ai[1] = 0.0;
         return out;
