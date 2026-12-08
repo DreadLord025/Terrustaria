@@ -43557,6 +43557,13 @@ impl ProjectilePool {
                     luck,
                     local_owner,
                 );
+                // S1-P-i17 — `Kill()`'s type-514 Nail Gun arm
+                // (`Projectile.cs:76343-76375`): the dust census draws, the
+                // owner-gated 112x112 centre-snap + `penetrate = -1` +
+                // `ai[0] = 2`, then `Damage()` through the enlarged box.
+                if crate::projectile_ai_91_100::nail_kill(&mut self.slots[i], rng, local_owner) {
+                    self.damage_pve_boxed(i, npcs, doll_flags(player.as_deref()), rng, luck);
+                }
                 // S1-P-i28 — the thrown-consumable death hooks. The water
                 // bottles' splash conversion (`Kill()` `:77629-77645`), the
                 // beenade's bee burst (`:76431-76463`) and the molotov's
