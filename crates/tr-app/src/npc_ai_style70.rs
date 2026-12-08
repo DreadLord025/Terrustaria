@@ -109,10 +109,10 @@
 //! * The C# `alpha` is an `int` and `alpha -= 30` can go negative; the
 //!   port's `u8` saturates — moot, the unconditional `alpha = 50`
 //!   (`:34902`) overwrites both paths every tick.
-//! * `Vector2.Normalize` on a zero vector is NaN in XNA; the port uses
-//!   `normalize_or_zero` (the established `projectile.rs` convention).
-//!   Reachable only when the player centre exactly equals the bubble
-//!   centre; recorded in ANALYSIS.
+//! * `Vector2.Normalize` on a zero vector is NaN in XNA; the port mirrors
+//!   that with the unguarded `normalize_xna` (the style74 convention), so
+//!   an exact centre overlap yields the same NaN velocity as the C#
+//!   (`NPC.cs:34891`, `:34894`).
 //! * Difficulty: 371 is in `NPCID.Sets.NeedsExpertScaling` AND
 //!   `Sets.ProjectileNPC` (`ID/NPCID.cs:10447-10448`), so `ScaleStats`
 //!   runs but the `lifeMax < 6` bump is skipped (`:18160-18163` — the
@@ -131,8 +131,17 @@
 use glam::Vec2;
 
 use crate::npc::Npc;
-use crate::npc_target::{target_closest, TargetCandidate};
+use crate::npc_target::{target_closest, TargetCandidate, NO_TARGET};
 use tr_core::{UnifiedRandom, World};
+
+/// XNA `Vector2.Normalize()` — UNGUARDED: a zero vector gives NaN,
+/// exactly like the C# (the style74 `normalize_xna` precedent). The arm's
+/// launch (`NPC.cs:34891`) and per-tick homing (`:34894`) reads are the
+/// two sites.
+fn normalize_xna(v: Vec2) -> Vec2 {
+    let n = 1.0 / ((v.x * v.x + v.y * v.y) as f64).sqrt() as f32;
+    Vec2::new(v.x * n, v.y * n)
+}
 
 /// The Detonating Bubble's `SetDefaults` row (`NPC.cs:13719-13733`),
 /// verbatim. Fields the row does not write keep the `SetDefaults`
@@ -221,7 +230,7 @@ pub fn ai_style70(
         // `:34891` — Normalize(playerCenter - ourCenter + jitter) *
         // speed; the jitter draws X then Y (ctor argument order).
         let (cx, cy) = npc.center();
-        let p = &players[npc.target as usize];
+        let p = players.get(npc.target as usize).unwrap_or(&NO_TARGET);
         let pc = Vec2::new(
             p.x + p.width as f32 / 2.0,
             p.y + p.height as f32 / 2.0,
@@ -230,7 +239,7 @@ pub fn ai_style70(
             rng.next_range(-100, 101) as f32,
             rng.next_range(-100, 101) as f32,
         );
-        let launch = (pc - Vec2::new(cx, cy) + jitter).normalize_or_zero() * speed;
+        let launch = normalize_xna(pc - Vec2::new(cx, cy) + jitter) * speed;
         npc.vx = launch.x;
         npc.vy = launch.y;
         // `:34892`.
@@ -238,12 +247,11 @@ pub fn ai_style70(
     }
     // `:34894-34895` — the 40:20 homing blend toward the target.
     let (cx, cy) = npc.center();
-    let p = &players[npc.target as usize];
-    let aim = Vec2::new(
+    let p = players.get(npc.target as usize).unwrap_or(&NO_TARGET);
+    let aim = normalize_xna(Vec2::new(
         p.x + p.width as f32 / 2.0 - cx,
         p.y + p.height as f32 / 2.0 - cy,
-    )
-    .normalize_or_zero();
+    ));
     let blended = (Vec2::new(npc.vx, npc.vy) * 40.0 + aim * 20.0) / 41.0;
     npc.vx = blended.x;
     npc.vy = blended.y;
