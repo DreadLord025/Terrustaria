@@ -49,6 +49,10 @@ fn main() {
             missing.push(format!("malformed anchors.txt row: {line}"));
             continue;
         };
+        // Trim the marker too: `path`/`feature` are trimmed, and a row authored
+        // with spaces around the separators (`a.rs | fn x | feature`) would
+        // otherwise search for " fn x " and report the row missing forever.
+        let marker = marker.trim();
         let file = root.join(path.trim());
         println!("cargo:rerun-if-changed={}", file.display());
         match std::fs::read_to_string(&file) {
