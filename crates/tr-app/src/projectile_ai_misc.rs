@@ -717,7 +717,11 @@ pub(crate) fn flamelash_death_draws(p: &Projectile, rng: &mut dyn DropRng) {
         }
     }
     for _ in 0..20 {
-        // `:71474-71487` — the first dust's fadeIn float; the second draws none.
+        // `:71474-71487` — the first dust's `NextVector2Circular(1,1)`
+        // draws twice (`Utils.cs:1266-1269`), then its fadeIn float; the
+        // second dust draws none.
+        let _ = rng.next_float();
+        let _ = rng.next_float();
         let _ = rng.next_float();
     }
 }
@@ -760,8 +764,9 @@ pub(crate) fn rainbow_rod_death_draws(p: &Projectile, rng: &mut dyn DropRng) {
 }
 
 /// `Kill()`'s Nebula Blaze death census (`Projectile.cs:71995-72050`): one
-/// leading `SelectRandom` dust-type pick (`:71997`, `Next(5)` for 634 /
-/// `Next(3)` for 635 — `Utils.SelectRandom` draws `Next(choices.Length)`),
+/// leading `SelectRandom` dust-type pick (`:71997`, `Next(5)` for both kinds,
+/// then a second `Next(3)` re-roll for 635 — `Utils.SelectRandom` draws
+/// `Next(choices.Length)`),
 /// then the 40-iteration loop (`:72021-72041`): per step a SECOND type pick
 /// (`:72023`/`:72026`), the first dust's `RotatedByRandom` pair (2 floats) +
 /// `NextDouble` radius + `NextFloat` velocity (`:72029-72032`), the second
@@ -769,23 +774,39 @@ pub(crate) fn rainbow_rod_death_draws(p: &Projectile, rng: &mut dyn DropRng) {
 /// Then the 20-iteration tail (`:72042-72049`): per step a `RotatedByRandom`
 /// pair + one `NextFloat` velocity. The `NewDust` internals go with the pool.
 pub(crate) fn nebula_blaze_death_draws(kind: u16, rng: &mut dyn DropRng) {
-    // `:71997`/`:72008` — the leading SelectRandom (5 choices for 634, 3 for 635).
-    let _ = rng.next_range(0, if kind == 635 { 3 } else { 5 });
+    // `:71997`/`:72008` — the leading SelectRandom (5 choices for 634, 3 for
+    // 635). The 635 rolls the 5-set FIRST, then re-rolls the 3-set.
+    if kind == 635 {
+        let _ = rng.next_range(0, 5);
+        let _ = rng.next_range(0, 3);
+    } else {
+        let _ = rng.next_range(0, 5);
+    }
     for _ in 0..40 {
-        // `:72023`/`:72026` - the per-step type pick (same choice count).
-        let _ = rng.next_range(0, if kind == 635 { 3 } else { 5 });
-        // `:72029-72033` - first dust: `RotatedByRandom(2)` is ONE float,
-        // `NextDouble` the radius, `NextFloat` the velocity boost.
+        // `:72023`/`:72026` - the per-step type pick (the 635's double pick).
+        if kind == 635 {
+            let _ = rng.next_range(0, 5);
+            let _ = rng.next_range(0, 3);
+        } else {
+            let _ = rng.next_range(0, 5);
+        }
+        // `:72029-72033` - first dust: `RotatedByRandom(2)` is a TWO-draw
+        // pair (`Utils.cs:1697-1700`), `NextDouble` the radius, `NextFloat`
+        // the velocity boost.
+        let _ = rng.next_float();
         let _ = rng.next_float();
         let _ = rng.next_double();
         let _ = rng.next_float();
         // `:72034-72040` - second dust: same shape.
         let _ = rng.next_float();
+        let _ = rng.next_float();
         let _ = rng.next_double();
         let _ = rng.next_float();
     }
     for _ in 0..20 {
-        // `:72045-72048` - RotatedByRandom (ONE float) + the 0.6+0.6*NextFloat.
+        // `:72045-72048` - RotatedByRandom (a TWO-draw pair) + the
+        // 0.6+0.6*NextFloat.
+        let _ = rng.next_float();
         let _ = rng.next_float();
         let _ = rng.next_float();
     }
