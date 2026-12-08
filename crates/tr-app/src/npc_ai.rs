@@ -570,14 +570,17 @@ pub struct HoverParams {
     pub rotation: HoverRotation,
     /// `flag4`'s ±0.023 `ai[0]` bob drift (`NPC.cs:50446-50473`) with the
     /// ALWAYS-true gate (`(num7 > 100f) | flag4`, `:50450` — `flag4` lists
-    /// 619 at `:50446`). `true` only for the BloodSquid today; the other
-    /// presets keep `false` (their drift is the hover-family wiring wave's
-    /// — the bees run theirs kind-locally in `update_bee_hover`).
+    /// 619 at `:50446`). `true` only for the BloodSquid; the num8 kinds
+    /// (6/94/173/205) and the other flag4 kinds run their drift through the
+    /// `drift: HoverDrift` arm below, and the bees run theirs kind-locally
+    /// in `update_bee_hover`.
     pub bob_drift: bool,
     /// The <150px approach boost (`NPC.cs:50474-50478`): `velocity +=
     /// num4/num5 * 0.007` on the normalized aim when the snapped distance
-    /// `num7 < 150f` — the C# gate lists {6, 94, 173, 619}; only the
-    /// BloodSquid's preset carries it today.
+    /// `num7 < 150f` — the C# gate lists {6, 94, 173, 619}. Only the
+    /// BloodSquid's preset uses this flag; the num8 kinds 6/94/173 carry
+    /// the same blend through `drift: HoverDrift::EaterOfSouls` (205 is
+    /// num8 without the near pass).
     pub close_boost: bool,
     /// The BloodSquid's −0.3 rise (`NPC.cs:50485-50488`): the ELSE-if of
     /// the dead-target flee — `type == 619 && Center.Y > targetData.Center.Y
