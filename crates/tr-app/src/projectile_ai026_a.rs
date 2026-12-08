@@ -59,9 +59,10 @@
 //!   5-point approximation, ANALYSIS-documented since M4-PROJ-8).
 //! * `Main.myPlayer == owner → netUpdate = true` → no-op (single-player
 //!   port, the pool's standing convention).
-//! * `base.wet` → the slot carries no liquid-wet flags (the `:5473`
-//!   precedent), so the 774/1046 frame offsets read the `!wet` branch
-//!   always — ANALYSIS.
+//! * `base.wet` → the slot's `Projectile.wet`, filled by the generic
+//!   `projectile_wet::wet_block` every tick (the same previous-tick state
+//!   the C# reads at AI time), so the 774/1046 frame offsets gate on
+//!   `!p.wet` truthfully.
 //! * `Player.mount.Active && mount.CanFly` → `mount.is_active() &&
 //!   mount.can_fly()` (the port's `CanFly(player)` overload folds to the
 //!   table check, `mount.rs:2450`).
@@ -136,7 +137,7 @@ impl OwnerView {
             gfx_off_y: p.gfx_off_y,
             control_left: p.control_left,
             control_right: p.control_right,
-            control_up: p.control_jump, // the port's merged jump binding carries controlUp (W/ArrowUp feed control_jump — player.rs:2260-2264, the sleeping/sitting exit-mask precedent)
+            control_up: p.control_up, // `p.controlUp` (`Projectile.cs:59804`); the port's live `Player.control_up` is fed by `Action::Up` (`player.rs:12720`), distinct from `control_jump`
             control_down: p.control_down,
             mount_flying: p.mount.is_active() && p.mount.can_fly(),
         }
@@ -199,30 +200,11 @@ pub(crate) fn ai026_a_tick(
 }
 
 /// The per-type pet keep-alive block — death clears the player flag, a
-/// live flag pins `timeLeft = 2`. The `held` read precedes the clear, so
-/// a flag standing on the death tick still pins once (the C#'s order;
-/// the `ai_baby_bird` precedent `projectile.rs:7780-7793`).
+/// live flag pins `timeLeft = 2`. The C# clears the flag *first*, then a
+/// second `if` re-reads it (`Projectile.cs:58284-58294`), so a flag
+/// standing on the death tick is already false and does **not** pin.
 fn keep_alive(p: &mut Projectile, player: &mut Player) {
     let dead = player.dead;
-    // The `held` read precedes the clear — the C# reads the flag into the
-    // `if` before the death branch writes it.
-    let held = match p.kind {
-        BABY_EATER => player.eater,
-        BABY_SKELETRON_HEAD => player.skeletron,
-        BABY_HORNET => player.hornet,
-        TIKI_SPIRIT => player.tiki,
-        WISP => player.wisp,
-        ZEPHYR_FISH => player.zephyrfish,
-        SHARK_PUP => player.pet_flag_baby_shark,
-        LIL_HARPY => player.pet_flag_lil_harpy,
-        GLITTERY_BUTTERFLY => player.pet_flag_glittery_butterfly,
-        QUEEN_BEE_PET => player.pet_flag_queen_bee_pet,
-        DUKE_FISHRON_PET => player.pet_flag_duke_fishron_pet,
-        MOON_LORD_PET => player.pet_flag_moon_lord_pet,
-        DD2_BETSY_PET => player.pet_flag_dd2_betsy_pet,
-        PUFFERFISH => player.pet_flag_pufferfish,
-        _ => return,
-    };
     if dead {
         match p.kind {
             // `:58284-58294`
@@ -256,6 +238,26 @@ fn keep_alive(p: &mut Projectile, player: &mut Player) {
             _ => {}
         }
     }
+    // The flag is re-read *after* the death clear (the C# reads it in the
+    // second `if`), so a standing flag on the death tick sees the cleared
+    // value and does not pin.
+    let held = match p.kind {
+        BABY_EATER => player.eater,
+        BABY_SKELETRON_HEAD => player.skeletron,
+        BABY_HORNET => player.hornet,
+        TIKI_SPIRIT => player.tiki,
+        WISP => player.wisp,
+        ZEPHYR_FISH => player.zephyrfish,
+        SHARK_PUP => player.pet_flag_baby_shark,
+        LIL_HARPY => player.pet_flag_lil_harpy,
+        GLITTERY_BUTTERFLY => player.pet_flag_glittery_butterfly,
+        QUEEN_BEE_PET => player.pet_flag_queen_bee_pet,
+        DUKE_FISHRON_PET => player.pet_flag_duke_fishron_pet,
+        MOON_LORD_PET => player.pet_flag_moon_lord_pet,
+        DD2_BETSY_PET => player.pet_flag_dd2_betsy_pet,
+        PUFFERFISH => player.pet_flag_pufferfish,
+        _ => return,
+    };
     if held {
         p.time_left = 2;
     }
@@ -707,10 +709,13 @@ fn flyer_group_arm(p: &mut Projectile, world: &World, owner: &OwnerView, rng: &m
             p.sprite_direction = p.direction;
         }
         rate = 6;
-        // `!base.wet` — the port carries no wet flag (module doc), so the
-        // +4 offset always applies.
-        first += 4;
-        last += 4;
+        // `:59723-59728` — the +4 offset applies only when dry
+        // (`if (!base.wet)`); `p.wet` is the same previous-tick state the
+        // C# reads.
+        if !p.wet {
+            first += 4;
+            last += 4;
+        }
         p.rot = p.vel.x * 0.05 + (p.vel.y * -0.05).abs();
     }
     if kind == PUFFERFISH {
@@ -727,9 +732,12 @@ fn flyer_group_arm(p: &mut Projectile, world: &World, owner: &OwnerView, rng: &m
             last = 5;
             rate = 6;
         }
-        // `!base.wet` — the +6 offset always applies (module doc).
-        first += 6;
-        last += 6;
+        // `:59741-59753` — the +6 offset applies only when dry
+        // (`flag19 = !base.wet`), after the far-range 4/5 override.
+        if !p.wet {
+            first += 6;
+            last += 6;
+        }
         p.rot = p.vel.x * 0.05 + (p.vel.y * -0.05).abs();
     }
     // `:59756-59779` — the frame machines.
