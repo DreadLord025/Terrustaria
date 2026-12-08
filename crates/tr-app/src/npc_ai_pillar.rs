@@ -836,12 +836,12 @@ pub fn pillar_ai_step(
                 && player.y - npc.y < 700.0
             {
                 // :39376 — vector198 = Top + (-w*0.33, -20) +
-                // (w*0.66, 20) * RandomVector2(0, 1). `Top.X == position.X`
-                // (no `w*0.5` centre term). The X draw precedes the Y draw
-                // (Utils.cs:2431-2434). I9-23.
+                // (w*0.66, 20) * RandomVector2(0, 1). `Entity.Top.X` IS
+                // `position.X + width/2` (`Entity.cs:86-90`). The X draw
+                // precedes the Y draw (Utils.cs:2431-2434). I9-23.
                 let rx = rng.next_float();
                 let ry = rng.next_float();
-                let spawn_x = npc.x + (-w * 0.33) + w * 0.66 * rx;
+                let spawn_x = npc.x + w * 0.5 + (-w * 0.33) + w * 0.66 * rx;
                 let spawn_y = npc.y - 20.0 + 20.0 * ry;
                 // :39377 — -UnitY.RotatedByRandom(0.7853981852531433) *
                 // (7 + NextFloat*5). RotatedByRandom draws NextDouble()*max
@@ -870,16 +870,19 @@ pub fn pillar_ai_step(
     }
 }
 
-/// `WorldGen.SolidTile(x, y)` (`WorldGen.cs:69957-69974`): active, solid,
-/// not a solid top, not a half brick, no slope.
+/// `WorldGen.SolidTile` (`WorldGen.cs:70111-70126`): a null cell reads
+/// SOLID; otherwise the tile must be active, NON-actuated (`!inActive()`),
+/// solid, not a solid top, not a half brick, no slope.
 fn pillar_solid_tile(world: &World, x: i32, y: i32) -> bool {
-    world.tile(x, y).is_some_and(|t| {
-        t.active()
-            && tr_core::tiledata::TILE_SOLID.has(t.kind)
-            && !tr_core::tiledata::TILE_SOLID_TOP.has(t.kind)
-            && !t.half_brick()
-            && t.slope() == 0
-    })
+    let Some(t) = world.tile(x, y) else {
+        return true;
+    };
+    t.active()
+        && !t.inactive()
+        && tr_core::tiledata::TILE_SOLID.has(t.kind)
+        && !tr_core::tiledata::TILE_SOLID_TOP.has(t.kind)
+        && !t.half_brick()
+        && t.slope() == 0
 }
 
 /// `NPC.SpawnStardustMark_StardustTower` (`NPC.cs:43821-43907`): the
@@ -915,9 +918,11 @@ fn stardust_mark_tree(
     npc.ai[1] = (30 * rng.next_range(5, 16)) as f32;
     let num2 = rng.next_range(3, 6);
     let mut num3 = rng.next_range(0, 4);
-    // `list2.Add(Tuple.Create(base.Top - Vector2.UnitY * 120f, num2, 0))`.
+    // `list2.Add(Tuple.Create(base.Top - Vector2.UnitY * 120f, num2, 0))`:
+    // `Entity.Top.X` = `position.X + width/2` (`Entity.cs:86-90`).
+    let half_w = npc.size().0 * 0.5;
     let mut list2: Vec<(Vec2, i32, i32)> =
-        vec![(Vec2::new(npc.x, npc.y) + Vec2::new(0.0, -120.0), num2, 0)];
+        vec![(Vec2::new(npc.x + half_w, npc.y) + Vec2::new(0.0, -120.0), num2, 0)];
     let mut num5 = 0i32;
     let mut num6 = list2.len() as i32;
     let mut spawns: Vec<StardustMarkSpawn> = Vec::new();
@@ -1012,8 +1017,9 @@ fn vortex_attack_arms(
     {
         // `:39277` — `60 + Next(120)`.
         npc.ai[1] = (60 + rng.next_range(0, 120)) as f32;
-        // `:39278` — `Main.player[target].Top.ToTileCoordinates()`.
-        let mut point_x = (player.x / 16.0) as i32;
+        // `:39278` — `Main.player[target].Top.ToTileCoordinates()`:
+        // `Entity.Top` = `(position.X + width/2, position.Y)`.
+        let mut point_x = ((player.x + player.width * 0.5) / 16.0) as i32;
         let mut point_y = (player.y / 16.0) as i32;
         // `:39279` — `CountNPCS(428)+CountNPCS(427)+CountNPCS(426) < 14`.
         let ritual = roster.vortex_larva + roster.vortex_hornet + roster.vortex_queen < 14;
@@ -1078,7 +1084,11 @@ fn vortex_attack_arms(
             if !outside_player || !outside_tower {
                 continue;
             }
-            if world.tile(x, y).map_or(false, |t| t.active()) {
+            // `:39322` — `!Main.tile[x, y].nactive()` (actuated cells pass).
+            if world
+                .tile(x, y)
+                .is_some_and(|t| t.active() && !t.inactive())
+            {
                 continue;
             }
             let mut ok = true;
