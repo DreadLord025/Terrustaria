@@ -12,9 +12,14 @@
 //! `:56937`/`:63424` behind the tiles, gated on `Main.drawBackGore`) is
 //! PORTED as [`draw_behind`] — the drip rows outside frames 7..=9 draw
 //! in the tile pass's behind-tiles slot (`tiles.rs`, before the
-//! behind-tiles NPCs); the latch is re-derived from the pool predicate
-//! (no port static). The quads ride the G6-cached world range, keyed by
-//! `WorldFrameKey::back_gore`.
+//! behind-tiles NPCs). The `Main.drawBackGore` static (`Main.cs:393`) is
+//! carried in [`DRAW_BACK_GORE`]: the front [`draw`] re-latches it
+//! (`:21876`/`:21883-21886`) and the tile pass consumes it one frame
+//! later (`:63417-63421`; this frame's tile pass runs at `:62229`, before
+//! this frame's `DrawGore` at `:62282`), so a row transition trails the
+//! pool by one frame like the C#. The quads ride the G6-cached world
+//! range, keyed by `WorldFrameKey::back_gore` (the key reads the same
+//! latched predicate, so the gate rides the cache).
 //!
 //! Documented drops:
 //! - `LoadGore` (`Main.cs:59100-59106`) is a lazy texture request; the port
@@ -24,6 +29,8 @@
 //!
 //! The pool/update behaviour (S1-E-4) is untouched — this module only reads
 //! the slots; `DrawGore` has no kill-at-draw arm (unlike `DrawDust`).
+
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use glam::Vec2;
 use tr_core::gore::{GORE_SLOTS, Gore, GorePool, SpriteFrame};
@@ -144,10 +151,30 @@ pub(crate) fn draws_in_front(g: &Gore) -> bool {
         && (g.frame.current_row < 7 || g.frame.current_row > 9))
 }
 
-/// `Main.cs:21846-21854` (`DrawGoreBehind`'s walk gate): the drip rows
-/// OUTSIDE the fall frames 7..=9 — exactly the slots `DrawGore` skips
-/// while latching `Main.drawBackGore` (`:21883-21886`). W4-g12 doc-sweep.
-pub(crate) fn draws_in_back(g: &Gore) -> bool {
+/// `Main.drawBackGore` (`Main.cs:393`, default false): the behind pass's
+/// one-frame-late latch. `DrawGore` resets it and sets it on a behind-drip
+/// slot (`:21876`/`:21883-21886`); `DrawBackGore` reads it at the start of
+/// the next frame's tile pass and clears it (`:63417-63421`). A process
+/// static like the C# field — the draw fns are free functions without
+/// `App` access (the `debug_options::hide_water` precedent).
+static DRAW_BACK_GORE: AtomicBool = AtomicBool::new(false);
+
+/// The latched `Main.drawBackGore`.
+fn draw_back_gore() -> bool {
+    DRAW_BACK_GORE.load(Ordering::Relaxed)
+}
+
+/// Write the latch (`:21876`/`:21885` set it, `:63421` clears it).
+fn set_draw_back_gore(on: bool) {
+    DRAW_BACK_GORE.store(on, Ordering::Relaxed);
+}
+
+/// `Main.cs:21846-21854` (`DrawGoreBehind`'s per-slot walk gate): the drip
+/// rows OUTSIDE the fall frames 7..=9 — exactly the slots `DrawGore` skips
+/// while latching `Main.drawBackGore` (`:21883-21886`). This is the
+/// pool-state half only; the pass itself is gated by the one-frame-late
+/// latch in [`draws_in_back`]. W4-g12 doc-sweep.
+fn is_back_slot(g: &Gore) -> bool {
     // `:21846-21849`.
     if !g.active || g.gore_type <= 0 {
         return false;
@@ -156,6 +183,15 @@ pub(crate) fn draws_in_back(g: &Gore) -> bool {
     (g.gore_type as usize) < tr_core::gore_id::GORE_COUNT
         && tr_core::gore_id::is_drip(g.gore_type as usize)
         && (g.frame.current_row < 7 || g.frame.current_row > 9)
+}
+
+/// Whether the behind pass draws `g` on THIS frame: the latched
+/// `Main.drawBackGore` (`:63417-63421`, set by the previous frame's
+/// `DrawGore` walk) AND `DrawGoreBehind`'s per-slot gate
+/// (`:21846-21854`). `WorldFrameKey::back_gore_key` reads this same
+/// predicate, so the one-frame gate rides the cached world range.
+pub(crate) fn draws_in_back(g: &Gore) -> bool {
+    draw_back_gore() && is_back_slot(g)
 }
 
 /// One planned gore quad: the rotated top-left in screen px, the size, the
@@ -253,7 +289,9 @@ fn plan_quad_inner(
 
 /// `Main.DrawGore` (`Main.cs:21873-21907`): the 600-slot walk, the drip
 /// gate, the light sample at the source-rect centre and the tinted,
-/// rotated, scaled quad. Read-only over the pool.
+/// rotated, scaled quad. Read-only over the pool; the walk also re-latches
+/// `Main.drawBackGore` for the next frame's behind pass (`:21876`/
+/// `:21883-21886`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw(
     pool: &GorePool,
@@ -266,8 +304,14 @@ pub(crate) fn draw(
     zoom: f32,
     screen: Vec2,
 ) {
+    let mut back_latch = false;
     for i in 0..GORE_SLOTS {
         let g = pool.slot(i);
+        // `:21876`/`:21883-21886`: a behind-drip slot sets the
+        // `Main.drawBackGore` latch for the NEXT frame and is skipped here.
+        if is_back_slot(g) {
+            back_latch = true;
+        }
         // `:21879-21887`.
         if !draws_in_front(g) {
             continue;
@@ -294,6 +338,8 @@ pub(crate) fn draw(
         let q = plan_quad(g, sheet, lookups.atlas_size, tint, camera, zoom, screen);
         r.push_fx_sprite_rot(q.pos, q.size, q.uv, q.color, q.rot);
     }
+    // `:21876`/`:21885`: the walk's latch feeds the next frame's tile pass.
+    set_draw_back_gore(back_latch);
 }
 
 /// `Main.DrawGoreBehind` (`Main.cs:21842-21871`, W4-g12 doc-sweep): the
@@ -301,13 +347,14 @@ pub(crate) fn draw(
 /// are `:56934-56940` (the capture path: after `DrawWalls`/`DrawWoF`,
 /// before the behind-tiles NPCs; re-latches `drawBackGore = true` after
 /// drawing) and `:63275`/`:63415-63434` (the direct path: the latch
-/// consumed and cleared). The port's seam is the tile pass's
+/// consumed at `:63417-63421`). The port's seam is the tile pass's
 /// behind-tiles slot (before `draw_npcs(behindTiles: true)`), pushed
 /// into the world range in world pixels so the cached-range transform
-/// applies; the caller gates on the front pass's latch (any
-/// `draws_in_back` slot this frame — the port re-derives it per frame
-/// instead of carrying the C# static, a recorded equivalence: the
-/// latch is set by `DrawGore`'s walk over the same pool state).
+/// applies. The pass runs on the `Main.drawBackGore` latch
+/// ([`DRAW_BACK_GORE`]) set by the PREVIOUS frame's `DrawGore` walk and
+/// clears it as the C# direct path does (`:63421`), so a row transition
+/// trails the pool by one frame exactly like the C# (this frame's tile
+/// pass runs at `:62229`, before this frame's `DrawGore` at `:62282`).
 /// Read-only over the pool; the per-slot maths is `plan_quad_inner`'s
 /// `behind` arm (no 1217 nudge, the framed -2 lift kept).
 #[allow(clippy::too_many_arguments)]
@@ -319,6 +366,12 @@ pub(crate) fn draw_behind(
     style: &LightStyle,
     anim_time: f32,
 ) -> u32 {
+    // `:63417-63421`: the latch gates the whole pass (the previous frame's
+    // `DrawGore` walk set it; this frame's walk re-latches at the end of
+    // [`draw`]).
+    if !draw_back_gore() {
+        return 0;
+    }
     let mut quads = 0u32;
     for i in 0..GORE_SLOTS {
         let g = pool.slot(i);
@@ -363,6 +416,9 @@ pub(crate) fn draw_behind(
         r.push_sprite_rot(q.pos, q.size, q.uv, q.color, q.rot);
         quads += 1;
     }
+    // `:63421`: the direct path consumes the latch as it draws; the front
+    // [`draw`] re-latches it for the next frame.
+    set_draw_back_gore(false);
     quads
 }
 
