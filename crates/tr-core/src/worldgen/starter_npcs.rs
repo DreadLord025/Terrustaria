@@ -10,12 +10,16 @@
 //!
 //! RNG model: `NPC.NewNPC` → `GiveTownUniqueDataToNPCsThatNeedIt`
 //! (`NPC.cs:80839-80856`) → `getNewNPCName` (`:7276-7325`) draws
-//! `Language.RandomFromCategory(<Kind>Names, WorldGen.genRand)` — one name
-//! roll per town NPC. The pass draws it from its own `pass_rng("Guide")`
+//! `Language.RandomFromCategory(<Kind>Names, WorldGen.genRand)`. A legacy
+//! profile then discards that name and re-draws; the one variant profile in
+//! the starter set (the white bunny 656) instead rolls `Next(6)` and draws
+//! from the rolled `BunnyNames_<variant>` category (`Profiles.cs:214-222`) —
+//! three words in all. The pass draws from its own `pass_rng("Guide")`
 //! stream (the per-pass contract), so the insertion shifts no other step's
-//! ledger. The `TownNPCProfiles` variation rolls and the shimmered-town
-//! overrides are not ported (no profile table); the anniversary arms set
-//! their fixed names/variation indices verbatim.
+//! ledger. The `TownNPCProfiles` variant *selection* and the shimmered-town
+//! overrides are not ported (no profile table): the 656 name still resolves
+//! through `BunnyNames_White` whatever variant the bunny rolled. The
+//! anniversary arms set their fixed names/variation indices verbatim.
 //!
 //! Deviations (ANALYSIS "Starter NPCs (W4-d105)"):
 //! - The `BirthdayParty.CelebratingNPCs` list (`:19728+`) is runtime party
@@ -63,11 +67,13 @@ pub struct StarterNpc {
     pub direction: i32,
     pub given_name_key: &'static str,
     pub variation: i32,
-    /// The raw `RandomFromCategory` draw word (`LanguageManager.cs`:
-    /// `value[random.Next(value.Count)]`) — the App resolves it through
-    /// `lang::random_from_category(category, roll % size)` at
-    /// materialisation (tr-core has no localization singleton). Ignored
-    /// when `given_name_key` is non-empty (the fixed anniversary names).
+    /// The raw `RandomFromCategory` draw word (`LanguageManager.cs:419`:
+    /// `value[random.Next(value.Count)]`) — the App resolves it at
+    /// materialisation through `starter_npc_name` (tr-core has no
+    /// localization singleton). `Next(count)` is
+    /// `floor(roll / 2147483647 * size)`, NOT `roll % size`
+    /// (`UnifiedRandom.cs:134-141`, A7-18). Ignored when `given_name_key` is
+    /// non-empty (the fixed anniversary names).
     pub name_roll: u32,
 }
 
@@ -145,10 +151,16 @@ pub(crate) fn pass_starter_npcs(
     let good = flags.contains(SeedFlags::FOR_THE_WORTHY);
     let skyblock = flags.contains(SeedFlags::SKYBLOCK);
     let anniversary = flags.contains(SeedFlags::TENTH_ANNIVERSARY);
-    // `NPC.cs:80844-80848`: `getNewNPCName` draws once, and the
-    // `TownNPCProfiles` branch calls `profile.GetNameForVariant` which (for
-    // every legacy/variant profile) calls `getNewNPCName` AGAIN — the second
-    // word is the kept name. Every starter kind here has a profile.
+    // `NPC.cs:80844-80848`: `getNewNPCName` draws once, then the
+    // `TownNPCProfiles` branch calls `profile.RollVariation()` and
+    // `profile.GetNameForVariant`. Every starter kind here has a profile; the
+    // stacked/legacy/transformable profiles (`Profiles.cs:19-22`, `:83-86`,
+    // `:139-142`) roll variation 0 without a draw, so their kept name is the
+    // second word. The lone `VariantNPCProfile` starter is the white bunny
+    // (656, `TownNPCProfiles.cs:146-148`): `RollVariation` burns `Next(6)`
+    // (`Profiles.cs:214-217`) and `GetNameForVariant` draws the name from the
+    // rolled category (`:219-222`), so it spends three words and the third is
+    // the kept name.
     let mut name_draw = |rng: &mut super::Rng| -> u32 {
         let _ = rng.next_u32();
         rng.next_u32()
@@ -283,11 +295,26 @@ pub(crate) fn pass_starter_npcs(
                 (680, "SlimeNames_Purple.Slimefors", -1)
             } else {
                 // `NPC.boughtBunny = true` (`:19814`) — no World field yet
-                // (the module header's deviation); the variation-1 white
-                // bunny still lands.
+                // (the module header's deviation); the white bunny still
+                // lands, and the pass pins `townNpcVariationIndex = 1` after
+                // the spawn (`:19815`).
                 (656, "", 1)
             };
-            let name_roll = name_draw(rng);
+            // The bunny's `VariantNPCProfile` is the only starter profile
+            // that draws its variation: the pair's second word is that
+            // `Next(6)` (`Profiles.cs:214-217`), and the NEXT word is the
+            // kept name from the rolled `BunnyNames_<variant>` category
+            // (`:219-222`). The App still resolves 656 through
+            // `BunnyNames_White` (no profile table), so the word and the
+            // ledger are vanilla while the displayed name is the White one.
+            // The remix/drunk slimes use plain `LegacyNPCProfile`s and keep
+            // the two-word pair.
+            let name_roll = if kind == 656 {
+                let _variation_roll = name_draw(rng);
+                rng.next_u32()
+            } else {
+                name_draw(rng)
+            };
             push(
                 world,
                 StarterNpc {
