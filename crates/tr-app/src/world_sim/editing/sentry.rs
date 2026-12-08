@@ -289,7 +289,10 @@ fn consume_one_crystal(inventory: &mut [ItemSlot], equip: &mut crate::inv::Equip
         if slot.count > 0 && slot.kind == 3822 {
             slot.count -= 1;
             if slot.count == 0 {
-                slot.kind = 0;
+                // `SetDefaults(0)` (`Player.cs:9287`) resets the WHOLE item, so
+                // clear name and prefix too — a drained air cell must not keep
+                // fields from the crystal that was in it.
+                *slot = crate::item::EMPTY_SLOT;
             }
             return true;
         }
