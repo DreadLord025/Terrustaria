@@ -46,7 +46,7 @@ pub(crate) fn scan_scene(
         center,
         raining,
         sandstorm_happening,
-        player.shimmer_wet,
+        player.shimmering,
     )
 }
 
@@ -124,16 +124,28 @@ pub(crate) fn scan_scene_full(
         .tile(tile_center.0, tile_center.1)
         .is_some_and(|t| t.wall > 0);
     metrics.aggregate_tile_counts();
-    // `AddPlayerEffects` (`SceneMetrics.cs:747`): the local player's
-    // shimmering flag rides the metrics (`shimmerWet` = the center tile).
+    // `SceneState.cs:285`: `PerspectivePlayer.shimmering` — the buff-353
+    // absorbed-shimmer state (`Player.cs:11784-11786`), NOT the raw
+    // `shimmerWet` pool-contact latch (`:27731-27733`). The scan driver
+    // hands the player's flag in; the metric itself has no tile input.
     metrics.player_shimmering = player_shimmering;
     // `CalculateZones`' `ZoneUnderworldHeight`/`ZoneBeach` terms
     // (`SceneMetrics.cs:674,691`): `Main.UnderworldLayer` is `maxTilesY - 200`
     // (`Main.cs:2790`, `spawner::UNDERWORLD_LAYER`).
-    // `SceneMetrics.cs:682-684`: ZoneDungeon — the brick count, below the
-    // world surface, behind a dungeon wall at the scan centre.
+    // `SceneMetrics.cs:680-685`: ZoneDungeon — the brick count, below the
+    // `num` floor, behind a dungeon wall at the scan centre. `num` is
+    // `Main.worldSurface`, raised to `max(num, Main.dungeonY + 40)` on drunk
+    // worlds / when there is no world surface (`!isThereAWorldSurface` =
+    // `worldSurface <= 50`, `Main.cs:2788`).
+    let dungeon_floor = if world.seeds.contains(tr_core::seeds::SeedFlags::DRUNK)
+        || world.world_surface <= 50.0
+    {
+        world.world_surface.max(world.dungeon_y as f64 + 40.0)
+    } else {
+        world.world_surface
+    };
     if metrics.dungeon_tile_count >= tr_core::scene::thresholds::DUNGEON_TILE
-        && (metrics.tile_center.1 as f64) > world.world_surface
+        && (metrics.tile_center.1 as f64) > dungeon_floor
     {
         metrics.zone_dungeon = world
             .tile(metrics.tile_center.0, metrics.tile_center.1)
@@ -152,6 +164,11 @@ pub(crate) fn scan_scene_full(
     // tile's wall — the temple/granite/marble/hive/gem-cave zones and the
     // underground desert.
     metrics.calculate_wall_zones(world);
+    // `CalculateZones`' tail block (`SceneMetrics.cs:709-724`): the
+    // dual-dungeons 300-row downward rescan overrides the zone set. Runs after
+    // the wall zones (it re-derives `ZoneUndergroundDesert` from the centre
+    // wall) and before `AddPlayerEffects`, matching the C# order.
+    metrics.apply_dual_dungeon_zones(world);
     // `Main.maxTilesX`/`maxTilesY`: the `MoonlordDeathDrama` `Dead` walls
     // (`MoonlordDeathDrama.cs:29-31`, `:105`).
     metrics.world_tiles = (world.width, world.height);
@@ -493,7 +510,7 @@ pub(crate) fn update_scene(app: &mut App, dt: f32, screen: Vec2) {
             center,
             rain.is_raining(),
             sandstorm.happening,
-            player.as_ref().is_some_and(|p| p.shimmer_wet),
+            player.as_ref().is_some_and(|p| p.shimmering),
             Some(visual_area),
             npcs,
         )
@@ -539,20 +556,34 @@ pub(crate) fn update_scene(app: &mut App, dt: f32, screen: Vec2) {
                 world.downed_slime_king || world.downed_eoc,
             );
         }
-        // `ScreenDarkness.Update`'s `Main.npc[]` walk (`:17-32`): only the two
-        // kinds with an arm matter, and only while active. Duke Fishron (370)
-        // is not a ported `NpcKind` yet, so only the Wall of Flesh row exists.
+        // `SceneMetrics.AddPlayerEffects`' held-item arms (`:750-761`):
+        // holding a Water (148) / Peace (3117) / Shadow (5322) Candle raises
+        // the matching zone even with no candle tile in the window. The
+        // inventory lives on the App (`Player` carries no copy).
+        match app.inventory.get(app.selected).map(|slot| slot.kind) {
+            Some(148) => metrics.zone_water_candle = true,
+            Some(3117) => metrics.zone_peace_candle = true,
+            Some(5322) => metrics.zone_shadow_candle = true,
+            _ => {}
+        }
+        // `ScreenDarkness.Update`'s `Main.npc[]` walk (`:17-32`): both kinds
+        // with an arm — Duke Fishron (370, phase 10 or 9-with-timer) and the
+        // Wall of Flesh (113).
         metrics.screen_darkness_npcs = npcs
             .iter()
-            .filter(|n| n.hp > 0 && matches!(n.kind, NpcKind::WallOfFlesh))
+            .filter(|n| n.hp > 0 && matches!(n.kind, NpcKind::WallOfFlesh | NpcKind::DukeFishron))
             .map(|n| {
                 let (cx, cy) = n.center();
+                // `:19`/`:25`: the row's `Main.npc[i].type`.
+                let npc_type = if n.kind == NpcKind::DukeFishron { 370 } else { 113 };
                 tr_core::scene::ScreenDarknessNpc {
-                    npc_type: 113,
+                    npc_type,
                     center: [cx, cy],
                     // The C# fields this arm reads are `ai[0]`/`ai[2]` on the
-                    // 370 row and `localAI[1]` on this one; the port folds the
-                    // WoF abandonment ramp into `ai[0]` (`npc.rs:9160`).
+                    // 370 row and `localAI[1]` on the 113 one; the port folds the
+                    // WoF abandonment ramp into `ai[0]` (`npc.rs:9160`). The
+                    // Fishron machine writes the real `ai[0]`/`ai[2]` back
+                    // (`npc.rs:13139-13140`).
                     ai0: n.ai[0],
                     ai2: n.ai[2],
                     local_ai1: n.ai[0],
