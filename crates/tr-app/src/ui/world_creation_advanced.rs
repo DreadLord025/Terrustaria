@@ -255,7 +255,10 @@ pub fn hover_description(
     }
     if in_rect(mouse, random_rect(&info)) {
         return (
-            lang::text("UI.WorldDescriptionDefault_Title"),
+            // `Language.GetText(Description.Key + "_Title")` (`:373`):
+            // `UI.WorldCreationRandomizeSeedDescription_Title` = "Randomize"
+            // (`en-US.json:322`).
+            lang::text("UI.WorldCreationRandomizeSeedDescription_Title"),
             lang::text("UI.WorldCreationRandomizeSeedDescription"),
         );
     }
@@ -406,8 +409,10 @@ pub fn draw_screen(
         mouse,
     );
 
-    // The option grid.
+    // The option grid, clipped to the list's rect (`UIList`'s
+    // `OverflowHidden`, `UIList.cs:59`).
     let list = list_rect(&info);
+    r.push_clip(list);
     for i in 0..OPTION_TABLE.len() {
         let rect = option_rect(&list, i);
         let selected = draft.options_enabled[i];
@@ -429,6 +434,7 @@ pub fn draw_screen(
             glitch,
         );
     }
+    r.pop_clip();
 
     // The description panel (`AddDescriptionPanel`, `:309-358`): the
     // highlight slice, the title at 0.82 (PaddingLeft/Right 20,
