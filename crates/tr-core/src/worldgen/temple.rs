@@ -986,8 +986,8 @@ fn temple_corridors(
             let mut num33 = rng.range(r2.y, r2.bottom());
             if num31 == num2 - 1 {
                 // `:33695-33698`: the last room's target is its centre ± 10.
-                num32 = r2.x + r2.w / 2 + rng.range(-10, 11);
-                num33 = r2.y + r2.h / 2 + rng.range(-10, 11);
+                num32 = r2.x + r2.w / 2 + rng.range(-10, 10);
+                num33 = r2.y + r2.h / 2 + rng.range(-10, 10);
             }
             path = temple_pather(world, path, num32, num33, rng);
             if at_dest(path, num32, num33) {
@@ -1057,8 +1057,10 @@ fn temple_corridors(
 
 /// `WorldGen.outerTempled` (`WorldGen.cs:33409-33433`): if the cell is
 /// already temple brick (active 226) or unsafe wall (87) it is left alone;
-/// otherwise the first cell in the ± 6 square that is inactive with wall 87
-/// becomes the brick — the temple's outer skin converting the carved shell.
+/// otherwise the first inactive cell with wall 87 in the ± 6 square is only
+/// the *predicate* — the brick is written to the queried `(x, y)` cell
+/// (the C# `i = x; j = y;`), sealing the outer terrain column against a nearby
+/// carved cell.
 fn outer_templed(world: &mut World, x: i32, y: i32) {
     if !in_world(world, x, y, 0) {
         return;
@@ -1074,7 +1076,10 @@ fn outer_templed(world: &mut World, x: i32, y: i32) {
                 continue;
             };
             if !t.active() && t.wall == WALL_TEMPLE_UNSAFE {
-                brick_cell(world, i_x, j);
+                // `:33422-33423`: the C# reassigns the loop indices back to the
+                // queried cell, so the brick goes on `(x, y)`, not the found
+                // neighbour.
+                brick_cell(world, x, y);
                 return;
             }
         }
@@ -1082,8 +1087,8 @@ fn outer_templed(world: &mut World, x: i32, y: i32) {
 }
 
 /// The C#'s `num42..num45` bounds loop (`WorldGen.cs:33789-33817`): the union
-/// of every non-empty room rect (all walk rects qualify) — the value the
-/// sweeps iterate and the publication inflates by ± 10.
+/// of every non-empty room rect (all walk rects qualify). The caller inflates
+/// it by ± 10 before the sweeps and publishes the inflated value.
 fn temple_bounds(world: &World, rooms: &[TempleRoom]) -> Bounds {
     // `WorldGen.cs:33789-33792`: the C# seeds the four trackers with
     // `maxTilesX - 20` / `20` / `maxTilesY - 20` — a walk that rolls no room
@@ -1572,7 +1577,8 @@ fn temple_spikes(world: &mut World, rooms: &[TempleRoom], b: Bounds, rng: &mut s
             let mut flag6 = false;
             if rng.range(0, 2) == 0 {
                 // The vertical spike staircase.
-                let num98 = if rng.range(0, 2) == 0 { 1 } else { -1 };
+                // `:34083-34087`: `num98 = 1; if (Next(2) == 0) num98 = -1`.
+                let num98 = if rng.range(0, 2) == 0 { -1 } else { 1 };
                 let mut y = num97;
                 // `WorldGen.cs:34088` — `for (; !Main.tile[num96, num97].active();
                 // num97 += num98)`. Vanilla's temple rooms are always enclosed, so
@@ -1645,7 +1651,8 @@ fn temple_spikes(world: &mut World, rooms: &[TempleRoom], b: Bounds, rng: &mut s
                 }
             } else {
                 // The horizontal spike staircase.
-                let num105 = if rng.range(0, 2) == 0 { 1 } else { -1 };
+                // `:34154-34158`: the same `num105 = 1; if (Next(2) == 0) -1`.
+                let num105 = if rng.range(0, 2) == 0 { -1 } else { 1 };
                 let mut x = num96;
                 // `WorldGen.cs:34159` — the same unbounded `for` scan sideways.
                 // Stop at the world edge; a room that opens to the boundary has
@@ -2916,21 +2923,28 @@ pub(crate) fn pass_lihzahrd_temple(
     make_temple_generate_bricks(world, &walk.rooms);
     carve_room_interiors(world, &walk.rooms, rng);
     temple_corridors(world, &walk, (cx, cy), rng);
-    // `:33788-33817`: the room-union bounds (inflated ± 10 at publication).
+    // `:33788-33817`: the room-union bounds, inflated ± 10 **before** the
+    // sweeps, which is also the value published at the end.
     let bounds = temple_bounds(world, &walk.rooms);
-    outer_templed_sweeps(world, bounds);
+    let inflated = Bounds {
+        left: bounds.left - 10,
+        right: bounds.right + 10,
+        top: bounds.top - 10,
+        bottom: bounds.bottom + 10,
+    };
+    outer_templed_sweeps(world, inflated);
     shaft_and_door(world, (cx, cy), walk.start_dir, rng);
-    temple_cleaner_sweeps(world, bounds);
-    temple_widen(world, bounds);
+    temple_cleaner_sweeps(world, inflated);
+    temple_widen(world, inflated);
     let (l_altar_x, l_altar_y) = altar_spot(world, &walk.rooms, rng);
     temple_spikes(world, &walk.rooms, bounds, rng);
-    // `:34231-34235`: the publication — the filled extent ± 10, the final
-    // walk count and the altar anchor.
+    // `:34231-34235`: the publication — the filled extent (already inflated),
+    // the final walk count and the altar anchor.
     TempleBounds {
-        t_left: bounds.left - 10,
-        t_right: bounds.right + 10,
-        t_top: bounds.top - 10,
-        t_bottom: bounds.bottom + 10,
+        t_left: inflated.left,
+        t_right: inflated.right,
+        t_top: inflated.top,
+        t_bottom: inflated.bottom,
         t_rooms: walk.rooms.len() as i32,
         l_altar_x,
         l_altar_y,
