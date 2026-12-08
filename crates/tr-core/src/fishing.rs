@@ -224,10 +224,18 @@ pub fn get_fishing_pond_width(world: &World, x: i32, y: i32) -> (i32, i32) {
     (min_x, max_x)
 }
 
+/// `WorldGen.SolidTile(int, int)` (`WorldGen.cs:70111-70131`): a platform
+/// (`tileSolidTop`), half-brick, sloped or inactive tile is NOT solid for
+/// the pond scan.
 fn solid(world: &World, x: i32, y: i32) -> bool {
-    world
-        .tile(x, y)
-        .is_some_and(|t| t.active() && crate::tiledata::TILE_SOLID.has(t.kind) && t.flags & crate::tile::FLAG_INACTIVE == 0)
+    world.tile(x, y).is_some_and(|t| {
+        t.active()
+            && crate::tiledata::TILE_SOLID.has(t.kind)
+            && !crate::tiledata::TILE_SOLID_TOP.has(t.kind)
+            && !t.half_brick()
+            && t.slope() == 0
+            && !t.inactive()
+    })
 }
 
 /// The pond scan's `WorldGen.SolidTile` test, public for the chum
