@@ -266,6 +266,16 @@ impl App {
     /// S1-B-3 — the in-game pause gate (`Main.cs:17194-17201`). Yields the
     /// frame's `game_paused`.
     fn in_world_pause_gates(&mut self) -> bool {
+        // `Main.reforgeCooldown`'s decrement (`Main.cs:17121-17124`): the C#
+        // ticks it once per update ABOVE the pause gate (`:17194`), so an
+        // auto-paused inventory/reforge menu still counts the 60-tick
+        // top-tier lockout down. Per-update head, like the `team_cooldown`
+        // countdown (`frame.rs:215`); the world step no longer decrements it
+        // (`world_sim/npcs.rs`), which only ran while unpaused and would
+        // double-count here on a normal frame.
+        if self.reforge_cooldown > 0 {
+            self.reforge_cooldown -= 1;
+        }
                 let paused = self.can_pause_game();
                 if paused {
                     self.do_update_while_paused();

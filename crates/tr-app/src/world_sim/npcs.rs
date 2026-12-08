@@ -7515,10 +7515,10 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     // + the report refresh before the spawn pass.
     check_invasion_progress_display(app);
     app.attack_cd = (app.attack_cd - dt).max(0.0);
-    // `Main.reforgeCooldown`'s decrement (`Main.cs:17121-17123`) lives in
-    // `App::update_reforge_menu` (the frame head), NOT here: the C# ticks it
-    // above the pause gate, so a paused menu still counts it down. A copy on
-    // this gated step would also double-decrement on a normal step.
+    // `Main.reforgeCooldown`'s decrement (`Main.cs:17121-17123`) lives at the
+    // pre-pause frame head (`in_world_pause_gates`, world.rs), NOT here: the
+    // C# ticks it above the pause gate, so a paused menu still counts it
+    // down. A copy on this gated step would double-decrement on a normal step.
     // `CoinLossRevengeSystem.Update` (:382-389) + the 60-tick purge of the
     // expired markers (`Main.cs:17758`'s call order).
     app.revenge_tick += 1;
