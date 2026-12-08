@@ -480,7 +480,9 @@ pub fn check_drowning(n: &mut Npc, world: &World, rng: &mut UnifiedRandom) {
                     // cosmetic `last_hit_dir` residual.
                     let mut dmg =
                         tr_core::damage::strike_npc_damage(2, n.defense(), false);
-                    let mult = n.kind.taken_damage_multiplier();
+                    // `NPC.takenDamageMultiplier` (`:81244-81246`) is the LIVE
+                    // instance field, not the kind default.
+                    let mult = n.taken_damage_multiplier;
                     if mult > 1.0 {
                         dmg = (dmg as f32 * mult) as i32;
                     }
