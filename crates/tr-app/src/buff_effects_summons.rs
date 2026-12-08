@@ -257,8 +257,11 @@ pub fn apply_summon_effect_arm(
 /// `DelBuff(j); j--` rescan (`:10482-10483` etc.): after a delete the
 /// compaction shifts the later buffs left, so index `j` is re-examined.
 /// The timer tick already ran (`buffs.rs::update_buffs_tick`, the `:9869`
-/// head); the guard mirrors `:9871-9874`. 62 keeps its own timer; every kept
-/// summon slot refreshes to 18000 (`:10502` etc.).
+/// head); the C# skip is `:9867`'s `buffTime[j] <= 0`, evaluated BEFORE the
+/// decrement, so post-decrement slots keep the tick that just reached 0:
+/// the guard here must be `< 0` (the live twins at
+/// `buff_frame_wiring.rs:239` / `player.rs:8431`). 62 keeps its own timer;
+/// every kept summon slot refreshes to 18000 (`:10502` etc.).
 pub fn run_summon_buff_chain(
     slots: &mut BuffSlots,
     e: &mut SummonEffects,
@@ -267,7 +270,9 @@ pub fn run_summon_buff_chain(
     let mut j = 0usize;
     while j < MAX_BUFFS {
         let buff = slots.buff_type[j];
-        if buff <= 0 || slots.buff_time[j] <= 0 {
+        // `:9867-9870` pre-decrement `<= 0` becomes `< 0` on post-decrement
+        // slots: a buff that fell to 0 this tick still runs its arm.
+        if buff <= 0 || slots.buff_time[j] < 0 {
             j += 1;
             continue;
         }
