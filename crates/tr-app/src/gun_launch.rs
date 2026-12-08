@@ -177,7 +177,10 @@ pub(crate) fn fire(
     // siblings at `:47225-47228` are i28/i16's lanes.)
     if kind == 5117 {
         let p = app.player.as_ref().expect("launch_frame returned Some");
-        frame.spawn.y = p.y + (crate::player::HEIGHT as i32 / 3) as f32;
+        // `base.height` is the LIVE box (`SetMount` grows it: 42 → 52 on the
+        // cart, `Mount.cs:6264-6277`), and the C# `base.height / 3` divides
+        // the int box — 52 gives 17, not the 42-px constant's 14.
+        frame.spawn.y = p.y + (p.height as i32 / 3) as f32;
         let mut num4 = world_pos.x - frame.spawn.x;
         let mut num5 = world_pos.y - frame.spawn.y;
         let mut num6 = (num4 * num4 + num5 * num5).sqrt();
@@ -255,15 +258,30 @@ pub(crate) fn fire(
         // `X`/`Y` arguments are the spawn CENTRE (`position = X - w/2,
         // Y - h/2`); the pool's seam takes the top-left, so convert here
         // exactly like the C#. Every `Shot` above carries the C# centre.
-        let (half_w, half_h) = crate::projectile::proj_data(shot.kind)
-            .map_or((0.0, 0.0), |d| (d.w * 0.5, d.h * 0.5));
+        let data = crate::projectile::proj_data(shot.kind);
+        let (half_w, half_h) = data.map_or((0.0, 0.0), |d| (d.w * 0.5, d.h * 0.5));
+        // `Projectile.NewProjectile`'s aiStyle-1 spawn clamp
+        // (`Projectile.cs:10895-10902`): an arrow/bullet whose shot speed sits
+        // at/beyond ±16 decays BOTH axes ×0.97 until it is under the gate (the
+        // 16-px Sniper shot spawns at 15.52). The shared spawn seam does not
+        // carry the ladder, so apply it per spawned shot here (the ballista
+        // precedent, `projectile.rs:41045-41055`). Only aiStyle 1 clamps, so
+        // the Xenopopper bubble 444 (78), the gunProj 615 (75) and the Pew-matic
+        // shot 968 (2) pass through unchanged, exactly like the C# gate.
+        let (mut vx, mut vy) = (shot.vx, shot.vy);
+        if data.is_some_and(|d| d.ai_style == 1) {
+            while vx >= 16.0 || vx <= -16.0 || vy >= 16.0 || vy < -16.0 {
+                vx *= 0.97;
+                vy *= 0.97;
+            }
+        }
         let slot = app.projectiles.spawn_with_data_owned(
             shot.kind,
             owner,
             shot.x - half_w,
             shot.y - half_h,
-            shot.vx,
-            shot.vy,
+            vx,
+            vy,
             dmg,
             knock_back,
             shot.ai0,

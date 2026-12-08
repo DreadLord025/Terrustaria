@@ -33,13 +33,13 @@
 //!   ARGUMENTS (244/406/452/139/37), the 100/42 position picks, the
 //!   nature-fly `NextFloat`/`Next(600)`/`Next(48)`, the rubble
 //!   `Next(1200)`/`Next(10)`/`Next(2)`, the shine `Next(tileShine)` and
-//!   shimmer `Next(500)`, the leaf `Next(2)`, and the DISCARDED
+//!   shimmer `Next(500)`, the leaf `Next(2)`, the 711
+//!   `NextVector2Circular` pairs (`:6876-6877`), and the DISCARDED
 //!   `Next(2)` of type 646 (`:7256-7259` — a draw with no consumer).
 //! * `Main.rand` — the `Dust.NewDust`/`Gore.NewGore` pool internals
 //!   (`Dust.cs:75-256`, `Gore.cs:1286-1462`), `Player.RollLuck`
-//!   (`Luck.cs:5-16` rolls `Main.rand`, NOT `_rand`), the 565
-//!   `NewGorePerfect` arguments (`:6778`) and the 711
-//!   `NextVector2Circular` pairs (`:6876-6877`).
+//!   (`Luck.cs:5-16` rolls `Main.rand`, NOT `_rand`) and the 565
+//!   `NewGorePerfect` arguments (`:6778`).
 //!
 //! [`draw_tiles_emit_particles`] takes both (`rand` = `_rand`,
 //! `main_rand` = `Main.rand`) and draws in C# order. TILE-DRAW-3 folded
@@ -443,8 +443,9 @@ fn snap_top_left(world: &World, x: &mut i32, y: &mut i32, w: i32, h: i32, fx: i3
 
 /// `Utils.NextVector2Circular` (`Utils.cs:1266-1269`): one angle draw
 /// then one radial draw, on the given stream (the `editing.rs`
-/// precedent).
-fn next_vector2_circular(rng: &mut UnifiedRandom, hw: f32, hh: f32) -> Vec2 {
+/// precedent). Generic over [`EmitRand`] so the 711 arm can draw it on
+/// `TileDrawing._rand` (`:6876-6877`), not `Main.rand`.
+fn next_vector2_circular(rng: &mut impl EmitRand, hw: f32, hh: f32) -> Vec2 {
     let angle = rng.next_float() * std::f32::consts::TAU;
     Vec2::from_angle(angle) * Vec2::new(hw, hh) * rng.next_float()
 }
@@ -582,8 +583,8 @@ pub fn draw_tiles_emit_particles(
             out.particles.push(ParticleRequest {
                 kind: 48, // RainbowBoulder2
                 position: Vec2::new(px + 16.0, py + 16.0)
-                    + next_vector2_circular(main_rand, 16.0, 16.0),
-                movement: next_vector2_circular(main_rand, 1.0, 0.5) * 0.5,
+                    + next_vector2_circular(rand, 16.0, 16.0),
+                movement: next_vector2_circular(rand, 1.0, 0.5) * 0.5,
             });
         }
     }
@@ -1484,10 +1485,15 @@ fn ambient_dust_tail(
         }
     } else if tile_shine(ty) > 0 {
         shine_arm(world, i, j, tile, fx, light, ctx, rand, main_rand, dust, dust_ctx);
-    } else if td::TILE_SOLID.has(ty)
+    } else if ty != 192
+        && td::TILE_SOLID.has(ty)
         && ctx.shimmer_alpha > 0.0
         && (light.r > 20 || light.b > 20 || light.g > 20)
     {
+        // The C# reads runtime `Main.tileSolid[tileCache.type]` (`:7530`),
+        // which worldgen sets false for 192 (`WorldGen.cs:16607`) — the
+        // `solid_tile` exemption (other runtime toggles are a cross-module
+        // table issue; see the module docs).
         let num47 = light.r.max(light.g).max(light.b) as i32;
         if (rand.next_max(500) as f32) < 2.0 * ctx.shimmer_alpha {
             let scale = (num47 as f32 / 255.0 + 1.0) / 2.0;

@@ -24,9 +24,8 @@
 //! `ImmunityCooldownID.TileContactDamage` collapse: the lane rides its own
 //! `Player.hurt_cooldowns` slot (the C#'s per-source array).
 //!
-//! Out: the dungeon traps (`DungeonGlobalTraps`), lava/meteorite touch damage
-//! (the same table holds them; they need the liquid pass's tick), and the
-//! `hurtDirection` bounce the C#'s `HurtTiles` feeds into `Hurt`.
+//! Out: the dungeon traps (`DungeonGlobalTraps`) and lava/meteorite touch
+//! damage (the same table holds them; they need the liquid pass's tick).
 
 use tr_core::loot::DropRng;
 use tr_core::tile::Tile;
@@ -201,9 +200,9 @@ pub struct TouchDamageOutcome {
 /// `Player.GetHurtTile` + `Player.ApplyTouchDamage` (`Player.cs:28954-29019`)
 /// for the live player: find the damaging tile under the box and land its
 /// rolled damage, then the follow-up buffs and the destroy-on-touch arm.
-/// `hitDirection` is 0 (the C# passes 0 from `ApplyTouchDamage`), so there is
-/// no knockback — spikes in the vanilla knock the player back through the
-/// `HurtTiles` bounce, which the port's hurt path does not carry yet.
+/// `hitDirection` is 0 (the C# passes 0 from `ApplyTouchDamage`,
+/// `Player.cs:28981`), so `Hurt`'s knockback block (`:38519-38524`) is dead:
+/// the port passes `knock_back = false`.
 ///
 /// The C#'s arms, in order (`Player.cs:28979-29018`): the immediate damage
 /// (only when `TouchDamageImmediate[tileId] > 0`); the burning and bleeding
@@ -266,10 +265,13 @@ pub fn apply_touch_damage(
         // in `Sets.Retaliate` (`ImmunityCooldownID.cs:49`), so the
         // counter-based retaliate gate never queues (vanilla spike hits
         // never retaliate).
+        // `hitDirection: 0` (`Player.cs:28981`) — `knock_back = false` kills
+        // `Hurt`'s 4.5/-3.5 pop (`:38519-38524`) and the ±1 hurt-dust
+        // direction (`:38530-38536`), keeping the tile hit in place.
         outcome.damaged = player.hurt_inner(
             dmg,
             cx,
-            true,
+            false,
             rng,
             true,
             false,

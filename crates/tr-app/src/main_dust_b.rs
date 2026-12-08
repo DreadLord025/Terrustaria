@@ -252,7 +252,10 @@ pub(crate) fn spawn_bone_arm_dust<R: DustRng>(
     if !allow_misc_dust {
         return;
     }
-    for n in npcs {
+    // `Main.cs:22329` — `for (num = maxNPCs - 1; num >= 0; num--)`: C#
+    // walks slot order DESCENDING, so the per-puff `Next()` deals go to the
+    // highest slots first (the render/entities.rs R-23 convention).
+    for n in npcs.iter().rev() {
         if n.hp <= 0 {
             continue;
         }
@@ -277,16 +280,17 @@ pub(crate) fn spawn_bone_arm_dust<R: DustRng>(
         let Some(head) = head else { continue };
         let (hw, _hh) = n.size();
         let (hx, hy) = head.size();
-        let head_cx = head.x + (hx as i32 / 2) as f32;
-        let head_cy = head.y + (hy as i32 / 2) as f32;
+        // `Main.cs:22706-22707` — the C# delta is the head's POSITION plus
+        // ONE integer half; `bone_arm_leg` adds that half, so pass the
+        // top-left here (do not pre-add it).
         if n.kind == crate::npc::NpcKind::SkeletronHand {
             skeletron_hand_bone_dust(
-                n.x, n.y, hw, n.ai[0], head_cx, head_cy, hx as i32, hy as i32,
+                n.x, n.y, hw, n.ai[0], head.x, head.y, hx as i32, hy as i32,
                 allow_misc_dust, rng, dust, ctx, world,
             );
         } else {
             prime_limb_bone_dust(
-                n.x, n.y, hw, n.ai[0], head_cx, head_cy, hx as i32, hy as i32,
+                n.x, n.y, hw, n.ai[0], head.x, head.y, hx as i32, hy as i32,
                 allow_misc_dust, rng, dust, ctx, world,
             );
         }
