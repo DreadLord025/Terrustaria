@@ -129,6 +129,10 @@ impl App {
             // cards (`Main.PendingPlayer`'s slots), so the stand-in starts
             // empty here.
             inv_favorites: 0,
+            // No `.plr` backs the session stand-in: `TimeSpan.Zero` and no
+            // saved timestamp (`0` sorts it after the real saves).
+            play_time_ticks: 0,
+            last_played: 0,
             appearance: match &self.session_draft {
                 Some(d) => ui::save_list::Appearance {
                     hair: d.hair,

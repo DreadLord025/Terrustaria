@@ -1568,6 +1568,8 @@ mod tests {
                 path: None,
                 appearance: save_list::Appearance::default(),
                 inv_favorites: 0,
+                play_time_ticks: 0,
+                last_played: 0,
             },
             save_list::PlayerEntry {
                 name: "A".into(),
@@ -1581,6 +1583,8 @@ mod tests {
                 path: None,
                 appearance: save_list::Appearance::default(),
                 inv_favorites: 0,
+                play_time_ticks: 0,
+                last_played: 0,
             },
         ];
         sort_players(&mut players);

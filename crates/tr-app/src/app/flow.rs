@@ -5946,6 +5946,9 @@ pub(crate) mod front_flow_tests {
             path: None,
             appearance: ui::save_list::Appearance::default(),
             inv_favorites: 0,
+            // A fake card carries no `.plr` tail: no play time/`LastPlayed`.
+            play_time_ticks: 0,
+            last_played: 0,
         }
     }
 

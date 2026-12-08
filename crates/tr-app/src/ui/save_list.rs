@@ -704,6 +704,8 @@ mod tests {
             path: None,
             appearance: Appearance::default(),
             inv_favorites: 0,
+            play_time_ticks: 0,
+            last_played: 0,
         }
     }
 
@@ -1076,6 +1078,8 @@ mod tests {
             path: None,
             appearance: Appearance::default(),
             inv_favorites: 0,
+            play_time_ticks: 0,
+            last_played: 0,
         };
         assert_eq!(
             list_players(None, Some(session.clone()), 0),
@@ -1170,6 +1174,8 @@ mod tests {
             path: None,
             appearance: Appearance::default(),
             inv_favorites: 0,
+            play_time_ticks: 0,
+            last_played: 0,
         };
         let replaced = list_players(Some(&dir), Some(session.clone()), 0);
         assert_eq!(replaced.len(), 1);
