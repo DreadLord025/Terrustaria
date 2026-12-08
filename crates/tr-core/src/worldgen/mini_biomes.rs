@@ -379,17 +379,19 @@ fn place_cave_house(
         }
     }
     // The chest on the floor — `HouseBuilder.PlaceChests`
-    // (`HouseBuilder.cs:666-692`): the wood builder's `chestStyle = 0`
-    // and `chestTileType = 21` (`WoodHouseBuilder.cs`'s defaults), the
-    // main item 0. S1-A-4: the stock rides inline.
-    let style = super::structures::resolved_chest_style(0, 0, y + hh / 2 - 1, world.world_surface);
-    if place_chest(world, x - 1, y + hh / 2 - 1, style) {
+    // (`HouseBuilder.cs:666-692`): the wood builder's `ChestStyle = 1`
+    // (`WoodHouseBuilder.cs:22`) and `chestTileType = 21`, the main item 0.
+    // S1-A-4: the stock rides inline. The 2×2 body must sit ABOVE the
+    // platform row (`y + hh/2`), so its top row is two above it.
+    let chest_y = y + hh / 2 - 2;
+    let style = super::structures::resolved_chest_style(1, 0, chest_y, world.world_surface);
+    if place_chest(world, x - 1, chest_y, style) {
         super::chest_stock::stock_placed_chest(
             world,
             stock.as_deref_mut(),
             rng,
             x - 1,
-            y + hh / 2 - 1,
+            chest_y,
             style,
             21,
             0,
@@ -909,7 +911,9 @@ fn place_spike_pit(
         for_circle(
             |x, y| {
                 blotches(rng, x, y, 3, 3, 3, 3, 0.3, |bx, by| {
-                    shape1.insert((bx, by));
+                    // `GenAction.cs:19` stores shape data RELATIVE to the
+                    // biome origin; the consumers below add `(ox, oy)` once.
+                    shape1.insert((bx - ox, by - oy));
                 });
             },
             ox,
@@ -923,7 +927,7 @@ fn place_spike_pit(
         for_circle(
             |x, y| {
                 blotches(rng, x, y, 3, 3, 3, 3, 0.3, |bx, by| {
-                    shape2.insert((bx, by));
+                    shape2.insert((bx - ox, by - oy));
                 });
             },
             ox,
@@ -937,7 +941,7 @@ fn place_spike_pit(
         for_circle(
             |x, y| {
                 blotches(rng, x, y, 3, 3, 3, 3, 0.3, |bx, by| {
-                    shape3.insert((bx, by));
+                    shape3.insert((bx - ox, by - oy));
                 });
             },
             ox,
@@ -1394,10 +1398,12 @@ pub(crate) fn place_honey_patch(
                     return;
                 }
                 clear_tile_keep(world, bx, by);
+                // `HoneyPatchBiome.cs:43`: `SetLiquid(2)` comes AFTER
+                // `RectangleMask(-6, 6, 0, 3)` — only the pocket gets honey.
                 if (-6..=6).contains(&(bx - px)) && (0..=3).contains(&(by - py)) {
                     pocket.insert((bx - px, by - py));
+                    set_liquid(world, bx, by, crate::tile::LiquidKind::Honey, 255);
                 }
-                set_liquid(world, bx, by, crate::tile::LiquidKind::Honey, 255);
             });
         },
         px,
@@ -2803,12 +2809,12 @@ fn dead_mans_good_spot(world: &World, x: i32, y: i32) -> bool {
         return false;
     }
     // `:460-468`: the anchor must be the style-1 gold chest (tile 21,
-    // frameX/36 == 1 — the port's `frame_x = 18*style` convention, so
-    // `frame_x/18 == 1`). The C# reads `tile.type`/`tile.frameX` with NO
+    // `frameX/36 == 1` — the same 36-px chest frame grid `place_chest`
+    // writes). The C# reads `tile.type`/`tile.frameX` with NO
     // active check — ported verbatim (a chest record's anchor is active in
     // practice; the gate itself does not test it).
     let anchor = world.tile(x, y);
-    if !anchor.is_some_and(|t| t.kind == 21 && t.frame_x / 18 == 1) {
+    if !anchor.is_some_and(|t| t.kind == 21 && t.frame_x / 36 == 1) {
         return false;
     }
     // `:469-472`: the floor two rows down must be clearable.
