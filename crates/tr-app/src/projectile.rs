@@ -3235,6 +3235,10 @@ impl Projectile {
     /// `npcs` feeds the snowball's town-NPC refusal (`:23570-23577`); the
     /// 861's `Main.myPlayer == this.owner` gate folds to the pool's `simulated`
     /// test (only the owner's machine runs the arm at all).
+    ///
+    /// `wind` is the pool's `Main.windSpeedCurrent`, already folded with the
+    /// pool's `Main.windPhysics` gate by the caller; the reference leaves that
+    /// gate off, so the head is inert there.
     fn ai_style2(
         &mut self,
         world: &World,
@@ -3246,8 +3250,10 @@ impl Projectile {
     ) {
         // `:23207-23210` вЂ” `Main.windPhysics`'s head (the general tail at
         // `:16777` applies the same term again to every eligible style, and
-        // aiStyle 2 is on `ShouldUseWindPhysics`'s list `:22110-22132`, and
-        // the general tail sits at `:16777`).
+        // aiStyle 2 is on `ShouldUseWindPhysics`'s list `:22110-22132`). The
+        // caller folds the pool's `Main.windPhysics` gate into `wind`: the
+        // reference keeps that flag `false` (`Main.cs:66841`), so a live pool
+        // passes 0 here and this head stays dead, exactly as in the source.
         if wind != 0.0 {
             self.vel.x += wind * WIND_PHYSICS_STRENGTH;
         }
@@ -11641,6 +11647,10 @@ impl Projectile {
     /// only bound on the tail is the `|velocity.X| < 16f` gate in front of it,
     /// so a single tick can carry `velocity.X` to at most 16 + |wind| Г— 0.1.
     /// Ported exactly as the C# runs, clamp included.
+    ///
+    /// Reached only when the caller has already applied the `Main.windPhysics`
+    /// gate (`ShouldUseWindPhysics`, `Projectile.cs:22104`), which the
+    /// reference leaves `false` (`Main.cs:66841`).
     fn wind_tail(&mut self, world: &World, wind_speed: f32) {
         let (cx, cy) = (self.pos.x + self.w * 0.5, self.pos.y + self.h * 0.5);
         let tx = (cx / TILE_PX) as i32;
@@ -22210,13 +22220,19 @@ pub struct ProjectilePool {
     /// entries are reachable (the `AI_007` `< 10` guard), so 10 suffice.
     hook_reg: [i16; 10],
     hook_grap_count: usize,
-    /// `Main.windSpeedCurrent` as the AI arms' wind tail sees it
-    /// (`Projectile.cs:16777-16781`). `0f` = off: the C# gate
-    /// `Main.windPhysics` is `false` by default and never set true in the
-    /// 1.4.5.8 decompile (`Main.cs:66841-66842`), so the tail is inert until
-    /// the app's wind is wired in through [`ProjectilePool::set_wind`] вЂ” no
-    /// ported arm's behaviour changes meanwhile.
+    /// `Main.windSpeedCurrent` (`Main.cs:2823`) as the AI arms' wind tail
+    /// reads it (`Projectile.cs:16777-16781`). Carries the SPEED only: the C#
+    /// gates every application on `Main.windPhysics`, which the 1.4.5.8
+    /// decompile never sets true (`Main.cs:66841-66842`), so the separate
+    /// `wind_physics` flag below decides whether the tail runs at all.
     wind_speed: f32,
+    /// `Main.windPhysics` (`Main.cs:1271`): the gate in front of both wind
+    /// applications - the general tail's `ShouldUseWindPhysics`
+    /// (`Projectile.cs:22104`) and the aiStyle-2 branch head (`:23207`).
+    /// The reference never enables it (`Main.cs:66841`), so the default is
+    /// `false`; a fixture that exercises the tail opts in through
+    /// [`ProjectilePool::set_wind_physics`].
+    wind_physics: bool,
     /// W4-d16 вЂ” the aiStyle-151 SuperStar's on-screen gore gate
     /// (`Projectile.cs:22152-22153`): `(screen centre, screen size)` in
     /// world px вЂ” `Main.screenPosition + (screenWidth, screenHeight)/2`
@@ -23032,6 +23048,7 @@ impl ProjectilePool {
             hook_reg: [-1; 10],
             hook_grap_count: 0,
             wind_speed: 0.0,
+            wind_physics: false,
             screen_view: None,
             visual_scene: (0.0, 0.0, 0.0, 0.0),
             kite_ctx: None,
@@ -23161,10 +23178,19 @@ impl ProjectilePool {
         self.clear_hook_reg();
     }
 
-    /// The wind vector the AI arms' tail applies
-    /// (`Projectile.cs:16777-16781`, the port's `Main.windSpeedCurrent`).
+    /// `Main.windSpeedCurrent` (`Main.cs:2823`): the wind vector the AI arms'
+    /// tail and the aiStyle-2 head apply (`Projectile.cs:16777-16781`). Speed
+    /// only - the `Main.windPhysics` gate is [`Self::set_wind_physics`].
     pub fn set_wind(&mut self, wind_speed: f32) {
         self.wind_speed = wind_speed;
+    }
+
+    /// `Main.windPhysics` (`Main.cs:1271`): the on/off gate in front of both
+    /// wind applications (`Projectile.cs:16777`, `:23207`). `false` in the
+    /// reference (`Main.cs:66841`), so the pool defaults to off; a pool-only
+    /// fixture that wants the tail opts in here.
+    pub fn set_wind_physics(&mut self, enabled: bool) {
+        self.wind_physics = enabled;
     }
 
     /// W4-d16 вЂ” the aiStyle-151 SuperStar's on-screen gate view
@@ -38620,10 +38646,16 @@ impl ProjectilePool {
                         // per-kind gravity ladder and the fall clamp. The
                         // 909 frame roll and the type-93 delay roll draw
                         // the pass's named stream, and the wind head reads
-                        // the pool's `Main.windSpeedCurrent`. The 240 shell
-                        // arm rides inside `ai_style2`'s per-kind ladder.
+                        // the pool's `Main.windSpeedCurrent` behind the
+                        // `Main.windPhysics` gate (`:23207`, off in the
+                        // reference - `Main.cs:66841`). The 240 shell arm
+                        // rides inside `ai_style2`'s per-kind ladder.
                         2 => {
-                            let wind = self.wind_speed;
+                            let wind = if self.wind_physics {
+                                self.wind_speed
+                            } else {
+                                0.0
+                            };
                             self.slots[i].ai_style2(
                                 world,
                                 npcs,
@@ -42918,11 +42950,16 @@ impl ProjectilePool {
                             if self.slots[i].vel.x < 0.0 { -1 } else { 1 };
                     }
                     // The wind tail (`:16777-16781`) runs after the AI
-                    // sub-steps, for the wind-eligible new arms only (the
-                    // ported arrow/bomb/shuriken arms keep their pre-existing
-                    // no-wind behaviour — a recorded deviation, not a fix).
-                    // The frost-shot kinds (1/14/58) are not wind-eligible.
-                    if uses_wind_physics(data.ai_style) {
+                    // sub-steps, and only when `Main.windPhysics` is on (the
+                    // `ShouldUseWindPhysics` gate `:22104`). The reference
+                    // never enables it (`Main.cs:66841`), so the default-off
+                    // `wind_physics` gate keeps this block dead exactly as in
+                    // the source. The eligible styles are the wind-eligible
+                    // new arms only (the ported arrow/bomb/shuriken arms keep
+                    // their pre-existing no-wind behaviour вЂ” a recorded
+                    // deviation, not a fix). The frost-shot kinds (1/14/58)
+                    // are not wind-eligible either.
+                    if self.wind_physics && uses_wind_physics(data.ai_style) {
                         self.slots[i].wind_tail(world, self.wind_speed);
                     }
                 }
