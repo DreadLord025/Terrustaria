@@ -663,13 +663,25 @@ fn replace_single(
             t.flags &= !crate::tile::FLAG_HALF_BRICK;
         }
     }
-    // `:62631-62641` тАФ the sand paint arms. The rainbow-sand seed
-    // (`SpecialSeedFeatures.RainbowSandAndBlackSandWalls` =
-    // `Main.onlyShimmerOceanWorlds`) has no port seed flag тАФ skipped, the
-    // M5-SEED stand-in convention; the anniversary arm reads the seed.
+    // `:62631-62641` тАФ the sand paint arms. `RainbowSandAndBlackSandWalls`
+    // is `Main.onlyShimmerOceanWorlds` (`SpecialSeedFeatures.cs:93`,
+    // `Main.cs:2674-2684`: drunk && tenth && !remix && !zenith && !bees);
+    // the plain arm is `tenthAnniversaryWorld && !remix && !notTheBees &&
+    // !dontStarve` (`:62637`). Same seed reads the net-plan caller uses
+    // (`net_apply.rs`), so both API shapes agree.
     if matches!(target, 53 | 396 | 397) {
         let seeds = world.seeds;
-        if seeds.contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY)
+        if seeds.contains(crate::seeds::SeedFlags::DRUNK)
+            && seeds.contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY)
+            && !seeds.contains(crate::seeds::SeedFlags::REMIX)
+            && !seeds.contains(crate::seeds::SeedFlags::ZENITH)
+            && !seeds.contains(crate::seeds::SeedFlags::NOT_THE_BEES)
+        {
+            let paint = rainbow_paint_id(ax, ay, true);
+            if let Some(t) = world.tile_mut(ax, ay) {
+                t.set_paint(paint);
+            }
+        } else if seeds.contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY)
             && !seeds.contains(crate::seeds::SeedFlags::REMIX)
             && !seeds.contains(crate::seeds::SeedFlags::NOT_THE_BEES)
             && !seeds.contains(crate::seeds::SeedFlags::DONT_STARVE)
@@ -680,9 +692,10 @@ fn replace_single(
         }
     }
     // `:62642-62645` тАФ the wall-truncation change re-frames the wall
-    // (`SquareWallFrame` тАФ the port's radius-1 reset-false superset).
+    // (`SquareWallFrame(i, j)` keeps the default `resetFrame: true`,
+    // `WorldGen.cs:80198`; the port's radius-1 reset superset).
     if td::SET_TRUNCATES_WALLS.has(target) != td::SET_TRUNCATES_WALLS.has(old_kind) {
-        crate::framing::reframe_area(world, ax, ay, 1, false);
+        crate::framing::reframe_area(world, ax, ay, 1, true);
     }
     // `:62646` тАФ `SquareTileFrame(topLeftX, topLeftY)`.
     let _ = square_tile_frame_default(world, ax, ay, rng);
