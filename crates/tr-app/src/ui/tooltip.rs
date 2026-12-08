@@ -149,11 +149,16 @@ pub fn tooltip_box_rect(mouse: Vec2, w: f32, h: f32, screen: Vec2) -> [f32; 4] {
     if y + h + BOX_MARGIN > screen.y {
         y = screen.y - h - BOX_MARGIN;
     }
+    // `:20391-20395`: the clamp writes `(int)(...)`; `:20402` truncates the
+    // box size once (`(int)zero.X + 28`, `(int)zero.Y + 13`) — the retail
+    // text width is fractional, so the box is 1 px narrower than the raw sum.
+    let x = x as i32 as f32;
+    let y = y as i32 as f32;
     [
         x - BOX_INSET.x,
         y - BOX_INSET.y,
-        w + BOX_INSET.x * 2.0,
-        h + BOX_HEIGHT_PAD,
+        w.trunc() + BOX_INSET.x * 2.0,
+        h.trunc() + BOX_HEIGHT_PAD,
     ]
 }
 
@@ -184,7 +189,8 @@ pub fn item_tooltip_layout(
     if y + h + 4.0 > screen.y {
         y = screen.y - h - 4.0;
     }
-    (None, x, y)
+    // The C# coordinates are `int`s (`:20391-20395`).
+    (None, x as i32 as f32, y as i32 as f32)
 }
 
 /// `Main.MouseTextInner`'s plain-text arm origin (`Main.cs:20196-20243`):
@@ -731,8 +737,13 @@ pub fn item_tooltip_rows(
     );
     // `Main.cs:21334-21342` — the bestiary notes the drop line stamped onto
     // the hover's item (`UIBestiaryInfoItemLine.cs:137-156`) print as the
-    // tooltip's final white rows (the e23 writer half).
-    lines.extend(bestiary_note_rows(ctx.bestiary_notes));
+    // tooltip's final white rows (the e23 writer half). The f28 tail's
+    // `append_second_half` (`tooltip_lines2.rs:626-636`) is the C#-slot
+    // writer; only fall back to this late append when the flag is not set, so
+    // the two sites can never print the notes twice.
+    if ctx.flags.bestiary_notes.is_none() {
+        lines.extend(bestiary_note_rows(ctx.bestiary_notes));
+    }
     (lines, yoyo_logo)
 }
 
@@ -803,6 +814,14 @@ pub fn draw_item_tooltip(
         w = w.max(hud_text_width(r, lookups, text, 1.0));
         h += lh;
     }
+    // `Main.cs:20196-20211`: an item tooltip reaches `MouseTextInner` through
+    // `DrawInterface_33`'s hacked origin `MouseText(..., Main.mouseX + 6,
+    // Main.mouseY + 6)` (`:45419`), so the `x != -1` arm sets
+    // `X = mouse + 6 + 10 = +16`, and `Main.ThickMouse` adds `+6/+6`
+    // (`:20203-20207`; the default `MouseBorderColor` makes it thick,
+    // `:66513-66514`). `item_tooltip_layout` keeps the plain `+14` fallback
+    // (`:20196`, the `x == -1` arm) that its witness pins.
+    let mouse = mouse + Vec2::splat(2.0 + if pulse.thick_mouse { 6.0 } else { 0.0 });
     let (rect, tx, ty) = item_tooltip_layout(mouse, w, h, screen, opaque_box);
     // `Main.cs:20398-20403`: the box draws only while the setting is on.
     if let Some(rect) = rect {
@@ -1045,11 +1064,11 @@ pub fn draw_sign_hover_tooltip(
     if opaque_box {
         color = [1.0; 4]; // `:42976` — `Color.Lerp(color, White, 1f)`
         // `:42977-42979`: `num3 = 10`, `num4 = 5`, the box
-        // `(x−10, y−5, w+20, 30·lines + 5 + 2)`.
+        // `((int)x−10, (int)y−5, (int)w+20, 30·lines + 5 + 2)`.
         let rect = [
-            pos.x - 10.0,
-            pos.y - 5.0,
-            w + 20.0,
+            pos.x as i32 as f32 - 10.0,
+            pos.y as i32 as f32 - 5.0,
+            w.trunc() + 20.0,
             30.0 * line_amount + 5.0 + 2.0,
         ];
         let bg = [
