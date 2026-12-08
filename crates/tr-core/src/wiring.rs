@@ -696,7 +696,13 @@ impl Wiring {
                         };
                         for i in num7..num7 + 2 {
                             for j in num8..num8 + 2 {
-                                if world.in_bounds(i, j) {
+                                // `WorldGen.InWorld(i, j, 1)` (`Wiring.cs:234`),
+                                // fluff 1 (`WorldGen.cs:9688-9692`).
+                                let in_world = i >= 1
+                                    && j >= 1
+                                    && i < world.width - 1
+                                    && j < world.height - 1;
+                                if in_world {
                                     let fx = world.tile_frame_x(i, j);
                                     world.set_tile_frame_x(i, j, fx + num9);
                                 }
@@ -738,21 +744,34 @@ impl Wiring {
 
     /// `PressurePlateHelper.MoveInto` (`PressurePlateHelper.cs:118-133`):
     /// the player takes the weighted plate down — the switch fires once
-    /// (`PokeLocation`, `:157-165`).
+    /// (`PokeLocation`, `:157-165`). The C# keeps the pressed set in the one
+    /// `PressurePlatesPressed` dictionary the save serializes
+    /// (`WorldFile.cs:3363-3367`), so the port mirrors the point into
+    /// `World.pressure_plates` before the poke.
     pub fn press_plate(&mut self, world: &mut World, i: i32, j: i32) {
         if !self.pressure_plates_pressed.insert((i, j)) {
             return;
+        }
+        // `PressurePlatesPressed[location] = new bool[255]`
+        // (`PressurePlateHelper.cs:124-127`): one store for both the live set
+        // and the serialized section.
+        if !world.pressure_plates.iter().any(|p| p.x == i && p.y == j) {
+            world
+                .pressure_plates
+                .push(crate::wld::sections::WldPressurePlate { x: i, y: j });
         }
         self.poke_location(world, i, j);
     }
 
     /// `PressurePlateHelper.MoveAwayFrom` (`PressurePlateHelper.cs:135-155`):
     /// the player leaves the plate — the switch fires again, so the device
-    /// releases.
+    /// releases. The entry leaves the serialized store with the live set
+    /// (`:146-152`).
     pub fn release_plate(&mut self, world: &mut World, i: i32, j: i32) {
         if !self.pressure_plates_pressed.remove(&(i, j)) {
             return;
         }
+        world.pressure_plates.retain(|p| p.x != i || p.y != j);
         self.poke_location(world, i, j);
     }
 
@@ -769,6 +788,9 @@ impl Wiring {
     /// from `KillTile_GetItemDrops`' case 428 (`WorldGen.cs:65327`).
     pub fn destroy_plate(&mut self, world: &mut World, i: i32, j: i32) {
         if self.pressure_plates_pressed.remove(&(i, j)) {
+            // `PressurePlatesPressed.Remove(location)` (`PressurePlateHelper.cs:96-100`):
+            // the serialized store drops the point with the live set.
+            world.pressure_plates.retain(|p| p.x != i || p.y != j);
             self.poke_location(world, i, j);
         }
     }
@@ -2272,7 +2294,11 @@ impl Wiring {
     /// change re-enqueues the gate into `_GatesNext`; the faulty lamp
     /// (`frameX == 36` on the poked lamp) rolls the output randomly.
     fn check_logic_gate(&mut self, world: &mut World, lamp_x: i32, lamp_y: i32) {
-        if !world.in_bounds(lamp_x, lamp_y) {
+        // `WorldGen.InWorld(lampX, lampY, 1)` (`Wiring.cs:722`), fluff 1
+        // (`WorldGen.cs:9688-9692`).
+        let in_world =
+            lamp_x >= 1 && lamp_y >= 1 && lamp_x < world.width - 1 && lamp_y < world.height - 1;
+        if !in_world {
             return;
         }
         let lamp_frame_x = world.tile_frame_x(lamp_x, lamp_y);
