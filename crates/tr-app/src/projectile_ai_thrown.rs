@@ -219,9 +219,10 @@ pub(crate) fn molotov_step(
         p.pos = Vec2::new(cx - 40.0, cy - 40.0);
         p.knock_back = 8.0;
     }
-    // `:30235-30238` — `wet && timeLeft > 3`: prime early. The port's slot
-    // carries no liquid-wet flag (the pool-wide convention), so this folds
-    // dry — recorded in ANALYSIS.
+    // `:30235-30238` — `wet && timeLeft > 3`: prime early.
+    if p.wet && p.time_left > 3 {
+        p.time_left = 3;
+    }
     // The `HandleMovement`-68 collision (`:19780-19786`): on a solid tile the
     // bottle stops (`velocity *= 0`), goes opaque and primes (`timeLeft=3`).
     // It does NOT die on the tile — the primed bottle bursts via the AI above.
@@ -443,7 +444,10 @@ pub(crate) fn target_sticker_step(
             for k in x0..x1 {
                 for l in y0..y1 {
                     let Some(t) = world.tile(k, l) else { continue };
+                    // `:40728` — `nactive()`: active and not in the framed-off
+                    // (`inActive`) state (the actuator's inert state).
                     if t.active()
+                        && !t.inactive()
                         && tr_core::tiledata::TILE_SOLID.has(t.kind)
                         && !tr_core::tiledata::TILE_SOLID_TOP.has(t.kind)
                     {
@@ -618,9 +622,14 @@ pub(crate) fn target_sticker_step(
 
 /// `AI()`'s aiStyle-36 arm (`Projectile.cs:27292-27471`) for the bees
 /// (181/566). `npcs` feeds the homing scan. Zero RNG (the arm's only rand
-/// riders are the 307/316 dust, other kinds). The wet-kill head
-/// (`:27294-27297`) folds dry (no liquid-wet flag on the slot, ANALYSIS).
+/// riders are the 307/316 dust, other kinds).
 pub(crate) fn bee_step(p: &mut Projectile, world: &World, npcs: &[Npc]) {
+    // `:27294-27297` — a bee drowns on contact with water (not honey or
+    // shimmer); the 307/316 siblings are the other aiStyle-36 kinds.
+    if p.kind != 307 && p.wet && !p.honey_wet && !p.shimmer_wet {
+        p.kill_now();
+        return;
+    }
     // `:27298-27309` — the alpha fade-in: `alpha>0` → `alpha-=50`, else
     // `extraUpdates=0`; clamp 0.
     if p.alpha > 0 {
@@ -774,7 +783,7 @@ pub(crate) fn thrown_on_hit(p: &Projectile, npc: &mut Npc, npc_idx: u16, rng: &m
 /// `StatusPlayer`'s Ale arm (`Projectile.cs:11798-11801` / `:12142-12145`,
 /// W4-d7 F4): the 669's player-contact hit rolls 1/20 Tipsy (31) for
 /// `60 * Next(2,6)` ticks — the `Next(20)` gate draws FIRST, the duration only
-/// on a hit. Called from the pool's `damage_player` lane on a landed hurt
+/// on a hit. NOTE: not wired yet — the pool's `damage_player` lane has no call
 /// (the C# `Hurt(...) > 0 && !dead` gate, `:14868-14870`/`:15050-15052`).
 pub(crate) fn ale_status_player(p: &Projectile, player: &mut crate::player::Player, rng: &mut dyn DropRng) {
     if p.kind == ALE && rng.next_range(0, 20) == 0 {
