@@ -123,7 +123,8 @@ pub fn meteor(world: &mut World, i: i32, j: i32, rng: &mut UnifiedRandom) -> boo
     }
     // Phase 3 (`:6462-6491`): the destroy-for-meteors sweep + the liquid
     // carve in the (j-centred) 25-35 radius, then the type-37 edge
-    // isolation and the square frames on every cell.
+    // isolation and the `SquareTileFrame` + `SquareWallFrame` on every cell
+    // (`:6488-6489`).
     let num3 = rng.next_range(25, 35);
     for x in (i - num3)..(i + num3) {
         for y in (j - num3)..(j + num3) {
@@ -152,16 +153,23 @@ pub fn meteor(world: &mut World, i: i32, j: i32, rng: &mut UnifiedRandom) -> boo
                     }
                 }
             }
+            // `:6488-6489` — the C# re-frames BOTH the tile and the wall for
+            // every cell in the sweep (`SquareTileFrame` then `SquareWallFrame`).
+            // The wall half has a port (`framing::reframe_walls_area`), so the
+            // crater walls are reframed, not left stale.
             crate::edit::square_tile_frame_gen_legacy(world, x, y);
+            crate::framing::reframe_walls_area(world, x, y, 2, true);
         }
     }
     // Phases 4+5 (`:6492-6541`): the outer fill rings — the per-cell
     // top-band draw and `active` gate come BEFORE the 1/10 / 1/20 chance,
     // then the 0.8 / 0.85 radius writes meteorite (paint/slope cleared).
-    for &(base, band_lo, band_hi, band_cut, chance, scale) in
-        &[(23, -3, 4, 3, 10, 0.8f32), (30, -2, 3, 0, 20, 0.85f32)]
+    // The two radii are exclusive-upper: phase 4 `Next(23,32)`, phase 5
+    // `Next(30,38)` — keep each upper bound explicit (B4).
+    for &(lo, hi, band_lo, band_hi, band_cut, chance, scale) in
+        &[(23, 32, -3, 4, 3, 10, 0.8f32), (30, 38, -2, 3, 0, 20, 0.85f32)]
     {
-        let n = rng.next_range(base, base + 9);
+        let n = rng.next_range(lo, hi);
         let r = n as f32 * scale;
         for x in (i - n)..(i + n) {
             for y in (j - n)..(j + n) {
