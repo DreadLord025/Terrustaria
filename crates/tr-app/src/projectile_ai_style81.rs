@@ -29,11 +29,13 @@
 //! free-move branch applies; the launch/pulse legs keep it true.
 //!
 //! RNG contract (the `UpdateProjectiles` stream): the dust bodies are
-//! skipped (no dust layer); their EXPLICIT draws are consumed in the C#'s
-//! order — the launch/pulse `SelectRandom(226,229)` + `Next(6)` gates
-//! (`:31011-31022`/`:31047-31058`), the homing `Next(3)` dust gate
-//! (`:31141`) and the strike `SelectRandom` (`:31201`). The ONE
-//! state-bearing draw is the teleport angle's `NextDouble` (`:31128`).
+//! skipped (no dust layer), but each body's internal `NewDust` six-draw
+//! default block IS consumed in the C#'s order — the launch/pulse
+//! `SelectRandom(226,229)` + `NewDust` + `Next(6)` noGravity gate
+//! (`:31011-31022`/`:31047-31058`), the homing `Next(3)` gate + `NewDust`
+//! (`:31141-31151`) and the strike `SelectRandom` + `NewDust`
+//! (`:31201-31209`). The ONE state-bearing draw is the teleport angle's
+//! `NextDouble` (`:31128`).
 //!
 //! Code-only round (W4-d9): the witness tests below are WRITTEN NOT RUN.
 
@@ -65,6 +67,24 @@ fn center(p: &Projectile) -> Vec2 {
 /// a skipped visual; the draw is consumed in order.
 fn influx_dust_colour(rng: &mut dyn DropRng) {
     let _ = rng.next_range(0, 2);
+}
+
+/// `Dust.NewDust`'s six default-block draws (`Dust.cs:170-175`, `:190`):
+/// the two box `Next(w-4)`/`Next(h-4)` (dimensions clamped to 5,
+/// `:155-162`), the velocity `Next(-20, 21)` pair, the frame `Next(3)`,
+/// then the scale `Next(-20, 21)`. The dust body is a skipped visual; the
+/// slot-scan pressure bands (`:114-152`) and ChildSafety re-type
+/// (`:194-213`) depend on unmodelled `Main.dust` occupancy and stay with
+/// the dust layer. `NewDust` is called with a `4 * 2` box (`:31017`).
+fn new_dust_draws(rng: &mut dyn DropRng, width: i32, height: i32) {
+    let w = width.max(5);
+    let h = height.max(5);
+    let _ = rng.next_max(w - 4); // `:170` position.X
+    let _ = rng.next_max(h - 4); // `:171` position.Y
+    let _ = rng.next_range(-20, 21); // `:172` velocity.X
+    let _ = rng.next_range(-20, 21); // `:173` velocity.Y
+    let _ = rng.next_max(3); // `:175` frame.Y
+    let _ = rng.next_range(-20, 21); // `:190` scale
 }
 
 /// The nearest chaseable NPC within `range` of the projectile's centre
@@ -100,9 +120,12 @@ pub(crate) fn ai_influx_waver(p: &mut Projectile, npcs: &[Npc], rng: &mut dyn Dr
         p.tile_collide = true;
         p.local_ai[0] += 1.0;
         if p.local_ai[0] > 7.0 {
-            // `:31011-31022` — the dust (skipped body, consumed draws).
+            // `:31011-31022` — the dust is a skipped body, but its
+            // SelectRandom + NewDust six-draw block + Next(6) gate are on
+            // the stream in this order.
             influx_dust_colour(rng);
-            let _ = rng.next_range(0, 6); // the noGravity gate
+            new_dust_draws(rng, 8, 8);
+            let _ = rng.next_range(0, 6); // the noGravity gate (`:31019`)
         }
         let num624 = 0.01 * num619;
         let num625 = (5.0 * num619) as i32;
@@ -123,8 +146,11 @@ pub(crate) fn ai_influx_waver(p: &mut Projectile, npcs: &[Npc], rng: &mut dyn Dr
         p.tile_collide = true;
         p.local_ai[0] += 1.0;
         if p.local_ai[0] > 7.0 {
+            // `:31047-31058` — SelectRandom + the NewDust six-draw block,
+            // then the Next(6) noGravity gate.
             influx_dust_colour(rng);
-            let _ = rng.next_range(0, 6);
+            new_dust_draws(rng, 8, 8);
+            let _ = rng.next_range(0, 6); // the noGravity gate (`:31055`)
         }
         let num632 = 0.01;
         let num633 = 5;
@@ -170,7 +196,7 @@ pub(crate) fn ai_influx_waver(p: &mut Projectile, npcs: &[Npc], rng: &mut dyn Dr
                 p.ai[0] += num618 as f32;
                 // `:31128` — the teleport: a random angle ×100 around the
                 // target, re-centred. The ONE state-bearing draw.
-                let angle = rng.next_float() as f64 * (PI as f64 * 2.0);
+                let angle = rng.next_double() * (PI as f64 * 2.0);
                 let offset = Vec2::new(angle.cos() as f32, angle.sin() as f32) * 100.0;
                 p.pos = vector66 + offset - Vec2::new(p.w, p.h) / 2.0;
                 p.vel = safe_normalize(vector66 - center(p)) * 15.0;
@@ -184,9 +210,11 @@ pub(crate) fn ai_influx_waver(p: &mut Projectile, npcs: &[Npc], rng: &mut dyn Dr
             let n = &npcs[num639 as usize];
             p.pos += Vec2::new(n.vx, n.vy);
         }
-        // `:31141-31152` — the 1/3 dust (skipped body, consumed draws).
+        // `:31141-31151` — the 1/3 dust gate, then the NewDust six-draw
+        // block (the body itself is a skipped visual).
         if rng.next_range(0, 3) == 0 {
             influx_dust_colour(rng);
+            new_dust_draws(rng, 8, 8);
         }
     } else if p.ai[0] >= (1 + num618) as f32 && p.ai[0] < (1 + num618 * 2) as f32 {
         // `:31154-31210` — the strike decay leg.
@@ -214,8 +242,10 @@ pub(crate) fn ai_influx_waver(p: &mut Projectile, npcs: &[Npc], rng: &mut dyn Dr
             let n = &npcs[num647 as usize];
             p.pos += Vec2::new(n.vx, n.vy);
         }
-        // `:31201-31209` — the dust (skipped body, consumed draw).
+        // `:31201-31209` — SelectRandom, then the NewDust six-draw block
+        // (the body itself is a skipped visual).
         influx_dust_colour(rng);
+        new_dust_draws(rng, 8, 8);
     }
     // `:31211-31212` — the light (skipped: the ProjLight seam owns lights).
 }
@@ -264,8 +294,10 @@ pub(crate) fn influx_waver_tile_bounce(p: &mut Projectile, last_velocity: Vec2) 
 /// (`:18111-18117`) replacing the default kill on a tile contact. The
 /// free-move branch (`tileCollide = false`, the homing/strike legs)
 /// integrates the velocity; the launch/pulse legs keep `tileCollide` true
-/// and bounce. The exact bounce pixel may differ by the swept span (the
-/// recorded `kill_step` deviation, ANALYSIS).
+/// and bounce. On a contact the C# halves the velocity in `HandleMovement`
+/// and `UpdatePosition` (`:20445`) then adds that HALVED value; the port
+/// therefore advances after the bounce, not before it. The probe still
+/// detects with the full swept step (`:19851-19855`).
 pub(crate) fn influx_waver_move(p: &mut Projectile, world: &tr_core::World) {
     if !p.tile_collide {
         p.pos += p.vel;
@@ -276,10 +308,10 @@ pub(crate) fn influx_waver_move(p: &mut Projectile, world: &tr_core::World) {
     let ny = p.pos.y + p.vel.y;
     let hit_x = crate::player::collides_rect(world, nx, p.pos.y, p.w, p.h);
     let hit_y = crate::player::collides_rect(world, p.pos.x, ny, p.w, p.h);
-    p.pos += p.vel;
     if hit_x || hit_y {
         influx_waver_tile_bounce(p, last_vel);
     }
+    p.pos += p.vel;
 }
 
 #[cfg(test)]
