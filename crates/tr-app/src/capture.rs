@@ -1301,8 +1301,9 @@ impl CaptureCamera {
     /// it through the [`CaptureRenderer`] seam, blit the scaled bytes into
     /// the output (or hand the raw chunk to the renderer's save path),
     /// advance the tile counter; when the queue drains, `FinishCapture`.
-    /// Returns the finish flag (the caller unpauses the clock + runs
-    /// `CaptureInterface.EndCamera`).
+    /// Returns the finish flag; `CaptureManager::draw_tick` runs
+    /// `CaptureInterface.EndCamera` (`:391`) and the App unpauses the
+    /// `GlobalTimerPaused` stand-in (`is_capturing`).
     pub(crate) fn draw_tick(&mut self, renderer: &mut dyn CaptureRenderer) -> bool {
         if self.active_settings.is_none() {
             return false;
