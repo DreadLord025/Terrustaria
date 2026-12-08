@@ -35,10 +35,10 @@
 //!   chain `:49824-49893`, `TorchID.TorchColor` at full amount), the
 //!   candles 105/713, the Water/Peace/Shadow candles 148/3117/5322, the
 //!   glowsticks 282/286/3112/3002/4776/5643 and the Fairy Queen's magic
-//!   item 4952 (holdStyle 6 — its `itemLocation` comes from the
-//!   `:50563-50573` arm, not the generic holdStyle-1 anchor). `num` is
-//!   the C#'s local `float num = 1f` (`:49812`, never rewritten), so
-//!   every `x * num` product is the literal.
+//!   item 4952 (holdStyle 6 at rest, `:50563-50573`; while `itemAnimation`
+//!   runs the anchors are the live use-style ones, `:50712-50864` /
+//!   `:51349-51359`). `num` is the C#'s local `float num = 1f` (`:49812`,
+//!   never rewritten), so every `x * num` product is the literal.
 //!
 //! **What stays dropped, exactly** (see ANALYSIS "Entity lights (S1-E-5)"):
 //!
@@ -319,6 +319,67 @@ fn rest_item_location(p: &Player, kind: u16, frame_w: f32) -> Vec2 {
     Vec2::new(x, p.y + 24.0)
 }
 
+/// The held item's **live** `itemLocation` for the light arms (B470-2). C#
+/// `AnimatePlayerAndGetItemFrame` (`Player.cs:43372-43387`) recomputes the
+/// field every tick — `ItemCheck_ApplyUseStyle` while `itemAnimation > 0`,
+/// `ItemCheck_ApplyHoldStyle` at rest — and `ItemCheck_EmitHeldItemLight`
+/// (`:49810`) then reads it, so the light follows a swung torch/candle.
+/// Every lit kind but 4952 is `useStyle = 1` (the generic swing arm,
+/// `:50712-50864`); 4952's `useStyle = 14` arm is `:51349-51359`.
+fn held_item_location(p: &Player, kind: u16, frame_w: f32) -> Vec2 {
+    if p.frame_inputs.swing_active {
+        if kind == 4952 {
+            return fairy_queen_use_location(p);
+        }
+        if crate::item::use_style(kind) == 1 {
+            return swing_item_location(p, kind, frame_w);
+        }
+    }
+    rest_item_location(p, kind, frame_w)
+}
+
+/// `ItemCheck_ApplyUseStyle`'s useStyle-1 generic `itemLocation`
+/// (`Player.cs:50712-50864`). The lit kinds' `Item_<id>` sprites are all
+/// under the cascade's first 32 px height threshold (the torches, candles
+/// and glowsticks are small icons), so it always takes its `10` row; the
+/// light feed carries only the frame WIDTH, so pin that `<= 32` bound
+/// (`swing_height_num`, `melee_swing.rs`). `mountOffset` folds to 0 like
+/// the rest anchor (the module convention).
+fn swing_item_location(p: &Player, kind: u16, frame_w: f32) -> Vec2 {
+    // `:50775`/`:50831` — the first height threshold is `> 32`.
+    const LIT_FRAME_H_BOUND: f32 = 32.0;
+    let anim = (p.frame_inputs.swing_anim * 60.0) as i32;
+    let max = (p.frame_inputs.swing_anim_max * 60.0).max(1.0) as i32;
+    let (loc, _) = crate::melee_swing::swing_item_placement(
+        kind as i32,
+        anim,
+        max,
+        p.facing,
+        1.0,
+        [p.x, p.y],
+        WIDTH,
+        p.height,
+        frame_w,
+        LIT_FRAME_H_BOUND,
+        0.0,
+    );
+    Vec2::new(loc[0], loc[1])
+}
+
+/// 4952's `ItemCheck_ApplyUseStyle` `useStyle = 14` arm
+/// (`Player.cs:51349-51359`): `Center.X + 6·dir`,
+/// `position.Y + 40 − 8 + mountOffset` (folded to 0), plus the
+/// headgear-row offset. The at-rest holdStyle-6 anchor is
+/// [`rest_item_location`] (`:50568-50570`).
+fn fairy_queen_use_location(p: &Player) -> Vec2 {
+    let dir = p.facing as f32;
+    let headgear = crate::player::offsets_player_headgear_y(p.body_frame as usize);
+    Vec2::new(
+        p.x + WIDTH * 0.5 + 6.0 * dir,
+        p.y + 40.0 - 8.0 + headgear,
+    )
+}
+
 /// The `AddLight(Vector2, …)` overload's tile form (`Lighting.cs:140-143`):
 /// `(int)(v / 16f)` per axis — truncate the quotient, not the pixel.
 fn light_tile(v: Vec2) -> (i32, i32) {
@@ -432,7 +493,7 @@ pub(crate) fn player_accessory_lights(p: &Player) -> Vec<(i32, i32, [f32; 3])> {
 /// held item's light contributions this tick, in the C#'s arm order.
 ///
 /// `kind` is the selected item (0/empty = no light), `frame_w` its atlas
-/// frame width (the rest anchor's `heldItemFrame.Width`). The dust
+/// frame width (`heldItemFrame.Width`, the live anchor's X base). The dust
 /// halves are skipped wholesale (module docs) — no arm here draws RNG.
 /// `RotatedRelativePoint` (`Player.cs:4225-4251`) rides the player's own
 /// ported method, so the sleeping/grav/mount folds match the draw.
@@ -451,7 +512,7 @@ pub(crate) fn held_item_lights(
         return out;
     }
     let dir = p.facing as f32;
-    let loc = rest_item_location(p, kind, frame_w);
+    let loc = held_item_location(p, kind, frame_w);
     // `pos` — `ApplyItemPositionOffsetFromMount` (`:49816`): zero while
     // unmounted; the port's mount offset table is unported (folds to 0).
     let pos = Vec2::ZERO;
@@ -577,7 +638,8 @@ pub(crate) fn held_item_lights(
     if kind == 4952 && !p.petting.is_petting {
         // `:50174-50181` — the Fairy Queen's magic item: the light rides
         // `itemLocation + (8·dir, -10·gravDir)` (gravDir = 1 in the port)
-        // on top of the holdStyle-6 location (`rest_item_location`),
+        // on top of the live anchor (`held_item_location` — the
+        // holdStyle-6 rest arm or the useStyle-14 use arm),
         // colour (1, .7, .8) × 1.3. W4-g10 FINAL: the `petting.isPetting`
         // gate is LIVE (`:50174` refuses while petting); the `Next(40)`
         // dust half is skipped.
