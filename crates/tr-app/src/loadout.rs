@@ -110,29 +110,64 @@ fn list_or_missing(v: &serde_json::Value, key: &str) -> bool {
     v.get(key).is_none_or(|x| x.is_null() || x.is_array())
 }
 
-/// A known scalar field holding an object/array is the type mismatch
+/// A known `string` field holding a container is the type mismatch
 /// Newtonsoft aborts the whole file on (`:195`, caught by
-/// `TryReadFromFilePath` `:234-237`); the walk below would default it.
+/// `TryReadFromFilePath` `:234-237`); the walk below would skip it.
 fn scalar_or_missing(v: &serde_json::Value, key: &str) -> bool {
     v.get(key).is_none_or(|x| !x.is_array() && !x.is_object())
+}
+
+/// Newtonsoft's `int` binding (`ScenarioTestLoadout.cs:14-53`): a JSON
+/// integer or a numeric string (`"5"` -> 5). A float, boolean, container,
+/// `null` or non-numeric string (`"Prefix":"x"`, the audit's example) is the
+/// mismatch it throws on (`:195`, caught by `TryReadFromFilePath` `:234-237`);
+/// the walk below would silently default it.
+fn int_value_of(x: &serde_json::Value) -> Option<i64> {
+    if let Some(i) = x.as_i64() {
+        Some(i)
+    } else if let Some(u) = x.as_u64() {
+        i64::try_from(u).ok()
+    } else {
+        x.as_str()?.parse::<i64>().ok()
+    }
+}
+
+fn int_or_missing(v: &serde_json::Value, key: &str) -> bool {
+    v.get(key).is_none_or(|x| int_value_of(x).is_some())
+}
+
+/// The bound `int` value; `None` for an absent key (the field's default).
+fn int_value(v: &serde_json::Value, key: &str) -> Option<i64> {
+    v.get(key).and_then(int_value_of)
+}
+
+/// A known `bool` field: the shipped files carry a JSON boolean, and null
+/// throws in Newtonsoft; the walk below would default it to `false`. The
+/// string/number coercion Newtonsoft also accepts (`"true"`, 1) is not
+/// reproduced (no shipped file uses it).
+fn bool_or_missing(v: &serde_json::Value, key: &str) -> bool {
+    v.get(key).is_none_or(|x| x.is_boolean())
 }
 
 fn read_items(v: &serde_json::Value, key: &str) -> Option<Vec<ItemRecord>> {
     let mut out = Vec::new();
     if let Some(arr) = v.get(key).and_then(|x| x.as_array()) {
         for e in arr {
-            let known = ["Index", "Type", "Prefix", "Stack"];
-            if !e.is_object() || !known.iter().all(|k| scalar_or_missing(e, k)) {
+            let ints = ["Index", "Prefix", "Stack"];
+            if !e.is_object()
+                || !ints.iter().all(|k| int_or_missing(e, k))
+                || !scalar_or_missing(e, "Type")
+            {
                 return None; // a record the C# cannot bind
             }
             let Some(kind_name) = e.get("Type").and_then(|x| x.as_str()) else {
                 continue;
             };
             out.push(ItemRecord {
-                index: e.get("Index").and_then(|x| x.as_u64()).unwrap_or(0) as usize,
+                index: int_value(e, "Index").unwrap_or(0) as usize,
                 kind_name: kind_name.to_string(),
-                prefix: e.get("Prefix").and_then(|x| x.as_u64()).unwrap_or(0) as u16,
-                stack: e.get("Stack").and_then(|x| x.as_u64()).unwrap_or(0) as u32,
+                prefix: int_value(e, "Prefix").unwrap_or(0) as u16,
+                stack: int_value(e, "Stack").unwrap_or(0) as u32,
             });
         }
     }
@@ -149,9 +184,14 @@ pub fn deserialize(json: &str) -> Option<ScenarioTestLoadout> {
         return None;
     }
     let scalar_keys = [
-        "DayTime", "TimeOfDay", "SelectedItem", "Life", "LifeMax", "Mana", "ManaMax",
+        "TimeOfDay",
+        "SelectedItem",
+        "Life",
+        "LifeMax",
+        "Mana",
+        "ManaMax",
     ];
-    if !scalar_keys.iter().all(|k| scalar_or_missing(&v, k)) {
+    if !bool_or_missing(&v, "DayTime") || !scalar_keys.iter().all(|k| int_or_missing(&v, k)) {
         return None;
     }
     let list_keys = [
@@ -169,40 +209,43 @@ pub fn deserialize(json: &str) -> Option<ScenarioTestLoadout> {
     if let Some(arr) = v.get("Minions").and_then(|x| x.as_array()) {
         for e in arr {
             let known = ["ItemType", "ItemPrefix"];
-            if !e.is_object() || !known.iter().all(|k| scalar_or_missing(e, k)) {
+            if !e.is_object() || !known.iter().all(|k| int_or_missing(e, k)) {
                 return None;
             }
             minions.push(MinionRecord {
-                item_type: e.get("ItemType").and_then(|x| x.as_u64()).unwrap_or(0) as u16,
-                item_prefix: e.get("ItemPrefix").and_then(|x| x.as_u64()).unwrap_or(0) as u16,
+                item_type: int_value(e, "ItemType").unwrap_or(0) as u16,
+                item_prefix: int_value(e, "ItemPrefix").unwrap_or(0) as u16,
             });
         }
     }
     let mut buffs = Vec::new();
     if let Some(arr) = v.get("Buffs").and_then(|x| x.as_array()) {
         for e in arr {
-            let known = ["Index", "Type", "Time"];
-            if !e.is_object() || !known.iter().all(|k| scalar_or_missing(e, k)) {
+            let ints = ["Index", "Time"];
+            if !e.is_object()
+                || !ints.iter().all(|k| int_or_missing(e, k))
+                || !scalar_or_missing(e, "Type")
+            {
                 return None;
             }
             let Some(kind_name) = e.get("Type").and_then(|x| x.as_str()) else {
                 continue;
             };
             buffs.push(BuffRecord {
-                index: e.get("Index").and_then(|x| x.as_u64()).unwrap_or(0) as usize,
+                index: int_value(e, "Index").unwrap_or(0) as usize,
                 kind_name: kind_name.to_string(),
-                time: e.get("Time").and_then(|x| x.as_i64()).unwrap_or(0) as i32,
+                time: int_value(e, "Time").unwrap_or(0) as i32,
             });
         }
     }
     Some(ScenarioTestLoadout {
         day_time: v.get("DayTime").and_then(|x| x.as_bool()).unwrap_or(false),
-        time_of_day: v.get("TimeOfDay").and_then(|x| x.as_i64()).unwrap_or(0) as i32,
-        selected_item: v.get("SelectedItem").and_then(|x| x.as_u64()).unwrap_or(0) as usize,
-        life: v.get("Life").and_then(|x| x.as_i64()).unwrap_or(0) as i32,
-        life_max: v.get("LifeMax").and_then(|x| x.as_i64()).unwrap_or(0) as i32,
-        mana: v.get("Mana").and_then(|x| x.as_i64()).unwrap_or(0) as i32,
-        mana_max: v.get("ManaMax").and_then(|x| x.as_i64()).unwrap_or(0) as i32,
+        time_of_day: int_value(&v, "TimeOfDay").unwrap_or(0) as i32,
+        selected_item: int_value(&v, "SelectedItem").unwrap_or(0) as usize,
+        life: int_value(&v, "Life").unwrap_or(0) as i32,
+        life_max: int_value(&v, "LifeMax").unwrap_or(0) as i32,
+        mana: int_value(&v, "Mana").unwrap_or(0) as i32,
+        mana_max: int_value(&v, "ManaMax").unwrap_or(0) as i32,
         minions,
         items_inventory: read_items(&v, "Items_Inventory")?,
         items_ammo: read_items(&v, "Items_Ammo")?,
