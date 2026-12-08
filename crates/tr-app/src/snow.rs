@@ -299,7 +299,8 @@ pub(crate) fn type_76_tails(d: &mut Dust) {
 /// `crate::rain`), the light sampled at `(pos + 4) / 16` (`:38968`), the
 /// `GetAlpha` default formula (76 has no per-type arm — the light itself at
 /// alpha 0), the 8×8 frame at `(4,4)` origin with `GetVisualRotation`/
-/// `GetVisualScale` (`:39005`), and the full-dark kill (`:39015-39017`).
+/// `GetVisualScale` (`:39005`), and the full-dark byte test AFTER the draw
+/// (`:39015-39018`).
 /// The `GetColor` overlay never fires (the spawn colour is default-black).
 pub(crate) fn draw(
     pool: &mut DustPool,
@@ -330,20 +331,15 @@ pub(crate) fn draw(
             continue;
         }
         // `:38968`: the light at `(int)(pos + 4.0) / 16` per axis.
-        // `Lighting.GetColor` multiplies by `GlobalBrightness`
-        // (`Lighting.cs:224`), so the draw-side float tint carries it.
+        // `Lighting.GetColor` quantises each channel to a byte:
+        // `(int)(color * (GlobalBrightness * 255))`, clamped to 255
+        // (`Lighting.cs:224-240`); the tint is that colour after
+        // `dust.GetAlpha` (`:38973`).
         let raw = light_at(light, d.position + Vec2::splat(4.0));
-        let c = [
-            (raw[0] * brightness).min(1.0),
-            (raw[1] * brightness).min(1.0),
-            (raw[2] * brightness).min(1.0),
-        ];
-        // `:39015-39017`: `newColor == Color.Black` deactivates — the
-        // GetAlpha default at alpha 0 is the light itself.
-        if !c.iter().any(|&v| v > 0.0) {
-            pool.slot_mut(i).active = false;
-            continue;
-        }
+        let num = brightness * 255.0;
+        let byte = |v: f32| ((v * num) as i32).min(255).max(0) as u8;
+        let new_color = Color::new(byte(raw[0]), byte(raw[1]), byte(raw[2]), 255);
+        let tint = tr_core::dust_table::get_alpha(&d, new_color);
         // The 76 sheet cell (`Dust.cs:174-188`): x = 760, y = 10*row, 8×8.
         let Some(uv) = lookups.dust_uv(d.frame_x, d.frame_y, d.frame_w as u32, d.frame_h as u32)
         else {
@@ -362,9 +358,21 @@ pub(crate) fn draw(
             [p[0] - origin[0], p[1] - origin[1]],
             [size, size],
             uv,
-            [c[0], c[1], c[2], 1.0],
+            [
+                tint.r as f32 / 255.0,
+                tint.g as f32 / 255.0,
+                tint.b as f32 / 255.0,
+                tint.a as f32 / 255.0,
+            ],
             rot,
         );
+        // `:39015-39018`: the black test runs AFTER the draw, so a
+        // full-dark flake paints one frame and then dies. XNA's Black is
+        // `(0, 0, 0, 255)` (packed 0xFF000000), i.e. every quantised
+        // channel zero and alpha full.
+        if tint == Color::new(0, 0, 0, 255) {
+            pool.slot_mut(i).active = false;
+        }
     }
 }
 
