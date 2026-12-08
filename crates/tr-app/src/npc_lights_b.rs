@@ -288,7 +288,7 @@ fn destroyer_overlaps_solid_or_liquid(world: &World, n: &Npc) -> bool {
 /// inside `AI_005_EaterOfSouls`' type-139 arm): the SNAPPED centre
 /// (`(int)position.X + width / 2`, INTEGER half — `:50624-50627`) must be
 /// in-world and non-solid; the light itself uses the QUOTIENT-truncated
-/// float centre (`:50630`). RAW position (the arm's netOffset wraps are
+/// integer-half centre (`:50630`). RAW position (the arm's netOffset wraps are
 /// at `:50689`/`:51007`, elsewhere).
 pub(crate) fn probe_light(n: &Npc, world: &World) -> Option<Light> {
     if cs_type(n) != 139 {
@@ -560,7 +560,7 @@ pub(crate) fn fighter_tail_light(n: &Npc) -> Option<Light> {
 ///   until the content init lands (`npc_ai_slime.rs`'s A1-5 census).
 /// * `:61053-61057` — RainbowSlime 244: `Main.DiscoR/G/B / 255` at the
 ///   quotient-truncated centre (the named-argument overload's `i`/`j`
-///   are the float-centre form).
+///   are the integer-half form).
 /// * `:61109-61112` — GoldenSlime 667: the fixed (204, 181, 72) bytes
 ///   /255 ×1.1 at the quotient-truncated centre.
 /// * `:61128-61130` — ShimmerSlime 676: `AddLight(Center, 23)` — the
