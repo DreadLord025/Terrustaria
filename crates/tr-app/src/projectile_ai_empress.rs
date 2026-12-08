@@ -137,6 +137,13 @@ use crate::projectile::{
     HALLOW_BOSS_DEATH_AURORA, HALLOW_BOSS_LASTING_RAINBOW, HALLOW_BOSS_RAINBOW_STREAK,
 };
 
+/// `Main.player` is a fixed 256-slot array (`Main.cs:67021`), so
+/// `Utils.IndexInRange` (`Utils.cs:2441-2448`, `index < t.Length`) accepts
+/// `0..=255` — including the `target`-none sentinel 255, which is the inactive
+/// dummy. The port's `players` slice is shorter; an in-window index it lacks
+/// reads that dummy's centre rather than dropping the target.
+const MAIN_PLAYER_SLOTS: usize = 256;
+
 /// The claimed kind set — the five `AI_120_HallowBoss` spawns. 871/924 stay
 /// out (871 rides its own style-172 arm, 924 unrowed); the style-171 weapon
 /// variants 931/1039 ride their OWN friendly gate ([`handles_fairy_weapon`],
@@ -192,10 +199,12 @@ pub(crate) fn npc_ref(n: &Npc) -> EmpressNpcRef {
 
 /// The per-kind tick. `who_am_i` is the pool slot index (the C# `whoAmI` —
 /// 873's swirl phase reads it); `players` are the `Main.player` centres by
-/// index (the single-player port passes a 0-or-1-length slice, so
-/// `IndexInRange((int)ai[0])` keeps its exact semantics); `npcs` are the
-/// `Main.npc` slots by index (923's tether). Returns false for an unclaimed
-/// kind WITHOUT touching the slot or the stream.
+/// index (the single-player port fills slot 0 only; the C# array is a fixed
+/// 256 slots, `Main.cs:67021`, so an in-window index the slice lacks reads the
+/// inactive dummy `Main.player[255]` — position Zero, the stock 20×42 box —
+/// rather than dropping the target); `npcs` are the `Main.npc` slots by
+/// index (923's tether). Returns false for an unclaimed kind WITHOUT touching
+/// the slot or the stream.
 pub(crate) fn empress_proj_tick(
     p: &mut Projectile,
     who_am_i: usize,
@@ -315,7 +324,10 @@ fn ai_173_lasting_rainbow(p: &mut Projectile) {
 /// * `140 ≥ timeLeft > 30` — the homing: SmoothStep toward
 ///   `DirectionTo(player[ai[0]].Center) * 30` at amount
 ///   `Lerp(0.05, 0.1, GetLerpValue(140, 30, timeLeft))` (`:45527-45555`);
-///   an out-of-range player index keeps the current velocity (`:45531`);
+///   an index outside the fixed 256-slot `Main.player` array keeps the
+///   current velocity (`:45531`, `Utils.IndexInRange`), while an in-window
+///   slot the port does not populate aims at the inactive dummy
+///   (`Main.player[255]`);
 /// * `≤ 30` — straight flight to the 200-tick lifetime end.
 /// The opacity ramp `GetLerpValue(240, 220, timeLeft)` (`:45556`) is 1 for
 /// the whole 200-tick life (alpha 0 from the first tick — the spawn's
@@ -347,10 +359,20 @@ fn ai_171_rainbow_streak(p: &mut Projectile, who_am_i: usize, players: &[(f32, f
     if flag2 {
         let num9 = p.ai[0] as i32; // `:45529`
         let mut value3 = p.vel; // `:45530`
-        // `:45531-45534` — hostile + IndexInRange: aim at the player.
-        // `base.DirectionTo` = Normalize(target − Center) (`Entity.cs:205-208`).
-        if num9 >= 0 && (num9 as usize) < players.len() {
-            let (px, py) = players[num9 as usize];
+        // `:45531-45534` — hostile + `Main.player.IndexInRange`: aim at the
+        // player. The C# bound is the fixed 256-slot array, NOT the port's
+        // populated slice, so an in-window slot the slice lacks (the
+        // `target`-none sentinel 255 above all) aims at the inactive dummy
+        // `Main.player[255]` at position Zero (`npc_target::NO_TARGET`), not
+        // "keep velocity". `base.DirectionTo` = Normalize(target − Center)
+        // (`Entity.cs:205-208`).
+        if num9 >= 0 && (num9 as usize) < MAIN_PLAYER_SLOTS {
+            // An unpopulated slot → the dummy's centre: Zero + the stock
+            // 20×42 box / 2 (`npc_target::NO_TARGET`).
+            let (px, py) = players
+                .get(num9 as usize)
+                .copied()
+                .unwrap_or((crate::player::WIDTH * 0.5, crate::player::HEIGHT * 0.5));
             let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
             value3 = safe_normalize(Vec2::new(px, py) - center) * num4;
         }
