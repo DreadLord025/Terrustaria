@@ -372,9 +372,12 @@ pub(crate) fn ai_spears(
     // `:45881-45938` — the per-kind sub-shot switch.
     match p.kind {
         TRIDENT => {
-            // `:45884-45888` — the wet bubble dust. Dust-only: the `Next(2)`
-            // gate is skipped with the body (module doc). No state rides.
-            let _ = owner.wet;
+            // `:45884-45888` — the wet bubble dust. The bodies are skipped, but
+            // the `Main.rand.Next(2) == 0` gate is a live draw on the
+            // `UpdateProjectiles` stream when the owner is wet.
+            if owner.wet {
+                let _ = rng.next_range(0, 2);
+            }
         }
         MUSHROOM_SPEAR => {
             // `:45891-45895` — the spore cadence: localAI[0] in {0,4,8,12,16,
@@ -411,7 +414,7 @@ pub(crate) fn ai_spears(
                     y: pc.y,
                     vx: v.x,
                     vy: v.y,
-                    damage: (p.damage as f32 * 1.6) as i32,
+                    damage: (p.damage as f64 * 1.6) as i32,
                     knock_back: p.knock_back * 0.5,
                     time_left: None,
                     ai1: 0.0,

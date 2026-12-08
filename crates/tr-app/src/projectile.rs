@@ -43557,6 +43557,24 @@ impl ProjectilePool {
                     luck,
                     local_owner,
                 );
+                // S1-P-i17 — `Kill()`'s type-514 Nail Gun arm
+                // (`Projectile.cs:76343-76375`): the Item14 cue at
+                // `base.position` (`:76345`), the dust census draws, the
+                // owner-gated 112x112 centre-snap + `penetrate = -1` +
+                // `ai[0] = 2`, then `Damage()` through the enlarged box.
+                // The cue intent lands after the sub-step drain, so the hook
+                // forwards it into the pool queue here (the `bubble_pop_kill`
+                // pattern above): the dead slot's `wants_sound` never drains
+                // on its own. The same take also carries the 523 arm's earlier
+                // Item54 cue (`:73259`, parked above by `toxic_bubble_kill`).
+                let resized =
+                    crate::projectile_ai_91_100::nail_kill(&mut self.slots[i], rng, local_owner);
+                if let Some(req) = self.slots[i].wants_sound.take() {
+                    self.pending_proj_sounds.push(req);
+                }
+                if resized {
+                    self.damage_pve_boxed(i, npcs, doll_flags(player.as_deref()), rng, luck);
+                }
                 // S1-P-i28 — the thrown-consumable death hooks. The water
                 // bottles' splash conversion (`Kill()` `:77629-77645`), the
                 // beenade's bee burst (`:76431-76463`) and the molotov's

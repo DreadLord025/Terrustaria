@@ -352,11 +352,11 @@ fn crystal_bounce(
     let hit_x = crate::player::collides_rect(world, nx, p.pos.y, p.w, p.h);
     let hit_y = crate::player::collides_rect(world, p.pos.x, ny, p.w, p.h);
     if hit_x || hit_y {
-        // `:18648-18652` — the penetrate spend + kill.
+        // `:18648-18652` — the penetrate spend + kill. C# `Kill()` does not
+        // return: the reflection/rotation/damage tail still runs.
         p.penetrate -= 1;
         if p.penetrate <= 0 {
             kill(p);
-            return;
         }
         // `:18653-18660` — the per-axis reflection.
         if hit_x {
@@ -368,14 +368,15 @@ fn crystal_bounce(
         // `:18661-18662` — the rotation + the ×0.85 damage.
         p.rot = p.vel.y.atan2(p.vel.x) + std::f32::consts::FRAC_PI_2;
         p.damage = (p.damage as f32 * 0.85) as i32;
+        // `:18664-18697` — the retarget only fires on a bounce (this branch),
+        // never on a clean flight tick.
+        if p.penetrate > 0 && p.owner == local_owner {
+            retarget(p, npcs, world, rng, None);
+        }
     } else {
         // S1-P-i57 — the unblocked move rides `:20441`'s wet swap
         // (`wet_velocity`: the `:17612-17655` drag while wet).
         p.pos += crate::projectile_wet::wet_velocity(p, world);
-    }
-    // `:18664-18697` — the post-bounce retarget (penetrate > 0, owner).
-    if p.penetrate > 0 && p.owner == local_owner {
-        retarget(p, npcs, world, rng, None);
     }
 }
 
@@ -416,6 +417,7 @@ pub(crate) fn retarget(
         let speed = p.vel.length();
         p.vel = safe_normalize(nc - center) * speed;
         p.rot = p.vel.y.atan2(p.vel.x) + std::f32::consts::FRAC_PI_2;
+        p.net_update = true; // `:18695` / the on-hit `:13565`
     }
 }
 
@@ -423,10 +425,18 @@ pub(crate) fn retarget(
 /// `Projectile.cs:19843-19848`, the `projectile_ai001_c::move_only` shape).
 fn move_kill_on_tile(p: &mut Projectile, world: &World) {
     if p.tile_collide {
+        // `:19921-19925` — `GetCollisionParams` narrows 267 to 6x6 (the
+        // other dart kinds keep the sprite box).
+        let (cw, ch) = if p.kind == 267 { (6.0, 6.0) } else { (p.w, p.h) };
+        // `:17587-17588` — the narrowed box is centred: its top-left is
+        // `Center − (cw,ch) * resizeAnchor` with `resizeAnchor = (0.5,0.5)`
+        // (`:19866-19868`), i.e. the sprite top-left (`p.pos`) plus
+        // `((p.w−cw)/2, (p.h−ch)/2)` — 4 px for 267's 14x14 → 6x6.
+        let off = Vec2::new((p.w - cw) * 0.5, (p.h - ch) * 0.5);
         let nx = p.pos.x + p.vel.x;
         let ny = p.pos.y + p.vel.y;
-        let hit_x = crate::player::collides_rect(world, nx, p.pos.y, p.w, p.h);
-        let hit_y = crate::player::collides_rect(world, p.pos.x, ny, p.w, p.h);
+        let hit_x = crate::player::collides_rect(world, nx + off.x, p.pos.y + off.y, cw, ch);
+        let hit_y = crate::player::collides_rect(world, p.pos.x + off.x, ny + off.y, cw, ch);
         if hit_x || hit_y {
             p.active = false;
             p.time_left = 0;

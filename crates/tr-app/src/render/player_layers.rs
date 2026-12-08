@@ -3735,8 +3735,18 @@ pub(crate) fn held_item_layers(s: &PlayerCompositeState) -> Vec<LayerSprite> {
     // `DrawPlayer_extra_TorsoPlus/Minus` (`PlayerDrawLayers.cs:18-28`): the
     // seated `torsoOffset` is added to `ItemLocation.Y` too.
     anchor[1] += seat_drop(s);
-    // `PlayerDrawLayers.cs:3094-3159`: the per-item `vector2`/`color`.
-    let (item_off, mut item_color) = item_draw_offset_color(s, dir);
+    // `PlayerDrawLayers.cs:3094-3159`: the per-item `vector2`, plus the switch
+    // `color` that the glow-mask draw consumes (the port has no held-item glow
+    // pass — see the unassigned B7), so it does not tint the base sprite.
+    let (item_off, _glow_color) = item_draw_offset_color(s, dir);
+    // `:3084-3086`: item 678 forces `drawinfo.itemColor = Color.White` before
+    // the stealth/`GetItemLight` pipeline; otherwise the base is the lighting
+    // colour (`:3082`).
+    let mut item_color = if s.item_type == 678 {
+        [1.0, 1.0, 1.0, 1.0]
+    } else {
+        [s.light_bright[0], s.light_bright[1], s.light_bright[2], 1.0]
+    };
     // `:3161`: `(width*0.5 - width*0.5*direction, height)`; useStyle tweaks.
     let mut origin = [w * 0.5 - w * 0.5 * dir, h];
     match s.use_style {
@@ -4051,18 +4061,25 @@ fn mount_strip(s: &PlayerCompositeState, a: &PlayerAssets, draw_type: u8) -> Opt
         // front passes (2/3) only; drawType 0/1 are outside it.
         + if draw_type >= 2 { seat_drop(s) } else { 0.0 };
     let pos = [cx - tex.w / 2.0, cy - frame_h / 2.0];
-    // `Mount.cs:5723-5730`: Rudolph's `drawType 3` uses `Color.White`.
-    let color = if m.id == 0 && draw_type == 3 {
-        [1.0, 1.0, 1.0]
-    } else {
-        [s.light[0], s.light[1], s.light[2]]
+    // `Mount.cs:5723-5756`: Rudolph's `drawType 3` uses `Color.White`; type 7
+    // (`:5742-5746`) is `(250,250,250,255) * stealth * (1 - shadow)` on the
+    // extra strip. Type 9 (Scutlix) and type 61 need inputs this state does not
+    // carry yet (ability charge / the Fairy-Queen colour helper).
+    let stealth_shadow = s.stealth * (1.0 - s.shadow);
+    let (color, alpha) = match (m.id, draw_type) {
+        (0, 3) => ([1.0, 1.0, 1.0], 1.0),
+        (7, 3) => {
+            let c = 250.0 / 255.0 * stealth_shadow;
+            ([c, c, c], stealth_shadow)
+        }
+        _ => ([s.light[0], s.light[1], s.light[2]], 1.0),
     };
     Some(LayerSprite {
         part: PlayerPart::Mount,
         pos,
         size: [tex.w, band_h],
         uv: flip_uv(uv, dir < 0.0),
-        color: [color[0], color[1], color[2], 1.0],
+        color: [color[0], color[1], color[2], alpha],
         rotation: 0.0,
         dye: 0,
     })

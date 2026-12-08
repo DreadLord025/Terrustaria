@@ -32,10 +32,11 @@
 //!   `Main.rand.Next(28, 42)` inside the chain — neither kind has a
 //!   `proj_data` row, so no slot can carry their light; the arms are not
 //!   ported and the stream is untouched.
-//! * The disco arms 993 (`:16194-16198`) and 251 (`:16630-16641`) are
-//!   **deferred**: their kinds have no rows. The 79 Rainbow Rod bullet
-//!   (`:16505-16510`) and the 1089 Rainbow Glowstick (`:16434-16439`,
-//!   S1-P-i42) ARE ported rows — their colour rides `LightParams::disco`.
+//! * The disco arm 993 (`:16194-16198`) is **deferred**: its kind has no
+//!   row. The 251 RainbowBack (`:16630-16641`) IS a rowed kind (light 0.3)
+//!   and is ported; the 79 Rainbow Rod bullet (`:16505-16510`) and the 1089
+//!   Rainbow Glowstick (`:16434-16439`, S1-P-i42) are ported rows too —
+//!   their colour rides `LightParams::disco`.
 //! * The glowstick family's six arms (50/515/870/53/473/1089,
 //!   `:16408-16439`) landed with S1-P-i42; the 870 `FloodFillTile` spread
 //!   (`:16648-16655`) is the documented skip (the centre `AddLight` lands).
@@ -64,11 +65,12 @@ use crate::projectile::{
     DESTROYER_LASER, DUAL_HOOK_BLUE, DUAL_HOOK_RED, ENCHANTED_BEAM, EXPLODING_BULLET, EYE_LASER,
     FLAMELASH,
     FLAME_ARROW, FROST_HYDRA, GOLDEN_BULLET, GOLEM_EYE_BEAM, GREEN_LASER, HIGH_VELOCITY_BULLET,
-    ICE_BLOCK, ICE_BOOMERANG, ICHOR_BULLET,
-    ILLUMINANT_HOOK, LIGHT_BEAM, MAGIC_MISSILE, MAGNET_SPHERE_BALL, METEOR_SHOT, MINI_RETINA_LASER,
-    MUSKET_BALL, NANO_BULLET, NIGHT_BEAM, PARTY_BULLET, PIRATE_ARROW, PURPLE_LASER,
-    RAINBOW_ROD_BULLET, SILVER_BULLET, SWORD_BEAM,
-    TERRA_BEAM, UNHOLY_TRIDENT, UNHOLY_TRIDENT_HOSTILE, VENOM_BULLET, WATER_BOLT,
+    ICE_BLOCK, ICE_BOOMERANG, ICHOR_ARROW, ICHOR_BULLET,
+    ILLUMINANT_HOOK, LIGHT_BEAM, LIGHT_DISC, MAGIC_MISSILE, MAGNET_SPHERE_BALL, METEOR_SHOT,
+    MINI_RETINA_LASER, MUSKET_BALL, NANO_BULLET, NATURAL_FALLING_STAR, NIGHT_BEAM, PARTY_BULLET,
+    PIRATE_ARROW, PURPLE_LASER, RAINBOW_ROD_BULLET, SILVER_BULLET, SWORD_BEAM,
+    TERRA_BEAM, UNHOLY_ARROW, UNHOLY_TRIDENT, UNHOLY_TRIDENT_HOSTILE, VENOM_BULLET, WATER_BOLT,
+    CURSED_ARROW, FROSTBURN_ARROW, HELLFIRE_ARROW,
 };
 
 /// `Projectile.ProjLight` (`Projectile.cs:16153-16661`): the `AddLight`
@@ -127,6 +129,10 @@ pub(crate) fn proj_light(
         // 0.75f; num3 *= 0.55f;`.
         g *= 0.75;
         b *= 0.55;
+    } else if kind == FROSTBURN_ARROW {
+        // `:16254-16258` — 172: `num2 *= 0.55f; num *= 0.35f;`.
+        g *= 0.55;
+        r *= 0.35;
     } else if kind == CHRISTMAS_HOOK {
         // `:16229-16233` — 332: `num3 *= 0.1f; num2 *= 0.6f;`.
         b *= 0.1;
@@ -142,7 +148,11 @@ pub(crate) fn proj_light(
         // `:16283-16287` — 94: `num *= 0.5f; num2 *= 0f;`.
         r *= 0.5;
         g *= 0.0;
-    } else if kind == CURSED_FLAME_FRIENDLY || kind == CURSED_FLAME || kind == CURSED_BULLET {
+    } else if kind == CURSED_FLAME_FRIENDLY
+        || kind == CURSED_FLAME
+        || kind == CURSED_BULLET
+        || kind == CURSED_ARROW
+    {
         // `:16294-16299` — 95/96/103/104 (the 103 water bolt has no row; the
         // 104 CursedBullet joins via S1-P-i18): `num *= 0.35f; num2 *= 1f;
         // num3 *= 0f;`.
@@ -155,6 +165,15 @@ pub(crate) fn proj_light(
         r = 0.3;
         b = 0.25;
         g = 0.0;
+    } else if kind == UNHOLY_ARROW {
+        // `:16300-16304` — 4: `num2 *= 0.1f; num *= 0.5f;`.
+        g *= 0.1;
+        r *= 0.5;
+    } else if kind == NATURAL_FALLING_STAR || kind == 955 {
+        // `:16332-16337` — 12/955: `num *= 0.9f; num2 *= 0.8f; num3 *= 0.1f;`.
+        r *= 0.9;
+        g *= 0.8;
+        b *= 0.1;
     } else if kind == SILVER_BULLET {
         // W4-d1 SEAL — `:16343-16347` — 981: `num2 *= 0.7f; num3 *= 0.7f;`
         // (its OWN arm — the 14/110/180/242/302 sibling below scales the
@@ -169,11 +188,6 @@ pub(crate) fn proj_light(
         // num3 *= 0.1f;`.
         g *= 0.7;
         b *= 0.1;
-    } else if kind == SILVER_BULLET {
-        // `:16343-16347` — 981 (W4-g2d): `num2 *= 0.7f; num3 *= 0.7f;` —
-        // the silver shot's own arm, NOT the common bullet's 0.1 blue.
-        g *= 0.7;
-        b *= 0.7;
     } else if kind == BALL_OF_FIRE {
         // `:16348-16353` — 15: `num2 *= 0.4f; num3 *= 0.1f; num = 1f;`.
         g *= 0.4;
@@ -197,6 +211,10 @@ pub(crate) fn proj_light(
         // `:16386-16390` — 34: `num2 *= 0.1f; num3 *= 0.1f;`.
         g *= 0.1;
         b *= 0.1;
+    } else if kind == HELLFIRE_ARROW {
+        // `:16397-16401` — 41: `num2 *= 0.8f; num3 *= 0.6f;`.
+        g *= 0.8;
+        b *= 0.6;
     } else if kind == METEOR_SHOT {
         // `:16391-16396` — 36 (S1-P-i18): `num = 0.8f; num2 *= 0.2f;
         // num3 *= 0.6f;` — the red channel is absolute.
@@ -315,6 +333,11 @@ pub(crate) fn proj_light(
         g *= 0.2;
         b *= 0.9;
         r *= 0.5;
+    } else if kind == LIGHT_DISC {
+        // `:16547-16552` — 106: `num *= 0f; num2 *= 0.5f; num3 *= 1f;`.
+        r *= 0.0;
+        g *= 0.5;
+        b *= 1.0;
     } else if kind == ICE_BOOMERANG {
         // `:16553-16558` — 113: `num *= 0.25f; num2 *= 0.75f; num3 *= 1f;`.
         r *= 0.25;
@@ -352,9 +375,20 @@ pub(crate) fn proj_light(
         // `:16596-16600` — 253: `num = 0f; num2 *= 0.4f;`.
         r = 0.0;
         g *= 0.4;
-    } else if kind == ICHOR_BULLET {
-        // `:16642-16647` — 278/279 (the 278 ichor arrow has no row; the 279
-        // IchorBullet joins via S1-P-i18): `num *= 1f; num2 *= 1f; num3 *= 0f;`.
+    } else if kind == 226 {
+        // `:16624-16629` — 226 (221/229 share the arm but carry no lit row):
+        // `num *= 0.25f; num2 *= 1f; num3 *= 0.5f;`.
+        r *= 0.25;
+        g *= 1.0;
+        b *= 0.5;
+    } else if kind == 251 {
+        // `:16630-16641` — RainbowBack's disco tint, scaled by the amount:
+        // `num = ((DiscoR/255) + 1) / 2 * light` per channel.
+        r = (p.disco[0] as f32 / 255.0 + 1.0) / 2.0 * light;
+        g = (p.disco[1] as f32 / 255.0 + 1.0) / 2.0 * light;
+        b = (p.disco[2] as f32 / 255.0 + 1.0) / 2.0 * light;
+    } else if kind == ICHOR_ARROW || kind == ICHOR_BULLET {
+        // `:16642-16647` — 278/279: `num *= 1f; num2 *= 1f; num3 *= 0f;`.
         r *= 1.0;
         g *= 1.0;
         b *= 0.0;

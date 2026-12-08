@@ -67,6 +67,10 @@
 //! tail use-sound's pitch draw. All ride the `UpdatePlayers` named stream
 //! (`Player.ItemCheck` under the `Main.cs:17754` swap); the callers hand
 //! it in.
+//! NOT ported here: `ItemCheck_EmitFoodParticles`/`EmitDrinkParticles`
+//! (`Player.cs:42850-42851`, bodies `:43717-43749`) — the C# stream draws
+//! ~5 `Main.rand` per animation tick on the mouth particles; those ticks are
+//! folded away in the port, so this list covers the press-tick draws only.
 
 use tr_core::UnifiedRandom;
 
@@ -218,8 +222,8 @@ pub fn apply_life_and_or_mana(
     heal_mana = (heal_mana as f32 * 1.0f32) as i32;
     p.hp += num; // `:51919` `statLife += num`
     p.mana += heal_mana; // `:51920` `statMana += healMana`
-    if p.hp > p.max_hp {
-        p.hp = p.max_hp; // `:51921-51924`
+    if p.hp > p.stat_life_max2 {
+        p.hp = p.stat_life_max2; // `:51921-51924` (the effective statLifeMax2)
     }
     if p.mana > p.mana_max {
         p.mana = p.mana_max; // `:51925-51928`
@@ -519,7 +523,8 @@ pub const FORBIDDEN_STORM_MANA: i32 = 20;
 fn drinkable(def: &ItemDef) -> bool {
     def.consumable
         && !matches!(def.buff_type, 26 | 206 | 207)
-        && (def.potion
+        && (def.id == 678 // the Red Potion's dedicated `ItemCheck` arm (`:42884-42974`)
+            || def.potion
             || def.heal_life > 0
             || def.heal_mana > 0
             || (def.buff_type > 0 && matches!(def.use_style, 2 | 9)))
@@ -551,6 +556,10 @@ pub fn use_potion_item(app: &mut App, held: ItemSlot) -> bool {
         .world
         .seeds
         .contains(tr_core::seeds::SeedFlags::REMIX);
+    let good_world = app
+        .world
+        .seeds
+        .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
     // The gates (immutable reads).
     {
         let Some(p) = app.player.as_ref() else {
@@ -625,6 +634,40 @@ pub fn use_potion_item(app: &mut App, held: ItemSlot) -> bool {
         // QuickHeal/QuickBuff-only, `:5528-5532`/`:5785-5789`).
         if def.buff_type > 0 && def.buff_type != 90 && def.buff_type != 27 {
             p.buffs.add_buff(def.buff_type, def.buff_time);
+        }
+        // `Player.cs:42884-42974`: the Red Potion's dedicated arm. On a Good
+        // World it rolls three 108000 buffs from `Main.rand.Next(18)`; on a
+        // normal world it grants the eleven 216000 debuffs in listed order.
+        if def.id == 678 {
+            if good_world {
+                for _ in 0..3 {
+                    let kind = match rng.next_max(18) {
+                        0 => 16,
+                        1 => 111,
+                        2 => 114,
+                        3 => 8,
+                        4 => 105,
+                        5 => 17,
+                        6 => 116,
+                        7 => 5,
+                        8 => 113,
+                        9 => 7,
+                        10 => 6,
+                        11 => 104,
+                        12 => 115,
+                        13 => 2,
+                        14 => 9,
+                        15 => 3,
+                        16 => 117,
+                        _ => 1,
+                    };
+                    p.buffs.add_buff(kind, 108000);
+                }
+            } else {
+                for kind in [20, 22, 23, 24, 30, 31, 32, 33, 35, 36, 68] {
+                    p.buffs.add_buff(kind, 216000);
+                }
+            }
         }
         (heal_text, drowning)
     };
@@ -762,7 +805,7 @@ impl QuickSlot {
 /// void bag's 40 when enabled. Returns the chosen slot's location.
 pub fn quick_heal_get_item_to_use(app: &App) -> Option<QuickSlot> {
     let p = app.player.as_ref()?;
-    let life_difference = p.max_hp - p.hp; // `:5551`
+    let life_difference = p.stat_life_max2 - p.hp; // `:5551` (statLifeMax2)
     let mut best: Option<(ItemSlot, i32)> = None;
     let mut best_loc: Option<QuickSlot> = None;
     let mut consider = |slot: ItemSlot, loc: QuickSlot| {
@@ -844,7 +887,7 @@ pub fn quick_heal(app: &mut App) -> bool {
             || p.buffs.find_buff_index(23).is_some()
             || p.cced()
             || p.dead
-            || p.hp == p.max_hp
+            || p.hp == p.stat_life_max2
             || p.potion_delay > 0
         {
             return false;
@@ -1040,11 +1083,16 @@ pub fn undo_slow_magic_use(app: &mut App) {
         return;
     }
     if app.swing > 0.0 && app.item_time > 0.0 {
+        // `:51958-51963`: each timer is an int tick count, scaled and then
+        // `(int)Math.Max(2, …)` — truncate to ticks here, floor at 2, and
+        // convert back to the port's seconds representation.
         let rate = 1.0 / crate::regen::SLOW_MAGIC_MULTIPLIER;
-        let floor2 = 2.0 / 60.0;
-        app.swing_max = (app.swing_max * rate).max(floor2);
-        app.swing = (app.swing * rate).max(floor2);
-        app.item_time = (app.item_time * rate).max(floor2);
+        let scaled = |secs: f32| -> f32 {
+            ((((secs * 60.0) as i32) as f32 * rate).max(2.0) as i32) as f32 / 60.0
+        };
+        app.swing_max = scaled(app.swing_max);
+        app.swing = scaled(app.swing);
+        app.item_time = scaled(app.item_time);
         p.slow_magic_use = false;
     }
 }
@@ -1086,7 +1134,7 @@ pub(crate) fn spawn_heal_text_with(app: &mut App, amount: i32, rng: &mut tr_core
     let location = crate::combat_text::Rect {
         x,
         y,
-        width: crate::player::WIDTH,
+        width: p.width,
         height,
     };
     crate::combat_text::spawn_amount(

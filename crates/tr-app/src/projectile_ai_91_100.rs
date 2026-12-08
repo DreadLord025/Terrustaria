@@ -200,7 +200,7 @@ pub(crate) fn ai_clouds(
     world: &World,
     npcs: &mut [Npc],
     mut player: Option<&mut crate::player::Player>,
-    local_owner: u8,
+    _local_owner: u8,
     rng: &mut dyn DropRng,
 ) {
     let kind = slots[i].kind;
@@ -433,16 +433,14 @@ pub(crate) fn ai_clouds(
     // `:32800-32807` — the local player's buff (`netMode != 2` folds
     // open). `ApplyBuffTo` (`:12391-12398`): a TRAP source's time halves
     // under the Dead Man's Sweater (the 1007 gas trap is a trap).
-    if slots[i].owner == local_owner {
-        if let Some(pl) = player.as_deref_mut() {
-            if !pl.dead && Vec2::from(pl.center()).distance(center) <= num769 {
-                let time = if slots[i].trap && pl.dead_mans_sweater {
-                    2940 / 2
-                } else {
-                    2940
-                };
-                pl.buffs.add_buff(20, time);
-            }
+    if let Some(pl) = player.as_deref_mut() {
+        if !pl.dead && Vec2::from(pl.center()).distance(center) <= num769 {
+            let time = if slots[i].trap && pl.dead_mans_sweater {
+                2940 / 2
+            } else {
+                2940
+            };
+            pl.buffs.add_buff(20, time);
         }
     }
     // `:32808-32811` — the `netMode == 1` client bail folds out (SP).
@@ -1423,6 +1421,20 @@ pub(crate) fn counterweight_move(
             true,
         );
         p.vel = Vec2::new(tc.vel[0], tc.vel[1]);
+        // `:18402-18413` — the magic-string dropped twin (`ai[0] == -2`):
+        // a fast downward bounce keeps 60% of its pre-collision Y; an X block
+        // plays the Dig thud and kills instead of the orbit steer.
+        if p.ai[0] == -2.0 {
+            if p.vel.y != last.y && last.y > 4.0 {
+                p.vel.y = -last.y * 0.6;
+            }
+            if p.vel.x != last.x {
+                p.wants_sound = Some((0, 0, p.pos.x, p.pos.y, 0.0, 1.0));
+                p.kill_now();
+            }
+            p.pos += p.vel;
+            return;
+        }
         let mut flag12 = false;
         if p.vel.x != last.x {
             flag12 = true;
@@ -1844,8 +1856,10 @@ pub(crate) fn ai_medusa_head(
     if let Some(pl) = player.as_deref() {
         let row = OFFSETS_PLAYER_ONHAND[(pl.body_frame as usize).min(19)];
         let mut vector = Vec2::new(row.0, row.1) * 2.0;
-        // `:44619-44622` — bodyFrame.Width = 40 (`Player.cs:56041`).
-        if p.direction != 1 {
+        // `:44619-44622` — bodyFrame.Width = 40 (`Player.cs:56041`). The C#
+        // flips on `player.direction` (the player's facing, captured before the
+        // projectile-direction recompute), not the projectile's direction.
+        if player_dir != 1 {
             vector.x = 40.0 - vector.x;
         }
         // `:44623-44626` — the gravDir flip never fires (the fold).

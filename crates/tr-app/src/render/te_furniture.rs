@@ -1499,9 +1499,9 @@ pub(crate) fn ai_display_doll(
             // 714 rows, so the C# values (Main.cs:8535/:8496/:8503) ride.
             match kind {
                 439 => frame = calculate_frame_from_misc_counter(env.misc_counter, 4, 0, 6),
-                633 => {
-                    frame = calculate_frame_from_misc_counter(env.misc_counter, 4, 0, proj_frames(kind) as i32);
-                }
+                // `Main.projFrames[633] = 5` (`Main.cs:8498`); the port's
+                // `proj_frames` table has no 633 row (`_ => 1`).
+                633 => frame = calculate_frame_from_misc_counter(env.misc_counter, 4, 0, 5),
                 615 => frame = calculate_frame_from_misc_counter(env.misc_counter, 3, 0, 7),
                 714 => frame = calculate_frame_from_misc_counter(env.misc_counter, 5, 0, 7),
                 _ => {}
@@ -1828,8 +1828,13 @@ fn plan_icons_at(cx: &TeDrawCtx<'_>, points: &[(TeKind, i32, i32)]) -> Vec<TeQua
             continue;
         };
         // `item.scale` (`Item.SetDefaults`; the registry carries the 0.9/1.1
-        // rows). A prefixed instance is not in `TeItem` (deferral).
-        let item_scale = crate::registry::get(item.kind).map_or(1.0, |d| d.scale);
+        // rows), prefix-multiplied on the instance (`Item.Prefix` does
+        // `this.scale *= size`, `Item.cs:582`).
+        let item_scale = crate::prefix::prefixed_stats(item.kind as u16, item.prefix as u16)
+            .map_or_else(
+                || crate::registry::get(item.kind).map_or(1.0, |d| d.scale),
+                |s| s.scale,
+            );
         let env = tile_light_bytes(cx.style, cx.light, cx.anim_time, ax, ay);
         let (sw, sh) = (sheet_w as i32, sheet_h as i32);
         match kind {
@@ -2032,7 +2037,10 @@ pub(crate) fn doll_layers(cx: &TeDrawCtx<'_>) -> Vec<LayerSprite> {
 fn doll_layers_at(cx: &TeDrawCtx<'_>, points: &[(TeKind, i32, i32)]) -> Vec<LayerSprite> {
     let mut out = Vec::with_capacity(points.len() * 4);
     let mut base: Option<Player> = None;
-    for &(kind, ax, ay) in points {
+    // `TileDrawing.cs:438-439`: two separate passes — every hat rack before
+    // every display doll (a doll's sprite always covers an overlapping rack).
+    for pass in [TeKind::HatRack, TeKind::DisplayDoll] {
+    for &(kind, ax, ay) in points.iter().filter(|p| p.0 == pass) {
         let Some(tile) = cx.world.tile(ax, ay) else {
             continue;
         };
@@ -2118,6 +2126,7 @@ fn doll_layers_at(cx: &TeDrawCtx<'_>, points: &[(TeKind, i32, i32)]) -> Vec<Laye
             }
             _ => {}
         }
+    }
     }
     out
 }

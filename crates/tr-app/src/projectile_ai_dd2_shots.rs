@@ -163,10 +163,19 @@ fn sky_dragons_fury(p: &mut Projectile) {
 /// 19848`, the slice-B/C `move_only`). Both kinds keep `tileCollide = true`.
 fn move_only(p: &mut Projectile, world: &World) {
     if p.tile_collide {
+        // `:19947-19951` — `GetCollisionParams` narrows 706 to 10x10 (the
+        // 66x66 sprite box would die on almost any nearby wall).
+        let (cw, ch) = if p.kind == 706 { (10.0, 10.0) } else { (p.w, p.h) };
+        // `:17587-17588` — the narrowed box is centred: its top-left is
+        // `Center − (cw,ch) * resizeAnchor` with `resizeAnchor = (0.5,0.5)`
+        // (`:19866-19868`), i.e. the sprite top-left (`p.pos`) plus
+        // `((p.w−cw)/2, (p.h−ch)/2)` — 28 px for 706's 66x66 → 10x10.
+        let off_x = (p.w - cw) * 0.5;
+        let off_y = (p.h - ch) * 0.5;
         let nx = p.pos.x + p.vel.x;
         let ny = p.pos.y + p.vel.y;
-        let hit_x = crate::player::collides_rect(world, nx, p.pos.y, p.w, p.h);
-        let hit_y = crate::player::collides_rect(world, p.pos.x, ny, p.w, p.h);
+        let hit_x = crate::player::collides_rect(world, nx + off_x, p.pos.y + off_y, cw, ch);
+        let hit_y = crate::player::collides_rect(world, p.pos.x + off_x, ny + off_y, cw, ch);
         if hit_x || hit_y {
             p.active = false;
             p.time_left = 0;
