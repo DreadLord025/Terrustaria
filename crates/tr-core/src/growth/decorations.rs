@@ -372,18 +372,27 @@ pub fn grow_check_seaweed(world: &mut World, x: i32, y: i32, rng: &mut UnifiedRa
 
 /// `WorldGen.GrowWeb` (`WorldGen.cs:74088-74122`): the dungeon web (51) — one
 /// `Next(10)` per pick, then a `Next(2, 4)` radius whose box must touch a
-/// solid; an inactive cell becomes a web and reframes. The port generates no
-/// notTheBees/getGoodWorld seeds, so that box test (the missing 62 wall) is
-/// dead here.
+/// solid, or on the `notTheBees` + `forTheWorthy` + no-anniversary seed
+/// combination any non-62 dungeon wall (`:74109-74113`); an inactive cell
+/// becomes a web and reframes.
 pub(super) fn grow_web(world: &mut World, i: i32, j: i32, rng: &mut UnifiedRandom) {
     if rng.next_max(10) != 0 {
         return;
     }
     let num = rng.next_range(2, 4);
+    let bee_worthy = world
+        .seeds
+        .not_the_bees_and_for_the_worthy_no_celebration();
     let mut flag = false;
     'outer: for k in (i - num)..=(i + num) {
         for l in (j - num)..=(j + num) {
             if crate::edit::solid_tile(world, k, l) {
+                flag = true;
+                break 'outer;
+            }
+            // `:74109-74113`: the bees+worthy box test accepts any cell whose
+            // wall is not the dungeon's 62 (no solid neighbour required).
+            if bee_worthy && world.tile(k, l).is_some_and(|t| t.wall != 62) {
                 flag = true;
                 break 'outer;
             }
