@@ -4010,7 +4010,6 @@ fn uses_generic_anchor(kind: NpcKind) -> bool {
             | NpcKind::MoonLordHand
             | NpcKind::MoonLordFreeEye
             | NpcKind::Slime
-            | NpcKind::KingSlime
             | NpcKind::FlyingDutchman
             | NpcKind::FlyingDutchmanCannon
             | NpcKind::MartianWalker
@@ -6492,12 +6491,14 @@ pub(crate) fn draw_npcs(
                     [n.x + w * 0.5 - fw * 0.5, n.y + h * 0.5 - fh * 0.5],
                 )
             }
-            NpcKind::KingSlime => (
-                assets.king_slime.as_ref(),
-                120.0,
-                [174.0, 120.0],
-                [n.x - 38.0, n.y - 25.0],
-            ),
+            // F3 — King Slime rides the generic anchor from its LIVE,
+            // HP-scaled box (122x115 at full HP) and scale 1.25, not the
+            // pre-scale 98x92 offsets: the old raw tuple drew it ~12 px
+            // left / 9 px high and never tracked the live box
+            // (`Main.cs:25511-25512`; `NPC.cs:43378-43379`, `:9401`). The
+            // sheet is NPC_50, six 120-px rows (174x720), so `generic_anchor`
+            // with count 6 yields the same 120-px frame height.
+            NpcKind::KingSlime => generic_anchor(assets.king_slime.as_ref(), 6, n, w, h),
             // The Eye of Cthulhu: NPC_4 is 110x996 — six 166-px rows
             // (`Main.npcFrameCount[4]` = 6) whose frames are LARGER than
             // the 100x110 box; the v1 squeezed a 166-px row into a 110-px
@@ -8389,6 +8390,174 @@ pub(crate) fn draw_npcs(
                 } else {
                     [1.0, 1.0, 1.0, 1.0]
                 }
+            }
+            // F11 — the remaining `NPC.GetAlpha` per-type overrides
+            // (`NPC.cs:93406-93660`), ported through the same tint seam.
+            // Rows whose C# reassigns from the RAW `newColor` bytes skip the
+            // `fade`; rows built on the top-of-function `num2/3/4` keep it.
+            // Chaos Ball (30) / Chaos Ball Tim (665): fixed translucent white
+            // (`NPC.cs:93547-93550`), no fade and no light.
+            NpcKind::ChaosBall | NpcKind::ChaosBallTim => [
+                250.0 / 255.0,
+                250.0 / 255.0,
+                250.0 / 255.0,
+                100.0 / 255.0,
+            ],
+            // Glowing Snail (360): raw RGB floored at (75,175,255), A=255
+            // (`NPC.cs:93555-93573`).
+            NpcKind::GlowingSnail => [
+                (((c[0] * 255.0) as u8 as f32).max(75.0)) / 255.0,
+                (((c[1] * 255.0) as u8 as f32).max(175.0)) / 255.0,
+                1.0,
+                1.0,
+            ],
+            // Magma Snail (655): raw RGB floored at (255,100,50), A=255
+            // (`NPC.cs:93574-93592`).
+            NpcKind::MagmaSnail => [
+                1.0,
+                (((c[1] * 255.0) as u8 as f32).max(100.0)) / 255.0,
+                (((c[2] * 255.0) as u8 as f32).max(50.0)) / 255.0,
+                1.0,
+            ],
+            // Duke Fishron (370) phase 1: blue lifted toward 1 by 25 %
+            // (`NPC.cs:93538-93546`); R/G/A keep the fade.
+            NpcKind::DukeFishron if n.ai[0] != -1.0 && n.ai[0] < 9.0 => {
+                let num6 = (fade + (1.0 - fade) * 0.25).min(1.0);
+                [c[0] * fade, c[1] * fade, c[2] * num6, fade]
+            }
+            // Pirate Ghost (662): Lerp(White, Cyan, 0.5), A /= 4, * Opacity
+            // (`NPC.cs:93488-93493`).
+            NpcKind::PirateGhost => [
+                127.0 / 255.0 * fade,
+                fade,
+                fade,
+                63.0 / 255.0 * fade,
+            ],
+            // Cultist Boss Clone (440): grey 180 (210 in expert) * fade
+            // (`NPC.cs:93506-93514`).
+            NpcKind::CultistBossClone => {
+                let b0 = if empress_ctx.as_ref().map_or(false, |e| e.expert) {
+                    210.0
+                } else {
+                    180.0
+                };
+                let b = (b0 * fade) as u8 as f32 / 255.0;
+                [b, b, b, b]
+            }
+            // Solar Flare (516) is deliberately NOT ported here: its C# arm
+            // returns `new Color(alpha, alpha, alpha, alpha)` (`NPC.cs:93521-93524`)
+            // and depends on the animated `alpha`; the audit parks it as
+            // AMBIGUOUS (a runtime check is needed before its body tint is
+            // changed). See the report's NOT DONE.
+            // Solar Goop (519): Lerp(c, White, 0.4), no fade
+            // (`NPC.cs:93533-93537`).
+            NpcKind::SolarGoop => [
+                c[0] + (1.0 - c[0]) * 0.4,
+                c[1] + (1.0 - c[1]) * 0.4,
+                c[2] + (1.0 - c[2]) * 0.4,
+                1.0,
+            ],
+            // Ancient Light (522) / Ancient Doom (523): white * fade
+            // (`NPC.cs:93525-93532`).
+            NpcKind::AncientLight | NpcKind::AncientDoom => [fade, fade, fade, fade],
+            // Queen Slime minions (658/659/660): Lerp(c, White, 0.4) * Opacity
+            // (`NPC.cs:93484-93487`).
+            NpcKind::QueenSlimeMinionBlue
+            | NpcKind::QueenSlimeMinionPink
+            | NpcKind::QueenSlimeMinionPurple => [
+                (c[0] + (1.0 - c[0]) * 0.4) * fade,
+                (c[1] + (1.0 - c[1]) * 0.4) * fade,
+                (c[2] + (1.0 - c[2]) * 0.4) * fade,
+                fade,
+            ],
+            // Town Slime Yellow (683) / Bound (687): Lerp toward (255,255,100)
+            // at the wrapped `0.4 * Remap` ramp, * Opacity, blue floored at the
+            // faded `newColor.B` (`NPC.cs:93475-93483`).
+            NpcKind::TownSlimeYellow | NpcKind::BoundTownSlimeYellow => {
+                let t = (anim_time * 60.0).rem_euclid(120.0) / 120.0;
+                let amt = 0.4 * (0.5 + 0.5 * (0.75 + 0.25 * t));
+                let bb = ((c[2] + (100.0 / 255.0 - c[2]) * amt) * fade) as u8 as f32 / 255.0;
+                let bmin = (((c[2] * 255.0) as u8) as f32 * fade) as u8 as f32 / 255.0;
+                [
+                    (c[0] + (1.0 - c[0]) * amt) * fade,
+                    (c[1] + (1.0 - c[1]) * amt) * fade,
+                    bb.max(bmin),
+                    fade,
+                ]
+            }
+            // Sand Shark family (542-545): the faded byte sum >= 60 doubles
+            // all three channels and clamps (`NPC.cs:93453-93470`).
+            NpcKind::SandShark
+            | NpcKind::SandsharkCorrupt
+            | NpcKind::SandsharkCrimson
+            | NpcKind::SandsharkHallow => {
+                let br = (((c[0] * 255.0) as u8) as f32 * fade) as i32;
+                let bg = (((c[1] * 255.0) as u8) as f32 * fade) as i32;
+                let bb = (((c[2] * 255.0) as u8) as f32 * fade) as i32;
+                if br + bg + bb >= 60 {
+                    [
+                        (br * 2).min(255) as f32 / 255.0,
+                        (bg * 2).min(255) as f32 / 255.0,
+                        (bb * 2).min(255) as f32 / 255.0,
+                        fade,
+                    ]
+                } else {
+                    base
+                }
+            }
+            // Fungi Bulb (259) / Giant Fungi Bulb (260): B=255, R>=100, G>=150
+            // on the faded channels (`NPC.cs:93613-93624`).
+            NpcKind::FungiBulb | NpcKind::GiantFungiBulb => {
+                let r = (((c[0] * 255.0) as u8 as f32) * fade) as u8 as f32;
+                let g = (((c[1] * 255.0) as u8 as f32) * fade) as u8 as f32;
+                [
+                    r.max(100.0) / 255.0,
+                    g.max(150.0) / 255.0,
+                    1.0,
+                    fade,
+                ]
+            }
+            // Truffle Worm (374) / Digger (375) / Spore Bat (634) / Spore
+            // Skeleton (635): B=255, R>=100, G>=150 on the faded channels
+            // (`NPC.cs:93625-93636`).
+            NpcKind::TruffleWorm
+            | NpcKind::TruffleWormDigger
+            | NpcKind::SporeBat
+            | NpcKind::SporeSkeleton => {
+                let r = (((c[0] * 255.0) as u8 as f32) * fade) as u8 as f32;
+                let g = (((c[1] * 255.0) as u8 as f32) * fade) as u8 as f32;
+                [
+                    r.max(100.0) / 255.0,
+                    g.max(150.0) / 255.0,
+                    1.0,
+                    fade,
+                ]
+            }
+            // Blue/Pink/Green Jellyfish (63/64/103) + Pixie (75): raw RGB
+            // * 1.5 clamped 255, A = fade (`NPC.cs:93645-93660`).
+            NpcKind::BlueJellyfish
+            | NpcKind::PinkJellyfish
+            | NpcKind::GreenJellyfish
+            | NpcKind::Pixie => [
+                ((c[0] * 255.0) as u8 as f32 * 1.5).min(255.0) / 255.0,
+                ((c[1] * 255.0) as u8 as f32 * 1.5).min(255.0) / 255.0,
+                ((c[2] * 255.0) as u8 as f32 * 1.5).min(255.0) / 255.0,
+                fade,
+            ],
+            // Frozen Ice Slime (147) / Spiked Ice Slime (184): grey
+            // (200,200,200,100) when `ai[1]` is 1103 or 593
+            // (`NPC.cs:93437-93444`); else the plain light tint.
+            NpcKind::IceSlime | NpcKind::SpikedIceSlime
+                if n.ai[1] == 1103.0 || n.ai[1] == 593.0 =>
+            {
+                [200.0 / 255.0, 200.0 / 255.0, 200.0 / 255.0, 100.0 / 255.0]
+            }
+            // F2 — Cursed Hammer (83) / Enchanted Sword (84) / Crimson Axe
+            // (179) share one self-lit `Color.White` body arm
+            // (`Main.cs:24613-24616`): White is passed directly, so no light
+            // and no fade.
+            NpcKind::CursedHammer | NpcKind::EnchantedSword | NpcKind::CrimsonAxe => {
+                [1.0, 1.0, 1.0, 1.0]
             }
             _ => base,
         };
