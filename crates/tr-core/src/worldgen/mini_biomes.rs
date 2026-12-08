@@ -304,14 +304,17 @@ fn place_cave_house(
     if x < 30 || x >= world.width - 30 || y < 30 || y >= world.height - 30 {
         return false;
     }
-    // `CaveHouseBiome.cs:40-54`: the 25-tile exclusion. The port's `Tile`
-    // carries no wire colours (they live on the app side), so only the
-    // `TileID.Sets.BasicChest` {21, 467} half is testable here.
+    // `CaveHouseBiome.cs:40-54`: the 25-tile exclusion. Any `Tile.wire()`
+    // (the red channel, `Tile.cs:622-625`) OR a `TileID.Sets.BasicChest`
+    // {21, 467} cell vetoes the site.
     for dx in -25..=25i32 {
         for dy in -25..=25i32 {
             if world
-                .tile(x + dx, y + dy)
-                .is_some_and(|t| t.active() && (t.kind == 21 || t.kind == 467))
+                .wires
+                .get(x + dx, y + dy, crate::wiring::WireColor::Red)
+                || world
+                    .tile(x + dx, y + dy)
+                    .is_some_and(|t| t.active() && (t.kind == 21 || t.kind == 467))
             {
                 return false;
             }
@@ -1286,17 +1289,12 @@ pub(crate) fn place_honey_patch(
     if world.tile(ox, oy).is_some_and(|t| t.active()) && solid_tile(world, ox, oy) {
         return false;
     }
-    // `:14-18`: the down-80 IsSolid find, the result 2 tiles lower.
-    let mut py = oy;
-    let mut found = None;
-    for _ in 0..80 {
-        py += 1;
-        if solid_tile(world, ox, py) {
-            found = Some(py);
-            break;
-        }
-    }
-    let (mut px, mut py) = match found {
+    // `:14-18`: the `Searches.Down(80)` + `Conditions.IsSolid` find — the
+    // origin cell itself counts (i = 0), and the predicate is the raw
+    // `tileSolid` table (`Conditions.cs:119-133`), so a solid-top/platform/
+    // sloped origin counts even though `WorldGen.SolidTile` rejected it in
+    // the gate above; the result is 2 tiles lower.
+    let (mut px, mut py) = match find_down_solid(world, ox, oy, 80) {
         Some(y) => (ox, y + 2),
         None => return false,
     };
@@ -2319,9 +2317,11 @@ pub(crate) fn solid_or_sloped(world: &World, x: i32, y: i32) -> bool {
 }
 
 /// `WorldGen.SolidTile2` (`WorldGen.cs:70492-70509`): active, `tileSolid`,
-/// slope 0, no half-brick, not inactive; out-of-bounds reads as solid.
-/// (The C#'s platform half-brick/top-slope alternative is moot — the
-/// half-brick veto below it always fires. The `tileSolid[162/232/229]`
+/// and — for a `TileID.Sets.Platforms` kind — a half-brick or a top-slope,
+/// otherwise slope 0; never a half-brick, never inactive; out-of-bounds
+/// reads as solid. (The outer half-brick veto means the platform arm only
+/// admits a top-sloped platform, which the plain `slope == 0` arm rejects —
+/// the C# disjunction, not a moot branch. The `tileSolid[162/232/229]`
 /// toggles the Larva/MicroBiomes pass heads flip (`WorldGen.cs:20897-20909`)
 /// are not modelled — the port's boot table stands, the same deferral the
 /// temple's `solid_tile2_p2` documents.)
@@ -2331,7 +2331,8 @@ fn solid_tile2(world: &World, x: i32, y: i32) -> bool {
     };
     t.active()
         && crate::tiledata::TILE_SOLID.has(t.kind)
-        && t.slope() == 0
+        && ((crate::tiledata::SET_PLATFORMS.has(t.kind) && (t.half_brick() || t.top_slope()))
+            || t.slope() == 0)
         && !t.half_brick()
         && (t.flags & crate::tile::FLAG_INACTIVE) == 0
 }
