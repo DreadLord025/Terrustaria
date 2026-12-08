@@ -365,6 +365,39 @@ pub(crate) fn shroom_cap_frame(frame_x: i16, frame_y: i16) -> Option<i32> {
     })
 }
 
+/// `TileDrawing.cs:994-1006`: the glowing-mushroom cap quad, drawn BEFORE the
+/// `if (!flag) return` (`:1014`) — so it also runs for a fully-dark cell, and
+/// even when `IsVisible` is false (the C# `flag2` only affects `flag`). The
+/// tint is the raw `Lighting.GetColor(x, y)` and the cell's flip.
+fn push_shroom_cap(
+    r: &mut SpriteRenderer,
+    dd: &tr_core::drawdata::TileDrawData,
+    tile: &Tile,
+    raw_l: [f32; 3],
+    style: &LightStyle,
+    anim_time: f32,
+    tx: i32,
+    ty: i32,
+) -> u32 {
+    if tile.kind != 72 {
+        return 0;
+    }
+    let Some(col) = shroom_cap_frame(tile.frame_x, tile.frame_y) else {
+        return 0;
+    };
+    let Some(uv) = r.uv("Shroom_Tops", col as f32 * 62.0, 0.0, 60.0, 42.0) else {
+        return 0;
+    };
+    let c = style.shade(raw_l, tx, ty, anim_time);
+    r.push_sprite(
+        [tx as f32 * TILE_PX - 22.0, ty as f32 * TILE_PX - 26.0],
+        [60.0, 42.0],
+        flip_uv(uv, dd.flip),
+        [c[0], c[1], c[2], 1.0],
+    );
+    1
+}
+
 /// One cell of the sunflower's special-pass sway
 /// (`TileDrawing.DrawMultiTileGrassInWind`, `TileDrawing.cs:8916-9041`).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1087,8 +1120,9 @@ pub(crate) fn draw_tiles(
     // S1-G-13 consumers: the direct-screen extras block (`ScreenExtras`)
     // owns the behind-tiles NPC pass at its `DoDraw_DrawNPCsBehindTiles`
     // site (`Main.cs:63293/63298`, between the tile2 and tile composites);
-    // the tile halves never draw entities. The fused default is unchanged.
-    if matches!(tile_filter, TileFilter::All | TileFilter::ScreenExtras) {
+    // the fused `All` path runs the same pass between its two solid-layer
+    // passes (below); the tile halves never draw entities.
+    if tile_filter == TileFilter::ScreenExtras {
         draw_phase("npcs_behind_tiles");
         stats.quads += draw_npcs(
             r,
@@ -1262,7 +1296,11 @@ pub(crate) fn draw_tiles(
                             world.invisible_wall(tx, ty),
                             show_invisible_blocks,
                         );
-                    if light_is_zero(l) && (tile_black || wall_black) {
+                    // `WallDrawing.cs:95,106`: the wall black compares the RAW
+                    // `Lighting.GetColor(j, i)` bytes to zero — no Spelunker
+                    // lift and no `actColor` ghost (the fused arm at
+                    // `light.get(tx, ty)` does the same).
+                    if light_is_zero(raw_l) && (tile_black || wall_black) {
                         if run_start < 0 {
                             run_start = tx;
                         }
@@ -1290,9 +1328,30 @@ pub(crate) fn draw_tiles(
                 // keep the normal path — the case-518 dry-float arm.
                 if active && tile.kind == 518 && tile.liquid > 0 {
                     // The C# return precedes DrawBlack (`:988-990`): the
-                    // cell emits NO black quad, so an open dark run must
+                    // cell emits NO tile black, so an open dark run must
                     // break here (a merged rect would paint over the pad
-                    // the liquid pass draws).
+                    // the liquid pass draws). `WallDrawing.DrawWalls`, on the
+                    // other hand, is an independent walk (`WallDrawing.cs:
+                    // 91-111`): it still emits the WALL black for a dark
+                    // cell, so the fused path must push that quad itself.
+                    if tile_filter == TileFilter::All
+                        && crate::env::walls_enabled()
+                        && light_is_zero(light.get(tx, ty))
+                        && !(world.fullbright_wall(tx, ty) || tile.wall == WALL_ECHO)
+                        && wall_visible(
+                            tile.wall,
+                            world.invisible_wall(tx, ty),
+                            show_invisible_blocks,
+                        )
+                    {
+                        r.push_sprite(
+                            [tx as f32 * TILE_PX, ty as f32 * TILE_PX],
+                            [TILE_PX, TILE_PX],
+                            white,
+                            [0.0, 0.0, 0.0, 1.0],
+                        );
+                        stats.dark_rects += 1;
+                    }
                     if run_start >= 0 {
                         emit_dark_run(r, white, run_start, tx - 1, ty, &mut stats);
                         run_start = -1;
@@ -1801,7 +1860,6 @@ pub(crate) fn draw_tiles(
                         light_bytes,
                     );
                 }
-                let solid = (tile.kind as usize) < td::TILE_COUNT && td::TILE_SOLID.has(tile.kind);
                 // A3/A4: fully black cell -> greedy merged rectangle.
                 // Vanilla paints black coverage from two places, both under
                 // `TileDrawingBase.DrawOwnBlacks`:
@@ -1860,6 +1918,12 @@ pub(crate) fn draw_tiles(
                 // The old `!gate.draw && (...)` wrapper let a flame/glow
                 // cell (`gate.draw = true`) suppress the wall black whole, so
                 // its wall vanished instead of painting black. Split them.
+                // `TileDrawing.cs:994-1006`: the shroom cap draws before the
+                // `if (!flag) return` (`:1014`), so a fully-dark (or
+                // `IsVisible`-false) type-72 cell still emits its 60x42 cap.
+                if active {
+                    stats.quads += push_shroom_cap(r, &dd, tile, raw_l, style, anim_time, tx, ty);
+                }
                 let wall_white = world.fullbright_wall(tx, ty) || tile.wall == WALL_ECHO;
                 let wall_black = crate::env::walls_enabled()
                     && light_is_zero(light.get(tx, ty))
@@ -1942,10 +2006,15 @@ pub(crate) fn draw_tiles(
                     })
                 });
                 // Walls are drawn in their own pass above (`Main.DrawWalls`).
-                // `DrawTile_LiquidBehindTile` (solid layer): a slope that stands in
-                // liquid draws the water mask behind its open half, so the shoreline
-                // is water instead of the parallax background.
-                if solid && tile_frame.is_none_or(|f| !f.opaque) {
+                // `DrawTile_LiquidBehindTile` (`TileDrawing.cs:521-525`): the C#
+                // runs it only in the solid-layer pass, for a cell the per-cell
+                // test admitted via `IsTileDrawLayerSolid` — i.e. the solid
+                // *draw layer* (which includes the forced ids 11/78/470/475/579),
+                // not `tileSolid`. A slope that stands in liquid draws the water
+                // mask behind its open half, so the shoreline is water instead of
+                // the parallax background; the helper's own gates
+                // (`:3858`, `liquids.rs` `liquid_behind_refused`) own the no-ops.
+                if active && tile_draw_layer_solid(tile.kind) {
                     stats.quads += draw_tile_liquid_behind(
                         r,
                         world,
@@ -1963,31 +2032,9 @@ pub(crate) fn draw_tiles(
                         true,
                     );
                 }
-                // W4-g12 doc-sweep: the glowing-mushroom cap
-                // (`TileDrawing.cs:994-1006`, research/09's "shroom cap
-                // MISSING"): a type-72 trunk top at `frameX >= 36` draws
-                // the `Shroom_Tops` 60x42 sprite over the cell BEFORE the
-                // trunk quad, at `(x*16 - 22, y*16 - 26)` with the raw
-                // `Lighting.GetColor(x, y)` tint and the case's flip.
-                // Runs for every visible cap cell regardless of the draw
-                // `flag` (the C# site precedes the `!flag` return); the
-                // port's dark-cell merge above already folded the black
-                // cells, whose cap tint is zero anyway.
-                if active && tile.kind == 72 {
-                    if let Some(col) = shroom_cap_frame(tile.frame_x, tile.frame_y) {
-                        if let Some(uv) = r.uv("Shroom_Tops", col as f32 * 62.0, 0.0, 60.0, 42.0)
-                        {
-                            let c = style.shade(raw_l, tx, ty, anim_time);
-                            r.push_sprite(
-                                [tx as f32 * TILE_PX - 22.0, ty as f32 * TILE_PX - 26.0],
-                                [60.0, 42.0],
-                                flip_uv(uv, dd.flip),
-                                [c[0], c[1], c[2], 1.0],
-                            );
-                            stats.quads += 1;
-                        }
-                    }
-                }
+                // W4-g12: the shroom cap is emitted above, before the
+                // `!flag`/black gate (`TileDrawing.cs:994-1006` precedes
+                // `:1014`); it must not be drawn a second time here.
                 // The switch's early `return` arms (751/752 off their (0,0)
                 // frame, the palm's frond columns 323): no sprite at all.
                 if dd.skip_draw {
@@ -2793,6 +2840,26 @@ pub(crate) fn draw_tiles(
             anim_time,
             &mut stats,
             std::mem::take(&mut scratch.waterfall_quads),
+        );
+        // `Main.cs:63280` → `:63281` → `:63293` → `:63295`: the behind-tiles
+        // NPCs composite OVER the non-solid tiles and waterfalls and UNDER
+        // the solid cells (the C# `DoDraw_DrawNPCsBehindTiles` after the
+        // waterfall `spriteBatch.End`, before `DoDraw_Tiles_Solid`).
+        draw_phase("npcs_behind_tiles");
+        stats.quads += draw_npcs(
+            r,
+            npc_assets,
+            npcs,
+            light,
+            style,
+            anim_time,
+            camera,
+            zoom,
+            screen,
+            crate::render::entities::NpcDrawPass::BehindTiles,
+            empress_ctx,
+            None,
+            latest_filter_strength,
         );
     }
     }
