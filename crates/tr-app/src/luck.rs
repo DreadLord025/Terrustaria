@@ -696,13 +696,20 @@ pub fn guitar_chord_cue(
     (cue, pitch_offset)
 }
 
-/// The `SOUND_STYLES` index of an `Item<N>` cue (the ctor-order table:
-/// `Item1` sits at 126 — the Copper Pickaxe's `use_sound: Some(126)` —
-/// so `ItemN` = 125 + N). The guitar chord's `play_use_sound` seam reads
-/// it.
+/// The `SOUND_STYLES` index of an `Item<N>` cue, looked up by name (the
+/// ctor-order table is not contiguous: `Item113_Quiet` (`SoundID.cs:1497`)
+/// occupies an extra slot, so `ItemN` is *not* `125 + N` past 113 — e.g.
+/// `Item1` is 126 for the Copper Pickaxe's `use_sound: Some(126)`). The
+/// guitar chord's `play_use_sound` seam reads it.
 pub fn item_sound_style_index(cue: &str) -> Option<u16> {
-    let n: u16 = cue.strip_prefix("Item")?.parse().ok()?;
-    Some(125 + n)
+    // Only `Item*` cue names resolve here; a non-item name stays `None`.
+    if !cue.starts_with("Item") {
+        return None;
+    }
+    crate::soundid::SOUND_STYLES
+        .iter()
+        .position(|s| s.name == cue)
+        .and_then(|i| u16::try_from(i).ok())
 }
 
 #[cfg(test)]
