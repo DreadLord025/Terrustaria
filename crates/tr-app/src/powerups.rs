@@ -587,6 +587,16 @@ pub(crate) fn drone_destroy_check(app: &mut App) {
     if app.player.as_ref().is_some_and(|p| p.dead || p.cced()) {
         return;
     }
+    // `Player.cs:42847` — the `!JustDroppedAnItem && IsAllowedToHoldItems`
+    // head gate wraps `ItemCheck_OwnerOnlyCode`, and the drone arm is called
+    // from inside it (`:43592`): no kill on the drop tick. The drop latch is
+    // `p.just_dropped_an_item` (`:5213`, cleared at the swing tail
+    // `:43338-43339`); `IsAllowedToHoldItems` is cleared only by the mounts
+    // 55/56/61 (`Mount.cs:5139,5144`, which also set `noItems`, so their use
+    // START is refused by `editing.rs`'s noItems gate) and folds true here.
+    if app.player.as_ref().is_some_and(|p| p.just_dropped_an_item) {
+        return;
+    }
     let owned = app
         .player
         .as_ref()
@@ -631,6 +641,19 @@ pub(crate) fn powerup_item_check(app: &mut App, press_edge: bool) -> bool {
     // `:42598-42603` CCed / the dead player runs UpdateDead, not ItemCheck
     // (the recall machine's gate).
     if app.player.as_ref().is_some_and(|p| p.dead || p.cced()) {
+        return false;
+    }
+    // `Player.cs:42847` — the `ItemCheck_OwnerOnlyCode` head gate
+    // `!JustDroppedAnItem && IsAllowedToHoldItems` wraps the whole use ladder
+    // (`:43595-43607`): a power-up press on the drop tick starts nothing and
+    // grants nothing (the drop key and the use press landing on the same tick
+    // is the only window). The latch is `p.just_dropped_an_item` (`:5213`,
+    // set with the 10-tick drop animation, cleared when it runs out
+    // `:43338-43339`); `IsAllowedToHoldItems` folds true (its only clearing
+    // writers are mounts 55/56/61, `Mount.cs:5139,5144`, which also set
+    // `noItems` — the shared start refusal in `editing.rs`). The 0-stack
+    // air-out above stays outside this gate, as C#'s `:42824-42828` does.
+    if app.player.as_ref().is_some_and(|p| p.just_dropped_an_item) {
         return false;
     }
     if ticks_of(app.swing) > 0 {
