@@ -117,7 +117,7 @@
 #![allow(dead_code)] // the defaults + dust plan are the audit seams; the wiring reads a subset
 
 use crate::npc::Npc;
-use crate::npc_target::{target_closest, TargetCandidate};
+use crate::npc_target::{target_closest, TargetCandidate, NO_TARGET};
 use crate::player::Player;
 use glam::Vec2;
 use tr_core::World;
@@ -229,8 +229,10 @@ pub struct Style71Outcome {
 /// `players`/`ticker` feed the two `TargetClosest` calls (`:34964`
 /// faceTarget false, `:35013` faceTarget true) through the shared
 /// `npc_target.rs` port (`NPC.cs:77652-77781`, reused unmodified).
-/// `players` is non-empty (the C# always has the 255 `Main.player`
-/// slots).
+/// `players` is slot-indexed; the C# always has the 255 `Main.player`
+/// slots, so an out-of-slice `npc.target` (or an empty slice) falls
+/// back to the `npc_target::NO_TARGET` inactive dummy instead of
+/// indexing.
 pub fn ai_style71(
     npc: &mut Npc,
     world: &World,
@@ -309,7 +311,7 @@ pub fn ai_style71(
             // `:35015-35017` — the aimed 16-speed dash. The centres
             // are read AFTER the re-target (the C# order).
             let (cx, cy) = npc.center();
-            let p = &players[npc.target as usize];
+            let p = players.get(npc.target as usize).unwrap_or(&NO_TARGET);
             let aim = Vec2::new(
                 p.x + p.width as f32 / 2.0 - cx,
                 p.y + p.height as f32 / 2.0 - cy,
@@ -321,8 +323,9 @@ pub fn ai_style71(
             let v = aim.normalize_or_zero() * DASH_SPEED;
             npc.vx = v.x;
             npc.vy = v.y;
-            // `:35018-35022` — ToRotation (+π when facing left).
-            npc.rotation = npc.vy.atan2(npc.vx);
+            // `:35018-35022` — ToRotation: the C# `Math.Atan2` runs in
+            // double, cast to float (+π when facing left).
+            npc.rotation = (npc.vy as f64).atan2(npc.vx as f64) as f32;
             if npc.facing == -1 {
                 npc.rotation += std::f32::consts::PI;
             }
@@ -365,8 +368,9 @@ pub fn ai_style71(
         if npc.ai[1] >= GRAVITY_RETURN_TICKS {
             out.no_gravity = false;
         }
-        // `:35073-35077` — the rotation rides the live velocity.
-        npc.rotation = npc.vy.atan2(npc.vx);
+        // `:35073-35077` — the rotation rides the live velocity; the C#
+        // `ToRotation` is a double `Math.Atan2` cast to float.
+        npc.rotation = (npc.vy as f64).atan2(npc.vx as f64) as f32;
         if npc.facing == -1 {
             npc.rotation += std::f32::consts::PI;
         }
