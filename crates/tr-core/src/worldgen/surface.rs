@@ -109,7 +109,7 @@ pub(crate) fn plant_trees(world: &mut World, rng: &mut Rng, surface: &[i32], wor
         if !flat {
             continue;
         }
-        let height = rng.range(6, 17);
+        let height = rng.range(5, 17);
         if top - height < 12 {
             continue;
         }
@@ -125,28 +125,41 @@ pub(crate) fn plant_trees(world: &mut World, rng: &mut Rng, surface: &[i32], wor
         }
         last = x;
 
-        // Port of `WorldGen.GrowTree`'s frame table. `num6` picks the trunk piece
-        // (0..4 and 8/9 are straight, 5/6/7 carry a left/right/both branch); the
-        // per-row `num5` style selects one of the three frame-Y variants. The bottom
-        // and top rows force num6 = 0, which is what gives the tree its solid base.
+        // Port of `WorldGen.GrowTree`'s frame table (`:29823-30247`). Per row
+        // the C# draws the frame-Y variant `num4 = Next(3)` first and the branch
+        // style `num5 = Next(10)` second (5/6/7 carry a left/right/both branch);
+        // the bottom and top rows force num5 = 0 for a solid base/cap trunk.
         let mut rows = vec![(0i16, 0i16); height as usize];
         let mut markers: Vec<(i32, i32, i16, i16)> = Vec::new();
         let mut left_last = false;
         let mut right_last = false;
-        for (i, row) in rows.iter_mut().enumerate() {
-            let mut num6 = if i == 0 || i + 1 == height as usize {
-                0
-            } else {
-                rng.range(0, 10)
-            };
-            while ((num6 == 5 || num6 == 7) && left_last)
-                || ((num6 == 6 || num6 == 7) && right_last)
-            {
-                num6 = rng.range(0, 10);
-            }
+        // `:29814` — `flag3 = remix && j < worldSurface`: the remix underside
+        // uses the plain branch/trunk frames, never the canopy variants.
+        let flag3 = world.seeds.contains(crate::seeds::SeedFlags::REMIX) && top < world_surface;
+        // `:29818` — the C# walks `k = j - num2 .. j`, i.e. TOP row first and
+        // bottom row last. `rows[0]` is the bottom tile, so iterate in reverse
+        // to keep the per-row draw order (and the no-repeat gate's `flag4`/
+        // `flag5`, which read the previously processed row) identical.
+        for (i, row) in rows.iter_mut().enumerate().rev() {
+            // `:29823-29824` — the C# draws the frame-Y variant `num4` FIRST,
+            // then the branch style `num5`, on every row. The forced bottom
+            // and top rows draw `num5` too and only overwrite it with 0.
             let style = rng.range(0, 3) as i16;
+            let mut branch = rng.range(0, 10);
+            if i == 0 || i + 1 == height as usize {
+                branch = 0;
+            }
+            // `:29829-29832` — the no-repeat re-roll against the row above
+            // (the previously processed `k`, since the loop now runs top→bottom).
+            while ((branch == 5 || branch == 7) && left_last)
+                || ((branch == 6 || branch == 7) && right_last)
+            {
+                branch = rng.range(0, 10);
+            }
+            left_last = branch == 5 || branch == 7;
+            right_last = branch == 6 || branch == 7;
             let dy = style * 22;
-            *row = match num6 {
+            *row = match branch {
                 1 => (0, 66 + dy),
                 2 => (22, dy),
                 3 => (44, 66 + dy),
@@ -156,18 +169,28 @@ pub(crate) fn plant_trees(world: &mut World, rng: &mut Rng, surface: &[i32], wor
                 7 => (110, 66 + dy),
                 _ => (0, dy),
             };
-            left_last = num6 == 5 || num6 == 7;
-            right_last = num6 == 6 || num6 == 7;
             let by = top - 1 - i as i32;
+            // `:29982-30068` — the side branch: its own `Next(3)` variant, then
+            // a `Next(3) < 2` gate that picks the 198+ canopy art over the
+            // 0/66 trunk art (suppressed on the remix underside `flag3`).
             if left_last {
-                markers.push((x - 1, by, 44, 198 + rng.range(0, 3) as i16 * 22));
+                let v = rng.range(0, 3) as i16;
+                markers.push(if rng.range(0, 3) < 2 && !flag3 {
+                    (x - 1, by, 44, 198 + v * 22)
+                } else {
+                    (x - 1, by, 66, v * 22)
+                });
             }
             if right_last {
-                markers.push((x + 1, by, 66, 198 + rng.range(0, 3) as i16 * 22));
+                let v = rng.range(0, 3) as i16;
+                markers.push(if rng.range(0, 3) < 2 && !flag3 {
+                    (x + 1, by, 66, 198 + v * 22)
+                } else {
+                    (x + 1, by, 88, 66 + v * 22)
+                });
             }
         }
         let top_y = top - height;
-        rows[height as usize - 1] = (22, 198 + rng.range(0, 3) as i16 * 22);
 
         // `GrowTree`'s base forks: the lowest trunk tile gets a root frame and the
         // grass on either side may get a matching fork tile. The fork tiles are
@@ -206,39 +229,51 @@ pub(crate) fn plant_trees(world: &mut World, rng: &mut Rng, surface: &[i32], wor
         if right_grass && !left_grass {
             base_style = 1;
         }
-        if base_style < 3 {
+        // `:30111-30154` — right fork then left fork, each with its own
+        // `Next(3)` variant. The C# writes both fork cells unconditionally (the
+        // `EmptyTileCheck` above cleared them); the port keeps a free-cell guard
+        // and draws the variant before it, so the draw count is unchanged.
+        let mut write_fork = |side: i32, fx: i16, fy: i16| {
+            let bx = x + side;
+            if bx < 1 || bx >= width - 1 {
+                return;
+            }
+            if world.tile(bx, top - 1).is_some_and(|t| t.active()) {
+                return;
+            }
+            let i = world.index(bx, top - 1);
+            world.tiles[i] = Tile {
+                kind: tree::TREE,
+                frame_x: fx,
+                frame_y: fy,
+                flags: FLAG_ACTIVE,
+                ..Default::default()
+            };
+        };
+        if base_style == 0 || base_style == 1 {
             let fy = 132 + rng.range(0, 3) as i16 * 22;
-            let fx = match base_style {
-                0 => 88,
-                1 => 0,
-                _ => 66,
-            };
-            rows[0] = (fx, fy);
-            let mut add_fork = |side: i32, fx: i16| {
-                let bx = x + side;
-                if bx < 1 || bx >= width - 1 {
-                    return;
-                }
-                if world.tile(bx, top - 1).is_some_and(|t| t.active()) {
-                    return;
-                }
-                let i = world.index(bx, top - 1);
-                let fy = 132 + rng.range(0, 3) as i16 * 22;
-                world.tiles[i] = Tile {
-                    kind: tree::TREE,
-                    frame_x: fx,
-                    frame_y: fy,
-                    flags: FLAG_ACTIVE,
-                    ..Default::default()
-                };
-            };
-            if base_style == 0 || base_style == 1 {
-                add_fork(1, 22);
-            }
-            if base_style == 0 || base_style == 2 {
-                add_fork(-1, 44);
-            }
+            write_fork(1, 22, fy);
         }
+        if base_style == 0 || base_style == 2 {
+            let fy = 132 + rng.range(0, 3) as i16 * 22;
+            write_fork(-1, 44, fy);
+        }
+        // `:30155` — the centre base `Next(3)` is drawn even when
+        // `base_style == 3` writes no centre tile.
+        let centre_fy = 132 + rng.range(0, 3) as i16 * 22;
+        match base_style {
+            0 => rows[0] = (88, centre_fy),
+            1 => rows[0] = (0, centre_fy),
+            2 => rows[0] = (66, centre_fy),
+            _ => {}
+        }
+        // `:30210-30247` — the top-row cap: `Next(13) != 0 && !flag3` keeps the
+        // canopy marker (frameX 22), else the plain trunk art (frameX 0); the
+        // `Next(3)` variant is drawn in both arms. C# runs this AFTER the base
+        // block, so the draw order here must too.
+        let canopy = rng.range(0, 13) != 0 && !flag3;
+        let top_fx = if canopy { 22 } else { 0 };
+        rows[height as usize - 1] = (top_fx, 198 + rng.range(0, 3) as i16 * 22);
 
         // Branch markers are separate transparent tiles that `DrawTrees` turns into
         // the canopy sprites; they must sit exactly beside the branch trunk piece.
@@ -271,39 +306,46 @@ pub(crate) fn plant_trees(world: &mut World, rng: &mut Rng, surface: &[i32], wor
     }
 }
 
-/// Scatters the short grass, flowers and mushrooms of tile 3 over flat forest grass.
-pub(crate) fn plant_surface_flora(world: &mut World, rng: &mut Rng, width: i32, surface: &[i32]) {
-    // --- surface plants -----------------------------------------------------
-    // Tile 3 contains the short grass, flowers and mushrooms the original scatters
-    // over forest grass. Frames are explicit, so the tile is flagged important.
+/// Ports the vanilla Weeds sweep (`GrassPlantsEvilPlantsAndPumpkinsOnSurface`,
+/// `WorldGen.cs:20087-20119`). The C# loops every column/row with no scatter-RNG:
+/// a grass-2 cell gets a tile-3 tuft, corrupt 23 → 24, crimson 199 → 201 and ash
+/// 633 → 637, each placed through `PlaceTile(..., mute: true)` only when the cell
+/// above is free. `place_flower` carries the per-cell style/frame rolls.
+pub(crate) fn plant_surface_flora(world: &mut World, rng: &mut Rng, width: i32, _surface: &[i32]) {
+    // Tile 3 contains the short grass, flowers and mushrooms; frames are explicit,
+    // so the tile is flagged important.
     world.frame_important[3] = true;
     for x in 1..width - 1 {
-        let top = surface[x as usize];
-        let ground = *world.tile(x, top).unwrap_or(&Tile::default());
-        if !ground.active() || ground.kind != TILE_GRASS || ground.slope() != 0 {
-            continue;
+        for y in 1..world.height {
+            // `:20092-20117` — the ground kind and its `nactive` predicate.
+            let (ground_kind, nactive) = match world.tile(x, y) {
+                Some(t) => (t.kind, t.active() && !t.inactive()),
+                None => continue,
+            };
+            let plant = match ground_kind {
+                TILE_GRASS if nactive => 3u16,
+                23 if nactive => 24u16,
+                199 if nactive => 201u16,
+                633 if nactive => 637u16,
+                _ => continue,
+            };
+            // Every arm requires an inactive cell above (`!active()`).
+            if world.tile(x, y - 1).is_some_and(|t| t.active()) {
+                continue;
+            }
+            place_flower(world, x, y - 1, plant, rng);
+            // `:20096-20097` — the grass-2 arm copies the ground's paint and
+            // coating (`CopyPaintAndCoating`) to the tuft; the 23/199/633 arms
+            // do not. `extras` is the port's coating/extra byte.
+            if plant == 3 {
+                let (dst, src) = (world.index(x, y - 1), world.index(x, y));
+                let (paint, extras) = (world.tiles[src].paint(), world.extras_at(src));
+                if let Some(tuft) = world.tile_mut(x, y - 1) {
+                    tuft.set_paint(paint);
+                }
+                world.set_extras_at(dst, extras);
+            }
         }
-        if !rng.chance(4) {
-            continue;
-        }
-        let y = top - 1;
-        if y < 1 || world.tile(x, y).is_some_and(|t| t.active()) {
-            continue;
-        }
-        // 0..8 are grass tufts; the rest are flowers and small mushrooms.
-        let frame = if rng.chance(4) {
-            rng.range(9, 30)
-        } else {
-            rng.range(0, 9)
-        };
-        let i = world.index(x, y);
-        world.tiles[i] = Tile {
-            kind: 3,
-            frame_x: (frame * 18) as i16,
-            frame_y: 0,
-            flags: FLAG_ACTIVE,
-            ..Default::default()
-        };
     }
 }
 
@@ -1121,11 +1163,15 @@ pub(crate) fn pass_spawn_point(
         }
         num12 += 1;
     }
-    // `:19574-19584`: the remix bottom-centre arm (M5-SEED-1's shape).
+    // `:19574-19584`: the remix bottom-centre arm (M5-SEED-1's shape). The
+    // C# descends while `SolidTile` (`:19580`), not while *active*: grass,
+    // platforms and plants are active but non-solid, so they must stop the
+    // walk (otherwise the spawn lands below the flipped surface).
+    // `solid_tile_patch` is the port's `SolidTile` (`:70111-70131`).
     if flags.contains(crate::seeds::SeedFlags::REMIX) {
         world.spawn_x = world.width / 2;
         let mut num14 = world.height - 10;
-        while num14 > 0 && world.tile(world.spawn_x, num14).is_some_and(|t| t.active()) {
+        while num14 > 0 && solid_tile_patch(world, world.spawn_x, num14) {
             num14 -= 1;
         }
         world.spawn_y = (num14 + 1).max(1);
@@ -2113,7 +2159,7 @@ fn flower_cell(world: &mut World, x: i32, y: i32, style: i32, rng: &mut Rng) {
             }
         }
         // `WorldGen.PlaceTile(x, y, 3)` тАФ the flower arm.
-        place_flower(world, x, y, rng);
+        place_flower(world, x, y, 3, rng);
         // The post-placement recolour (the cell is now a 3).
         let now = world.tile(x, y).copied();
         if now.is_some_and(|t| t.active() && t.kind == 3) {
@@ -2137,16 +2183,39 @@ fn flower_cell(world: &mut World, x: i32, y: i32, style: i32, rng: &mut Rng) {
     }
 }
 
-/// `WorldGen.PlaceTile`'s flower arm (`WorldGen.cs:59507-59580`, type 3):
-/// `IsFitToPlaceFlowerIn` gates the soil, then the planter-box / wall /
-/// bare-ground style picks. The liquid gate (`:59468`) refuses any liquid
-/// cell first. The `NextFromList` draws are uniform over the listed frames.
-fn place_flower(world: &mut World, x: i32, y: i32, rng: &mut Rng) {
-    // The liquid gate (`:59454-59471`): tile 3 refuses any liquid.
+/// `WorldGen.PlaceTile`'s flower arm (`WorldGen.cs:59507-59580`, types
+/// 3/24/110/201/637): `IsFitToPlaceFlowerIn` gates the soil, then the planter-box
+/// / wall / bare-ground style picks. The liquid gate (`:59468`) refuses any
+/// liquid cell first. The `NextFromList` draws are uniform over the listed frames.
+fn place_flower(world: &mut World, x: i32, y: i32, kind: u16, rng: &mut Rng) {
+    // The liquid gate (`:59454-59471`/`:59468`): the 3/24/201/637 family
+    // refuses any liquid (110 is exempt, but the Weeds scan never asks for it).
     if world.tile(x, y).is_some_and(|t| t.liquid > 0) {
         return;
     }
-    if !is_fit_to_place_flower_in(world, x, y, 3) {
+    if !is_fit_to_place_flower_in(world, x, y, kind) {
+        return;
+    }
+    // `:59511-59522` — the thorn conversions draw Next(13) for 24/201 only and
+    // write the tall 32/352 form.
+    if kind == 24 && rng.range(0, 13) == 0 {
+        if let Some(t) = world.tile_mut(x, y) {
+            t.flags |= FLAG_ACTIVE;
+            t.kind = 32;
+            t.frame_x = 0;
+            t.frame_y = 0;
+        }
+        crate::edit::square_tile_frame_gen_legacy(world, x, y);
+        return;
+    }
+    if kind == 201 && rng.range(0, 13) == 0 {
+        if let Some(t) = world.tile_mut(x, y) {
+            t.flags |= FLAG_ACTIVE;
+            t.kind = 352;
+            t.frame_x = 0;
+            t.frame_y = 0;
+        }
+        crate::edit::square_tile_frame_gen_legacy(world, x, y);
         return;
     }
     let below_kind = world.tile(x, y + 1).map(|t| t.kind);
@@ -2157,7 +2226,7 @@ fn place_flower(world: &mut World, x: i32, y: i32, rng: &mut Rng) {
         // `:59523-59542` тАФ the planter-box arm: the wide flower list.
         if let Some(t) = world.tile_mut(x, y) {
             t.flags |= FLAG_ACTIVE;
-            t.kind = 3;
+            t.kind = kind;
         }
         let list = PLANTER_FLOWER_STYLES;
         let mut frame = list[rng.range(0, list.len() as i32) as usize];
@@ -2171,18 +2240,24 @@ fn place_flower(world: &mut World, x: i32, y: i32, rng: &mut Rng) {
     } else if allows_plants_to_grow(cell_wall) && allows_plants_to_grow(below_wall) {
         // `:59543-59578` тАФ the walled arm: the 1/50 mushroom, the 1/35 (or
         // the cave-wall 63-70) tall flower, else the short grass tuft.
-        if rng.range(0, 50) == 0 {
+        if rng.range(0, 50) == 0 || (matches!(kind, 24 | 201) && rng.range(0, 40) == 0) {
             if let Some(t) = world.tile_mut(x, y) {
                 t.flags |= FLAG_ACTIVE;
-                t.kind = 3;
-                t.frame_x = 144;
+                t.kind = kind;
+                t.frame_x = if kind == 201 { 270 } else { 144 };
             }
         } else if rng.range(0, 35) == 0 || (63..=70).contains(&cell_wall) {
             if let Some(t) = world.tile_mut(x, y) {
                 t.flags |= FLAG_ACTIVE;
-                t.kind = 3;
+                t.kind = kind;
             }
-            let list = TALL_FLOWER_STYLES;
+            let list: &[i32] = if kind == 201 {
+                &CRIMSON_FLOWER_STYLES
+            } else if kind == 637 {
+                &ASH_FLOWER_STYLES
+            } else {
+                &TALL_FLOWER_STYLES
+            };
             let frame = list[rng.range(0, list.len() as i32) as usize];
             if let Some(t) = world.tile_mut(x, y) {
                 t.frame_x = (frame * 18) as i16;
@@ -2190,7 +2265,7 @@ fn place_flower(world: &mut World, x: i32, y: i32, rng: &mut Rng) {
         } else {
             if let Some(t) = world.tile_mut(x, y) {
                 t.flags |= FLAG_ACTIVE;
-                t.kind = 3;
+                t.kind = kind;
                 t.frame_x = (rng.range(0, 6) * 18) as i16;
             }
         }
@@ -2203,9 +2278,10 @@ fn place_flower(world: &mut World, x: i32, y: i32, rng: &mut Rng) {
     }
 }
 
-/// `WorldGen.IsFitToPlaceFlowerIn` (`WorldGen.cs:58231-58251`, type 3): the
-/// floor must be active, flat, not half brick, and grass (2) / clay pot
-/// (78) / planter box (380) / golf grass (477/579).
+/// `WorldGen.IsFitToPlaceFlowerIn` (`WorldGen.cs:58231-58251`): the soil below
+/// must be active, flat and of the flower's own family — grass 2 / planter boxes
+/// 78/380/477/579 for 3, corrupt grass 23/661 for 24, hallow 109/492 for 110,
+/// crimson 199/662 for 201, and ash 633 for 637.
 fn is_fit_to_place_flower_in(world: &World, x: i32, y: i32, kind: u16) -> bool {
     if y < 1 || y > world.height - 1 {
         return false;
@@ -2213,14 +2289,17 @@ fn is_fit_to_place_flower_in(world: &World, x: i32, y: i32, kind: u16) -> bool {
     let Some(floor) = world.tile(x, y + 1) else {
         return false;
     };
-    if floor.active() && floor.slope() == 0 && !floor.half_brick() {
-        // The type-3 soil set (`:58240`): 2/78/380/477/579.
-        if matches!(floor.kind, 2 | 78 | 380 | 477 | 579) && kind == 3 {
-            return true;
-        }
+    if !(floor.active() && floor.slope() == 0 && !floor.half_brick()) {
         return false;
     }
-    false
+    match kind {
+        3 => matches!(floor.kind, 2 | 78 | 380 | 477 | 579),
+        24 => matches!(floor.kind, 23 | 661),
+        110 => matches!(floor.kind, 109 | 492),
+        201 => matches!(floor.kind, 199 | 662),
+        637 => floor.kind == 633,
+        _ => false,
+    }
 }
 
 /// The planter-box flower list (`WorldGen.cs:59527`'s
@@ -2232,6 +2311,16 @@ const PLANTER_FLOWER_STYLES: [i32; 22] = [
 /// The tall-flower list (`WorldGen.cs:59562`'s
 /// `NextFromList<int>(6, 7, 9, .., 20)`).
 const TALL_FLOWER_STYLES: [i32; 14] = [6, 7, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20];
+
+/// The crimson-grass tall-flower list (`WorldGen.cs:59565`'s
+/// `NextFromList<int>(6, 7, 8, .., 22)`).
+const CRIMSON_FLOWER_STYLES: [i32; 16] = [
+    6, 7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 18, 19, 20, 21, 22,
+];
+
+/// The ash-grass tall-flower list (`WorldGen.cs:59569`'s
+/// `NextFromList<int>(6, 7, 8, 9, 10)`).
+const ASH_FLOWER_STYLES: [i32; 5] = [6, 7, 8, 9, 10];
 
 /// `WallID.Sets.AllowsPlantsToGrow` (`WallID.cs:97`).
 const ALLOWS_PLANTS_TO_GROW: [u16; 27] = [
