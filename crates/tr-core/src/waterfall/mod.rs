@@ -185,9 +185,13 @@ impl WaterfallManager {
             waterfall_dist: (75.0 * 1.0) as i32 + 25,
             max_waterfall_count: MAX_WATERFALL_COUNT_DEFAULT,
             gfx_quality: 1.0,
-            // The original increments before testing `< 30`; starting at 29 makes
-            // the first update perform the initial scan (the load-time forced scan).
-            find_waterfall_count: 29,
+            // `WaterfallManager.findWaterfallCount` starts at 0 (implicit field
+            // default); `FindWaterfalls` increments before testing `< 30`
+            // (`WaterfallManager.cs:109-114`), so the scan runs on the 30th
+            // call. The C# manager is constructed once at game start
+            // (`Main.cs:6468`); one per world here, so a fresh world keeps the
+            // vanilla 0-29-frame delay before its first scan.
+            find_waterfall_count: 0,
             list_revision: 0,
             w_fall_fr_counter: 0,
             regular_frame: 0,
