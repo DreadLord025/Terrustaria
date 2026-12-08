@@ -8444,11 +8444,16 @@ pub(crate) fn draw_npcs(
                 let b = (b0 * fade) as u8 as f32 / 255.0;
                 [b, b, b, b]
             }
-            // Solar Flare (516) is deliberately NOT ported here: its C# arm
-            // returns `new Color(alpha, alpha, alpha, alpha)` (`NPC.cs:93521-93524`)
-            // and depends on the animated `alpha`; the audit parks it as
-            // AMBIGUOUS (a runtime check is needed before its body tint is
-            // changed). See the report's NOT DONE.
+            // Solar Flare (516): `NPC.cs:93521-93524` returns
+            // `new Color(alpha, alpha, alpha, alpha)` — the raw `NPC.alpha`
+            // byte in every channel, NOT the light colour and NOT the generic
+            // `(255-alpha)/255` fade. 516's `alpha` ramps UP +40 to 220
+            // (`NPC.cs:21382-21385`), so the body fades IN to a faint grey;
+            // applying `fade` here would dim it in the opposite direction.
+            NpcKind::SolarFlare => {
+                let a = n.alpha as f32 / 255.0;
+                [a, a, a, a]
+            }
             // Solar Goop (519): Lerp(c, White, 0.4), no fade
             // (`NPC.cs:93533-93537`).
             NpcKind::SolarGoop => [
