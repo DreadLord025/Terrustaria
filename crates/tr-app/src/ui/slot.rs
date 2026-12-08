@@ -455,10 +455,13 @@ pub(crate) fn draw_item_icon_pulse(
         pulse.disco,
     );
     // `:2881`: `item.GetAlpha(itemLight).MultiplyRGBA(White) * itemFade`.
-    // The port's `ItemSlot` carries no `Item.alpha` (stock 0), so pass 0.
+    // `Item.alpha` is the `SetDefaults` value (`itemdata.rs`, e.g. Gel 23 =
+    // 175, Gem 177 = 50); `item_get_alpha`'s default arm (`Item.cs:49324-49340`)
+    // scales RGB by `(255-alpha)/255` and subtracts alpha from A.
+    let item_alpha = crate::registry::get(item.kind).map(|d| d.alpha).unwrap_or(0);
     let alpha = crate::render::te_furniture::item_get_alpha(
         item.kind,
-        0,
+        item_alpha,
         pulse.g_fade,
         pulse.disco,
         item_light,
@@ -471,6 +474,11 @@ pub(crate) fn draw_item_icon_pulse(
         alpha[3] as f32 / 255.0 * item_fade,
     ];
     r.push_ui_sprite([center.0 - w * 0.5, center.1 - h * 0.5], [w, h], uv, c);
+    // `ItemSlot.cs:2891-2929`: the glowMask overlay is drawn INSIDE
+    // `DrawItemIcon`, so every caller (slot, cursor, crafting product, loadout
+    // ghost) gets it. It rides the icon frame and the same `finalDrawScale`
+    // (`s`) plus `itemFade`, `ItemSlot.cs:2926,2929`.
+    draw_item_glow(r, lookups, item, center, s, pulse, item_fade);
 }
 
 /// The C# `Color` byte view of the port's normalised tint (`Color.White` →
@@ -498,7 +506,7 @@ fn draw_item_glow(
     lookups: &assets::Lookups,
     item: &ItemSlot,
     center: (f32, f32),
-    scale: f32,
+    final_scale: f32,
     pulse: super::UiPulse,
     item_fade: f32,
 ) -> u32 {
@@ -512,22 +520,14 @@ fn draw_item_glow(
         Some(v) => v,
         None => return 0,
     };
-    let (_, s) = crate::render::te_furniture::draw_item_color_and_scale(
-        item.kind,
-        scale,
-        [255; 4],
-        32.0,
-        iw as i32,
-        ih as i32,
-        pulse.ess_scale,
-        pulse.disco,
-    );
+    // `:2926,2929`: the glow uses the SAME `finalDrawScale` as the icon.
+    let s = final_scale;
     let name = format!("Glow_{}", def.glow_mask);
     let shoot = def.projectile.unwrap_or(0);
     let tint = item_glow_tint(item.kind, shoot, pulse);
     // `ItemSlot.cs:2926,2929`: every glow quad is `color * itemFade`, so a
-    // dimmed slot (0.5) fades its glow too (K1-9). The shared-loadout ghost is
-    // drawn by `draw_shared_item` (not this path) and still has no glow arm.
+    // dimmed slot (0.5) fades its glow too (K1-9). `draw_shared_item` reaches
+    // this through `draw_item_icon_pulse`, so the loadout ghost glows too.
     let f = |c: [u8; 4]| {
         [
             c[0] as f32 / 255.0 * item_fade,
@@ -676,8 +676,8 @@ pub(crate) fn trusty_pal_glow_color(global_time: f32) -> [u8; 4] {
 /// `ItemSlot.cs:2894-2923`'s per-type glow tint (W4-g35). `shoot` is the
 /// item's `Item.shoot` (the 5670/5671 phase pair reads it); the 5462 arm is
 /// dead code in the C# (the `:2891` gate excludes 5462) — kept verbatim.
-/// The 5669 arm's `color.A = item.alpha` reads the slot's fade — the port's
-/// `ItemSlot` carries no alpha field (stock 0, `Item.cs:49006`), recorded.
+/// The 5669 arm's `color.A = (byte)item.alpha` reads the `SetDefaults` alpha
+/// row (`itemdata.rs`; 0 for 5669, `Item.cs:49006`).
 pub(crate) fn item_glow_tint(
     kind: u16,
     shoot: u16,
@@ -689,14 +689,16 @@ pub(crate) fn item_glow_tint(
         5462 => [255, 140, 0, 5],
         5669 => {
             // `Color.Lerp(White, (180,85,30), WrappedLerp(0.5, 1,
-            // (miscCounter % 100) / 100))`, A = item.alpha (stock 0).
+            // (miscCounter % 100) / 100))`, A = `(byte)item.alpha`
+            // (`ItemSlot.cs:2908-2909`; the `SetDefaults` alpha row).
             let amount = wrapped_lerp(
                 0.5,
                 1.0,
                 (pulse.misc_counter % 100) as f32 / 100.0,
             );
             let l = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * amount) as u8;
-            [l(255, 180), l(255, 85), l(255, 30), 0]
+            let item_alpha = crate::registry::get(kind).map(|d| d.alpha as u8).unwrap_or(0);
+            [l(255, 180), l(255, 85), l(255, 30), item_alpha]
         }
         // `(255,255,255,63) * 0.75` — the per-byte truncating scale.
         3858 => [191, 191, 191, 47],
@@ -1612,10 +1614,17 @@ fn draw_slot_flagged(
     // loadout palette the caller already supplied as `tint`).
     if highlight_mouse {
         let a = bg_tint[3];
-        let back_x = back.map(|b| b.x);
-        let (r0, g0, b0) = if back_x.is_some() && back_x == lookups.ui_back3.map(|b| b.x) {
+        // `ItemSlot.cs:2379-2395` compares the chosen VALUE (the sheet), not a
+        // single coordinate. `SheetRect` has no `PartialEq`, so compare the
+        // full atlas region: two different 52x52 sheets can share `x` but not
+        // the whole `(x,y,w,h)` tuple.
+        let same_sheet = |a: Option<SheetRect>, b: Option<SheetRect>| {
+            matches!((a, b), (Some(a), Some(b))
+                if a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height)
+        };
+        let (r0, g0, b0) = if same_sheet(back, lookups.ui_back3) {
             (50.0, 106.0, 46.0) // `ItemSlot.cs:2381` (contexts 16-20)
-        } else if back_x.is_some() && back_x == lookups.ui_back12.map(|b| b.x) {
+        } else if same_sheet(back, lookups.ui_back12) {
             (45.0, 85.0, 105.0) // `:2389` (context 33)
         } else {
             (bg_tint[0] * 255.0, bg_tint[1] * 255.0, bg_tint[2] * 255.0)
@@ -1670,10 +1679,9 @@ fn draw_slot_flagged(
                 r, lookups, item, center, scale, light_color, 32.0, item_fade, pulse,
             );
         }
-        // `ItemSlot.cs:2891-2929` (W4-g35): the glowMask overlay, drawn
-        // right after the icon (the tinted-item second pass is unported),
-        // scaled by `itemFade` (K1-9).
-        draw_item_glow(r, lookups, item, center, scale, pulse, item_fade);
+        // The glowMask overlay is now drawn inside `draw_item_icon_pulse`
+        // (`ItemSlot.cs:2891-2929`, as C# does in `DrawItemIcon`); the
+        // `item.color` second pass stays unported (no `ItemDef.color` row).
         // `ItemSlot.cs:2693-2695`: the context-13 remaining-ammo/placeable
         // count at `position + (8,30)*scale`, scale `inventoryScale*0.8`,
         // spread `inventoryScale` (K1-12).
