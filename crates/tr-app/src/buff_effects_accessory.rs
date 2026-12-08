@@ -22,19 +22,20 @@
 //!   `sunflower = true` flag half so the two halves together are 1:1.
 //! - Torch God's Favor (376, `:10995-10998` → `TorchGodsFlavor`
 //!   `:40185-40235`) is DEFERRED: it needs `BiomeTorchPlaceStyle` and the
-//!   aiStyle-1084 torch projectile, neither ported. The arm draws no RNG
-//!   (the C# `Main.rand.Next(10)` gate included) so the port's streams are
-//!   unchanged until the flavor lands.
+//!   aiStyle-1084 torch projectile, neither ported. The arm still consumes
+//!   the C# `Main.rand.Next(10)` gate draw (`Player.cs:40187`) so the
+//!   stream stays aligned; the flavour scan itself lands later.
 //! - The C# `petFlag*`/light-pet bools map onto `Player::pet_flags`, indexed
 //!   by the PET PROJECTILE id (the C# flags are per-pet, and buff 341 sets
 //!   two of them — the King Slime and Queen Slime pet flags shared with
 //!   buffs 284/317). `ResetEffects` clears them (`Player.cs:18413-18600`);
-//!   the port clears at the head of this pass (the seam runs after
-//!   `ResetEffects`, before any consumer — observably identical).
+//!   the port clears in `ResetEffects` (`world_sim/player.rs`) so it
+//!   precedes the wiring pass's late-pet grants — that is why this pass
+//!   must not clear them.
 
 use crate::npc::{Npc, NpcKind};
 use crate::player::{Player, HEIGHT, WIDTH};
-use crate::projectile::{PROJ_COUNT, ProjectilePool};
+use crate::projectile::ProjectilePool;
 use tr_core::loot::DropRng;
 
 /// The `BuffHandle_SpawnPetIfNeededAndSetTime` rows
@@ -135,26 +136,11 @@ fn spawn_pet_if_needed(p: &mut Player, pool: &mut ProjectilePool, j: usize, proj
         }
     }
     // `Projectile.NewProjectile(source, center.X, center.Y, 0f, 0f, proj,
-    // 0, 0f, whoAmI)` — damage 0, knockback 0, no ai payload. W4-d2: the
-    // aiStyle-11 light pets (18/72/86/87) now carry `proj_data` rows, so
-    // THEY ride the data-carrying spawn — `NewProjectile` applies
-    // SetDefaults and centres the box (`Projectile.cs:10876-10877`). The
-    // other pets keep the plain spawn (the rowed style-67 trio's spawn
-    // upgrade is the pet-AI task's follow-up — this task's scope is the
-    // style-11 arm; recorded in ANALYSIS). The buff pin + flag are the
-    // ported half either way.
-    if crate::projectile_ai_light_pets::LIGHT_PET_KINDS.contains(&proj) {
-        let d = crate::projectile::proj_data(proj).expect("the light-pet row");
-    // 0, 0f, whoAmI)` — damage 0, knockback 0, no ai payload. W4-g64 (the
-    // d13 seam): the rowed kinds (the aiStyle-124 pets 895/898/957 among
-    // them) spawn through the SetDefaults-carrying seam (box/life/flags);
-    // the rowless pets keep the plain spawn until their rows land. The C#
-    // centres the box on the spawn point (`:10876-10877`).
-    // 0, 0f, whoAmI)` — damage 0, knockback 0, no ai payload. W4-d13: the
-    // rowed kinds (the aiStyle-124 pets among them) now spawn through the
-    // SetDefaults-carrying seam (box/life/flags); the rowless pets keep the
-    // plain spawn until their pet-AI task lands (recorded in ANALYSIS).
-    // The C# centres the box on the spawn point (`:10876-10877`).
+    // 0, 0f, whoAmI)` — damage 0, knockback 0, no ai payload. Every rowed
+    // kind (the aiStyle-11 light pets and the aiStyle-124 pets 895/898/957
+    // among them) spawns through the SetDefaults-carrying seam, which
+    // centres the box on the spawn point (`Projectile.cs:10876-10877`);
+    // the rowless pets keep the plain spawn until their rows land.
     if let Some(d) = crate::projectile::proj_data(proj) {
         pool.spawn_with_data_ai_owned(
             proj,
@@ -179,17 +165,6 @@ fn spawn_pet_if_needed(p: &mut Player, pool: &mut ProjectilePool, j: usize, proj
         0.0,
         false,
     );
-    } else {
-        pool.spawn(
-            proj,
-            0,
-            glam::Vec2::new(cx, cy),
-            glam::Vec2::ZERO,
-            0,
-            0.0,
-            false,
-        );
-    }
 }
 
 /// The wave-C dispatch: one slot-ordered pass over the buff bar with the C#
@@ -205,24 +180,22 @@ pub fn update_accessory_buff_arms(
     rng: &mut dyn DropRng,
 ) {
     // `ResetEffects` clears (`Player.cs:18707` gross, `:18708` tongued,
-    // `:18486` rabid, `:18758` meleeEnchant, `:18413-18600` the pet/light-pet
-    // bools, the sunflower flag beside them). The seam runs after
-    // `ResetEffects` and before any consumer, so clearing here is equivalent.
+    // `:18486` rabid, `:18758` meleeEnchant, the sunflower flag beside them).
+    // The seam runs after `ResetEffects` and before any consumer, so clearing
+    // here is equivalent. `pet_flags` is NOT cleared here: its `ResetEffects`
+    // clear (`world_sim/player.rs`) must precede the wiring pass's late-pet
+    // grants (`buff_frame_wiring.rs`, `:11406-11706`); clearing after them
+    // would wipe every status pet (`Player.cs:11406-11706`).
     p.gross = false;
     p.tongued = false;
     p.sunflower = false;
     p.rabid = false;
     p.melee_enchant = 0;
-    p.pet_flags = [false; PROJ_COUNT];
     // W4-d9 wiring — `ResetEffects`' `magicLantern = false` (`Player.cs:
     // 18485`): the dedicated lantern bool clears per tick, the 152 arm
     // below re-sets it while the buff stands (the aiStyle-90 keep-alive
     // reads it, `Projectile.cs:32393-32396`).
     p.magic_lantern = false;
-    // W4-f12: the `pet_flags` clear moved to the `ResetEffects` region
-    // (`player.rs`) so it precedes BOTH the wiring pass's late-pet grants
-    // (`buff_frame_wiring.rs`, `:11406-11706`) and this pass's pet grants —
-    // clearing it here (after the wiring) would wipe the status pets.
 
     // `Main.wofNPCIndex >= 0 && npc.active && type == 113`
     // (`Player.cs:10979`): the port's live-WoF scan (hp > 0 is the port's
@@ -259,8 +232,11 @@ pub fn update_accessory_buff_arms(
             }
             // `Player.cs:10995-10998` — Torch God's Favor (376): DEFERRED
             // (`TorchGodsFlavor` `:40185-40235` needs BiomeTorchPlaceStyle +
-            // the 1084 torch AI). No RNG draw — see the module note.
-            376 => {}
+            // the 1084 torch AI). The `Main.rand.Next(10)` gate draw
+            // (`:40187`) still runs so the stream stays aligned.
+            376 => {
+                let _ = rng.next_max(10);
+            }
             // `Player.cs:10999-11004` — Sunflower (146): the flag half only;
             // the `moveSpeed += 0.1; *= 1.1` half already runs in the
             // `player.rs` match (`:3816`) — do NOT re-apply it here.
