@@ -596,12 +596,15 @@ pub fn erase_player(path: Option<&Path>) -> std::io::Result<()> {
     };
     delete_if_exists(&bak)?;
     // `text = Path.Substring(0, Path.Length - 4)` — the path minus its
-    // 4-character extension (`Main.cs:4783`); delete it only when it exists
-    // and does not end in '.' or a separator (`:4784-4785`, with '/' added for
-    // the port's separators).
-    let text = path.to_string_lossy();
-    if text.chars().count() >= 4 {
-        let stripped: String = text.chars().take(text.chars().count() - 4).collect();
+    // 4-code-unit extension (`Main.cs:4783`). .NET `Length` counts UTF-16 code
+    // units, not Unicode scalars: a non-BMP path component costs two units, so
+    // the cut is done in the same unit space (a cut through a surrogate leaves
+    // U+FFFD, matching the lossy `Substring` walk elsewhere in this crate);
+    // delete it only when it exists and does not end in '.' or a separator
+    // (`:4784-4785`, with '/' added for the port's separators).
+    let units: Vec<u16> = path.to_string_lossy().encode_utf16().collect();
+    if units.len() >= 4 {
+        let stripped = String::from_utf16_lossy(&units[..units.len() - 4]);
         if let Some(last) = stripped.chars().last() {
             if last != '.' && last != '\\' && last != '/' {
                 let dir = Path::new(&stripped);
