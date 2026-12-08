@@ -433,9 +433,10 @@ impl App {
                 // `SaveNPCs:1717`'s `active && townNPC && type != 368` filter.
                 // `is_town_npc_flag` is the `townNPC` set (the pets included,
                 // the Skeleton Merchant excluded); the Travelling Merchant
-                // (368) is the one town kind the vanilla never persists, so it
-                // is dropped exactly as the `.wld` writer (`npc::to_wld`) does.
-                // OldMan (37) and Pirate (229) are town kinds and stay.
+                // (368) is the one town kind the vanilla never persists — its
+                // `.wld` record has no `LoadNPCs` arm — so it is dropped
+                // exactly as the `.wld` writer (`npc::to_wld`) does. OldMan
+                // (37) and Pirate (229) are town kinds and stay.
                 .filter(|n| {
                     n.kind.is_town_npc_flag()
                         && n.kind != crate::npc::NpcKind::TravellingMerchant
@@ -745,6 +746,16 @@ impl App {
         // the loadout sets, `CurrentLoadoutIndex`) — a play session that
         // equipped an accessory or filled a bank must write that state.
         if let Some(p) = self.player.as_ref() {
+            // `Player.Serialize` writes the live `statLife`/`statLifeMax`/
+            // `statMana`/`statManaMax` (`Player.cs:54772-54775`): override the
+            // read file's creation-time halves so an in-session Life Crystal /
+            // mana star save carries the live values. The maxima are the
+            // permanent `.plr` caps (`life_max_base`/`mana_max_base`), not the
+            // effective `max_hp`/`mana_max` the C# does not serialize.
+            file.life = p.hp;
+            file.life_max = p.life_max_base;
+            file.mana = p.mana;
+            file.mana_max = p.mana_max_base;
             let arm = |i: usize| {
                 let s = self.equip.armor[i];
                 (s.kind as i32, s.prefix as u8, self.equip_share_flags & (1 << i) != 0)
