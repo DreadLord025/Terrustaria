@@ -26,6 +26,7 @@
 //! and per-consumer streams stay untouched here (the audit seed's "no
 //! determinism change").
 
+use crate::dust_physics::DustChildSpawn;
 use crate::unified_random::UnifiedRandom;
 use crate::world::World;
 use glam::Vec2;
@@ -61,6 +62,20 @@ impl DustRng for UnifiedRandom {
 /// (`Dust.cs:79` and passim); `Main.dust[6000]` exists but is never scanned
 /// (`Main.cs:66985`, scan `Dust.cs:103`).
 pub const DUST_SENTINEL: usize = 6000;
+
+/// The C# unchecked `(int)` float cast (ECMA-335 `conv.i4`): NaN and any
+/// out-of-range value (incl. ±inf) become `int.MinValue` on the x86
+/// `cvttss2si` the vanilla runs — NOT Rust's saturating `as i32`. Used by
+/// the `NewDust` cull rectangle (`Dust.cs:97-98`), whose position can drift
+/// to a degenerate value (velocity is never clamped before it moves).
+fn csharp_int_cast(x: f32) -> i32 {
+    // The in-range window: [-2^31, 2^31). NaN fails `contains`.
+    if (-2147483648.0..2147483648.0).contains(&x) {
+        x as i32
+    } else {
+        i32::MIN
+    }
+}
 
 /// XNA `Microsoft.Xna.Framework.Color` as sRGB bytes — the C# `Dust.color`
 /// carrier. `default(Color)` and `Color.Transparent` are both all-zero
@@ -254,13 +269,16 @@ impl DustPool {
         Self::with_slots(DUST_SENTINEL)
     }
 
-    /// A scratch pool with `n` usable slots (+ the sentinel slot) instead
-    /// of `Main.dust`'s 6001 — for the test-only shims that run one arm on
-    /// a handful of bodies (`projectile_ai_djinn::curse_ai`, B2 confirm).
-    /// The scanners stop at `min(slots.len(), DUST_SENTINEL)`, so a small
-    /// pool is scanned fully. Callers must keep the arm under `n + 1`
-    /// bodies: an exhausted pool still returns [`DUST_SENTINEL`], which is
-    /// only a valid index in the full pool.
+    /// A scratch pool with `n` usable slots (+ the final sentinel slot)
+    /// instead of `Main.dust`'s 6001 — for the test-only shims that run one
+    /// arm on a handful of bodies (`projectile_ai_djinn::curse_ai`, B2
+    /// confirm). The scanners stop before the final slot (`len - 1`, capped
+    /// at [`DUST_SENTINEL`]), mirroring the C# scan `0..6000` that never
+    /// touches the sentinel — so a small pool spawns at most `n` bodies. An
+    /// exhausted pool still returns [`DUST_SENTINEL`]; only the full pool has
+    /// that index, and the overwrite helpers skip the write when it is out of
+    /// range (the C# writes its never-scanned `Main.dust[6000]`, which no
+    /// scan or draw observes).
     pub fn with_slots(n: usize) -> Self {
         let mut slots = vec![Dust::default(); n + 1];
         for (i, slot) in slots.iter_mut().enumerate() {
@@ -336,6 +354,42 @@ impl DustPool {
         rng: &mut R,
         mut type_arm: impl FnMut(&mut Dust, &mut R) -> bool,
     ) {
+        self.update_dust_impl(ctx, rng, |d, r, _| type_arm(d, r), None);
+    }
+
+    /// `Dust.UpdateDust` with the C#'s **mid-pass** child `NewDust` (the
+    /// 159/164/173/160/162 arms, `Dust.cs:1084-1089` and the siblings): the
+    /// `type_arm` hook appends [`DustChildSpawn`] requests to the sink it is
+    /// handed, and each request is allocated by [`Self::new_dust`] at the
+    /// triggering slot — on the same stream position, with the running
+    /// `Dust.dCount` the `:97` cull reads — instead of after the whole pass.
+    /// A child that lands in a slot **after** the current one is therefore
+    /// revisited by this same loop and takes its first update on the spawn
+    /// tick, exactly as the C#'s `for (int i = 0; i < 6000; i++)` scan does
+    /// (`:103-107`).
+    pub fn update_dust_spawning<R: DustRng>(
+        &mut self,
+        ctx: &UpdateCtx,
+        rng: &mut R,
+        spawn_ctx: &SpawnCtx,
+        world: &World,
+        mut type_arm: impl FnMut(&mut Dust, &mut R, &mut Vec<DustChildSpawn>) -> bool,
+    ) {
+        self.update_dust_impl(ctx, rng, &mut type_arm, Some((spawn_ctx, world)));
+    }
+
+    /// The shared `Dust.UpdateDust` body. `children` enables the inline child
+    /// allocation (only [`Self::update_dust_spawning`] passes it).
+    fn update_dust_impl<
+        R: DustRng,
+        F: FnMut(&mut Dust, &mut R, &mut Vec<DustChildSpawn>) -> bool,
+    >(
+        &mut self,
+        ctx: &UpdateCtx,
+        rng: &mut R,
+        mut type_arm: F,
+        children: Option<(&SpawnCtx, &World)>,
+    ) {
         let max = ctx.max_dust_to_draw.max(0) as usize;
         let child_safety_on = !self.child_safety.disabled;
         // `:426` — the live counter, never incremented below (dead, see the
@@ -353,7 +407,10 @@ impl DustPool {
         self.snow_dust = 0;
         let mut d_count = self.d_count;
         let bottom = ctx.screen_position.y + ctx.screen_height;
-        for i in 0..self.slots.len().min(DUST_SENTINEL) {
+        // The child `NewDust` requests the hook appends (see
+        // [`Self::update_dust_spawning`]); empty and unused on the plain path.
+        let mut child_requests: Vec<DustChildSpawn> = Vec::new();
+        for i in 0..self.slots.len().saturating_sub(1).min(DUST_SENTINEL) {
             if i >= max {
                 // `:2393-2395` — the else arm: past-budget slots die, active or not.
                 self.slots[i].active = false;
@@ -405,7 +462,41 @@ impl DustPool {
             // returns true when a SECOND-chain arm matched, because the
             // generic gravity tail below is the chain's final `else if`
             // (`:2335`) and must not run when an arm did.
-            let matched = type_arm(&mut dust, rng);
+            let matched = type_arm(&mut dust, rng, &mut child_requests);
+            // `Dust.cs:1084-1089` (and the 159/164/173/160/162 siblings): the
+            // child `NewDust` runs HERE, at the triggering slot — its `:97`
+            // cull reads the live `Dust.dCount` and its spawn block draws at
+            // this stream position, not after the pass.
+            if let Some((spawn_ctx, world)) = children {
+                for s in child_requests.drain(..) {
+                    // `Dust.dCount` is the running per-pass counter at the
+                    // `:440` increment (the cull margin's input).
+                    self.d_count = d_count;
+                    let idx = self.new_dust(
+                        rng,
+                        spawn_ctx,
+                        world,
+                        s.position,
+                        s.width,
+                        s.height,
+                        s.dust_type,
+                        0.0,
+                        0.0,
+                        0,
+                        Color::default(),
+                        1.0,
+                    );
+                    // `NewDust`'s low-pressure band rewrites the static
+                    // `Dust.dCount = 0f` (`:151`); the running count follows.
+                    d_count = self.d_count;
+                    // The C#'s post-writes (`:1086-1088` family): the sentinel
+                    // slot is written too on a refusal (the C# shape).
+                    if let Some(child) = self.slots.get_mut(idx) {
+                        child.no_gravity = true;
+                        child.scale = s.scale;
+                    }
+                }
+            }
             if !matched && dust.dust_type != 304 && dust.no_gravity {
                 // `:2336-2341` — the no-gravity drift; `fadeIn` gates the scale.
                 dust.velocity *= 0.92;
@@ -510,20 +601,22 @@ impl DustPool {
         // `Main.netMode == 2` (`:93-96`): server-only, dropped (single-player
         // port).
         // Off-screen cull (`:97-101`): margin `num = (int)(400f*(1f-dCount))`.
-        let margin = (400.0f32 * (1.0f32 - self.d_count)) as i32;
-        let rx = (ctx.screen_position.x - margin as f32) as i32;
-        let ry = (ctx.screen_position.y - margin as f32) as i32;
+        // The `(int)` casts use the .NET `cvttss2si` conversion ([`csharp_int_cast`]),
+        // not Rust's saturating `as i32` (a NaN/huge position differs).
+        let margin = csharp_int_cast(400.0f32 * (1.0f32 - self.d_count));
+        let rx = csharp_int_cast(ctx.screen_position.x - margin as f32);
+        let ry = csharp_int_cast(ctx.screen_position.y - margin as f32);
         let rw = ctx.screen_size.x as i32 + margin * 2;
         let rh = ctx.screen_size.y as i32 + margin * 2;
-        let sx = position.x as i32;
-        let sy = position.y as i32;
+        let sx = csharp_int_cast(position.x);
+        let sy = csharp_int_cast(position.y);
         // XNA `Rectangle.Intersects`: strict `<` on both axes.
         if !(rx < sx + 10 && sx < rx + rw && ry < sy + 10 && sy < ry + rh) {
             return DUST_SENTINEL;
         }
         let armed = !self.child_safety.disabled;
         let mut result = DUST_SENTINEL;
-        for i in 0..self.slots.len().min(DUST_SENTINEL) {
+        for i in 0..self.slots.len().saturating_sub(1).min(DUST_SENTINEL) {
             if self.slots[i].active {
                 continue;
             }
@@ -703,10 +796,15 @@ impl DustPool {
         let index = self.new_dust(
             rng, ctx, world, position, 0, 0, dust_type, 0.0, 0.0, alpha, color, scale,
         );
-        let d = &mut self.slots[index];
-        d.position = position;
-        if let Some(vel) = velocity {
-            d.velocity = vel;
+        // `NewDustPerfect` writes whatever slot `NewDust` returned, the
+        // sentinel included (`Dust.cs:56`). A scratch pool has no such slot;
+        // the write is unobservable there (the sentinel is never scanned), so
+        // skip it instead of panicking.
+        if let Some(d) = self.slots.get_mut(index) {
+            d.position = position;
+            if let Some(vel) = velocity {
+                d.velocity = vel;
+            }
         }
         index
     }
@@ -737,9 +835,12 @@ impl DustPool {
             rng, ctx, world, position, width, height, dust_type, speed_x, speed_y, alpha, color,
             scale,
         );
-        let d = &mut self.slots[index];
-        if d.velocity.x.is_nan() || d.velocity.y.is_nan() {
-            d.velocity = Vec2::ZERO;
+        // The sentinel has no slot on a scratch pool; skip the unobservable
+        // write instead of panicking (`Dust.cs:65-73`).
+        if let Some(d) = self.slots.get_mut(index) {
+            if d.velocity.x.is_nan() || d.velocity.y.is_nan() {
+                d.velocity = Vec2::ZERO;
+            }
         }
         index
     }
@@ -779,25 +880,28 @@ impl DustPool {
             1.0,
         );
         {
-            let obj = &mut self.slots[num];
-            obj.position = rf.position;
-            obj.velocity = rf.velocity;
-            obj.fade_in = rf.fade_in;
-            obj.no_gravity = rf.no_gravity;
-            obj.scale = rf.scale;
-            obj.rotation = rf.rotation;
-            obj.no_light = rf.no_light;
-            obj.active = rf.active;
-            obj.dust_type = rf.dust_type;
-            obj.color = rf.color;
-            obj.alpha = rf.alpha;
-            obj.frame_x = rf.frame_x;
-            obj.frame_y = rf.frame_y;
-            obj.frame_w = rf.frame_w;
-            obj.frame_h = rf.frame_h;
-            // `obj.shader = rf.shader; obj.customData = rf.customData;`
-            // (`:283-284`) — dropped fields. `noLightEmittance`, `fullBright`
-            // and `firstFrame` are not in the C# copy list either.
+            // The sentinel has no slot on a scratch pool; skip the
+            // unobservable copy instead of panicking (`Dust.cs:270-286`).
+            if let Some(obj) = self.slots.get_mut(num) {
+                obj.position = rf.position;
+                obj.velocity = rf.velocity;
+                obj.fade_in = rf.fade_in;
+                obj.no_gravity = rf.no_gravity;
+                obj.scale = rf.scale;
+                obj.rotation = rf.rotation;
+                obj.no_light = rf.no_light;
+                obj.active = rf.active;
+                obj.dust_type = rf.dust_type;
+                obj.color = rf.color;
+                obj.alpha = rf.alpha;
+                obj.frame_x = rf.frame_x;
+                obj.frame_y = rf.frame_y;
+                obj.frame_w = rf.frame_w;
+                obj.frame_h = rf.frame_h;
+                // `obj.shader = rf.shader; obj.customData = rf.customData;`
+                // (`:283-284`) — dropped fields. `noLightEmittance`, `fullBright`
+                // and `firstFrame` are not in the C# copy list either.
+            }
         }
         num
     }
@@ -828,13 +932,16 @@ impl DustPool {
             1.0,
         );
         {
-            let obj = &mut self.slots[index];
-            obj.position = pos;
-            obj.velocity = Vec2::ZERO;
-            obj.fade_in = 1.0;
-            obj.no_light = true;
-            obj.no_gravity = true;
-            obj.color = color;
+            // The sentinel has no slot on a scratch pool; the C# write targets
+            // its never-scanned `Main.dust[6000]` (`Dust.cs:367-377`), so skip.
+            if let Some(obj) = self.slots.get_mut(index) {
+                obj.position = pos;
+                obj.velocity = Vec2::ZERO;
+                obj.fade_in = 1.0;
+                obj.no_light = true;
+                obj.no_gravity = true;
+                obj.color = color;
+            }
         }
         index
     }
@@ -867,11 +974,12 @@ impl DustPool {
     ) -> usize {
         let index = self.quick_dust(rng, ctx, world, pos, color);
         {
-            let d = &mut self.slots[index];
-            d.fade_in = 0.0;
-            d.scale = 0.35;
-            if floor_position_values {
-                d.position = d.position.floor();
+            if let Some(d) = self.slots.get_mut(index) {
+                d.fade_in = 0.0;
+                d.scale = 0.35;
+                if floor_position_values {
+                    d.position = d.position.floor();
+                }
             }
         }
         index
@@ -890,9 +998,13 @@ impl DustPool {
         color: Color,
     ) {
         let index = self.quick_dust(rng, ctx, world, start, color);
-        self.slots[index].scale = 0.3;
+        if let Some(d) = self.slots.get_mut(index) {
+            d.scale = 0.3;
+        }
         let index = self.quick_dust(rng, ctx, world, end, color);
-        self.slots[index].scale = 0.3;
+        if let Some(d) = self.slots.get_mut(index) {
+            d.scale = 0.3;
+        }
         let num = 1.0 / splits;
         let mut num2 = 0.0f32;
         while num2 < 1.0 {
@@ -901,7 +1013,9 @@ impl DustPool {
                 start.y + (end.y - start.y) * num2,
             );
             let index = self.quick_dust(rng, ctx, world, pos, color);
-            self.slots[index].scale = 0.3;
+            if let Some(d) = self.slots.get_mut(index) {
+                d.scale = 0.3;
+            }
             num2 += num;
         }
     }
@@ -937,11 +1051,12 @@ impl DustPool {
                 Vec2::new(bottom_right.x, y),
             ] {
                 let index = self.quick_dust(rng, ctx, world, pos, color);
-                let d = &mut self.slots[index];
-                d.scale = dust_scale;
-                d.fade_in = fadein;
-                if let Some(manip) = &mut manip {
-                    manip(d);
+                if let Some(d) = self.slots.get_mut(index) {
+                    d.scale = dust_scale;
+                    d.fade_in = fadein;
+                    if let Some(manip) = &mut manip {
+                        manip(d);
+                    }
                 }
             }
             num2 += 1.0;
@@ -972,7 +1087,9 @@ impl DustPool {
             // `RotatedBy` of `(radius, 0)` about `Vector2.Zero`.
             let pos = Vec2::new(center.x + radius * cos, center.y + radius * sin);
             let index = self.quick_dust(rng, ctx, world, pos, color);
-            manipulator(&mut self.slots[index]);
+            if let Some(d) = self.slots.get_mut(index) {
+                manipulator(d);
+            }
             num2 += num;
         }
     }
@@ -1006,9 +1123,10 @@ impl DustPool {
                         base + Vec2::new(i as f32, j as f32),
                         color,
                     );
-                    let d = &mut self.slots[index];
-                    d.scale = 0.31;
-                    d.fade_in = 0.0;
+                    if let Some(d) = self.slots.get_mut(index) {
+                        d.scale = 0.31;
+                        d.fade_in = 0.0;
+                    }
                 }
             }
         }
