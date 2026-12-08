@@ -36,12 +36,15 @@
 //!   only the AI arm.
 //!
 //! RNG contract (the `UpdateProjectiles` stream): every EXPLICIT
-//! `Main.rand` draw stays in the C#'s order; the `Dust.NewDust` bodies and
-//! their internal rolls go with the dust pool (the `projectile_ai_misc`
-//! convention). Per tick while armed: the 358/406 draw 6×3 `Next(2)` alpha
-//! gates + one `Next(4)` extra-dust gate; the 1042 adds a `Next(6)` colour
-//! pick per dust and on the taken extra gate. (The per-DEATH draws moved
-//! to `projectile_gun_splash.rs` with the bodies — residual 8.)
+//! `Main.rand` draw stays in the C#'s order, and the `Dust.NewDust` bodies
+//! with their internal rolls land on the caller's stream through the pool
+//! adapters (`proj_trail_dust::water_gun_stream`,
+//! `projectile_dust::style60_shimmer_gun_trail_1042`, `trail_406`). Per
+//! tick while armed: the 358/406 six dusts each draw 6 internals + 3
+//! `Next(2)` alpha gates, then one `Next(4)` extra-dust gate (+ its 6
+//! internals when taken); the 1042 adds a `Next(6)` colour pick per dust
+//! and on the taken extra gate. (The per-DEATH draws moved to
+//! `projectile_gun_splash.rs` with the bodies — residual 8.)
 //!
 //! Movement: the rows keep `tileCollide = true`; `HandleMovement`'s
 //! generic arm collides through the 1×1 `GetCollisionParams` box and the
@@ -49,8 +52,7 @@
 //! The port's stand-in is the destination-box probe on that 1×1 box (the
 //! `kill_step` shape, the swept-span deviation documented there).
 //!
-//! Deliberate skips (ANALYSIS): the per-tick TRAIL dust bodies (the g64
-//! lane's — the draws stay here), `NetMessage.SendData(66)`-
+//! Deliberate skips (ANALYSIS): the `NetMessage.SendData(66)`-
 //! shaped MP tails, `ApplyBuffTo`'s `trap && deadMansSweater` halving
 //! (`:12393-12396` — the rows carry `trap = false`, so the branch is dead
 //! for them anyway), the `NPCID.Sets.ShimmerTownTransform` gate (flag24 is
@@ -224,17 +226,21 @@ pub(crate) fn gun_stream_dust(
         if p.ai[0] > 30.0 {
             p.vel.y += 0.1;
         }
-        // `:29158-29303` — the per-kind dust draws (the bodies skip).
+        // `:29158-29303` — the per-kind dust bodies (emitted on the pool).
         match p.kind {
             WATER_GUN => {
-                // `:29158-29196` — the 358's dust body lives on the g63 lane
-                // (kind <= 400); only the draw census stays here.
-                for _ in 0..6 {
-                    for _ in 0..3 {
-                        let _ = rng.next_range(0, 2);
-                    }
-                }
-                let _ = rng.next_range(0, 4);
+                // `:29158-29196` — the 358's six-dust body (dust 211, scale
+                // 1.2, the three `Next(2)` alpha gates, the `Center − v/6·i`
+                // position) + the `Next(4)` seventh-dust gate (scale 0.65).
+                // Wired to the g63 lane's real pool emitter so the six
+                // `NewDust` internals land on the caller's stream.
+                crate::projectile_trail_dust::water_gun_stream(
+                    &crate::projectile_trail_dust::TrailSlot::of(&*p),
+                    rng,
+                    dust,
+                    dust_ctx,
+                    &*world,
+                );
             }
             SLIME_GUN => {
                 // `:29197-29233` — the 406's six-dust body + the `Next(4)`
@@ -251,17 +257,17 @@ pub(crate) fn gun_stream_dust(
                 );
             }
             SHIMMER_GUN_STREAM => {
-                // 6 dusts × [3 `Next(2)` + the `Next(6)` colour], then the
-                // `Next(4)` gate (+ one `Next(6)` when taken).
-                for _ in 0..6 {
-                    for _ in 0..3 {
-                        let _ = rng.next_range(0, 2);
-                    }
-                    let _ = rng.next_range(0, 6);
-                }
-                if rng.next_range(0, 4) == 0 {
-                    let _ = rng.next_range(0, 6);
-                }
+                // `:29238-29303` — the 1042's six-point dust-324 body: three
+                // `Next(2)` alpha gates + the `Next(6)` colour per dust, then
+                // the `Next(4)` seventh gate (scale 0.6, its own `Next(6)`).
+                // Wired to the staged real-pool emitter so the six `NewDust`
+                // internals land on the caller's stream.
+                let mut d = crate::projectile_dust::ProjDust {
+                    pool: dust,
+                    ctx: dust_ctx,
+                    rng,
+                };
+                crate::projectile_dust::style60_shimmer_gun_trail_1042(&*p, &*world, &mut d);
             }
             _ => {}
         }

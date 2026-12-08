@@ -50,34 +50,32 @@
 //!   4-speed, the clones' 468 fireballs;
 //! * state 3 fireball volley (`:64928-65004`): `num3` 467s per `num2`
 //!   ticks, the clones join on shot #2;
+//! * state 4 lightning orb (`:65005-65063`): at tick 20 the clones'
+//!   one-468 burst, then the single 465 at `Center - (0, 100)`;
 //! * state 5 ritual teleport (`:65064-65217`): the fade-out, the
 //!   clone-ring summon at tick 30 (the 6-clone cap, the antipodal
 //!   slot pick with INTEGER halves), the 490 ritual projectile, the
 //!   orientation tracking, the fade-in;
 //! * state 6 post-purge pause (`:65218-65230`, 120 ticks);
+//! * state 7 ancient light (`:65231-65308`): the clones' 5-fan 468 on
+//!   shot #2, the boss's 5-spoke 522 spawn (one `NextFloat()` each);
+//! * state 8 ancient doom (`:65309-65381`): timer/exit only — the
+//!   523 tile-scan spawn loop stays DEFERRED (needs `&World`, below);
 //! * tail (`:65382-65387`): the clone's `ai[3]` restore,
 //!   `dontTakeDamage = flag3`, `chaseable = !flag4`.
 //!
-//! DEFERRED (documented, exact C# ranges — the wiring round ports
-//! them before claiming the dispatch):
-//! * state 4 lightning orb (`:65005-65063`): the clones' 468 at
-//!   `ai[1] == 20`, the 465 orb at `Center - (0, 100)` with
-//!   `GetAttackDamage_ForProjectiles(45, 30)`, the `20 + num4` end
-//!   (num4 = 80/40/20); its 3-draws-per-clone fireball RNG is cited
-//!   below but NOT consumed (the state is never entered here);
-//! * state 7 ancient light (`:65231-65308`): the 5-clone 468 fan
-//!   (`RotatedByRandom(1.2566370964050293)`, 3 draws x 5 per clone on
-//!   shot #2), the boss's 5-spoke 522 spawn (`NextFloat()` per
-//!   spawn, `:65293`, ai1 = `(NextFloat() - 0.5f) * 0.3f * (PI*2f) /
-//!   60f`, ai2/ai3 = the 8-speed spoke, Y + 7), the `4 + num5*num6`
-//!   end (num5 = 20/30, num6 = 2);
-//! * state 8 ancient doom (`:65309-65381`): the `min(count+1, 3)`
-//!   523 spawns, each up to 100 attempts of `Next(px-20, px+21)` /
-//!   `Next(py-20, py+21)` tile pairs (`:65352-65353`) with the
-//!   7-tile player / 3-tile self exclusion boxes, the `!nactive()`
-//!   probe and the 2-tile `Collision.SolidTiles` box, the >2000-px
-//!   zero-draw gate (`:65345-65348`), the `4 + num7*num8` end
-//!   (20 * 3);
+//! DEFERRED (documented — the remaining wiring-round obligation):
+//! * state 8 ancient doom's 523 spawn loop (`:65334-65370`): the
+//!   `min(count+1, 3)` spawns, each up to 100 attempts of
+//!   `Next(px-20, px+21)` / `Next(py-20, py+21)` tile pairs
+//!   (`:65352-65353`) with the 7-tile player / 3-tile self exclusion
+//!   boxes, the `!nactive()` probe and the 2-tile
+//!   `Collision.SolidTiles` box, the >2000-px zero-draw gate
+//!   (`:65345-65348`). The scan needs `&World`, which this pure step
+//!   does not carry; state 8 therefore advances its timer and exits at
+//!   `4 + num7*num8` (`:65372`) but spawns no 523s and consumes none
+//!   of the scan's draws — the boss no longer freezes, yet the attack
+//!   itself waits on the wiring that passes the world view in;
 //! * the dragon spawn at death is NOT in AI_084: the 490 ritual
 //!   projectile's aiStyle-89 arm spawns it (`Projectile.cs:32346-
 //!   32356` — at `ai[0] == 300`, 454 if no dragon alive else 521;
@@ -86,10 +84,9 @@
 //!   `downedAncientCultist` + `WorldGen.TriggerLunarApocalypse()`),
 //!   the boss-bag loot is `:78989-78992` (item 499) — all wiring-round
 //!   obligations, cited here so the census gap is fully mapped.
-//! When `ai[0]` holds a deferred state the step reports it on
-//! `CultistOut::deferred_state` and leaves the state untouched (the
-//! W4-c1 solo wiring rides this: the selector can still pick those
-//! attacks — states 4/7/8 stay deferred until they land).
+//! When `ai[0]` holds state 8 the step still runs the timer/exit and
+//! reports it on `CultistOut::deferred_state` (the 523 scan is the only
+//! skipped part); states 4 and 7 are fully landed.
 //!
 //! **RNG by construction** — every `Main.rand` draw in the ported
 //! scope, in stream order (the port consumes the sound-gate draws
@@ -111,8 +108,15 @@
 //!    boss's own shot;
 //! 4. the boss's 467 fireball (`:64990`): the same 3-draw shape;
 //!    the boss's 464 ice mist (`:64913-64914`) draws NOTHING (fixed
-//!    4-speed, no rotation).
-//! The deferred states' draws (4/7/8 above) and the cosmetic
+//!    4-speed, no rotation);
+//! 5. state 4's tick-20 burst (`:65044`): the clone 468s (3 draws
+//!    each, above) then the single 465 orb (`:65051`, NO draws);
+//! 6. state 7's shot #2 (`:65269`/`:65293`): the clones' 5-fan
+//!    468s (3 draws x 5 per clone, `RotatedByRandom(PI*2/5)`), then
+//!    the boss's 5 spokes, each with one `NextFloat()` (`:65293`) for
+//!    the 522's ai1 phase and NO draw for the spoke vector.
+//! The deferred state-8 scan draws (`Next(px-20, px+21)` /
+//! `Next(py-20, py+21)` pairs, `:65352-65353`) and the cosmetic
 //! HitEffect dust/gore (`:84127-84178`: the death burst's
 //! `Next(1, 4)` gore count + `Next(11, 14)` per gore) are NOT
 //! consumed — documented skips, the wiring round owns them.
@@ -134,12 +138,16 @@
 //!   `new List<int>().Add(whoAmI)` (`:64571`) are annotated, not
 //!   ported (pure, no RNG, result unused in the C#);
 //! * projectile/NPC spawns are REQUESTS (`CultistEffects`) — the
-//!   464/467/468 projectiles and the 440 clones have no port kinds
-//!   yet; the 490 ritual key write-back (`this.ai[2] = key`,
-//!   `:65133`) is the wiring's job (the request carries the spawn,
-//!   the caller stores the returned key); `NPC.NewNPC` places the
-//!   440 at `Bottom = (X, Y)` (`NPC.cs:80770`) — the request's Y is
-//!   already `(int)center6.Y + height / 2` (INTEGER half, `:65119`).
+//!   464/465/467/468 projectiles and the 440/522/523 clones+summons
+//!   have no port kinds/AIs yet; the 490 ritual key write-back
+//!   (`this.ai[2] = key`, `:65133`) is the wiring's job (the request
+//!   carries the spawn, the caller stores the returned key);
+//!   `NPC.NewNPC` places the 440 at `Bottom = (X, Y)`
+//!   (`NPC.cs:80770`) — the request's Y is already
+//!   `(int)center6.Y + height / 2` (INTEGER half, `:65119`). The 522
+//!   request carries the post-spawn `velocity`/`ai1..ai3` writes
+//!   (`:65293-65295`); `NPC.NewNPC`'s own `getGoodWorld` `Next(3)`
+//!   roll is not modelled, exactly as for the existing 440 spawns.
 
 #![allow(dead_code)] // the 440-clone seams await kind 440 (W4-c1 solo wiring)
 
@@ -319,9 +327,10 @@ pub struct CultistEnv {
 }
 
 /// A projectile spawn request — `Projectile.NewProjectile`
-/// (`:64898`/`:64914`/`:64969`/`:64991`). `proj_type` is the vanilla
-/// id (464 ice mist / 467 fireball / 468 clone fireball); `ai0`/`ai1`
-/// are the trailing spawn args (the 464 carries `0f, 1f`, `:64914`).
+/// (`:64898`/`:64914`/`:64969`/`:64991`/`:65045`/`:65051`).
+/// `proj_type` is the vanilla id (464 ice mist / 465 lightning orb /
+/// 467 fireball / 468 clone fireball); `ai0`/`ai1` are the trailing
+/// spawn args (the 464 carries `0f, 1f`, `:64914`).
 #[derive(Clone, Copy, Debug)]
 pub struct CultistProjectile {
     pub proj_type: i32,
@@ -348,6 +357,30 @@ pub struct CultistCloneSpawn {
     pub local_ai1: f32,
 }
 
+/// A non-clone NPC spawn request (`NPC.NewNPC`, `:65293-65295`): the
+/// 522 Ancient Light of state 7's 5-spoke fan. The 523 Ancient Doom
+/// scan (`:65363`) is not emitted (it needs the tile view).
+#[derive(Clone, Copy, Debug)]
+pub struct CultistNpcSpawn {
+    /// 522 (`AncientLight`).
+    pub npc_type: i32,
+    /// `(int)vector21.X` / `(int)vector21.Y + 7` (`:65293`).
+    pub x: i32,
+    pub y: i32,
+    /// The post-spawn `Main.npc[id].velocity = vector22` (`:65294`).
+    pub vx: f32,
+    pub vy: f32,
+    /// The `NewNPC` ai args (`:65293`): `ai0: 0f`,
+    /// `ai1: (NextFloat() - 0.5f) * 0.3f * (PI*2f) / 60f`,
+    /// `ai2: vector22.X`, `ai3: vector22.Y`.
+    pub ai0: f32,
+    pub ai1: f32,
+    pub ai2: f32,
+    pub ai3: f32,
+    /// `Main.npc[id].netUpdate = true` (`:65295`).
+    pub net_update: bool,
+}
+
 /// The step's side-effect seam — everything the pure fn cannot do
 /// itself. The wiring drains it after the step.
 #[derive(Clone, Debug, Default)]
@@ -355,15 +388,24 @@ pub struct CultistEffects {
     /// In C# emission order (clones first, then the boss's shot).
     pub projectiles: Vec<CultistProjectile>,
     pub clone_spawns: Vec<CultistCloneSpawn>,
+    /// The state-7 522 Ancient Lights (`:65293-65295`), in spawn
+    /// order (after any clone 468s of the same shot).
+    pub npc_spawns: Vec<CultistNpcSpawn>,
     /// The 490 ritual spawn (`:65132`, `ai1 = whoAmI`); the caller
     /// stores the returned projectile key into the boss's `ai[2]`
     /// (`:65133`).
     pub ritual_spawn: Option<(f32, f32)>,
-    /// `proj.ai[1] = -1f` on the ritual-window purge (`:64547-64551`).
+    /// `proj.ai[1] = -1f` + `proj.netUpdate = true` on the
+    /// ritual-window purge (`:64547-64551`), only when a live 490 was
+    /// found — `env.ritual_center.is_some()` (B2).
     pub ritual_cancel: bool,
     /// A clone's `justHit` pop sets the BOSS's `ai[0] = 6, ai[1] = 0`
     /// (`:64493-64496`).
     pub boss_interrupt: bool,
+    /// The BOSS's `obj.netUpdate = true` from the same clone pop
+    /// (`:64496`) — it belongs to the boss slot, not the stepping
+    /// clone (B3); the clone itself gets no netUpdate in C#.
+    pub boss_net_update: bool,
     /// `whoAmI`s of the clones this step killed (the purge/despawn
     /// arms) — the caller runs their HitEffect/deactivate.
     pub killed_clones: Vec<i32>,
@@ -383,9 +425,9 @@ pub struct CultistOut {
     pub despawn: bool,
     /// `this.netUpdate = true` was written somewhere this tick.
     pub net_update: bool,
-    /// `ai[0]` held a deferred state (4 / 7 / 8) — the state chain
-    /// was skipped (see the module doc). The wiring must not claim
-    /// the dispatch until those arms land.
+    /// `ai[0]` held state 8, whose 523 tile-scan spawn loop is the one
+    /// deferred arm (see the module doc): the timer/exit ran, the
+    /// scan did not. `None` for the fully landed states.
     pub deferred_state: Option<f32>,
 }
 
@@ -430,17 +472,18 @@ fn rotated_by_random(px: f32, py: f32, max_radians: f64, rng: &mut UnifiedRandom
     rotated_by(px, py, angle, 0.0, 0.0)
 }
 
-/// The shared clone-fireball shot (`:64889-64899`, `:64960-64970`,
-/// `:65036-65046`): face the player, aim with the 20f velocity lead,
-/// the `(direction * 30, 12f)` offset uses the BOSS's `direction`
-/// (`base.direction`, NOT the clone's — kept verbatim), the
-/// `6f + (float)NextDouble() * 4f` speed then
-/// `RotatedByRandom(0.5235987901687622)` (the float-widened PI/6
-/// literal the decompiler shows). 3 RNG draws per call.
-fn clone_fireball(
+/// The shared clone-fireball shot fan (`:64889-64899`, `:64960-64970`,
+/// `:65036-65046`, `:65261-65271`): face the player, aim with the 20f
+/// velocity lead, the `(direction * 30, 12f)` offset uses the BOSS's
+/// `direction` (`base.direction`, NOT the clone's — kept verbatim),
+/// then per bullet the `6f + (float)NextDouble() * 4f` speed and
+/// `RotatedByRandom(max_radians)`. 3 RNG draws per bullet.
+fn clone_fireball_fan(
     clone: &mut CultistClone,
     env: &CultistEnv,
     boss_direction: i32,
+    count: i32,
+    max_radians: f64,
     fx: &mut CultistEffects,
     rng: &mut UnifiedRandom,
 ) {
@@ -463,20 +506,34 @@ fn clone_fireball(
     // `:64894` — base.direction * 30 (the BOSS), +12f.
     let sx = c3x + (boss_direction * 30) as f32;
     let sy = c3y + 12.0;
-    // `:64897` — the speed draw FIRST, then the two rotation draws.
-    let speed = 6.0f32 + rng.next_double() as f32 * 4.0f32;
-    let (vx, vy) = rotated_by_random(nx * speed, ny * speed, 0.5235987901687622, rng);
-    // `:64898` — 468, damage 18 (a literal, NOT difficulty-scaled).
-    fx.projectiles.push(CultistProjectile {
-        proj_type: 468,
-        x: sx,
-        y: sy,
-        vx,
-        vy,
-        damage: 18,
-        ai0: 0.0,
-        ai1: 0.0,
-    });
+    for _ in 0..count {
+        // `:64897` — the speed draw FIRST, then the two rotation draws.
+        let speed = 6.0f32 + rng.next_double() as f32 * 4.0f32;
+        let (vx, vy) = rotated_by_random(nx * speed, ny * speed, max_radians, rng);
+        // `:64898` — 468, damage 18 (a literal, NOT difficulty-scaled).
+        fx.projectiles.push(CultistProjectile {
+            proj_type: 468,
+            x: sx,
+            y: sy,
+            vx,
+            vy,
+            damage: 18,
+            ai0: 0.0,
+            ai1: 0.0,
+        });
+    }
+}
+
+/// The single-shot clone fireball (states 2/3/4): one bullet, the
+/// float-widened `PI/6` spin.
+fn clone_fireball(
+    clone: &mut CultistClone,
+    env: &CultistEnv,
+    boss_direction: i32,
+    fx: &mut CultistEffects,
+    rng: &mut UnifiedRandom,
+) {
+    clone_fireball_fan(clone, env, boss_direction, 1, 0.5235987901687622, fx, rng);
 }
 
 /// The boss's aimed-shot aim vector (`:64905-64909`, `:64982-64986`):
@@ -526,7 +583,8 @@ fn ritual_orientation(s: &mut CultistState, ritual_center: Option<(f32, f32)>) {
 }
 
 /// The whole ported scope of `AI_084_LunaticCultist`
-/// (`NPC.cs:64414-65388`, states 4/7/8 deferred — see the module doc).
+/// (`NPC.cs:64414-65388`; state 8's 523 scan is the one deferred arm —
+/// see the module doc).
 /// `clones` is the boss's live-440 view in ascending slot order
 /// (empty for a clone's own step). One fixed step per call.
 pub fn cultist_ai_step(
@@ -571,11 +629,28 @@ pub fn cultist_ai_step(
         num2 = 10;
         num3 = 5;
     }
-    // num4 (the orb period, `:64445-64454`) and num5/num6 (the light
-    // period/count, `:64455-64461`) belong to the deferred states
-    // 4/7 — their damage rolls `GetAttackDamage_ForProjectiles(45,
-    // 30)` (`:64446`) are cited in the module doc, not computed here
-    // (pure, no RNG, no state write).
+    // `:64445-64466` — the state 4/7/8 tunables (all pure, no RNG):
+    // num4 the orb period (80/40, -20 good world) and its damage roll
+    // `GetAttackDamage_ForProjectiles(45, 30)`; num5/num6 the ancient
+    // light period/count (20/2, expert 30/2); num7/num8 the ancient
+    // doom period/count (20/3).
+    let mut num4 = 80;
+    let attack_damage_for_projectiles3 =
+        crate::npc_ai_style37::attack_damage_for_projectiles(env.difficulty, 45.0, 30.0);
+    if expert_mode {
+        num4 = 40;
+    }
+    if env.get_good_world {
+        num4 -= 20;
+    }
+    let mut num5 = 20;
+    let mut num6 = 2;
+    if expert_mode {
+        num5 = 30;
+        num6 = 2;
+    }
+    let num7 = 20;
+    let num8 = 3;
     let flag2 = s.npc_type == 439;
     let mut flag3 = false; // dontTakeDamage accumulator
     let mut flag4 = false; // !chaseable accumulator
@@ -604,7 +679,9 @@ pub fn cultist_ai_step(
                 s.life = 0;
                 out.despawn = true;
                 fx.boss_interrupt = true;
-                out.net_update = true; // the boss's netUpdate (`:64496`)
+                // `:64496` — the BOSS's `obj.netUpdate = true`; the
+                // clone itself gets no netUpdate in C# (B3).
+                fx.boss_net_update = true;
             }
         } else {
             flag3 = true;
@@ -639,8 +716,11 @@ pub fn cultist_ai_step(
                 fx.killed_clones.push(clone.who_am_i);
             }
         }
-        // `:64547-64551` — the ritual projectile's ai[1] = -1.
-        fx.ritual_cancel = true;
+        // `:64547-64551` — `TryGetActive(490)`: only a LIVE tracked ritual
+        // is cancelled (`env.ritual_center` is that resolved key, B2).
+        if env.ritual_center.is_some() {
+            fx.ritual_cancel = true;
+        }
     }
 
     // `:64553-64561` — the target re-pick gate.
@@ -1121,11 +1201,132 @@ pub fn cultist_ai_step(
             s.vy = 0.0;
             out.net_update = true;
         }
-    } else if s.ai0 == 4.0 || s.ai0 == 7.0 || s.ai0 == 8.0 {
-        // The deferred attacks — see the module doc for the exact
-        // C# ranges (:65005-65063 / :65231-65308 / :65309-65381)
-        // and their RNG ledgers. The state is left untouched.
-        out.deferred_state = Some(s.ai0);
+    } else if s.ai0 == 4.0 {
+        // `:65005-65063` — the lightning orb.
+        if flag2 {
+            s.local_ai2 = 12.0;
+        } else {
+            s.local_ai2 = 11.0;
+        }
+        // `:65015` — the whole burst runs ONLY on the boss at ai[1] == 20
+        // (the outer `(ai[1] == 20f) & flag2` gate), so this is the arm's
+        // single 465 and one 468 per clone.
+        if s.ai1 == 20.0 && flag2 {
+            // `:65017-65048` — the clones' one 468 each (slot order).
+            for clone in clones.iter_mut() {
+                clone_fireball(clone, env, s.direction, fx, rng);
+            }
+            // `:65049-65052` — one 465 at `Center - (0, 100)`; at tick
+            // 20 the `(ai[1] - 20) % num4` guard is always 0.
+            if (s.ai1 - 20.0) as i32 % num4 == 0 {
+                fx.projectiles.push(CultistProjectile {
+                    proj_type: 465,
+                    x: cx,
+                    y: cy - 100.0,
+                    vx: 0.0,
+                    vy: 0.0,
+                    damage: attack_damage_for_projectiles3,
+                    ai0: 0.0,
+                    ai1: 0.0,
+                });
+            }
+        }
+        s.ai1 += 1.0;
+        // `:65055` — the `20 + num4` end.
+        if s.ai1 >= (20 + num4) as f32 {
+            s.ai0 = 0.0;
+            s.ai1 = 0.0;
+            s.ai3 += 1.0;
+            s.vx = 0.0;
+            s.vy = 0.0;
+            out.net_update = true;
+        }
+    } else if s.ai0 == 7.0 {
+        // `:65231-65308` — the ancient light.
+        s.local_ai2 = 11.0;
+        // `:65234-65237` — the HasNaNs dead store, annotated, skipped.
+        if s.ai1 >= 4.0 && flag2 && (s.ai1 - 4.0) as i32 % num5 == 0 {
+            // `:65240-65274` — shot #2 (INTEGER division): the clones'
+            // 5-468 fan each (`RotatedByRandom(PI*2/5)`).
+            if (s.ai1 - 4.0) as i32 / num5 == 2 {
+                for clone in clones.iter_mut() {
+                    clone_fireball_fan(clone, env, s.direction, 5, 1.2566370964050293, fx, rng);
+                }
+            }
+            // `:65275-65279` — the boss faces the player per shot.
+            let num42 = sign(env.player_cx - cx);
+            if num42 != 0 {
+                s.direction = num42;
+                s.sprite_direction = num42;
+            }
+            // `:65282-65287` — the boss's aim (no draws).
+            let (nx, ny) = boss_aim(s, env, cx, cy);
+            let sx = cx + (s.direction * 30) as f32;
+            let sy = cy + 12.0;
+            // `:65288-65289` — num43 = 8f, num44 = (float)PI * 2f / 25f.
+            let num43 = 8.0f32;
+            let num44 = (std::f64::consts::PI as f32 * 2.0f32) / 25.0f32;
+            // `:65290-65296` — the 5 spokes, one NextFloat per spawn
+            // (the `ai1` phase); the spoke vector itself draws nothing.
+            for num45 in 0..5 {
+                let angle = num44 * num45 as f32
+                    - ((std::f64::consts::PI as f32 * 2.0f32 / 5.0f32) - num44) / 2.0f32;
+                let (vx, vy) = rotated_by(nx * num43, ny * num43, angle as f64, 0.0, 0.0);
+                let phase =
+                    (rng.next_float() - 0.5f32) * 0.3f32 * (std::f64::consts::PI as f32 * 2.0f32)
+                        / 60.0f32;
+                fx.npc_spawns.push(CultistNpcSpawn {
+                    npc_type: 522,
+                    x: sx as i32,
+                    y: sy as i32 + 7,
+                    vx,
+                    vy,
+                    ai0: 0.0,
+                    ai1: phase,
+                    ai2: vx,
+                    ai3: vy,
+                    net_update: true,
+                });
+            }
+        }
+        s.ai1 += 1.0;
+        // `:65300` — the `4 + num5*num6` end.
+        if s.ai1 >= (4 + num5 * num6) as f32 {
+            s.ai0 = 0.0;
+            s.ai1 = 0.0;
+            s.ai3 += 1.0;
+            s.vx = 0.0;
+            s.vy = 0.0;
+            out.net_update = true;
+        }
+    } else if s.ai0 == 8.0 {
+        // `:65309-65381` — the ancient doom.
+        s.local_ai2 = 13.0;
+        if s.ai1 >= 4.0 && flag2 && (s.ai1 - 4.0) as i32 % num7 == 0 {
+            // `:65314-65331` — the clone list + num48 = min(count+1, 3)
+            // and the boss facing. num48 only sizes the 523 scan below.
+            let num49 = sign(env.player_cx - cx);
+            if num49 != 0 {
+                s.direction = num49;
+                s.sprite_direction = num49;
+            }
+            // `:65334-65370` — the 523 scan (`min(count+1,3)` spawns,
+            // up to 100 `Next(px-20, px+21)`/`Next(py-20, py+21)` tile
+            // attempts each) needs `&World` (the module doc's deferred
+            // arm): it does not run, so the boss advances the timer and
+            // exits at `4 + num7*num8` but spawns no dooms and consumes
+            // none of the scan's draws.
+        }
+        s.ai1 += 1.0;
+        if s.ai1 >= (4 + num7 * num8) as f32 {
+            s.ai0 = 0.0;
+            s.ai1 = 0.0;
+            s.ai3 += 1.0;
+            s.vx = 0.0;
+            s.vy = 0.0;
+            out.net_update = true;
+        }
+        out.deferred_state = Some(8.0);
     }
 
     // `:65382-65387` — the tail.

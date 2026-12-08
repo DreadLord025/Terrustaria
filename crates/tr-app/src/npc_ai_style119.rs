@@ -31,7 +31,9 @@
 //! `num2 < 500` sets it 1 (the close-range lock). The client RETURNS.
 //! `!flag` disarms to 0. Else the `localAI[0] != 1` RETURNS (the
 //! far-but-downwind hold); `localAI[1]++`; past 80 disarms to 0; at
-//! exactly 40 fires `1 + Next(3)` seeds — each
+//! exactly 40 fires the seed burst — its C# loop test
+//! `i < 1 + Next(3)` re-draws the bound EVERY iteration (N emitted
+//! seeds advance the stream N+1 `Next(3)` draws) — each
 //! `num3 = sign(num)` (the -1 default when num == 0), the offset
 //! `(num3 * Next(-2, 10), 10 + Next(-6, 6))`, the velocity
 //! `(2*num3, -2) + offset*0.25` with the `vy > -3` floor, the spawn at
@@ -43,9 +45,10 @@
 //!
 //! ## RNG order (by construction)
 //!
-//! The seed burst: Next(3) (the count), then per seed Next(-2, 10)
-//! and Next(-6, 6). The downwind search and the state flips draw
-//! NOTHING.
+//! The seed burst: `1 + Next(3)` re-drawn on every loop test (one
+//! draw before each body and one final failing test), then per seed
+//! Next(-2, 10) and Next(-6, 6). The downwind search and the state
+//! flips draw NOTHING.
 //!
 //! ## FindFrame case 628
 //!
@@ -262,9 +265,12 @@ pub fn style119_step(npc: &mut Npc, env: &mut Style119Env<'_>) -> Style119Outcom
                 if npc.local_ai[1] != 40.0 {
                     return out;
                 }
-                // `:47037-47054` — the seed burst.
-                let count = 1 + env.rng.next_max(3);
-                for _ in 0..count {
+                // `:47037-47054` — the seed burst. The C# loop test is
+                // `i < 1 + Main.rand.Next(3)`, i.e. the bound is a
+                // side-effecting expression re-drawn on EVERY iteration
+                // (one extra `Next(3)` at the terminating test).
+                let mut i: i32 = 0;
+                while i < 1 + env.rng.next_max(3) {
                     let mut num3 = -1;
                     if num > 0.0 {
                         num3 = 1;
@@ -290,6 +296,7 @@ pub fn style119_step(npc: &mut Npc, env: &mut Style119Env<'_>) -> Style119Outcom
                         knock_back: 1.0,
                         ai1: npc.target as f32,
                     });
+                    i += 1;
                 }
                 npc.net_update = true;
             }

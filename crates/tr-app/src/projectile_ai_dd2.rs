@@ -61,11 +61,15 @@
 //!   (`TileID.cs:488`) rides the generated
 //!   `tr_core::tiledata::SET_IS_SHAKEABLE`.
 //! - `AI_148`'s `Star.StarFall` (`Star.cs:63-84`) picks a BACKGROUND star
-//!   and `Star.Fall()` rolls `Next(700,1001)` then `Next(-400,401)` — the
-//!   port has no falling-background-star machine (`render/sky.rs`'s
-//!   `StarSprite` has no fall state), so the draws stay on the stream as
-//!   the census and the visual fall is the recorded skip. The one-shot
-//!   gate keeps the C#'s `Main.netMode != 2` form as single-player true.
+//!   and `Star.Fall()` rolls `Next(700,1001)` then `Next(-400,401)`. The
+//!   machine IS ported (`star_field::StarField::star_fall` picks the
+//!   nearest star, sets `falling`, rolls both values; `render/sky.rs`
+//!   already draws the trail and `world_sim/projectiles.rs` drains
+//!   `Projectiles::take_starfall()`), but the producer is unwired — the
+//!   148 arm still inlines the two rolls as the census and `pending_starfall`
+//!   has no setter — so the visual fall stays a skip until that wire lands.
+//!   The one-shot gate keeps the C#'s `Main.netMode != 2` form as
+//!   single-player true.
 //! - `AI_142`'s `player.heldProj` write rides the mutable player channel
 //!   (the `ai_stardust_guardian` shape); `player.reuseDelay = 2`
 //!   (`:69966`) rides [`Dd2Tick::reuse_delay`] back to the world-sim pass
@@ -143,8 +147,9 @@ pub(crate) struct Dd2Shot {
     pub vy: f32,
     pub damage: i32,
     pub knock_back: f32,
-    /// `NewProjectile`'s trailing `ai1` argument — the 148's `10f`
-    /// (`:53126`); `None` keeps 0.
+    /// `NewProjectile`'s `ai1` argument (default 0). The 148 passes only
+    /// nine args, so its trailing `10f` (`:53126`) is the `KnockBack`
+    /// (already in `knock_back`) and `ai1` stays 0; `None` keeps 0.
     pub ai1: Option<f32>,
 }
 
@@ -997,20 +1002,22 @@ pub(crate) fn ai_dd2_victory(_p: &mut Projectile) {
 /// local player is above the surface; at 180 the spawner steers toward
 /// `Main.player[ai[1]]` (the −1 sentinel and every inactive index read
 /// the default 20×42 box at (0,0) → centre (10, 21), the `Player` ctor),
-/// spawns the FallingStar 12 (damage 1000, knockback 10, ai1 = 10) and
-/// kills.
+/// spawns the FallingStar 12 (damage 1000, knockback 10, ai0 = ai1 = 0)
+/// and kills.
 ///
 /// RNG: `Star.StarFall` (`Star.cs:63-84`) picks the nearest non-hidden
 /// non-falling background star and `Star.Fall()` (`:160-169`) rolls
-/// `Next(700,1001)` then `Next(-400,401)` — the port has no
-/// falling-background-star machine (`render/sky.rs`'s `StarSprite` has
-/// no fall state), so the draws stay on the stream as the census and the
-/// visual fall is the recorded skip. The pick itself draws nothing; the
+/// `Next(700,1001)` then `Next(-400,401)` — the machine exists
+/// (`star_field::StarField::star_fall` picks, sets `falling`, rolls both;
+/// `render/sky.rs:1644-1659` draws the trail), but the request producer is
+/// still unwired (`Projectiles::pending_starfall` has no setter), so the
+/// draws stay on the stream as the census and the visual fall is the
+/// recorded skip. The pick itself draws nothing; the
 /// no-star case (an empty sky) draws nothing either — the port's sky
 /// always carries stars (`make_stars` seeds 200-400), so the census
 /// folds the found-star branch. `Star.Fall`'s secret-seed gate
 /// (`WorldGen.cs:429` — `anySecretSeedIsActive`) suppresses BOTH draws
-/// on a secret-seed world (the `starGame` half has no port state, folds
+/// on a micro-secret-seed world (the `starGame` half has no port state, folds
 /// false). The one-shot gate keeps the C#'s `Main.netMode != 2` form as
 /// single-player true.
 pub(crate) fn ai_star_spawner(
@@ -1033,8 +1040,12 @@ pub(crate) fn ai_star_spawner(
     if p.local_ai[0] == 0.0 {
         p.local_ai[0] = 1.0;
         if (o.player_pos.y as f64) < world.world_surface * 16.0 {
-            // `Star.Fall` (`Star.cs:162-168`) — the secret-seed gate.
-            if world.seeds.sum() == 0 {
+            // `Star.Fall` (`Star.cs:162-168`) — the secret-seed gate:
+            // `!WorldGen.SecretSeed.anySecretSeedIsActive` is
+            // `activeSecretSeedCount > 0` (`WorldGen.cs:425/429`), i.e. the
+            // 37 micro-seed flags — NOT the nine classic serialized flags
+            // (`seeds.sum()`).
+            if tr_core::seeds::active_secret_seed_count(world.micro_seeds) == 0 {
                 let _ = rng.next_range(700, 1001); // the fallSpeed.Y roll
                 let _ = rng.next_range(-400, 401); // the fallSpeed.X roll
             }
@@ -1077,7 +1088,7 @@ pub(crate) fn ai_star_spawner(
         vy: p.vel.y,
         damage: 1000,
         knock_back: 10.0,
-        ai1: Some(10.0),
+        ai1: None,
     });
     kill(p);
     tick

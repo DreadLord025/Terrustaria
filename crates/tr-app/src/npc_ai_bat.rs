@@ -1157,13 +1157,15 @@ pub fn global_firing_distance_check(shoot: (f32, f32), target: (f32, f32)) -> bo
 }
 
 /// W4-d52 — one 50-dust teleport burst (`NPC.cs:20863-20922` departure /
-/// `:20932-20991` arrival — the two loops are per-type identical). The
-/// ported kinds: 29/45 → type 27 with the `Next(1,3)` scale ARGUMENT
-/// (drawn even when `NewDust` culls), 32 → type 172 scale 1.5, 533 →
-/// type 27 scale 2.5, the else group (24) → type 6 scale 2.5. The
-/// unported kinds' arms (172/693/281-286) are cited skips — they land
-/// with their kinds. All post-spawn writes land on whatever slot
-/// `NewDust` returned (sentinel included).
+/// `:20932-20991` arrival — the two loops are per-type identical). Per
+/// kind: 29/45 → type 27 with the `Next(1,3)` scale ARGUMENT (drawn even
+/// when `NewDust` culls), 32 → type 172 scale 1.5, 693 → type 269 scale
+/// 1.5 White (`NewDustDirect`, `:20880-20885`/`:20949-20954`), 283/284 →
+/// type 173 (defaults, then ×2 velocity + scale 1.4), 285/286 → type 174
+/// scale 1.5, 281/282 → type 175 scale 1.5, 172 → type 106 scale 2.5,
+/// 533 → type 27 scale 2.5, the else group (24) → type 6 scale 2.5. All
+/// post-spawn writes land on whatever slot `NewDust` returned (sentinel
+/// included).
 fn caster_teleport_burst(
     npc: &Npc,
     rng: &mut UnifiedRandom,
@@ -1209,8 +1211,57 @@ fn caster_teleport_burst(
                 d.velocity *= 3.0;
                 d.no_gravity = true;
             }
-            // `:20916-20921` / `:20985-20990` — the else group (24), type 6.
-            _ => {
+            // `:20880-20885` / `:20949-20954` — 693, type 269 scale 1.5
+            // White through `Dust.NewDustDirect`; `noLight` + `noGravity`.
+            NpcKind::LibrarianSkeleton => {
+                let idx = dust.new_dust(
+                    rng, ctx, world, pos, wi, hi, 269, 0.0, 0.0, 100, Color::WHITE, 1.5,
+                );
+                let d = dust.slot_mut(idx);
+                d.no_light = true;
+                d.no_gravity = true;
+            }
+            // `:20886-20891` / `:20961-20966` — 283/284, type 173 with the
+            // call-site defaults (alpha 0, default colour, scale 1), then
+            // the doubled velocity and the ABSOLUTE scale 1.4.
+            NpcKind::Necromancer | NpcKind::NecromancerArmored => {
+                let idx = dust.new_dust(
+                    rng, ctx, world, pos, wi, hi, 173, 0.0, 0.0, 0, Color::default(), 1.0,
+                );
+                let d = dust.slot_mut(idx);
+                d.velocity *= 2.0;
+                d.scale = 1.4;
+            }
+            // `:20892-20897` / `:20967-20972` — 285/286, type 174 scale 1.5.
+            NpcKind::DiabolistRed | NpcKind::DiabolistWhite => {
+                let idx = dust.new_dust(
+                    rng, ctx, world, pos, wi, hi, 174, 0.0, 0.0, 100, Color::default(), 1.5,
+                );
+                let d = dust.slot_mut(idx);
+                d.velocity *= 3.0;
+                d.no_gravity = true;
+            }
+            // `:20898-20903` / `:20973-20978` — 281/282, type 175 scale 1.5.
+            NpcKind::RaggedCaster | NpcKind::RaggedCasterOpenCoat => {
+                let idx = dust.new_dust(
+                    rng, ctx, world, pos, wi, hi, 175, 0.0, 0.0, 100, Color::default(), 1.5,
+                );
+                let d = dust.slot_mut(idx);
+                d.velocity *= 3.0;
+                d.no_gravity = true;
+            }
+            // `:20904-20909` / `:20955-20960` — 172, type 106 scale 2.5.
+            NpcKind::RuneWizard => {
+                let idx = dust.new_dust(
+                    rng, ctx, world, pos, wi, hi, 106, 0.0, 0.0, 100, Color::default(), 2.5,
+                );
+                let d = dust.slot_mut(idx);
+                d.velocity *= 3.0;
+                d.no_gravity = true;
+            }
+            // `:20916-20921` / `:20985-20990` — the else group: only the Fire
+            // Imp (24) reaches it among aiStyle-8 types, type 6 scale 2.5.
+            NpcKind::FireImp => {
                 let idx = dust.new_dust(
                     rng, ctx, world, pos, wi, hi, 6, 0.0, 0.0, 100, Color::default(), 2.5,
                 );
@@ -1218,6 +1269,9 @@ fn caster_teleport_burst(
                 d.velocity *= 3.0;
                 d.no_gravity = true;
             }
+            // No other aiStyle-8 kind exists (`NPC.cs:20817`); keep the
+            // fall-through silent rather than silently emitting type 6.
+            _ => {}
         }
     }
 }

@@ -100,13 +100,14 @@
 //! - 87485 — Queen Bee 222 (`:87481-87489`): ×100 dust 18,
 //!   alpha/color/scale.
 //! Batch 5 (the Martian/solar live arms — two shapes):
-//! - 84308/84328/84368/84388/84456/84476/84508 — the martian grunts
-//!   (382/390/383/385/386/389/388/399, `:84302-84533`): the
+//! - 84308/84328/84368/84388/84456 — the martian grunts
+//!   (382/390/383/385/386/389, `:84302-84468`): the
 //!   `dmg/(lifeMax·50)` bound, dust 227 (dir,-1).
-//! - 84348/84408/84431 — the ForceBubble 384 (`:84342-84351`, ×50), the
-//!   Tesla Turret 387 (`:84402-84411`, ×20) and the Martian Walker 520
-//!   (`:84425-84434`, ×20): dust 226 at (-dir,-1), post-spawn position
-//!   Lerp(pos, Centre, 0.25) + scale 0.5.
+//! - 84348/84408/84431/84477/84509 — the ForceBubble 384 (`:84342-84351`,
+//!   ×50), the Tesla Turret 387 (`:84402-84411`, ×20), the Martian Walker
+//!   520 (`:84425-84434`, ×20), the Martian Drone 388 (`:84470-84479`) and
+//!   the Martian Probe 399 (`:84502-84511`): dust 226 at (-dir,-1),
+//!   post-spawn position Lerp(pos, Centre, 0.25) + scale 0.5.
 //! Batch 6 (the solar pillar's gated-child live arms — ×20 dust 241 +
 //! the Next-gated dust-6 child, noGravity/scale 1.5/fadeIn 1/vel ×3):
 //! - 82791/82794 — 518/416 (`:82785-82800`), Next(4)==0.
@@ -185,8 +186,9 @@
 //! - 88105 — Witch Doctor 228 (`:88099-88107`).
 //! - 87928 — Guide 22 (`:87922-87930`).
 //! Batch 13 (the mimic/skeleton-variant/golem live arms):
-//! - 88417 — Princess 663 (`:88411-88419`): ×100 dust 5 (her own arm —
-//!   the `:88046` town-pet 663 is unreachable).
+//! - 88046 — Princess 663: captured by the town-pet arm (`:88046`, body
+//!   `life <= 0` only), so a LIVE hit emits nothing; the `:88411-88419`
+//!   dust-5 arm is unreachable (an earlier else-if matches 663 first).
 //! - 88667 — Santa 453 (`:88661-88669`): ×50 dust 26.
 //! - 88690 — the pirate group 269-276/281-286 (`:88684-88692`): ×50
 //!   dust 26.
@@ -1262,10 +1264,10 @@ pub fn replay_hit_dust(
                 live_dust(s, 18, dir, -1.0, s.alpha, s.color, s.scale, rng, dust, ctx, world);
             }
         }
-        // `:84302-84533` — the martian grunts' dust 227: the bound is
+        // `:84302-84468` — the martian grunts' dust 227: the bound is
         // `dmg / (lifeMax * 50)` (the C# `(double)(this.lifeMax * 50)` —
         // the ×50 sits INSIDE the divisor, unlike the ×mult arms).
-        382 | 390 | 383 | 385 | 386 | 389 | 388 | 399 => {
+        382 | 390 | 383 | 385 | 386 | 389 => {
             let bound = s.dmg / (s.life_max * 50) as f64;
             let mut count = 0u32;
             while (count as f64) < bound {
@@ -1285,6 +1287,23 @@ pub fn replay_hit_dust(
                 d.position.x += (s.cx - d.position.x) * 0.25; // `:84349`
                 d.position.y += (s.cy - d.position.y) * 0.25;
                 d.scale = 0.5; // `:84350`
+            }
+        }
+        // `:84470-84479`/`:84502-84511` — the Martian Drone 388 and the
+        // Martian Probe 399 reuse the SAME dust-226 Lerp shape as the
+        // ForceBubble/Turret/Walker, but their bound is the grunt divisor
+        // `dmg / (lifeMax * 50)` (`NPC.cs:84474`/`:84506`), so they cannot
+        // ride `hit_count` (which multiplies) and get their own arm.
+        388 | 399 => {
+            let bound = s.dmg / (s.life_max * 50) as f64;
+            let mut count = 0u32;
+            while (count as f64) < bound {
+                let idx = live_dust(s, 226, -dir, -1.0, 0, Color::default(), 1.0, rng, dust, ctx, world);
+                let d = dust.slot_mut(idx);
+                d.position.x += (s.cx - d.position.x) * 0.25; // `:84477`/`:84509`
+                d.position.y += (s.cy - d.position.y) * 0.25;
+                d.scale = 0.5; // `:84478`/`:84510`
+                count += 1;
             }
         }
         // `:82785-82974`/`:83039-83222` — the solar/Vortex gated-child
@@ -1552,15 +1571,11 @@ pub fn replay_hit_dust(
         // The town-NPC live arms (`:87658`/`:88288`/`:88311`/`:88331`/
         // `:88354`/`:88374`/`:88397`/`:88082`/`:88105`/`:87928`): ×100
         // dust 5 — the death halves' 2.5× shimmer gore rows are g60/d55's.
-        // NOTE 663 (Princess) has its OWN arm at `:88411` (no early
-        // return) — the `:88046` town-pet arm's 663 is unreachable.
+        // NOTE 663 (Princess) is captured by the town-pet arm at `:88046`
+        // (whose body is `life <= 0` only), so a LIVE 663 hit emits nothing;
+        // the `:88411-88419` dust-5 arm is unreachable (an earlier else-if
+        // matches 663 first), so it must not be ported.
         17 | 18 | 19 | 38 | 20 | 207 | 208 | 227 | 228 | 22 => {
-            for _ in 0..hit_count(s.dmg, s.life_max, 100.0) {
-                live_dust(s, 5, dir, -1.0, 0, Color::default(), 1.0, rng, dust, ctx, world);
-            }
-        }
-        // `:88411-88419` — the Princess's own arm (×100 dust 5).
-        663 => {
             for _ in 0..hit_count(s.dmg, s.life_max, 100.0) {
                 live_dust(s, 5, dir, -1.0, 0, Color::default(), 1.0, rng, dust, ctx, world);
             }
