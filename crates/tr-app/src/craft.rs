@@ -1269,8 +1269,10 @@ pub(crate) fn try_craft_qty(
                 if made.count == 0 {
                     break;
                 }
-                match &mut cursor {
-                    Some((kind, total)) if *kind == made.kind => *total += made.count,
+                match cursor {
+                    Some((kind, total)) if kind == made.kind => {
+                        cursor = Some((kind, total + made.count));
+                    }
                     _ => cursor = Some((made.kind, made.count)),
                 }
                 crafted.push(made);

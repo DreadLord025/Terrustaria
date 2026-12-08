@@ -122,7 +122,7 @@ pub(crate) struct LanternGates {
 
 impl LanternGates {
     /// The gates from the port's world + NPC walk (`BossIsActive`'s scan —
-    /// the port's `NPC.boss`-flagged kinds are `revenge.rs`'s `BOSS_KINDS`).
+    /// the live `Npc::boss` flag, seeded by `NpcKind::is_boss_kind`).
     pub fn from_world(app_world: &tr_core::World, npcs: &[Npc]) -> Self {
         Self {
             spawn_meteor: app_world.spawn_meteor,
