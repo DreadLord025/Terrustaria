@@ -12,8 +12,9 @@
 //! The RNG seam follows the vanilla draw order: `Prefix(-1)` checks
 //! `CanHavePrefixes` first and returns before any roll, so non-prefixable
 //! kinds consume no stream draws. The draws are the C# `Main.rand`
-//! (`UnifiedRandom`) stream (`S1-A-5`); the worldgen chest seam still feeds the
-//! splitmix stream until S1-A-4 migrates it ([`roll_prefix_splitmix`]).
+//! (`UnifiedRandom`) stream (`S1-A-5`); the worldgen chest seam feeds its pass
+//! stream through the blanket `WorldGenRand` adapter below (S1-A-4: vanilla's
+//! single `genRand`, `Item.cs:528`).
 
 use crate::itemdata::ItemDef;
 use crate::player::Player;
@@ -413,8 +414,8 @@ pub fn prefixed_stats_of(def: &ItemDef, prefix: u16) -> PrefixedStats {
             scale: def.scale,
             shoot_speed: def.shoot_speed,
             crit: def.crit,
-            tag_damage: 0,
-            armor_penetration: 0,
+            tag_damage: def.bonus_tag_damage,
+            armor_penetration: def.armor_penetration,
             rare: def.rare,
             value: def.value,
         };
@@ -430,8 +431,8 @@ pub fn prefixed_stats_of(def: &ItemDef, prefix: u16) -> PrefixedStats {
         scale: def.scale * m.size,
         shoot_speed: def.shoot_speed * m.shtspd,
         crit: def.crit + m.crt,
-        tag_damage: m.tagdmg,
-        armor_penetration: m.arpen,
+        tag_damage: def.bonus_tag_damage + m.tagdmg,
+        armor_penetration: def.armor_penetration + m.arpen,
         rare: shift_rare(def.rare, prefix, &m),
         value: ((def.value as f32) * Multipliers::value_multiplier(prefix, &m).powi(2)) as i32,
     }
@@ -473,7 +474,7 @@ fn shift_rare(rare: i32, prefix: u16, m: &Multipliers) -> i32 {
 /// The one draw the engine takes: the C# `UnifiedRandom.Next(int)` (`[0, max)`).
 /// Runtime prefix rolls join their site's stream ([`UnifiedRandom`] — the
 /// stage stream in-world, the bare-`Main.rand` stand-in in menus, S1-A-11);
-/// the worldgen chest seam adapts its splitmix state ([`SplitMixPrefix`]).
+/// the worldgen chest seam rolls on its pass stream (the blanket impl below).
 pub trait PrefixRandom {
     fn next_max(&mut self, max: i32) -> i32;
 }
@@ -486,27 +487,6 @@ pub trait PrefixRandom {
 impl<T: tr_core::worldgen::chest_stock::WorldGenRand + ?Sized> PrefixRandom for T {
     fn next_max(&mut self, max: i32) -> i32 {
         T::next(self, max)
-    }
-}
-
-/// The still-splitmix worldgen chest stream (`chest_gen.rs`), used only through
-/// [`roll_prefix_splitmix`] until S1-A-4 restores the vanilla `genRand`
-/// interleave. A `u64` state, one draw = one add-mix.
-struct SplitMixPrefix<'a>(&'a mut u64);
-
-/// The splitmix step the app's per-consumer streams share (`rain.rs`'s
-/// `next_u64` shape).
-fn next_u64(state: &mut u64) -> u64 {
-    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    let mut z = *state;
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^ (z >> 31)
-}
-
-impl PrefixRandom for SplitMixPrefix<'_> {
-    fn next_max(&mut self, max: i32) -> i32 {
-        (next_u64(self.0) % max as u64) as i32
     }
 }
 
@@ -758,15 +738,6 @@ pub(crate) fn reforge_presentation_tail(top_tier: bool, rng: &mut UnifiedRandom,
             audio.play_use_sound(idx as u16, -1.0, -1.0, 0.0, rng);
         }
     }
-}
-
-/// The worldgen chest seam's entry (`chest_gen.rs`): the same engine over the
-/// splitmix `chest_rng` stream, kept byte-identical until S1-A-4 puts the chest
-/// loot back on the vanilla `WorldGen.genRand` interleave. Do not use it for
-/// runtime prefix rolls — those take [`roll_prefix`] with their site's
-/// stream (the stage stream in-world, `global()` in menus).
-pub(crate) fn roll_prefix_splitmix(kind: u16, prefix_want: i32, rng: &mut u64) -> u16 {
-    roll_prefix(kind, prefix_want, &mut SplitMixPrefix(rng))
 }
 
 // --- The equipment pass -----------------------------------------------------
