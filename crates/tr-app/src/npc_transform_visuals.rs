@@ -6,6 +6,20 @@
 //! the `npc_ai_empress.rs::new_dust_draws` convention) and returns the
 //! one sound cue as an intent (the `wants_sound` pattern).
 //!
+//! KNOWN DEVIATION (recorded here; nothing in `docs/ANALYSIS.md` covers
+//! it): the `NewDust` census rolls ONLY the six default-block draws
+//! (`Dust.cs:170-190`). The five pool-pressure bands and their
+//! early-out (`Dust.cs:114-152`) are NOT modelled — once the live
+//! pool's first free slot is past half of `Main.maxDustToDraw` (3000
+//! of the live 6000) C# rolls an extra `Next(4|3|2|4|5)` per spawn and
+//! may refuse it (skipping the six), so the shared `Main.rand` stream
+//! diverges in heavy combat. Closing it needs the caller's `DustPool`
+//! (the band block is already ported in
+//! `tr_core::particles::DustPool::new_dust`, `particles.rs:532-558`)
+//! threaded through this module and its six `npc.rs` call sites
+//! (`:13503`, `:23512`, `:26731`, `:29084`, `:29202`, witness `:57211`)
+//! — a caller-signature change outside this module's lane.
+//!
 //! THE WATERFOWL VERDICT (the W4-c10 census): NONE of the eight
 //! waterfowl transform pairs — the dry landing's 363→362 / 365→364 /
 //! 603→602 / 609→608 (`NPC.cs:34760`) and the takeoff's 362→363 /
@@ -87,10 +101,11 @@ pub enum TransformCue {
     Item8,
 }
 
-/// `Dust.NewDust`'s six internal draws (`Dust.cs:170-175`, `:190`)
-/// under the documented pool assumption (no skip draws, no
-/// early-out) — the `npc_ai_empress.rs::new_dust_draws` shape, kept
-/// local so that file stays byte-identical this round.
+/// `Dust.NewDust`'s six default-block draws (`Dust.cs:170-175`,
+/// `:190`) — the `npc_ai_empress.rs::new_dust_draws` shape, kept
+/// local so that file stays byte-identical this round. The five
+/// pool-pressure band rolls / early-out (`Dust.cs:114-152`) are NOT
+/// included; see the KNOWN DEVIATION note in the module header.
 fn new_dust_draws(rng: &mut UnifiedRandom, width: i32, height: i32) {
     let w = width.max(5); // `Dust.cs:155-162`
     let h = height.max(5);
