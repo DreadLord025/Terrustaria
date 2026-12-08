@@ -171,17 +171,35 @@ pub(crate) fn update_growth(app: &mut App, dt: f32) {
         // outer `let rng = app.rngs.stream(..)` made the closure capture
         // `app` while `app.rngs` was already borrowed.
         let rng = app.rngs.stream(RngKey::UpdateWorldGen);
-        // `WorldGen.UpdateWorld`'s head statics (`WorldGen.cs:71535-71549`,
-        // W4-d119 phase 2): the rate-0 early return gates the homeless-spawn
-        // timeout decay (once per call while positive) and the
-        // `npcSpawnPeriod = 20 * GetWorldUpdateRate()` re-arm. The port runs
-        // the growth pass at the day rate 1, so the period is 20.
-        if app.creative_powers.time_rate() > 0.0 {
-            if app.town_spawn.homeless_spawn_timeout > 0 {
-                app.town_spawn.homeless_spawn_timeout -= 1;
-            }
-            app.town_spawn.npc_spawn_period = 20;
+        // W4-c24c — `GetWorldUpdateRate` (`WorldGen.cs:72020-72028`):
+        // `min(desiredWorldTilesUpdateRate, 24)`, 0 while FreezeTime is on.
+        // The desired rate is `UpdateTimeRate`'s num (`Main.cs:6210-6220`):
+        // the ModifyTimeRate target ×5 while every player sleeps, 0 frozen;
+        // the dial fast-forward keeps the tiles at 1 (`:6204`). The port's
+        // `World::day_rate` carries the 60/5/1 shape — the 60 arm maps to the
+        // desired 1, the 5 arm to target×5, the 1 arm to the target.
+        let freeze = app.creative_powers.toggle(crate::creative::PowerId::FreezeTime);
+        let target = app.creative_powers.slider(crate::creative::PowerId::TimeRate) as i32;
+        let day_rate = match app.world.day_rate() {
+            60 => 1, // the dial arm (`:6204`)
+            5 => target * 5, // the all-asleep ×5 (`:6213`)
+            _ => target,
+        };
+        let world_update_rate = tr_core::growth::world_update_rate(day_rate, freeze);
+        // `WorldGen.cs:71536-71540`: rate 0 returns BEFORE the town head and
+        // every growth loop — with FreezeTime on vanilla never runs
+        // `UpdatePrioritizedTownNPC`/`CheckForHousesNearAPlayer` (nor their
+        // 300 `NextFromRectangle` draws) and never decays the homeless timer.
+        if world_update_rate == 0 {
+            return;
         }
+        // `WorldGen.cs:71545-71549`: the decay and the period re-arm run
+        // unconditionally after the rate gate, on `20 * worldUpdateRate`
+        // (480 at the ×24 slider).
+        if app.town_spawn.homeless_spawn_timeout > 0 {
+            app.town_spawn.homeless_spawn_timeout -= 1;
+        }
+        app.town_spawn.npc_spawn_period = 20 * world_update_rate;
         // `WorldGen.UpdatePrioritizedTownNPC` (`:71627-71641`): the first
         // homeless town NPC with an expired timer becomes the prioritized type.
         crate::town_rehome::update_prioritized_town_npc(&app.npcs, &mut app.town_arrival);
@@ -206,20 +224,6 @@ pub(crate) fn update_growth(app: &mut App, dt: f32) {
         let invasion_type = app.world.invasion_type;
         let eclipse = app.world.eclipse;
         let world = &mut app.world;
-        // W4-c24c — `GetWorldUpdateRate` (`WorldGen.cs:72020-72028`):
-        // `min(desiredWorldTilesUpdateRate, 24)`, 0 while FreezeTime is on.
-        // The desired rate is `UpdateTimeRate`'s num (`Main.cs:6210-6220`):
-        // the ModifyTimeRate target ×5 while every player sleeps, 0 frozen;
-        // the dial fast-forward keeps the tiles at 1 (`:6204`). The port's
-        // `World::day_rate` carries the 60/5/1 shape — the 60 arm maps to the
-        // desired 1, the 5 arm to target×5, the 1 arm to the target.
-        let freeze = app.creative_powers.toggle(crate::creative::PowerId::FreezeTime);
-        let target = app.creative_powers.slider(crate::creative::PowerId::TimeRate) as i32;
-        let day_rate = match world.day_rate() {
-            60 => 1, // the dial arm (`:6204`)
-            5 => target * 5, // the all-asleep ×5 (`:6213`)
-            _ => target,
-        };
         // `WorldGen.UpdateWorld`'s infection flag (`WorldGen.cs:71502-71507`):
         // the journey `StopBiomeSpreadPower` freezes the evil/hallow spread.
         let allowed_to_spread = app.creative_powers.allowed_to_spread_infections();
@@ -256,15 +260,10 @@ pub(crate) fn update_growth(app: &mut App, dt: f32) {
             Some(&mut walker),
             Some(&mut growth_kills),
         );
-        // `:71536-71540`: rate 0 returns BEFORE every loop — the port's
-        // hardUpdateWorld surrogate picks ride the same gate (the C# calls
-        // it from inside those loops).
-        if tr_core::growth::world_update_rate(day_rate, freeze) == 0 {
-            return;
-        }
-        // `hardUpdateWorld`'s spread arms ride the same picks (the port
-        // runs them unconditionally — the hardmode gate waits for
-        // M5-HARDFORCE; `downedPlantBoss` false = the full rate).
+        // `hardUpdateWorld`'s spread arms ride the picks below (the port runs
+        // them unconditionally — the hardmode gate waits for M5-HARDFORCE;
+        // `downedPlantBoss` false = the full rate). The `:71536-71540` gate
+        // already returned above, so these ride it exactly like the C# loops.
         //
         // The bands are the ones the C#'s own loops pick from
         // (`WorldGen.genRand.Next(10, Main.maxTilesX - 10)`,
