@@ -2192,6 +2192,10 @@ const SUPER_CART_ACCELERATION: f32 = 0.1;
 const SUPER_CART_JUMP_HEIGHT: i32 = 15;
 const SUPER_CART_JUMP_SPEED: f32 = 5.15;
 
+/// `Player.defaultGravity` (`Player.cs:57118`, `0.4f`) — the denominator of
+/// the hover fatigue rate (`Mount.cs:3360`).
+const DEFAULT_GRAVITY: f32 = 0.4;
+
 /// What the caller must apply after a successful [`MountState::set_mount`]:
 /// the buff swap plus the hitbox growth (`SetMount` `Mount.cs:6226`,
 /// :6264-6277 — the PlayerSize-delegate branch does not exist in this set).
@@ -2940,182 +2944,43 @@ impl MountState {
         }
     }
 
-    /// W4-e4 — `Mount.UpdateFrame`'s per-type extras (`Mount.cs:3637-4141`),
-    /// the dust/orchestra lane. Runs AFTER the frame-state head + the state
-    /// switch (the C# `switch (this._type)` sits between them, `:3637`; the
-    /// extras read the POST-switch `frame_state`/`frame_extra`). The state
-    /// machines (the unicorn frameExtra ramp, the wolf/witch latch, the
-    /// basilisk charge) run inline; the emitter bodies queue to
-    /// [`Self::take_mount_dust`] for the player-tick drain. Returns the
-    /// basilisk's `FloorVisuals` sandwich request (`:4110-4115`, cMount == 0)
-    /// — the caller (d51's player-dust lane) runs it BETWEEN the charge
-    /// puffs and the trail; the port queues the puffs + trail split and
-    /// hands the sandwich position back so the drain interleaves it.
-    /// `basilisk_charge` is the player's live ramp (the caller owns it).
+    /// F1 — the ONE piece of `Mount.UpdateFrame`'s per-type extras
+    /// (`Mount.cs:3637-4141`) that [`Self::frame_extras`] cannot hand back:
+    /// the basilisk's `FloorVisuals` sandwich (`:4110-4115`). It needs the
+    /// caller's `cMount` and mutates the player position between the two
+    /// dust batches, so it returns the `±24` shift instead.
+    ///
+    /// The extras themselves (the `_frameExtra` ramp, the wolf/witch dash
+    /// latches, the charge fold and every emitter) run ONCE per tick in
+    /// `frame_extras` (and the caller's charge fold, `:4087-4093`) — this
+    /// function used to carry a second, live copy of all of them, so every
+    /// dust batch drew twice and `basiliskCharge` filled in 90 ticks
+    /// instead of 180. `state`/`basilisk_charge` stay in the signature for
+    /// the caller's call site.
     pub(crate) fn update_frame_extras(
         &mut self,
-        state: i32,
+        _state: i32,
         vx: f32,
         vy: f32,
         ctx: &MountFrameContext,
-        basilisk_charge: &mut f32,
+        _basilisk_charge: &mut f32,
     ) -> Option<Vec2> {
-        let Some(row) = self.data() else { return None };
-        let run_speed = row.run_speed;
-        let dash_speed = row.dash_speed;
-        let mut floor_visuals = None;
-        match self.kind {
-            // `:3843-3916` — the unicorn (10) / horses (40/41/42) / WoF
-            // goat (47) dash block.
-            10 | 40 | 41 | 42 | 47 => {
-                let flag7 = vx.abs() > dash_speed - run_speed / 2.0;
-                if state == FRAME_RUNNING {
-                    let mut flag8 = false;
-                    if flag7 {
-                        // `:3855` — the local state flips to dashing (the
-                        // frame switch below reads it; the port's
-                        // frame_state already ran, so the dash frame lands
-                        // next tick — the C# `state` local feeds the SAME
-                        // tick's second switch, recorded deviation: the
-                        // port's update_frame ran its state switch on the
-                        // pre-flip state. The ring/puff draws are
-                        // unaffected — they read frameExtra, not state).
-                        if self.frame_extra < 6 {
-                            flag8 = true;
-                        }
-                        self.frame_extra += 1;
-                    } else {
-                        self.frame_extra = 0;
-                    }
-                    if (self.kind == 10 || self.kind == 47) && flag8 {
-                        self.pending_mount_dust.push(MountDustRequest::UnicornRing {
-                            mount_type: self.kind,
-                            centre: ctx.centre,
-                            width: ctx.width,
-                            direction: ctx.direction,
-                            vx,
-                            run_speed,
-                            frame_extra: self.frame_extra,
-                        });
-                    }
-                }
-                if self.kind == 10 && flag7 {
-                    self.pending_mount_dust.push(MountDustRequest::UnicornBody {
-                        position: ctx.position,
-                        width: ctx.width as i32,
-                        height: ctx.height as i32,
-                    });
-                }
-                // `:3903-3914` — the WoF goat's tile-gated flames. The tile
-                // probe needs `&World` (the caller owns it); the queue
-                // carries the candidate position and the drain re-probes
-                // (the `try_flame_waders_tile` convention). The gate:
-                // (type 47) & flag7 && vy == 0.
-                if self.kind == 47 && flag7 && vy == 0.0 {
-                    let num23 = ctx.centre.x as i32 / 16;
-                    let num24 = (ctx.position.y + ctx.height - 1.0) as i32 / 16;
-                    // The drain probes `tile[num23, num24+1]` and spawns at
-                    // `(num23*16+8, num24*16+16)` on a pass (the probe needs
-                    // `&World`, the animator owns none).
-                    self.pending_mount_dust.push(MountDustRequest::WofGoatFlames {
-                        tx: num23,
-                        ty: num24 + 1,
-                        position: Vec2::new(
-                            num23 as f32 * 16.0 + 8.0,
-                            num24 as f32 * 16.0 + 16.0,
-                        ),
-                    });
-                }
-            }
-            // `:3918-3978` — the wolf (44).
-            44 => {
-                let flag3 = vx.abs() > dash_speed - run_speed / 4.0;
-                let flag4 = self.dash_ring_latch;
-                if flag4 && !flag3 {
-                    self.dash_ring_latch = false;
-                } else if !flag4 && flag3 {
-                    self.dash_ring_latch = true;
-                    self.pending_mount_dust.push(MountDustRequest::WolfRing {
-                        centre: ctx.centre,
-                        width: ctx.width,
-                        direction: ctx.direction,
-                        vx,
-                        speed_len: Vec2::new(vx, vy).length(),
-                        run_speed,
-                    });
-                }
-                self.pending_mount_dust.push(MountDustRequest::WolfPuff {
-                    bottom: ctx.bottom,
-                    width: ctx.width as i32,
-                    vx,
-                    run_speed,
-                });
-            }
-            // `:3980-4042` — the witch (45).
-            45 => {
-                let flag5 = vx.abs() > dash_speed * 0.9;
-                let flag6 = self.dash_ring_latch;
-                if flag6 && !flag5 {
-                    self.dash_ring_latch = false;
-                } else if !flag6 && flag5 {
-                    self.dash_ring_latch = true;
-                    self.pending_mount_dust.push(MountDustRequest::WitchRing {
-                        centre: ctx.centre,
-                        width: ctx.width,
-                        direction: ctx.direction,
-                        vx,
-                        speed_len: Vec2::new(vx, vy).length(),
-                        run_speed,
-                    });
-                }
-                if flag5 {
-                    self.pending_mount_dust.push(MountDustRequest::WitchPuff {
-                        centre: ctx.centre,
-                        pvx: ctx.pvx,
-                        pvy: ctx.pvy,
-                    });
-                }
-            }
-            // `:4081-4140` — the basilisk (14).
-            14 => {
-                let flag2 = vx.abs() > run_speed / 2.0;
-                let num = crate::mount_dust::math_sign(ctx.pvx) as f32;
-                if !flag2 {
-                    *basilisk_charge = 0.0;
-                } else {
-                    *basilisk_charge = (*basilisk_charge + 1.0 / 180.0).clamp(0.0, 1.0);
-                }
-                if flag2 && vy == 0.0 {
-                    self.pending_mount_dust.push(MountDustRequest::BasiliskPuffs {
-                        bottom_left: ctx.bottom_left,
-                        width: ctx.width as i32,
-                        vx,
-                    });
-                    if ctx.c_mount == 0 {
-                        // `:4110-4115` — the FloorVisuals sandwich: the
-                        // caller shifts the player ±24 along `num`, runs
-                        // FloorVisuals, shifts back. The port hands the
-                        // shift vector back; the drain interleaves it
-                        // between the puffs and the trail (d51's lane).
-                        floor_visuals = Some(Vec2::new(num * 24.0, 0.0));
-                    }
-                }
-                if num == ctx.direction as f32 {
-                    self.pending_mount_dust.push(MountDustRequest::BasiliskTrail {
-                        bottom_left: ctx.bottom_left,
-                        centre: ctx.centre,
-                        width: ctx.width as i32,
-                        sign: num,
-                        pvx: ctx.pvx,
-                        pvy: ctx.pvy,
-                        charge: *basilisk_charge,
-                        run_speed,
-                    });
-                }
-            }
-            _ => {}
+        if self.kind != 14 {
+            return None;
         }
-        floor_visuals
+        // `:4083` — `|velocity.X| > RunSpeed / 2`; `:4099` — `velocity.Y == 0`.
+        if vx.abs() <= self.run_speed() / 2.0 || vy != 0.0 {
+            return None;
+        }
+        // `:4110` — the sandwich only runs in the default mount slot.
+        if ctx.c_mount != 0 {
+            return None;
+        }
+        // `:4084` — `num = Sign(velocity.X)`, the shift direction.
+        Some(Vec2::new(
+            crate::mount_dust::math_sign(ctx.pvx) as f32 * 24.0,
+            0.0,
+        ))
     }
 
     /// W4-e4 — takes the tick's queued mount dust/orchestra requests (the
@@ -3463,26 +3328,46 @@ impl MountState {
         }
         let num = if self.kind == 12 { 0.5 } else { 1.0 };
         if flag2 {
+            // `:3360-3368` — the fatigue rate: `gravity / defaultGravity`,
+            // divided by 3 under `slowFall`, floored at 0.25. The `slowFall`
+            // divisor still needs the player flag (the caller's signature
+            // carries `gravity` only) — the normalisation and the floor are
+            // faithful, so the Space layer's gravity fade (`gravity * 0.25`,
+            // `Player.cs:24668-24690`) no longer builds 4x the fatigue.
+            let mut num2 = gravity / DEFAULT_GRAVITY;
+            if num2 < 0.25 {
+                num2 = 0.25;
+            }
             // `:3369-3383` — the fuel drain lives INSIDE the hover arm: the
-            // flight seconds first, then the fatigue pool builds (1.0 per
-            // tick, gravity/defaultGravity); empties the hover.
+            // flight seconds first, then the fatigue pool builds; empties the
+            // hover.
             let mut fuel = true;
             if !flag {
                 if self.fly_time > 0 {
                     self.fly_time -= 1;
                 } else if self.fatigue < self.fatigue_max {
-                    self.fatigue += 1.0;
+                    self.fatigue += num2;
                 } else {
                     fuel = false;
                 }
             }
-            // `:3384` — the acceleration applies unless the DarkMageBook.
+            // `:3393-3397` — the acceleration applies unless the DarkMageBook.
             let flag4 = self.kind != 48;
             let mut num4 = 4.0 * num3;
             let mut num5 = 4.0 * num3;
+            // `:3400-3413` — `flag5` can only be set by the Book (48) with an
+            // exhausted fuel pool; the Book also pins its descent target at 8
+            // while Down is held.
+            let mut flag5 = false;
             if self.kind == 48 {
                 num4 = 0.0;
                 num5 = 0.0;
+                if !fuel {
+                    flag5 = true;
+                }
+                if control_down {
+                    num5 = 8.0;
+                }
             }
             if num4 == 0.0 {
                 num4 = -0.001;
@@ -3508,18 +3393,28 @@ impl MountState {
                     num5 = row.dash_speed;
                 }
                 vy += row.acceleration * num;
-            } else if num5 != -0.001 || num4 != -0.001 {
-                // `:3418-3421` — the idle drift: gravity with a 4*num3 fall
-                // cap (only when a real cap exists).
+            } else if flag5 {
+                // `:3445-3449` — the Book's idle drift (fuel exhausted only):
+                // gravity with the flat 4 px/tick descent target. The other
+                // hover rows take the no-op arm (`:3450-3453`).
                 vy += gravity;
-                num5 = 4.0 * num3;
+                num5 = 4.0;
             }
-            // `:3454-3472` — the vertical clamp toward num4.
+            // `:3454-3461` — the vertical clamp toward num4 / num5. The snap
+            // test compares the remaining distance with `acceleration` (NOT
+            // `acceleration * num`), exactly as the source.
             if vy < num4 {
-                vy += row.acceleration * num;
-                if vy > num4 {
-                    vy = num4;
-                }
+                vy = if num4 - vy < row.acceleration {
+                    num4
+                } else {
+                    vy + row.acceleration * num
+                };
+            } else if vy > num5 {
+                vy = if vy - num5 < row.acceleration {
+                    num5
+                } else {
+                    vy - row.acceleration * num
+                };
             }
             return vy;
         }
