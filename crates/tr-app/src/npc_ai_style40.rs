@@ -108,7 +108,7 @@
 #![allow(dead_code)] // wiring deferred (code-only mode) — the kind rows + dispatch claim are the follow-up round
 
 use crate::npc::Npc;
-use crate::npc_target::{target_closest, TargetCandidate};
+use crate::npc_target::{target_closest, TargetCandidate, NO_TARGET};
 use tr_core::{UnifiedRandom, World};
 
 /// The `this.type` axis of the arm — the five wall forms. The walk
@@ -301,8 +301,15 @@ pub fn style40_step(
 ) -> Style40Out {
     let mut out = Style40Out::default();
     let ty = ctx.kind.net_id();
-    // `:29668-29671` — the re-target gate.
-    if npc.target < 0 || npc.target == 255 || players[npc.target as usize].dead {
+    // `:29668-29671` — the re-target gate. The C# indexes
+    // `Main.player[this.target]` over the fixed 256 slots; a sentinel or a
+    // slot absent from the port's shorter slice stands in as the inactive
+    // 255 dummy (`NO_TARGET`) instead of panicking (the `npc_target` and
+    // style-39 convention).
+    let target_dead = players
+        .get(npc.target as usize)
+        .map_or(true, |p| p.dead);
+    if npc.target < 0 || npc.target == 255 || target_dead {
         target_closest(npc, world, players, true, 40, ctx.ticker);
     }
     // `:29672-29683` — the chase pair.
@@ -316,7 +323,10 @@ pub fn style40_step(
         num596 = 4.0;
         num597 = 0.16;
     }
-    let p = &players[npc.target as usize];
+    // `:29685-29686` — the C# `Main.player[this.target]` read: an
+    // out-of-range target reads the inactive dummy (`npc_target::NO_TARGET`,
+    // position (0,0), dead=false) instead of indexing the shorter slice.
+    let p = players.get(npc.target as usize).unwrap_or(&NO_TARGET);
     let (w, h) = npc.size();
     let pcx = p.x + (p.width / 2) as f32;
     let pcy = p.y + (p.height / 2) as f32;
