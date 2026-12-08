@@ -254,7 +254,12 @@ pub(crate) fn spear_colliding(
         return false;
     };
     let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
-    let box_center = Vec2::new(ext.x as f32 + ext.w as f32 * 0.5, ext.y as f32 + ext.h as f32 * 0.5);
+    // `Rectangle.Center` (`:15820`) is the INTEGER `X + Width/2`, not a float
+    // half — keep the integer division before widening.
+    let box_center = Vec2::new(
+        ext.x as f32 + (ext.w / 2) as f32,
+        ext.y as f32 + (ext.h / 2) as f32,
+    );
     let dist = box_center.distance(center);
     let mut step = ext.w.max(ext.h) as f32;
     if step < 12.0 {
@@ -752,14 +757,20 @@ pub(crate) fn ai_north_pole_snowflake(
     }
     // `:57084-57113` — the sibling push at tick 25 (reset to 20). The pool
     // precomputed the X push (`sibling_push`); the C# adds `vector40 * 0.25`
-    // where vector40.Y = 0 and vector40.X falls back to 1 when zero.
+    // where vector40.Y = 0 and vector40.X falls back to 1 when zero. The whole
+    // block is gated on `num212 > 0f` (`:57104`): at least one same-kind
+    // sibling within 60 px. `snowflake_sibling_push` returns `f32::NAN` when
+    // the scan found none, so the `0 -> 1` fallback only fires for a real
+    // cancellation (C#), never for an isolated flake.
     if p.local_ai[1] >= 25.0 {
         p.local_ai[1] = 20.0;
-        let mut push_x = sibling_push;
-        if push_x == 0.0 {
-            push_x = 1.0;
+        if !sibling_push.is_nan() {
+            let mut push_x = sibling_push;
+            if push_x == 0.0 {
+                push_x = 1.0;
+            }
+            p.vel.x += push_x * 0.25;
         }
-        p.vel.x += push_x * 0.25;
     }
     // The 344 has its OWN gravity-chain arm (`:57062`, the block above), so
     // the generic `ai[0] >= 15` arm (`:57568`, nested in the `:57187` else)
@@ -776,9 +787,13 @@ pub(crate) fn ai_north_pole_snowflake(
 /// active same-kind projectile within 60 px, accumulate
 /// `-Sign(dx) * Remap(dist, 0, 60, 1, 0)`. The pool calls this with the slot
 /// array before the snowflake arm (the `minion_separation` borrow pattern).
+/// Returns `f32::NAN` when the scan found NO sibling (`num212 == 0`), which is
+/// the C# `if (num212 > 0f)` gate (`:57104`); the caller forwards that fact
+/// through the single f32 slot.
 pub(crate) fn snowflake_sibling_push(all: &[Projectile], me: usize) -> f32 {
     let p = &all[me];
     let mut push = 0.0f32;
+    let mut count = 0u32;
     for (m, other) in all.iter().enumerate() {
         if m == me || !other.active || other.kind != p.kind {
             continue;
@@ -788,12 +803,19 @@ pub(crate) fn snowflake_sibling_push(all: &[Projectile], me: usize) -> f32 {
         if dist > 60.0 {
             continue;
         }
+        // `num212++` (`:57098`).
+        count += 1;
         let t = get_lerp_value(0.0, 60.0, dist);
         // Remap(dist, 0, 60, 1, 0) = 1 - t.
         let weight = 1.0 - t;
         push += -(d.x.signum()) * weight;
     }
-    push
+    if count == 0 {
+        // `if (num212 > 0f)` fails: no push at all (not a zero push).
+        f32::NAN
+    } else {
+        push
+    }
 }
 
 // ---------------------------------------------------------------------------
