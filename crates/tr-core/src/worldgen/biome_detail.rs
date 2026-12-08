@@ -71,7 +71,10 @@ fn nactive(t: &Tile) -> bool {
 /// C# `num` (0 when the frozen hook fired). `remix` keeps lava columns
 /// eligible (`Main.remixWorld` in the inner guard, `:79564`). The pass-tail
 /// `Main.tileSolid[226] = false` / `[162] = false` poke (`:16693-16694`) is
-/// already the port's table state, so nothing is written for it here.
+/// **not** modelled: the port's generated `TILE_SOLID` table keeps 162 and
+/// 226 solid (`true` — the opposite of the C# tail), and there is no mutable
+/// per-pass `tileSolid` table to clear here (the c0326 report's NOT DONE B1).
+/// Only later solidity queries for 162/226 would observe the difference.
 pub(crate) fn pass_fragile_ice(world: &mut World, y0: i32, remix: bool) {
     let y1 = world.height - 100;
     for x in 10..world.width - 10 {
@@ -652,14 +655,33 @@ fn place_tile_jungle_plant(
     }
 }
 
+/// The C# `Utils.Clamp<T>` (`Utils.cs:223-234`): above `max` returns `max`,
+/// below `min` returns `min`, otherwise the value. Unlike `Ord::clamp` it is
+/// safe when `min > max` (possible for sub-vanilla widths): the
+/// `TooManyJungle*` boxes then collapse to an empty `..=` range instead of
+/// panicking.
+#[allow(clippy::manual_clamp)] // deliberately the C# no-panic order, not `Ord::clamp`
+fn utils_clamp(value: i32, min: i32, max: i32) -> i32 {
+    if value > max {
+        max
+    } else if value < min {
+        min
+    } else {
+        value
+    }
+}
+
 /// `WorldGen.TooManyJunglePlantsNearby` (`WorldGen.cs:73164-73187`): the
 /// ±9×±5 box `Utils.Clamp`'d into `[10, max−1−10]`, counting active 61/74
 /// tiles; true once the count exceeds `maxCount` (2).
 fn too_many_jungle_plants_nearby(world: &World, i: i32, j: i32, max_count: i32) -> bool {
-    let lo_x = (i - 9).clamp(10, world.width as i32 - 1 - 10);
-    let hi_x = (i + 9).clamp(10, world.width as i32 - 1 - 10);
-    let lo_y = (j - 5).clamp(10, world.height as i32 - 1 - 10);
-    let hi_y = (j + 5).clamp(10, world.height as i32 - 1 - 10);
+    let lo_x = utils_clamp(i - 9, 10, world.width as i32 - 1 - 10);
+    let hi_x = utils_clamp(i + 9, 10, world.width as i32 - 1 - 10);
+    let lo_y = utils_clamp(j - 5, 10, world.height as i32 - 1 - 10);
+    let hi_y = utils_clamp(j + 5, 10, world.height as i32 - 1 - 10);
+    if lo_x > hi_x || lo_y > hi_y {
+        return false;
+    }
     let mut count = 0;
     for x in lo_x..=hi_x {
         for y in lo_y..=hi_y {
@@ -1226,10 +1248,13 @@ fn count_near_kind(world: &World, i: i32, j: i32, radius: i32, cap: i32, kind: u
 /// `WorldGen.TooManyJungleVinesNearby` (`:73189-73212`): more than six active
 /// 62 vines in the clamped ±9/±5 box.
 fn too_many_jungle_vines_nearby(world: &World, i: i32, j: i32) -> bool {
-    let x0 = (i - 9).clamp(10, world.width - 1 - 10);
-    let x1 = (i + 9).clamp(10, world.width - 1 - 10);
-    let y0 = (j - 5).clamp(10, world.height - 1 - 10);
-    let y1 = (j + 5).clamp(10, world.height - 1 - 10);
+    let x0 = utils_clamp(i - 9, 10, world.width - 1 - 10);
+    let x1 = utils_clamp(i + 9, 10, world.width - 1 - 10);
+    let y0 = utils_clamp(j - 5, 10, world.height - 1 - 10);
+    let y1 = utils_clamp(j + 5, 10, world.height - 1 - 10);
+    if x0 > x1 || y0 > y1 {
+        return false;
+    }
     let mut count = 0;
     for x in x0..=x1 {
         for y in y0..=y1 {
