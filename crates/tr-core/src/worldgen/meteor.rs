@@ -78,94 +78,114 @@ pub fn meteor(world: &mut World, i: i32, j: i32, rng: &mut UnifiedRandom) -> boo
             }
         }
     }
-    // Phase 1 (`:6421-6445`): the ore body — the jagged top edge, the
-    // 0.9 radius, the air carve + the meteorite write.
+    // Phase 1 (`:6421-6445`): the ore body — the jagged top edge first (a
+    // draw for EVERY cell, band cells skipped untouched), then the 0.9
+    // radius; a non-solid cell is deactivated before the type-37 write
+    // (vanilla leaves an inactive type-37 in the air), and paint/slope are
+    // cleared.
     let num = rng.next_range(17, 23);
     for x in (i - num)..(i + num) {
         for y in (j - num)..(j + num) {
-            let dx = x - i;
-            let dy = y - j;
-            let r = num as f32 * 0.9 + (rng.next_range(-4, 5)) as f32;
-            if (dx * dx + dy * dy) as f32 >= r * r {
+            if y <= j + rng.next_range(-2, 3) - 5 {
                 continue;
             }
-            if y <= j + rng.next_range(-2, 3) - 5 {
-                if solid_no_plat(world, x, y) {
-                    if let Some(t) = world.tile_mut(x, y) {
-                        t.kind = METEORITE;
-                        t.liquid = 0;
-                        t.flags |= FLAG_ACTIVE;
+            let dx = (i - x).abs() as f32;
+            let dy = (j - y).abs() as f32;
+            if (dx * dx + dy * dy).sqrt() < num as f32 * 0.9 + rng.next_range(-4, 5) as f32 {
+                let solid = world.tile(x, y).is_some_and(|t| TILE_SOLID.has(t.kind));
+                if let Some(t) = world.tile_mut(x, y) {
+                    if !solid {
+                        t.flags &= !FLAG_ACTIVE;
                     }
+                    t.set_paint(0);
+                    t.set_slope(0);
+                    t.kind = METEORITE;
                 }
-            } else if let Some(t) = world.tile_mut(x, y) {
-                t.kind = METEORITE;
-                t.liquid = 0;
-                t.flags |= FLAG_ACTIVE;
             }
         }
     }
-    // Phase 2 (`:6446-6461`): the hollowing.
+    // Phase 2 (`:6446-6461`): the hollowing — the top-band draw gates every
+    // cell; any tile inside the 0.8 radius is deactivated (its type stays).
     let num2 = rng.next_range(8, 14);
     for x in (i - num2)..(i + num2) {
         for y in (j - num2)..(j + num2) {
-            let dx = x - i;
-            let dy = y - j;
-            let r = num2 as f32 * 0.8 + (rng.next_range(-3, 4)) as f32;
-            if (dx * dx + dy * dy) as f32 >= r * r {
+            if y <= j + rng.next_range(-2, 3) - 4 {
                 continue;
             }
-            if world.tile(x, y).is_some_and(|t| t.kind == METEORITE) {
+            let dx = (i - x).abs() as f32;
+            let dy = (j - y).abs() as f32;
+            if (dx * dx + dy * dy).sqrt() < num2 as f32 * 0.8 + rng.next_range(-3, 4) as f32 {
                 if let Some(t) = world.tile_mut(x, y) {
                     t.flags &= !FLAG_ACTIVE;
-                    t.kind = 0;
                 }
             }
         }
     }
     // Phase 3 (`:6462-6491`): the destroy-for-meteors sweep + the liquid
-    // carve in the 25-35 radius (0.7) around the site.
+    // carve in the (j-centred) 25-35 radius, then the type-37 edge
+    // isolation and the square frames on every cell.
     let num3 = rng.next_range(25, 35);
     for x in (i - num3)..(i + num3) {
-        for y in (j - num3)..(i + num3) {
-            let dx = x - i;
-            let dy = y - j;
-            let r = num3 as f32 * 0.7;
-            if (dx * dx + dy * dy) as f32 >= r * r {
-                continue;
-            }
-            if let Some(t) = world.tile_mut(x, y) {
-                if t.active() && destroyed_for_meteors(t.kind) {
-                    t.flags &= !FLAG_ACTIVE;
-                    t.kind = 0;
-                }
-                t.liquid = 0;
-            }
-        }
-    }
-    // Phases 4+5 (`:6492-6541`): the outer fill rings (the 1/10 and the
-    // 1/20 per-tile chances.
-    for &(base, chance) in &[(23, 10), (30, 20)] {
-        let n = rng.next_range(base, base + 9);
-        let r = n as f32 * 0.8;
-        for x in (i - n)..(i + n) {
-            for y in (j - n)..(j + n) {
-                let dx = x - i;
-                let dy = y - j;
-                if (dx * dx + dy * dy) as f32 >= r * r {
-                    continue;
-                }
-                if rng.next_max(chance) != 0 {
-                    continue;
-                }
+        for y in (j - num3)..(j + num3) {
+            let dx = (i - x).abs() as f32;
+            let dy = (j - y).abs() as f32;
+            if (dx * dx + dy * dy).sqrt() < num3 as f32 * 0.7 {
                 if let Some(t) = world.tile_mut(x, y) {
                     if t.active() && destroyed_for_meteors(t.kind) {
                         t.flags &= !FLAG_ACTIVE;
                         t.kind = 0;
                     }
-                    t.kind = METEORITE;
                     t.liquid = 0;
-                    t.flags |= FLAG_ACTIVE;
                 }
+            }
+            if world.tile(x, y).is_some_and(|t| t.active() && t.kind == METEORITE) {
+                let solid_l = solid_no_plat(world, x - 1, y);
+                let solid_r = solid_no_plat(world, x + 1, y);
+                let solid_u = solid_no_plat(world, x, y - 1);
+                let solid_d = solid_no_plat(world, x, y + 1);
+                let isolated = !solid_l && !solid_r && !solid_u && !solid_d;
+                let half = world.tile(x, y).is_some_and(|t| t.half_brick());
+                let left_top = world.tile(x - 1, y).is_some_and(|t| t.top_slope());
+                if isolated || ((half || left_top) && !solid_d) {
+                    if let Some(t) = world.tile_mut(x, y) {
+                        t.flags &= !FLAG_ACTIVE;
+                    }
+                }
+            }
+            crate::edit::square_tile_frame_gen_legacy(world, x, y);
+        }
+    }
+    // Phases 4+5 (`:6492-6541`): the outer fill rings — the per-cell
+    // top-band draw and `active` gate come BEFORE the 1/10 / 1/20 chance,
+    // then the 0.8 / 0.85 radius writes meteorite (paint/slope cleared).
+    for &(base, band_lo, band_hi, band_cut, chance, scale) in
+        &[(23, -3, 4, 3, 10, 0.8f32), (30, -2, 3, 0, 20, 0.85f32)]
+    {
+        let n = rng.next_range(base, base + 9);
+        let r = n as f32 * scale;
+        for x in (i - n)..(i + n) {
+            for y in (j - n)..(j + n) {
+                if y <= j + rng.next_range(band_lo, band_hi) - band_cut
+                    || !world.tile(x, y).is_some_and(|t| t.active())
+                    || rng.next_max(chance) != 0
+                {
+                    continue;
+                }
+                let dx = (i - x).abs() as f32;
+                let dy = (j - y).abs() as f32;
+                if (dx * dx + dy * dy).sqrt() >= r {
+                    continue;
+                }
+                if let Some(t) = world.tile_mut(x, y) {
+                    if destroyed_for_meteors(t.kind) {
+                        t.flags &= !FLAG_ACTIVE;
+                        t.kind = 0;
+                    }
+                    t.set_paint(0);
+                    t.set_slope(0);
+                    t.kind = METEORITE;
+                }
+                crate::edit::square_tile_frame_gen_legacy(world, x, y);
             }
         }
     }
