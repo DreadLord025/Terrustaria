@@ -6,7 +6,7 @@ use super::pages::{
     cycle_previous, default_keybinds, default_map_binds, port_is_valid,
     MINIMAP_FRAME_KEYS, RESOURCE_SET_KEYS,
 };
-use super::{Menu, Page};
+use super::{Menu, Page, MAX_ITEMS};
 
 pub enum Action {
     None,
@@ -485,6 +485,11 @@ impl Menu {
     pub(super) fn nav_to(&mut self, page: Page) {
         self.page = page;
         self.selected = self.first_selectable();
+        // `Main.cs:51075-51092`: a `menuMode` change snaps every
+        // `menuItemScale` slot back to 0.8 before the new page's rows draw, so
+        // the previous page's focused index cannot carry full size/brightness
+        // onto the new page.
+        self.item_scale = [0.8; MAX_ITEMS];
         // menuMode 3000's credits roll starts at the top on every entry
         // (`Main.cs:48967-48969` re-activates the sky event).
         if page == Page::Credits {

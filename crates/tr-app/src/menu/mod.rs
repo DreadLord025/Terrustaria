@@ -703,7 +703,11 @@ impl Menu {
     /// also what the value bars read at draw time (`Main.mouseX/mouseY`).
     pub fn update_hover(&mut self, pos: Vec2) {
         self.mouse = pos;
-        self.hover = self.boxes.iter().position(|b| {
+        // `Main.cs:51789`/`:51814` assign `focusMenu = num99` inside the
+        // ascending row loop without breaking, so when hit boxes overlap the
+        // highest index wins — take the last match, not the first (the
+        // 32.5 px rows on a 26 px pitch have a ~6.5 px overlap band).
+        self.hover = self.boxes.iter().rposition(|b| {
             // `Main.cs:51785`/`:51810` test the edges by hand and strictly:
             // `mouseX > ...` / `mouseY > ...` (the left/top pixel is NOT a
             // hit, unlike `Rectangle.Contains`).
@@ -938,20 +942,21 @@ impl Menu {
             } else {
                 (255.0 * (self.item_scale[i] * 2.0 - 1.0)).clamp(0.0, 255.0)
             };
-            let dim = (255.0 - alpha) / 255.0;
-            let mut main = [1.0f32, 1.0, 1.0];
+            // `Main.cs:51698-51719`: the dim is subtracted from the white base
+            // first (`num102 = color12.R - (255 - num101)`, i.e. `alpha/255`
+            // when `color12` is white), then the focused row lerps that
+            // *dimmed* value toward the gold target (`num101*(1-t) + target*t`).
+            // Lerping the un-dimmed white and subtracting afterwards flipped the
+            // ramp to `R = t` instead of C#'s `2t - t²`.
+            let t = alpha / 255.0;
+            let base = t;
+            let mut main = [base, base, base];
             if Some(i) == focus {
-                let t = alpha / 255.0;
-                main[0] = main[0] * (1.0 - t) + t;
-                main[1] = main[1] * (1.0 - t) + (215.0 / 255.0) * t;
-                main[2] *= 1.0 - t;
+                main[0] = base * (1.0 - t) + t;
+                main[1] = base * (1.0 - t) + (215.0 / 255.0) * t;
+                main[2] = base * (1.0 - t);
             }
-            let tint = [
-                (main[0] - dim).max(0.0),
-                (main[1] - dim).max(0.0),
-                (main[2] - dim).max(0.0),
-                alpha / 255.0,
-            ];
+            let tint = [main[0], main[1], main[2], t];
             // Four black passes at ±2 px, then the coloured pass.
             let shadow = [0.0, 0.0, 0.0, alpha / 255.0];
             for (dx, dy) in [(-2.0, 0.0), (2.0, 0.0), (0.0, -2.0), (0.0, 2.0)] {
