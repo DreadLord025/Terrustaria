@@ -462,10 +462,8 @@ pub struct EmoteSystem {
 impl EmoteGates {
     /// The world's downed flags (`NPC.downed*` statics → the port's `World`
     /// fields, `tr-core/src/world.rs:192-237`/`:368`/`:401-404`/`:450-452`).
-    /// The six unowned flags (Empress, Halloween×2, Christmas×3 —
-    /// `wld/sections/flags.rs:146-150`/`:217` skip them on read AND write)
-    /// stay `false`; `DD2Event.DownedInvasionAnyDifficulty` is
-    /// `T1 || T2 || T3` (`DD2Event.cs:89-98`).
+    /// `DD2Event.DownedInvasionAnyDifficulty` is `T1 || T2 || T3`
+    /// (`DD2Event.cs:89-98`).
     pub fn from_world(w: &tr_core::World) -> Self {
         Self {
             goblins: w.downed_goblins,
@@ -486,14 +484,14 @@ impl EmoteGates {
             plant: w.downed_plant_boss,
             golem: w.downed_golem,
             fishron: w.downed_fishron,
-            empress: false,
+            empress: w.downed_empress_of_light,
             cultist: w.downed_ancient_cultist,
             moonlord: w.downed_moon_lord,
-            halloween_tree: false,
-            halloween_king: false,
-            christmas_tree: false,
-            christmas_ice_queen: false,
-            christmas_santank: false,
+            halloween_tree: w.downed_halloween_tree,
+            halloween_king: w.downed_halloween_king,
+            christmas_tree: w.downed_christmas_tree,
+            christmas_ice_queen: w.downed_christmas_ice_queen,
+            christmas_santank: w.downed_christmas_santank,
             dd2_any: w.dd2_downed_t1 || w.dd2_downed_t2 || w.dd2_downed_t3,
         }
     }
@@ -564,8 +562,10 @@ impl EmoteSystem {
         anchor_index: u16,
         local_id: u16,
     ) {
-        self.next_id += 1;
+        // `EmoteBubble.AssignNewID` (`:111-114`): `NextID++` with the default 0,
+        // so the first id is 0.
         let id = self.next_id;
+        self.next_id += 1;
         self.bubbles.push(EmoteBubble {
             id,
             emote,
@@ -593,6 +593,11 @@ impl EmoteSystem {
         else {
             return;
         };
+        // `EmoteBubble.cs:265`: only an Entity anchor that is a Player takes
+        // the pop arm (`anchor_kind == 1` in the port's anchor encoding).
+        if anchor.0 != 1 {
+            return;
+        }
         for b in &mut self.bubbles {
             if (b.anchor_kind, b.anchor_index) == anchor && b.id != id {
                 b.life_time = 6;
@@ -712,16 +717,22 @@ pub fn bubble_unflips(emote: i32, flip: bool) -> bool {
 }
 
 /// The emote id from the `/emoji` argument — the numeric form or the
-/// `EmoteID` const name (`EmojiCommand.ProcessOutgoingMessage`
-/// `:44-72`: the int parse first, then the name table).
+/// localized emoji name (`EmojiCommand.ProcessOutgoingMessage` `:44-72`: the
+/// int parse first, then the `_byName` table built from
+/// `Lang.GetEmojiName(i)`; `LocalizedText.EqualsCommand` lower-cases the
+/// argument and compares `Value`/`EnglishValue`).
 pub fn resolve(arg: &str) -> Option<i32> {
     if let Ok(id) = arg.parse::<i32>() {
         return (0..EMOTE_COUNT).contains(&id).then_some(id);
     }
-    let lower = arg.trim_matches('"').to_ascii_lowercase();
+    let lower = arg.to_ascii_lowercase();
     EMOTE_NAMES
         .iter()
-        .find(|(_, name)| name.eq_ignore_ascii_case(&lower))
+        .find(|(_, name)| {
+            crate::lang::text(&format!("EmojiName.{name}"))
+                .to_ascii_lowercase()
+                == lower
+        })
         .map(|(id, _)| *id)
 }
 
@@ -734,15 +745,9 @@ pub fn resolve(arg: &str) -> Option<i32> {
 /// (`world.rs:249-253`, persisted `.trwld` v18 + the C# `.wld` flags
 /// 1347-1351/1386-1387); this is the gate table the wheel reads.
 ///
-/// CO-LANE HAND-OFF (W4-g54): this branch's wheel is still the FLAT
-/// `EMOTE_COUNT` roster (no groups, no gates); the gated wheel lives on
-/// `task/W4-g54-ui-emote-wheel`, whose `EmoteGates::from_world` pins
-/// these five `false` ("unowned in the port's world"). At the merge,
-/// g54's `from_world` must read `w.downed_halloween_tree` /
-/// `w.downed_halloween_king` / `w.downed_christmas_tree` /
-/// `w.downed_christmas_ice_queen` / `w.downed_christmas_santank` instead
-/// (the `EmoteGates` field names are identical). The table here is the
-/// 1:1 reference for that swap — do NOT port a second wheel.
+/// CO-LANE HAND-OFF (W4-g54): the wheel is now the gated build and its
+/// `EmoteGates::from_world` reads the live `w.downed_*` fields (the g54
+/// merge has landed), so this table is the 1:1 reference the wheel follows.
 pub fn seasonal_boss_emote_gates(w: &tr_core::World) -> [(i32, bool); 5] {
     [
         (54, w.downed_halloween_tree),
