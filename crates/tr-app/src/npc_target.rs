@@ -58,6 +58,25 @@ pub struct TargetCandidate {
     pub tank_pet: Option<TankPet>,
 }
 
+/// `Main.player[255]` — the inactive dummy target slot (`NPC.cs:53280`,
+/// `:77736`): `target == 255` (the `ClearTarget` sentinel) reads this shape in
+/// the C# (`position` = `Vector2.Zero`, every flag false, stock box). The port
+/// keeps it as a `const` so a sentinel/stale slot can never index past a
+/// one-element `players` slice (`npc_ai_town_critter.rs` was the panic site).
+pub const NO_TARGET: TargetCandidate = TargetCandidate {
+    active: false,
+    dead: false,
+    ghost: false,
+    x: 0.0,
+    y: 0.0,
+    width: crate::player::WIDTH as i32,
+    height: crate::player::HEIGHT as i32,
+    aggro: 0,
+    item_animation: 0,
+    npc_type_no_aggro: false,
+    tank_pet: None,
+};
+
 /// The single session player as a slot-0 [`TargetCandidate`] — the
 /// S1-D-3p wiring convention shared by the aiStyle machines that call
 /// `TargetClosest` (the zombie's inline candidate, `npc.rs`, the
