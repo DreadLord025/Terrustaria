@@ -991,9 +991,13 @@ pub fn inter(i: usize) -> String {
 /// falling back to the bundled English name for ids the resources do not
 /// cover (the manager answers a missing key with the key itself).
 pub fn item_name(id: u16) -> String {
-    // `Lang.GetItemName` (`Lang.cs:198-209`) bounds the cache by
-    // `ItemID.Count`: an out-of-range id answers `LocalizedText.Empty`
-    // (`NAMES` holds exactly `ItemID.Count` rows, ids 0..=6195).
+    // `Lang.GetItemName` (`Lang.cs:198-209`) guards `id > 0 && id <
+    // ItemID.Count` (`:204`): id 0 (an empty/air slot) and out-of-range ids
+    // both answer `LocalizedText.Empty` (`NAMES` holds exactly
+    // `ItemID.Count` rows, ids 0..=6195).
+    if id == 0 {
+        return String::new();
+    }
     let id = id as usize;
     if id >= crate::itemdata::NAMES.len() {
         return String::new();
@@ -1160,8 +1164,17 @@ fn const_name(table: &'static [(i32, &'static str)], id: i32) -> Option<&'static
 /// A negative net id walks the negative cache (`Lang.cs:524-526`): the
 /// `NPCID.FromNetId` map first, then the twelve explicit slime rows.
 pub fn npc_name(id: i32) -> String {
+    // `Lang.GetNPCName` (`Lang.cs:180-191`): netID 0 fails the `netID > 0`
+    // arm, and a negative id must satisfy `-netID - 1 < cache.Length` (65);
+    // both answer `LocalizedText.Empty`.
+    if id == 0 {
+        return String::new();
+    }
     let key = if id < 0 {
         let index = (-id - 1) as usize;
+        if index >= crate::lang_tables::NPC_NET_ID_MAP.len() {
+            return String::new();
+        }
         match NEGATIVE_NPC_NAMES.iter().find(|(i, _)| *i == index) {
             Some((_, name)) => format!("NPCName.{name}"),
             None => {
@@ -1249,7 +1262,7 @@ pub fn buff_description(id: i32) -> String {
 /// an out-of-range id answers `LocalizedText.Empty` (W4-c21, the
 /// `GetProjectileName` bounds convention). The C# leaves a missing entry
 /// blank (`leaveMissingEntriesBlank`, `Lang.cs:520`), so an in-cache id with
-/// no shipped row answers empty too (the port's table walk already does).
+/// no shipped row answers empty too (the `exists` gate).
 pub fn emoji_name(id: i32) -> String {
     if id < 0 || id >= crate::emotes::EMOTE_COUNT {
         return String::new();
@@ -1259,7 +1272,15 @@ pub fn emoji_name(id: i32) -> String {
         .find(|(n, _)| *n == id)
         .map(|(_, name)| *name)
     {
-        Some(name) => text(&format!("EmojiName.{name}")),
+        Some(name) => {
+            let key = format!("EmojiName.{name}");
+            // `leaveMissingEntriesBlank` (`Lang.cs:463,520`): a row the
+            // active culture lacks stays `LocalizedText.Empty`, not the key.
+            if !exists(&key) {
+                return String::new();
+            }
+            text(&key)
+        }
         None => String::new(),
     }
 }
@@ -1439,6 +1460,11 @@ pub fn mp(i: usize) -> String {
 
 /// `Lang.chestType[i]` (`Lang.cs:493`): `LegacyChestType.{i}`.
 pub fn chest_type(i: usize) -> String {
+    // After the explicit `0..52` fill, every index up to `chestType.Length`
+    // (54) aliases `chestType[0]` — `"Chest"` (`Lang.cs:499-506`).
+    if (52..54).contains(&i) {
+        return text("LegacyChestType.0");
+    }
     text(&format!("LegacyChestType.{i}"))
 }
 
