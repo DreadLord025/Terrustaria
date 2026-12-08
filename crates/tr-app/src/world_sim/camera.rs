@@ -179,7 +179,9 @@ fn get_player_controlled_camera_pan(
     if state.has_click_pan_on {
         needs_mouse_right = false;
     }
-    if (needs_mouse_right && !mouse_right) || app.inventory[app.selected].kind == 58 {
+    // `:62817`: `localPlayer.selectedItem == 58` — the inventory *slot index*,
+    // not the held item's type (`Player.selectedItem`, `Player.cs:3851`).
+    if (needs_mouse_right && !mouse_right) || app.selected == 58 {
         return false;
     }
     // `targetPan = vector * Camera.ScaledSize / 2 * panFactor`;
