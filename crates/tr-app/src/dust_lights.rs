@@ -36,7 +36,8 @@
 //!   PRE-increment `d.scale - 0.02` (the C# light reads it before `:639`),
 //!   309 recovers the PRE-shrink `d.scale / 0.97` (the light precedes
 //!   `:486`), 261 recovers the PRE-drift scale (the light precedes
-//!   `:695-704`: undo the −0.0025 and the fadeIn-gated +0.0025).
+//!   `:695-704` + the `:2083-2128` tail: undo -0.0025, the fadeIn-gated
+//!   +0.0025, the ramp's +0.03 / the burn-out's -0.01).
 //! * **`customData` is dropped** (`particles.rs`'s `Dust` record): the 75
 //!   (CursedTorch) arm's `customData is float` branch (`:867-870`,
 //!   `num30 * (float)customData`) cannot fire, so the arm always takes its
@@ -348,20 +349,27 @@ pub(crate) fn dust_light(d: &Dust, p: &LightParams) -> Option<(i32, i32, [f32; 3
         // the PRE-drift scale (`:693` precedes the `:695-704` noGravity
         // grow + the −0.0025 shrink, now the chain's): undo the net drift
         // on the POST-update record (research/69 §5 retire, the 261 key).
-        // The C# gates the grow on the PRE-arm fadeIn; the chain's ramp
-        // (`:2101`) may have zeroed it since — a record standing at
-        // `fadeIn == 0` after a ramp tick (scale crossed it) took the grow,
-        // so the net is 0 there too; the residual boundary (a ramp tick
-        // whose PRE fadeIn was non-zero but whose scale did NOT cross) is
-        // indistinguishable on the record — documented in ANALYSIS.
+        // The generic tail (`:2083-2128`) runs AFTER the light too: a live
+        // `fadeIn` in (0,100) takes the ramp's +0.03 (`:2110-2113`); a
+        // `fadeIn` of 0 or >= 100 takes the burn-out's -0.01 (`:2125-2128`).
+        // (`dust_physics`'s `w4_d50_the_261_ancient_light_drift_and_damp`
+        // pins both post values: 0.99 and 1.0275 from a pre-light 1.0.)
+        // Only the POST `fadeIn` survives on the record, so invert by it:
+        //   (0,100): ramp tick - no grow, -0.0025 +0.03
+        //   == 0 && noGravity: grow +0.0025 -0.0025, then -0.01
+        //   else (== 0 w/ gravity, or >= 100): -0.0025 -0.01
+        // A ramp tick that crosses `fadeIn` (PRE in (0,100), POST 0) is
+        // indistinguishable from a spawn-time 0 - one tick per life.
         261 => {
             if d.no_light || d.no_light_emittance {
                 return None;
             }
-            let pre = if d.no_gravity && d.fade_in == 0.0 {
-                d.scale
+            let pre = if d.fade_in > 0.0 && d.fade_in < 100.0 {
+                d.scale - 0.03 + 0.0025
+            } else if d.fade_in == 0.0 && d.no_gravity {
+                d.scale + 0.01
             } else {
-                d.scale + 0.0025
+                d.scale + 0.0025 + 0.01
             };
             let num17 = cap(pre * 0.3, 1.0);
             [0.4 * num17, 0.6 * num17, 0.7 * num17]
@@ -505,7 +513,7 @@ pub(crate) fn dust_light(d: &Dust, p: &LightParams) -> Option<(i32, i32, [f32; 3
 /// the feed cannot move any stream (the witness test pins the pool update's
 /// draws around it).
 pub(crate) fn feed_dust_lights(pool: &DustPool, p: &LightParams, lights: &mut EntityLights) {
-    for d in &pool.slots()[..DUST_SENTINEL] {
+    for d in pool.slots().iter().take(DUST_SENTINEL) {
         if !d.active {
             continue;
         }
