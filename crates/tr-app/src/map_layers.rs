@@ -118,7 +118,8 @@ impl MapOverlayContext<'_> {
     /// markers' `scaleIfNotSelected`/`scaleIfSelected` pair. The hover rect
     /// is sized by `drawScale * scaleIfNotSelected` (`:232-234`) and the
     /// draw scale jumps to `drawScale * scaleIfSelected` while hovered
-    /// (`:236-239`); the tint is `color * opacity`. Returns `IsMouseOver`.
+    /// (`:236-239`); the tint is `color * opacity`, XNA multiplying all four
+    /// channels independently (`:240`). Returns `IsMouseOver`.
     #[allow(clippy::too_many_arguments)]
     pub fn draw_scaled(
         &mut self,
@@ -126,7 +127,7 @@ impl MapOverlayContext<'_> {
         size: [f32; 2],
         position: [f32; 2],
         alignment: [f32; 2],
-        tint: f32,
+        tint: [f32; 4],
         scale_if_not_selected: f32,
         scale_if_selected: f32,
     ) -> bool {
@@ -170,12 +171,20 @@ impl MapOverlayContext<'_> {
         } else {
             num
         };
-        let a = self.opacity * tint;
+        // `:240`: `color * this._opacity` multiplies XNA's four colour
+        // channels independently — the dim pylon tint is `Color.Gray * 0.5f`
+        // (RGB 64/255, alpha 127/255), so alpha must NOT inherit the RGB 0.25.
+        let color = [
+            self.opacity * tint[0],
+            self.opacity * tint[1],
+            self.opacity * tint[2],
+            self.opacity * tint[3],
+        ];
         self.r.push_ui_sprite(
             [pos[0] - origin[0] * scale, pos[1] - origin[1] * scale],
             [size[0] * scale, size[1] * scale],
             uv,
-            [a, a, a, a],
+            color,
         );
         hover
     }
@@ -196,7 +205,7 @@ impl MapOverlayContext<'_> {
         offscreen_size: [f32; 2],
         position: [f32; 2],
         alignment: [f32; 2],
-        tint: f32,
+        tint: [f32; 4],
         scale_if_not_selected: f32,
         scale_if_selected: f32,
         scale_if_offscreen: f32,
@@ -268,13 +277,20 @@ impl MapOverlayContext<'_> {
                 rotation,
             );
         }
-        // `:214`: the marker itself at the clamped position.
-        let a = self.opacity * tint;
+        // `:214`: the marker itself at the clamped position, tinted
+        // `color * this._opacity` channel by channel (same four-channel
+        // multiply as the plain scaled `Draw`).
+        let color = [
+            self.opacity * tint[0],
+            self.opacity * tint[1],
+            self.opacity * tint[2],
+            self.opacity * tint[3],
+        ];
         self.r.push_ui_sprite(
             [draw_pos[0] - origin[0] * num23, draw_pos[1] - origin[1] * num23],
             [size[0] * num23, size[1] * num23],
             uv,
-            [a, a, a, a],
+            color,
         );
         (hover, on_screen)
     }
@@ -631,7 +647,15 @@ pub(crate) fn map_layers_draw(
     // network lines, then the markers. `:39-42` dims them to
     // `Color.Gray * 0.5f` when the player is not near a pylon; `:112-119`
     // hides the ones the fog covers once the team-based-spawns seed is on.
-    let pylon_color = if inputs.near_pylon { 1.0 } else { 0.25 };
+    // `TeleportPylonsMapLayer.cs:38-41`: `Color.White`, else
+    // `Color.Gray * 0.5f` — XNA scales all four channels, so Gray's 128
+    // becomes 64 (RGB 0.251) while its 255 alpha becomes 127 (0.498).
+    // The dim marker is 0.25 RGB with ~0.5 alpha, not 0.25 across the board.
+    let pylon_color = if inputs.near_pylon {
+        [1.0, 1.0, 1.0, 1.0]
+    } else {
+        [64.0 / 255.0, 64.0 / 255.0, 64.0 / 255.0, 127.0 / 255.0]
+    };
     let revealed = |p: &PylonInfo| {
         !inputs.team_based_spawns
             || inputs
