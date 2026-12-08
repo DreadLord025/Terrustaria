@@ -936,8 +936,11 @@ fn add_light(kind: i32, mouse_text: u8, disco: [u8; 3]) -> [f32; 3] {
 
 /// `WaterfallManager.TrySparkling` (`WaterfallManager.cs:1046-1065`): where the
 /// fall is lit, a 1-in-20000 draw scaled by the brightest channel over 30 spawns
-/// a `Dust` 43 sparkle beside the stream. The dust's velocity is zeroed in the
-/// original (`Main.dust[num2].velocity *= 0f`), so only the spawn point matters.
+/// a `Dust` 43 sparkle beside the stream. `Dust.NewDust` re-draws the point
+/// inside its 10x8 request box (`Dust.cs:170-171`), so the sparkle lands at a
+/// random offset from the request corner, not on it; the dust's velocity is
+/// zeroed in the original (`Main.dust[num2].velocity *= 0f`), so only the spawn
+/// point matters.
 fn try_sparkling(
     rng: &mut FastRandom,
     x: i32,
@@ -960,9 +963,17 @@ fn try_sparkling(
             num = b;
         }
         if (rng.next_range(0, 20000) as f32) < num / 30.0 {
+            // `Dust.NewDust(Position, 10, 8, ...)` re-draws the point inside the
+            // requested box: `position.X = Position.X + Next(10 - 4) + 4` and
+            // `position.Y = Position.Y + Next(8 - 4) + 4` (`Dust.cs:170-171`), so
+            // the sparkle lands in `[+4,+9] x [+4,+7]` from the request corner,
+            // not on it. Those two draws ride the same substituted stream as the
+            // 1-in-20000 gate above (the determinism invariant).
+            let offset_x = rng.next_range(0, 6) + 4;
+            let offset_y = rng.next_range(0, 4) + 4;
             out.push(SparkleSpawn {
-                x: (x * 16 - direction * 7) as f32,
-                y: (y * 16 + 6) as f32,
+                x: (x * 16 - direction * 7) as f32 + offset_x as f32,
+                y: (y * 16 + 6) as f32 + offset_y as f32,
             });
         }
     }
