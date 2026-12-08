@@ -123,10 +123,14 @@ pub(crate) fn draw_capture_waterfalls(
         // The capture's sparkle seed is 0 (the chunk render pins no frame
         // count); the stream stays deterministic per chunk.
         0,
+        // `Main.screenPosition`/`screenWidth`/`screenHeight` are world pixels
+        // (`WaterfallManager.cs:381`, `:687-691`, `:710-714`), not the tile
+        // rect `capture_view_rect` returns — pass the camera's pixel-space
+        // view exactly like the frame path (`frame/draw.rs:1563-1567`).
         tr_core::waterfall::ScreenInfo {
-            position: [x0 as f32, y0 as f32],
-            width: (x1 - x0) as f32,
-            height: (y1 - y0) as f32,
+            position: [camera.x - screen.x * 0.5, camera.y - screen.y * 0.5],
+            width: screen.x,
+            height: screen.y,
         },
         false,
     );
