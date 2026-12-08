@@ -2746,6 +2746,18 @@ impl MountState {
             self.walking_grace_time_left = 0;
         }
         // `:3632-3636`: `emitsLight` — no row in this table sets it.
+        // `:3638-3648` — the Pixie (61) head converts a state-4 tick back to
+        // the dashing state 2 before the frame table runs (the C# `case 61`
+        // arm; its fairy-light request is the player-side half and stays with
+        // the caller).
+        if self.kind == 61 && self.frame_state == 4 {
+            self.frame_state = FRAME_DASHING;
+        }
+        let state = if self.kind == 61 && state == FRAME_SWIMMING {
+            FRAME_DASHING
+        } else {
+            state
+        };
         match state {
             FRAME_STANDING => {
                 // `:4145-4181`: the idle timer. The per-type ranges are the
@@ -3048,6 +3060,13 @@ impl MountState {
         self.fatigue_max = row.fatigue_max as f32; // :6221
                                                    // :6227 `_flipDraw = false`
         self.flip_draw = false;
+        // `:6212` — the swap nulls the old `_mountSpecificData`; the port's
+        // latch/payload fields must start clean for the new mount (the
+        // first-mount branch already has the `Default` false values).
+        self.dash_ring_latch = false;
+        self.dash_latch = false;
+        self.selective_allowed_to_fly = false;
+        self.pending_mount_dust.clear();
         // :6236-6243 — the Scutlix/Santank ability-cooldown floors.
         if self.kind == 9 && self.ability_cooldown < 20 {
             self.ability_cooldown = 20;
@@ -3300,8 +3319,8 @@ impl MountState {
     /// `Mount.Hover` (`Mount.cs:3340-3543`): the hover branch of the mounted
     /// vertical movement. Returns the integrated `velocity.Y`; the caller
     /// treats the branch as consumed (the gravity arm is inside, like the
-    /// original's `else if` chain). `control_up` has no port key yet (the
-    /// wings' hold-up), so the ascent is `control_jump` only.
+    /// original's `else if` chain). `control_up` is accepted here; the
+    /// player-side caller still passes `false` until its port key is wired.
     pub(crate) fn hover_integrate(
         &mut self,
         vy: f32,
@@ -3317,7 +3336,8 @@ impl MountState {
         // only in its swim state, the Bat (56) and Pixie (61) also dashing.
         let flag2 = match self.kind {
             49 => self.frame_state == 4,
-            56 | 61 => matches!(self.frame_state, 2 | 3),
+            56 => matches!(self.frame_state, 2 | 3),
+            61 => matches!(self.frame_state, 2 | 3 | 4),
             _ => matches!(self.frame_state, 2 | 4),
         };
         let mut num3 = if self.fatigue_max > 0.0 {
@@ -3417,6 +3437,16 @@ impl MountState {
                 } else {
                     vy - row.acceleration * num
                 };
+            }
+            // `:3462-3472` - the Bat/Pixie snap re-clamps to the dash bounds
+            // whenever the target was set (the `-0.001` sentinel means unset).
+            if self.kind == 56 || self.kind == 61 {
+                if num4 != -0.001 {
+                    vy = vy.max(num4);
+                }
+                if num5 != -0.001 {
+                    vy = vy.min(num5);
+                }
             }
             return vy;
         }
