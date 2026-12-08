@@ -277,8 +277,10 @@ pub struct LegacyLighting {
     render_count: i32,
     /// `_lastCameraPosition` (`:196`).
     last_camera: Option<[f32; 2]>,
-    /// The camera size of the last `ProcessArea` — `Clear` (`:623-646`) and
-    /// the array sizing read `Camera.UnscaledSize`.
+    /// The latest `Camera.UnscaledSize` snapshot, written at the head of
+    /// `ProcessArea`. C# `Clear`/`AddLight` read the live camera
+    /// (`:626-627`, `:263`) between frames; the port has no camera handle, so
+    /// this snapshot is the closest equivalent (see `ensure_size`).
     last_size: [f32; 2],
     /// `_swipeRandom` (`:198`, `CreateWithRandomSeed()` at `:1440` — pinned
     /// deterministically here, see the module note).
@@ -457,12 +459,16 @@ impl LegacyLighting {
         lights: &[DynamicLight],
         mut map_export: Option<&mut MapLightExport<'_>>,
     ) {
+        // `Rebuild` runs before the frame's `AddLight` sources reach the
+        // engine (`LegacyLighting.cs:221-256` is a resize-time call), so size
+        // the array FIRST: a realloc here would otherwise clear `_tempLights`
+        // after this frame's sources were accumulated (`:225`).
+        self.last_size = camera_size;
+        self.ensure_size(camera_size);
         // The between-frame `AddLight` accumulation (`Lighting.cs:157-163`).
         for l in lights {
             self.add_light(l.x, l.y, l.rgb);
         }
-        self.last_size = camera_size;
-        self.ensure_size(camera_size);
 
         // `:304-308`: the sky colour is the mean of `Main.tileColor`'s BYTES
         // over 255 (`Main.cs:63179-63181` builds the bytes); the port's
@@ -536,20 +542,22 @@ impl LegacyLighting {
         self.last_camera = Some(camera_pos);
     }
 
-    /// `Rebuild`'s array sizing (`:233-255`): `(screen/16 + 90 + 10)` columns
-    /// and rows, grown only (vanilla keeps the larger array on a shrink).
-    /// The port folds the dictionary reset (`:225`) into the realloc — the
-    /// renderer calls `Rebuild` on a resize, never per frame.
+    /// `Rebuild`'s array sizing (`:233-256`): `(screen/16 + 90 + 10)` columns
+    /// and rows. The C# guard returns only when BOTH axes already fit and
+    /// otherwise reallocates to the exact `num×num2` (`:236-255`), so a mixed
+    /// resize shrinks the over-large axis. The port folds the call into
+    /// `process_area` (every frame, not only a resize); the cheap early return
+    /// keeps the realloc/dictionary clear (`:225`) to resize frames only.
     fn ensure_size(&mut self, camera_size: [f32; 2]) {
         let num = camera_size[0] as i32 / 16 + 90 + 10;
         let num2 = camera_size[1] as i32 / 16 + 90 + 10;
         if self.sw >= num && self.sh >= num2 && !self.states.is_empty() {
             return;
         }
-        let (sw, sh) = (self.sw.max(num), self.sh.max(num2));
-        self.states = vec![State::default(); (sw * sh) as usize];
-        self.sw = sw;
-        self.sh = sh;
+        // `:240-255`: exact `num × num2`, not per-axis `max`.
+        self.states = vec![State::default(); (num * num2) as usize];
+        self.sw = num;
+        self.sh = num2;
         self.temp_lights.clear();
     }
 
@@ -872,13 +880,15 @@ impl LegacyLighting {
             self.wof_gross_light(wof, params.demon_torch, camera_pos, camera_size);
         }
 
-        // `:718-727`: the scanner export over the expanded rect clamped to
-        // `[5, maxTiles-1]`. `TileLightScanner.Update()` advances the scanner
-        // stream once (`TileLightScanner.cs:56-59`).
-        let cx0 = self.expanded[0].clamp(5, world.width - 1);
-        let cx1 = self.expanded[1].clamp(5, world.width - 1);
-        let cy0 = self.expanded[2].clamp(5, world.height - 1);
-        let cy1 = self.expanded[3].clamp(5, world.height - 1);
+        // `:718-721`: the four `Utils.Clamp` calls test the max FIRST
+        // (`Utils.cs:223-234`), so a reversed range folds instead of panicking;
+        // `cs_clamp` reproduces that (the file's other clamp sites use it too).
+        let cx0 = crate::wind::cs_clamp(self.expanded[0], 5, world.width - 1);
+        let cx1 = crate::wind::cs_clamp(self.expanded[1], 5, world.width - 1);
+        let cy0 = crate::wind::cs_clamp(self.expanded[2], 5, world.height - 1);
+        let cy1 = crate::wind::cs_clamp(self.expanded[3], 5, world.height - 1);
+        // `TileLightScanner.Update()` advances the scanner stream once
+        // (`TileLightScanner.cs:56-59`).
         let mut rng = match self.scanner_rng {
             Some(r) => r,
             None => FastRandom::new(params.rng_seed),
