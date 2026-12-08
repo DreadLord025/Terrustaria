@@ -118,11 +118,13 @@ pub(crate) fn frost_shot_step_dust(
     }
 }
 
-/// The `localAI[0] == 0f → 1f` / `localAI[1]` first-tick latches (the sound
-/// cues are skipped pool-wide; the latch state gates the cue to one play).
+/// The `localAI[0] == 0f → 1f` first-tick latch; the latch state gates the
+/// one-shot `SoundID.Item1` cue to one play.
 fn latch_local0(p: &mut Projectile) {
     if p.local_ai[0] == 0.0 {
         p.local_ai[0] = 1.0;
+        // `:24872` — SoundID.Item1 at base.position (S1-E-21h d76).
+        p.wants_sound = Some((2, 1, p.pos.x, p.pos.y, 0.0, 1.0));
     }
 }
 
@@ -346,7 +348,7 @@ fn ornament(
     rng: &mut dyn tr_core::loot::DropRng,
     local_owner: u8,
 ) {
-    // `:24869-24873` — the `localAI[0]` latch (`SoundID.Item1` skipped).
+    // `:24869-24873` — the `localAI[0]` latch + SoundID.Item1.
     latch_local0(p);
     // `:24874` — `frame = (int)ai[1]` (the lob's `ai1 = Next(2)`).
     p.frame = p.ai[1] as i32;
