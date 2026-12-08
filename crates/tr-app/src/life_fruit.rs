@@ -163,9 +163,9 @@ pub(crate) fn permanent_upgrade_item_check(
     if held.kind != kind || held.count == 0 {
         return false;
     }
-    // `:42597-42603` CCed → ItemCheck zeroes the animation and returns;
-    // `itemTime` is NOT reset (it keeps draining per tick at `:42836`), so a
-    // CC that ends early still owes the rest of the `ApplyItemTime` window.
+    // `:42597-42603` CCed → ItemCheck zeroes the animation and returns
+    // BEFORE the `itemTime` countdown (`:42836`), so `itemTime` is neither
+    // reset nor drained on CCed ticks; it resumes once the CC ends.
     // The `pendingItemReuse` clear and the channel close live in the main
     // `ItemCheck` head (`:42597-42600`, `editing.rs`); the dead player runs
     // UpdateDead instead (the recall machine's head).
