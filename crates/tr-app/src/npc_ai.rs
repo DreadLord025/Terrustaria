@@ -123,11 +123,15 @@ pub fn walker_step(
 }
 
 /// The gravity + tile-collision integration shared by [`walker_step`] and
-/// [`walker_step_ladder`] — verbatim the second half of the walk step
-/// (`NPC.cs:10586+`'s position pass). Extracted so the ladder variant
-/// swaps only the velocity write, never the choreography. The frost mob
-/// wiring (`npc_ai_frost_mob.rs`, S1-D-3 W-6) reuses it at the AI_003
-/// movement-tail position with the -6.2 jump stand-in.
+/// [`walker_step_ladder`] — the port's stand-in for `NPC.UpdateNPC`'s
+/// post-`AI()` tail, not a verbatim copy of one C# range: the gravity add +
+/// ±0.005 X deadband (`NPC.cs:90465-90476`, its gravity coming from the
+/// `UpdateNPC_UpdateGravity` port `:90878-90955`), the `UpdateCollision`
+/// velocity/position latch (`:92523-92608`) and the tile move. Extracted so
+/// the ladder variant swaps only the velocity write, never the
+/// choreography. The frost mob wiring (`npc_ai_frost_mob.rs`, S1-D-3 W-6)
+/// reuses it at the AI_003 movement-tail position with the -6.2 jump
+/// stand-in.
 pub(crate) fn walker_integrate(
     npc: &mut Npc,
     world: &World,
@@ -235,7 +239,7 @@ pub fn run_ai3_ladder(
     world: &World,
     target_x: f32,
     target_y: f32,
-    gravity: f32,
+    _gravity: f32,
     target_dead: bool,
 ) -> bool {
     if npc.kind.ai_style() != 3 {
@@ -256,9 +260,12 @@ pub fn run_ai3_ladder(
         ai3: npc.ai[3],
         center_x: cx,
         center_y: cy,
-        // The port's effective per-tick gravity stands in for the C#'s
-        // `NPC.gravity` static (`NPC.cs:90881`'s 0.3f default).
-        gravity,
+        // `NPC.gravity` for this tick: the depth-scaled (+ wet override)
+        // value the `UpdateNPC_UpdateGravity` port produces
+        // (`NPC.cs:90878-90955`), exactly the static the ladder's
+        // `:58180-58188` gate reads. (`_gravity` carries the caller's raw
+        // constant only for signature parity; it is NOT the C# value.)
+        gravity: npc.depth_gravity(world),
         target_center_x: target_x,
         target_center_y: target_y,
         target_dead,
@@ -430,6 +437,10 @@ pub fn walker_step_fighter(
         walker_step_ladder(npc, world, pcx, pcy, params, gravity, max_fall, player.dead);
         return;
     }
+    // `:55858-55861` — the unconditional bottom-aligned reset at the head of
+    // `AI_003_Fighters`, before the chase gate. The in-gate `:57370-57373`
+    // recheck below subsumes it while chasing but not in the discouraged arm.
+    crate::npc_ai_fighter_scan::fighter_head_direction_y(npc, player.y + player.height);
     // `:57035-57038` — num57 (the 120 teleport arm's 180; no batch kind
     // is 120, the fold keeps the gate verbatim).
     let num57 = if npc.kind.cs_id() == 120 { 180.0 } else { 60.0 };
@@ -660,10 +671,11 @@ impl HoverParams {
     /// head default false, `:8522`) — so it COLLIDES with the tiles and takes
     /// the `:50659-50661` ±0.4 bounce (the same arm the Crimera's comment
     /// names for the colliding 6/173 pair). The rotation is the aim tilt
-    /// (`:50643-50646`). The num8 bob (`:50445`, the >100px gate) and the
-    /// type-6 <150px boost (`:50474`) stay OFF here — the EoS behaviour is
-    /// frozen; they ride the hover-family wiring wave (the bee precedent's
-    /// drift is bee-local).
+    /// (`:50643-50646`). The num8 drift (`:50445`, the >100px gate) and the
+    /// type-6 <150px near blend (`:50474-50478`) are NOT frozen: both run
+    /// through the `drift: HoverDrift::EaterOfSouls` arm below. The separate
+    /// `close_boost` flag is inert for this preset (the blend is gated by
+    /// `drift`, not by `close_boost`), so it correctly stays `false`.
     pub const EATER_OF_SOULS: Self = Self {
         max_speed: 4.0,
         accel: 0.02,
@@ -938,8 +950,8 @@ impl HoverParams {
     };
     /// W4-d37 — the Parrot (type 252; `NPC.cs:50328-50339`): num 6 /
     /// num2 0.1 when the target is hittable, else num 2 / num2 0.01. The
-    /// hover stand-in pins the chase pair (the CanHit-gated idle pair is
-    /// the documented remainder — the base Hornet's stinger-skip shape).
+    /// preset carries the chase pair; `hover_step`/`hover_flee` swap to the
+    /// idle pair through `parrot_pair` when `Collision.CanHit` fails.
     /// `flag5` true (`:50447` — 252 is outside the excluded set), tile
     /// collision with the 0.7 bounce (`:50656` — 252 is NOT in the
     /// noTileCollide list), the else-arm velocity tilt (`:50652-50655`).
@@ -1016,6 +1028,22 @@ fn hover_in_bounce_list(kind: NpcKind) -> bool {
     )
 }
 
+/// The Parrot (252) `Collision.CanHit` pair (`NPC.cs:50328-50339`): 6 / 0.1
+/// while the tracked player box is hittable, else the 2 / 0.01 idle drift.
+/// `Collision.CanHit(this, targetData)` tests the NPC box against the
+/// tracked player rectangle, which `TargetClosest` stores in
+/// `npc.target_rect` (`NPC.SetTargetTrackingValues`, `:77735`).
+fn parrot_pair(npc: &Npc, world: &World, w: f32, h: f32) -> (f32, f32) {
+    let (rx, ry, rw, rh) = npc.target_rect;
+    if crate::projectile::can_hit(
+        world, npc.x, npc.y, w, h, rx as f32, ry as f32, rw as f32, rh as f32,
+    ) {
+        (6.0, 0.1)
+    } else {
+        (2.0, 0.01)
+    }
+}
+
 /// `AI_005_EaterOfSouls`'s fly core (`NPC.cs:50418-50914`) — the AI-only
 /// step: the desired velocity = the normalized target vector × `num`;
 /// the `num8 | flag4` drift (`:50448-50478`); the velocity approaches the
@@ -1045,8 +1073,12 @@ fn hover_in_bounce_list(kind: NpcKind) -> bool {
 pub fn hover_step(npc: &mut Npc, world: &World, target: HoverTarget, params: HoverParams) {
     let (w, h) = (npc_size_w(npc), npc_size_h(npc));
     // The type-42/231-235 arm (`NPC.cs:50350-50351`): `num`/`num2` scale by
-    // `2f - this.scale` (identity for a default-scale Hornet).
-    let (max_speed, accel) = if params.surface_damped {
+    // `2f - this.scale` (identity for a default-scale Hornet). The Parrot
+    // (252) instead swaps its whole pair on `Collision.CanHit`
+    // (`:50328-50339`): the chase 6 / 0.1, or the 2 / 0.01 idle pair.
+    let (max_speed, accel) = if npc.kind.cs_id() == 252 {
+        parrot_pair(npc, world, w, h)
+    } else if params.surface_damped {
         let f = 2.0 - npc.scale;
         (params.max_speed * f, params.accel * f)
     } else {
@@ -1086,12 +1118,12 @@ pub fn hover_step(npc: &mut Npc, world: &World, target: HoverTarget, params: Hov
         aim_x *= scale;
         aim_y *= scale;
     }
-    // `:50445-50478` — the bob + boost block, gated `num8 | flag4`. The
-    // only preset carrying it today is the BloodSquid (619, `flag4`
-    // `:50446`), so the inner `(num7 > 100f) | flag4` gate (`:50450`) is
-    // ALWAYS true — the drift runs every tick. The num8 kinds' >100px
-    // gate rides the hover-family wiring wave (the bee precedent's drift
-    // is bee-local in `update_bee_hover`).
+    // `:50445-50478` — the `bob_drift` half (the BloodSquid 619, `flag4`
+    // `:50446`): `bob_drift` is true only for 619, so the inner
+    // `(num7 > 100f) | flag4` gate (`:50450`) is ALWAYS true here and the
+    // ±0.023 bob runs every tick. Its `close_boost` carries the <150 blend
+    // for 619 only; the num8 kinds (6/94/173/205) run the same drift and
+    // near blend through the `HoverDrift` arm just below.
     if params.bob_drift {
         // `:50452-50472` — ai[0]++ then the ±0.023 drift: Y by the ai[0]
         // sign, X by the ±100 band, the 200 wrap to -200.
@@ -1346,7 +1378,11 @@ pub fn hover_flee(npc: &mut Npc, world: &World, target: HoverTarget, params: Hov
     // list holds 6/23/42/210/211 (every ported kind but the servant — the
     // servant climbs away at dawn, `num2 * 2 = 0.06`). `IsItDay()` folds
     // to `day_time` (remixWorld is constants-off, the classic solo env).
-    let accel = if params.surface_damped {
+    let accel = if npc.kind.cs_id() == 252 {
+        // The Parrot's `num2` is the per-tick `Collision.CanHit` pair
+        // (`NPC.cs:50328-50339`), not the chase constant.
+        parrot_pair(npc, world, npc_size_w(npc), npc_size_h(npc)).1
+    } else if params.surface_damped {
         params.accel * (2.0 - npc.scale)
     } else {
         params.accel
