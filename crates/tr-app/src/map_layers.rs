@@ -64,16 +64,20 @@ impl MapOverlayContext<'_> {
             }
         }
         let origin = [size[0] * alignment[0], size[1] * alignment[1]];
+        // `:51-54`: XNA's `position -= vector * _drawScale` puts the top-left
+        // at `pos - origin*scale` with the quad sized `size*scale`.
+        let scale = self.draw_scale;
+        let drawn_pos = [pos[0] - origin[0] * scale, pos[1] - origin[1] * scale];
         self.r
-            .push_ui_sprite(pos, size, uv, [self.opacity; 4]);
+            .push_ui_sprite(drawn_pos, [size[0] * scale, size[1] * scale], uv, [self.opacity; 4]);
         // `:57-58`: the hover rect is the draw box shifted by the aligned
         // origin, sized by the draw scale — `new Rectangle((int)…, (int)…)`
         // then `.Contains(MouseScreen.ToPoint())`, the half-open integer
         // test (W4-f29 fix F2, research/140 §3).
-        let hx = (pos[0] - origin[0] * self.draw_scale) as i32;
-        let hy = (pos[1] - origin[1] * self.draw_scale) as i32;
-        let hw = (size[0] * self.draw_scale) as i32;
-        let hh = (size[1] * self.draw_scale) as i32;
+        let hx = drawn_pos[0] as i32;
+        let hy = drawn_pos[1] as i32;
+        let hw = (size[0] * scale) as i32;
+        let hh = (size[1] * scale) as i32;
         rect_contains_int(self.mouse.x as i32, self.mouse.y as i32, hx, hy, hw, hh)
     }
 
@@ -543,7 +547,13 @@ pub(crate) fn map_layers_draw(
                 continue;
             };
             let size = [rect.width as f32, rect.height as f32];
-            let pos = [drop.pos.x / 16.0 + 0.5, drop.pos.y / 16.0 + 0.5];
+            // `BossBagMapLayer.cs:17`: the anchor is
+            // `worldItem.Center.ToTileCoordinates() + (0.5, 0.5)` — the item
+            // centre (pos + 8 px), floored to the tile, NOT the raw top-left.
+            let pos = [
+                ((drop.pos.x + 8.0) / 16.0).floor() + 0.5,
+                ((drop.pos.y + 8.0) / 16.0).floor() + 0.5,
+            ];
             if ctx.draw(uv, size, pos, ALIGN_CENTER) {
                 text = Some(crate::lang::item_name(drop.kind));
             }
@@ -552,12 +562,16 @@ pub(crate) fn map_layers_draw(
 
     // `SpawnMapLayer` (`SpawnMapLayer.cs:9-27`): the world spawn and the bed
     // spawn markers, bottom-aligned.
-    if let Some(tex) = lookups.map_spawn {
-        if let Some(uv) = lookups.hud_uv(Some(&tex)) {
-            let size = [tex.width as f32, tex.height as f32];
-            let pos = [inputs.world.spawn_x as f32 + 0.5, inputs.world.spawn_y as f32];
-            if ctx.draw(uv, size, pos, ALIGN_BOTTOM) {
-                text = Some(crate::lang::text("UI.SpawnPoint"));
+    // `SpawnMapLayer.cs:18`: the ordinary spawn marker is drawn only when
+    // `!Main.teamBasedSpawnsSeed`; the bed marker (`:21-24`) is ungated.
+    if !inputs.team_based_spawns {
+        if let Some(tex) = lookups.map_spawn {
+            if let Some(uv) = lookups.hud_uv(Some(&tex)) {
+                let size = [tex.width as f32, tex.height as f32];
+                let pos = [inputs.world.spawn_x as f32 + 0.5, inputs.world.spawn_y as f32];
+                if ctx.draw(uv, size, pos, ALIGN_BOTTOM) {
+                    text = Some(crate::lang::text("UI.SpawnPoint"));
+                }
             }
         }
     }
