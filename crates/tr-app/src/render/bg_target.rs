@@ -328,8 +328,11 @@ pub(crate) fn push_underworld_layer(
         );
         // Main.cs:52789-52793: layer 0 paints the (11,3,7) black fill under each
         // tile, from the tile's scaled bottom to the screen bottom (clamped >= 0).
+        // The fill is an integer `Rectangle`, so its left edge is `(int)position.X`
+        // (`Main.cs:52792`) — truncate the per-tile logical X (`x`), unlike the
+        // sheet quad above which keeps the fractional X. Y/width are already ints
+        // in the plan; `fill[0]` is only the first tile's `(int)position.X`.
         if let Some(fill) = plan.black_fill {
-            // fill = (x, y, w, h) recomputed per tile X (the Y/size are constant).
             let fy = fill[1] as f32;
             let fh = fill[3].max(0) as f32;
             if fh > 0.0 {
@@ -338,7 +341,7 @@ pub(crate) fn push_underworld_layer(
                     camera,
                     zoom,
                     screen,
-                    [x * zoom, fy * zoom],
+                    [x.trunc() * zoom, fy * zoom],
                     [fill[2] as f32 * zoom, fh * zoom],
                     black_tile_uv,
                     [11.0 / 255.0, 3.0 / 255.0, 7.0 / 255.0, 1.0],
