@@ -215,12 +215,24 @@ pub fn player_path(world: &Path) -> PathBuf {
     world.with_extension("trplayer")
 }
 
+/// `Item.netDefaults`' id normalisation (`Item.cs:49930-49933`, the
+/// `type >= ItemID.Count` branch the inventory loop mirrors at
+/// `Player.cs:55345-55355`): a kind the registry does not know (a foreign
+/// or future-file id) turns to air instead of a phantom `"Item"` slot.
+fn sanitize_kind(kind: u16) -> u16 {
+    if crate::registry::get(kind).is_some() {
+        kind
+    } else {
+        0
+    }
+}
+
 /// One stored loadout slot from its kind: a single-stack item (the sidecar
 /// carries kinds only, like the `armor`/`dye` lines — no prefix/stack), or
 /// air for kind 0.
 /// air for kind 0 (W4-g55 `d2210b91`'s helper, folded verbatim).
 fn loadout_item(kind: u16) -> crate::item::ItemSlot {
-    if kind == 0 {
+    if kind == 0 || crate::registry::get(kind).is_none() {
         crate::item::EMPTY_SLOT
     } else {
         crate::item::ItemSlot {
@@ -253,26 +265,74 @@ pub fn vault_favorites_path(world: &Path) -> PathBuf {
     world.with_extension("trvault")
 }
 
-/// Write the vault favorites sidecar (`Player.vault_favorites`, the 40 bank4
-/// favourited bools). A missing/empty vault writes all-`0` (the fresh default).
-pub fn save_vault_favorites(world: &Path, favorites: &[bool; crate::bank::BANK_SLOTS]) -> std::io::Result<()> {
+/// W4-g56 character-scoped vault-favorites path:
+/// `<player-folder>/<world-stem>.trvault` (the [`map_path_for_player`]
+/// derivation). C# stores `bank4.item[i].favorited` inside the character
+/// file (`Player.cs:54856-54862`), never the world, so the world-adjacent
+/// [`vault_favorites_path`] is only the no-character fallback: two
+/// characters on one world must not share one 40-bit mask.
+#[allow(dead_code)] // the save/load call sites switch in the compile-fix wave
+pub fn vault_favorites_path_for_player(world: &Path, player_path: &Path) -> PathBuf {
+    map_path_for_player(world, player_path).with_extension("trvault")
+}
+
+fn write_vault_favorites(
+    path: &Path,
+    favorites: &[bool; crate::bank::BANK_SLOTS],
+) -> std::io::Result<()> {
     let mut s = String::with_capacity(crate::bank::BANK_SLOTS);
     for f in favorites {
         s.push(if *f { '1' } else { '0' });
     }
-    std::fs::write(vault_favorites_path(world), s)
+    std::fs::write(path, s)
+}
+
+fn read_vault_favorites(path: &Path) -> Option<[bool; crate::bank::BANK_SLOTS]> {
+    let s = std::fs::read_to_string(path).ok()?;
+    let mut out = [false; crate::bank::BANK_SLOTS];
+    for (slot, ch) in out.iter_mut().zip(s.trim().chars()) {
+        *slot = ch == '1';
+    }
+    Some(out)
+}
+
+/// Write the vault favorites sidecar (`Player.vault_favorites`, the 40 bank4
+/// favourited bools). A missing/empty vault writes all-`0` (the fresh default).
+pub fn save_vault_favorites(world: &Path, favorites: &[bool; crate::bank::BANK_SLOTS]) -> std::io::Result<()> {
+    write_vault_favorites(&vault_favorites_path(world), favorites)
+}
+
+/// Character-scoped half of [`save_vault_favorites`] (see
+/// [`vault_favorites_path_for_player`]); the caller passes the active
+/// character's `.plr` path.
+#[allow(dead_code)] // the save call site switches in the compile-fix wave
+pub fn save_vault_favorites_for_player(
+    world: &Path,
+    player_path: &Path,
+    favorites: &[bool; crate::bank::BANK_SLOTS],
+) -> std::io::Result<()> {
+    write_vault_favorites(
+        &vault_favorites_path_for_player(world, player_path),
+        favorites,
+    )
 }
 
 /// Read the vault favorites sidecar; `None` when absent (a fresh world keeps
 /// the all-false default). A short/garbled line loads the slots it can and
 /// defaults the rest (the back-compat shape the `.trplayer` reader uses).
 pub fn load_vault_favorites(world: &Path) -> Option<[bool; crate::bank::BANK_SLOTS]> {
-    let s = std::fs::read_to_string(vault_favorites_path(world)).ok()?;
-    let mut out = [false; crate::bank::BANK_SLOTS];
-    for (slot, ch) in out.iter_mut().zip(s.trim().chars()) {
-        *slot = ch == '1';
-    }
-    Some(out)
+    read_vault_favorites(&vault_favorites_path(world))
+}
+
+/// Character-scoped half of [`load_vault_favorites`] (see
+/// [`vault_favorites_path_for_player`]); the caller passes the active
+/// character's `.plr` path.
+#[allow(dead_code)] // the load call site switches in the compile-fix wave
+pub fn load_vault_favorites_for_player(
+    world: &Path,
+    player_path: &Path,
+) -> Option<[bool; crate::bank::BANK_SLOTS]> {
+    read_vault_favorites(&vault_favorites_path_for_player(world, player_path))
 }
 
 /// The explored-map sidecar (`<world>.map`) next to the world file. Vanilla names
@@ -322,7 +382,6 @@ pub fn save(
     // `:54781`/`:54783`/`:54784` in the vanilla relative order), then
     // the pairs, the bread flag, the loadout block and the f33
     // biome-torch pair line LAST (the v11 append).
-    let mut s = format!("7\n{} {} {}\n", player.x, player.y, player.hp);
     let mut s = format!(
         "11\n{} {} {} {}\n",
         player.x, player.y, player.hp, player.mana
@@ -416,27 +475,21 @@ pub fn load(world: &Path) -> Option<SavedPlayer> {
         // 9 the g89c ambrosia token (`78766306`) on that line; 10 the
         // crystal trio (g90b `e76ee133` / a6 `f23385e5`) as tokens 4/5/6;
         // 11 the f33 biome-torch pair line (`8a000407`) appended AFTER
-        // the loadout block (research/103 §2b);
-        // 3 stores vanilla `ItemID`s; 1 and 2 stored the ad-hoc
-        // tile/wall/weapon/coin ranges and are converted on load.
-        "3" | "4" | "5" | "6" | "7" => false,
-        // dye kinds; 11 the artisan-bread flag (W4-g90); 7 the permanent shimmer unlocks (W4-g89); 8 the Gummy
-        // Worm token on that line; 9 the Ambrosia token (W4-g89c); 10 the
-        // crystal trio tokens 4/5/6 (W4-g89i, the g88-v10 binding order);
-        // 3 stores vanilla `ItemID`s; 1 and 2 stored the ad-hoc
-        // tile/wall/weapon/coin ranges and are converted on load.
+        // the loadout block (research/103 §2b).
+        // Versions 3-11 store vanilla `ItemID`s in the format the reader
+        // below expects; 1 and 2 stored the ad-hoc tile/wall/weapon/coin
+        // ranges and are converted on load.
         "3" | "4" | "5" | "6" | "7" | "8" | "9" | "10" | "11" => false,
         "1" | "2" => true,
         _ => return None,
     };
-    let has_armor = matches!(version, "4" | "5" | "6" | "7");
-    let has_kills = matches!(version, "5" | "6" | "7");
-    let has_dye = matches!(version, "6" | "7");
-    let has_loadouts = version == "7";
-    let mut pos = lines.next()?.split_whitespace();
-    let x = pos.next()?.parse().ok()?;
-    let y = pos.next()?.parse().ok()?;
-    let hp = pos.next()?.parse().ok()?;
+    // A truncated/edited line keeps the readable prefix instead of
+    // discarding the whole sidecar (`Player.cs`'s binary reader has no
+    // "one bad token means a fresh character" mode).
+    let mut pos = lines.next().unwrap_or("").split_whitespace();
+    let x = pos.next().and_then(|t| t.parse().ok()).unwrap_or(0.0);
+    let y = pos.next().and_then(|t| t.parse().ok()).unwrap_or(0.0);
+    let hp = pos.next().and_then(|t| t.parse().ok()).unwrap_or(0);
     // `Player.statMana` (`Player.cs:55225`, clamped to 400 at `:55231-55234`)
     // — the optional FOURTH header token; older files (the v1-v11 3-token
     // `x y hp` line) load `None` and keep the `.plr`-hydrated pool.
@@ -446,15 +499,16 @@ pub fn load(world: &Path) -> Option<SavedPlayer> {
         .map(|m| m.min(400));
     // Version 1 stored up to ten hotbar slots; version 2 stores all fifty. Accept
     // any number up to the version's cap and leave the remaining slots empty.
-    let mut inv_line = lines.next()?.split_whitespace();
+    let mut inv_line = lines.next().unwrap_or("").split_whitespace();
     let mut inventory = [(0u16, 0u32); 50];
     for slot in &mut inventory {
         let Some(kind) = inv_line.next() else { break };
-        let mut kind: u16 = kind.parse().ok()?;
+        let mut kind: u16 = kind.parse().unwrap_or(0);
         if migrate {
             kind = crate::registry::migrate_kind(kind);
         }
-        *slot = (kind, inv_line.next()?.parse().ok()?);
+        let count = inv_line.next().and_then(|c| c.parse().ok()).unwrap_or(0);
+        *slot = (sanitize_kind(kind), count);
     }
     // The coin line was added after the original format; older files default to 0.
     let coins = lines
@@ -464,15 +518,16 @@ pub fn load(world: &Path) -> Option<SavedPlayer> {
     // The armor line is version 4+; older files load with every slot empty.
     let mut armor = [0u16; 3];
     if matches!(version, "4" | "5" | "6" | "7" | "8" | "9" | "10" | "11") {
-        let mut armor_line = lines.next()?.split_whitespace();
+        let mut armor_line = lines.next().unwrap_or("").split_whitespace();
         for slot in &mut armor {
-            *slot = armor_line.next()?.parse().ok()?;
+            let kind = armor_line.next().and_then(|t| t.parse().ok()).unwrap_or(0);
+            *slot = sanitize_kind(kind);
         }
     }
     // Version 5 adds the bestiary kill pairs.
     let mut kills = Vec::new();
     if matches!(version, "5" | "6" | "7" | "8" | "9" | "10" | "11") {
-        let kill_line = lines.next()?;
+        let kill_line = lines.next().unwrap_or("");
         let mut parts = kill_line.split_whitespace();
         let count: usize = parts.next().and_then(|c| c.parse().ok()).unwrap_or(0);
         for _ in 0..count {
@@ -487,9 +542,9 @@ pub fn load(world: &Path) -> Option<SavedPlayer> {
     // empty.
     let mut dye = [0u16; 10];
     if matches!(version, "6" | "7" | "8" | "9" | "10" | "11") {
-        let dye_line = lines.next()?;
+        let dye_line = lines.next().unwrap_or("");
         for (slot, kind) in dye.iter_mut().zip(dye_line.split_whitespace()) {
-            *slot = kind.parse().ok()?;
+            *slot = sanitize_kind(kind.parse().unwrap_or(0));
         }
     }
     // Version 7/8/9/10 SUPERSET (the module header's contract).
@@ -658,8 +713,12 @@ pub fn load(world: &Path) -> Option<SavedPlayer> {
                     }
                 }
                 2 => {
-                    let base: i32 = toks[0].parse().ok()?;
-                    let effective: i32 = toks[1].parse().ok()?;
+                    let Ok(base) = toks[0].parse::<i32>() else {
+                        continue;
+                    };
+                    let Ok(effective) = toks[1].parse::<i32>() else {
+                        continue;
+                    };
                     if life_max.is_none() {
                         life_max = Some((base.min(500), effective));
                     } else if mana_max.is_none() {
