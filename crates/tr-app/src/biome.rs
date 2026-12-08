@@ -117,12 +117,18 @@ fn calculate_water_style_impl(
 /// `Main.DrawBG`. Delay is 60 frames when entering a forest style, 30 otherwise;
 /// after the switch `bgDelay` becomes -60 and holds a 60-frame cooldown.
 ///
-/// Remainder (W4-g70): the C#'s instant-swap arm (`Main.cs:64067-64073`) fires
-/// when both styles are forest AND `GetCurrentBackgroundOfStyle` matches (the
-/// two slots share one underlying `treeBG` style). It needs the four tree
-/// styles threaded in and is transition-timing, not parallax; generated worlds
-/// keep all four at style 0 with `treeX` at `maxTilesX`, so the 10/11/12 slots
-/// are never preferred and the arm stays unreachable there.
+/// Remainder (W4-g70): the C#'s instant-swap arm (`Main.cs:64067-64073`) is not
+/// ported. It fires when both styles are forest AND
+/// `GetCurrentBackgroundOfStyle` matches (both slots resolve to the same
+/// `treeBG`), setting `instantBGTransitionCounter = 1` and returning. It needs
+/// the four tree styles threaded in and is transition-timing, not parallax.
+/// The forest slots 10/11/12 *are* preferred (`WorldGen.RandomizeTreeStyle`
+/// rolls real `treeX` bands for 4200/6400/8400 worlds), but the arm is still
+/// unreachable on generated worlds because `WorldGen.RandomizeBackgrounds`
+/// keeps `treeBG1..4` pairwise-distinct (`WorldGen.cs:7949-7964`, mirrored by
+/// `worldgen/bg_rolls.rs`), so two different forest styles never share a
+/// `treeBG`. It becomes live only for imported/edited worlds whose `treeBG`
+/// values collide.
 pub(crate) fn advance_bg_style(style: &mut i32, delay: &mut i32, preferred: i32) {
     // `SurfaceBackgroundID.Sets.IsForest`: 0 and the four forest set styles.
     fn is_forest(style: i32) -> bool {

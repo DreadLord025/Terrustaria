@@ -42,8 +42,11 @@ fn main() {
         }
     }
 
-    #[cfg(target_os = "windows")]
-    {
+    // Gate the resource on the *target*, not `cfg(target_os)`: a build script is
+    // compiled for the host, so `cfg(target_os = "windows")` is true on a Windows
+    // host even when cross-building for Linux, and the COFF `.res` then goes to an
+    // ELF/Mach-O linker. `CARGO_CFG_TARGET_OS` is the target's cfg (Terraria.csproj:16).
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         if app_ico.is_file() {
             match find_rc() {
                 Some(rc) => {
@@ -205,6 +208,18 @@ fn find_rc() -> Option<PathBuf> {
                 if rc.is_file() {
                     return Some(rc);
                 }
+            }
+        }
+    }
+
+    // Last resort before dropping the icon: an `rc.exe` on `PATH` (a VS developer
+    // prompt and some non-default SDK installs expose it only there). C# embeds the
+    // icon unconditionally, so any reachable `rc.exe` should be used (Terraria.csproj:16).
+    if let Some(path) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path) {
+            let rc = dir.join("rc.exe");
+            if rc.is_file() {
+                return Some(rc);
             }
         }
     }

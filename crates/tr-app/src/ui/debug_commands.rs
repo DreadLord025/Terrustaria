@@ -457,7 +457,9 @@ fn draw_search_bar(
             [1.0; 4],
         );
     }
-    // The cancel cross (`HAlign 1, Left -2`, `:142-147`).
+    // The cancel cross (`HAlign 1, Left -2`, `:142-147`). It never calls
+    // `SetVisibility`, so idle is `White * _visibilityInactive` (0.4)
+    // (`UIImageButton.cs:15,51`).
     if let Some(sheet) = lookups.ui_search_cancel {
         let w = sheet.width as f32;
         let h = sheet.height as f32;
@@ -470,7 +472,11 @@ fn draw_search_bar(
             lookups,
             &sheet,
             [box_rect[0] + box_rect[2] - w - 2.0, rect[1] + (rect[3] - h) * 0.5, w, h],
-            if hovered { [1.0; 4] } else { [0.7, 0.7, 0.7, 1.0] },
+            if hovered {
+                [1.0; 4]
+            } else {
+                color::tint(color::mul([255, 255, 255, 255], 0.4))
+            },
         );
     }
 }

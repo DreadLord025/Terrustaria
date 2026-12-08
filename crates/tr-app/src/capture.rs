@@ -563,6 +563,13 @@ impl CaptureInterface {
         cue
     }
 
+    /// `Utils.ToTileCoordinates` (`Utils.cs:1807-1810`): `(int)X >> 4`.
+    /// The C# cast truncates toward zero and the arithmetic shift then
+    /// floors the negative result — a plain `/16.0 as i32` truncates.
+    fn to_tile_coordinates(x: f32, y: f32) -> (i32, i32) {
+        ((x as i32) >> 4, (y as i32) >> 4)
+    }
+
     /// `PointWorldClamp` (`CaptureInterface.cs:1473-1491`): the fluff-40
     /// world-boundary clamp on one pinned edge.
     fn point_world_clamp(point: &mut (i32, i32), fluff: i32, info: &CaptureWorldInfo) {
@@ -604,17 +611,13 @@ impl CaptureInterface {
         if !input.map_fullscreen {
             if input.mouse_left {
                 self.edge_a_pinned = true;
-                self.edge_a = (
-                    (input.mouse_world_x / 16.0) as i32,
-                    (input.mouse_world_y / 16.0) as i32,
-                );
+                self.edge_a =
+                    Self::to_tile_coordinates(input.mouse_world_x, input.mouse_world_y);
             }
             if input.mouse_right {
                 self.edge_b_pinned = true;
-                self.edge_b = (
-                    (input.mouse_world_x / 16.0) as i32,
-                    (input.mouse_world_y / 16.0) as i32,
-                );
+                self.edge_b =
+                    Self::to_tile_coordinates(input.mouse_world_x, input.mouse_world_y);
             }
         }
         self.constraint_points(info);
@@ -629,9 +632,9 @@ impl CaptureInterface {
         if !self.edge_a_pinned || !self.edge_b_pinned {
             if input.mouse_left {
                 if !input.map_fullscreen {
-                    let point = (
-                        ((info.screen_position_x + input.mouse_x) / 16.0) as i32,
-                        ((info.screen_position_y + input.mouse_y) / 16.0) as i32,
+                    let point = Self::to_tile_coordinates(
+                        info.screen_position_x + input.mouse_x,
+                        info.screen_position_y + input.mouse_y,
                     );
                     if !self.edge_a_pinned {
                         self.edge_a_pinned = true;
@@ -680,10 +683,7 @@ impl CaptureInterface {
             if input.map_fullscreen {
                 return; // the GetMapCoords gap — no drag in map mode
             }
-            let point = (
-                (input.mouse_world_x / 16.0) as i32,
-                (input.mouse_world_y / 16.0) as i32,
-            );
+            let point = Self::to_tile_coordinates(input.mouse_world_x, input.mouse_world_y);
             match self.drag_bounds.current_aim {
                 0 | 1 => {
                     if self.drag_bounds.caught_edge == 0 {
@@ -1051,8 +1051,18 @@ impl CaptureInterface {
         if percent > 100.0 {
             percent = 100.0;
         }
-        // `num2.ToString("##")` — the integer part, no leading zero.
-        let text = format!("{} ", percent as i32);
+        // `num2.ToString("##")` (`CaptureInterface.cs:1578`) — rounds half
+        // away from zero, renders a 0 integer part as the empty string (so
+        // a progress below 0.5 is just the trailing space) and passes NaN
+        // through.
+        let rounded = percent.round();
+        let text = if rounded.is_nan() {
+            "NaN ".to_string()
+        } else if rounded == 0.0 {
+            " ".to_string()
+        } else {
+            format!("{} ", rounded as i32)
+        };
         (fade, Some((text, num)))
     }
 
@@ -1231,8 +1241,8 @@ impl CaptureCamera {
     /// `Capture` + `_Capture` (`CaptureCamera.cs:110-176`): the disposed /
     /// already-active guards, the scaling math (`:139-155`), the output
     /// buffer allocation and the 126-stride chunk queue (`:161-175`).
-    /// `Main.GlobalTimerPaused = true` (`:112`) is the App's side effect —
-    /// reported through the return (the caller pauses the clock).
+    /// `Main.GlobalTimerPaused = true` (`:112`) has no write here; the App
+    /// freezes the world update on `is_capturing` instead (frame.rs:661-663).
     pub(crate) fn capture(&mut self, settings: CaptureSettings) -> Result<(), CaptureError> {
         if self.is_disposed {
             return Err(CaptureError::Disposed);
@@ -1291,8 +1301,9 @@ impl CaptureCamera {
     /// it through the [`CaptureRenderer`] seam, blit the scaled bytes into
     /// the output (or hand the raw chunk to the renderer's save path),
     /// advance the tile counter; when the queue drains, `FinishCapture`.
-    /// Returns the finish flag (the caller unpauses the clock + runs
-    /// `CaptureInterface.EndCamera`).
+    /// Returns the finish flag; `CaptureManager::draw_tick` runs
+    /// `CaptureInterface.EndCamera` (`:391`) and the App unpauses the
+    /// `GlobalTimerPaused` stand-in (`is_capturing`).
     pub(crate) fn draw_tick(&mut self, renderer: &mut dyn CaptureRenderer) -> bool {
         if self.active_settings.is_none() {
             return false;
@@ -1338,9 +1349,9 @@ impl CaptureCamera {
 
     /// `FinishCapture` (`CaptureCamera.cs:370-398`) minus the PNG write
     /// retry loop (the seam's save path owns the file IO): the output
-    /// buffer drops, the settings clear. The caller unpauses
-    /// `Main.GlobalTimerPaused` and runs `CaptureInterface.EndCamera`
-    /// (`:390-391`).
+    /// buffer drops, the settings clear. The App unpauses the
+    /// `GlobalTimerPaused` stand-in (`is_capturing`); `CaptureManager::draw_tick`
+    /// runs `CaptureInterface.EndCamera` (`:390-391`).
     pub(crate) fn finish_capture(&mut self) {
         self.output_data = None;
         self.active_settings = None;
@@ -1469,9 +1480,10 @@ impl CaptureManager {
 
     /// `DrawTick` (`CaptureManager.cs:99-103`): the countdown first (its
     /// frame-4 arm starts the capture through `Capture`), then the
-    /// camera's queue drain. Returns `(start_settings, finished)` — the
-    /// App runs the start (the `GlobalTimerPaused` pause) and the finish
-    /// (the unpause + `EndCamera`).
+    /// camera's queue drain. Returns `(start_settings, finished)`; the App
+    /// discards `start_settings` (its `is_capturing` freeze is the pause),
+    /// and the finish's `EndCamera` runs here, leaving only the unpause to
+    /// the App.
     pub(crate) fn draw_tick(
         &mut self,
         renderer: &mut dyn CaptureRenderer,
@@ -1479,7 +1491,15 @@ impl CaptureManager {
         let start = self.interface.update_camera_countdown();
         if let Some(settings) = start.clone() {
             // `CaptureManager.Instance.Capture(CameraSettings)` (`:1537`).
-            let _ = self.camera.capture(settings);
+            // C# throws `InvalidOperationException` on a second start
+            // (`CaptureCamera.cs:114-117`); this frame path has no error
+            // channel, so keep the active capture and surface the invariant
+            // in debug builds instead of silently discarding it.
+            let start_result = self.camera.capture(settings);
+            debug_assert!(
+                start_result.is_ok(),
+                "capture start rejected ({start_result:?}); C# throws InvalidOperationException"
+            );
         }
         let finished = self.camera.draw_tick(renderer);
         if finished {

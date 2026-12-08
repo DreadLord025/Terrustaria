@@ -189,13 +189,15 @@ impl DungeonBounds {
 
     /// `CalculateHitbox()` (`:310-322`) — the degenerate-width/height
     /// bumps (`Right <= Left -> Left+1`, `Bottom <= Top -> Top+1`) run
-    /// BEFORE the hitbox is built, and they mutate the stored bounds.
+    /// BEFORE the hitbox is built, and they mutate the stored bounds. The
+    /// C# writes `this.Right`/`this.Bottom`, i.e. through the clamping
+    /// setters, so at the world margin the bump is clamped back (width 0).
     pub fn calculate_hitbox(&mut self) -> Rect {
         if self.bounds_right <= self.bounds_left {
-            self.bounds_right = self.bounds_left + 1;
+            self.set_right(self.bounds_left + 1);
         }
         if self.bounds_bottom <= self.bounds_top {
-            self.bounds_bottom = self.bounds_top + 1;
+            self.set_bottom(self.bounds_top + 1);
         }
         let r = Rect::new(self.x(), self.y(), self.width(), self.height());
         self.hitbox = Some(r);
@@ -229,14 +231,15 @@ impl DungeonBounds {
         }
     }
 
-    /// `Reset()` (`:324-331`) — null the hitbox and zero the bounds
-    /// (the setters are bypassed, so no clamping — verbatim).
+    /// `Reset()` (`:324-331`) — null the hitbox and reset the bounds. The
+    /// C# assigns `this.Left = 0; …` through the clamping setters, so all
+    /// four become 10 (the `[10, max-10]` clamp); the hitbox stays `None`.
     pub fn reset(&mut self) {
         self.hitbox = None;
-        self.bounds_left = 0;
-        self.bounds_right = 0;
-        self.bounds_top = 0;
-        self.bounds_bottom = 0;
+        self.set_left(0);
+        self.set_right(0);
+        self.set_top(0);
+        self.set_bottom(0);
     }
 }
 

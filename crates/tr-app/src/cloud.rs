@@ -264,8 +264,10 @@ impl CloudField {
     /// (`-genRand.Next(8640, 86400)`), reads `numClouds` and copies
     /// `windSpeedTarget` into `windSpeedCurrent`. The port's live cloud machine
     /// is this field (not `World`), so without this it started with the
-    /// ctor's `num_clouds = 200`/`cloud_bg_active = 0` and the saved values
-    /// were dead (D5-15).
+    /// ctor's `num_clouds = 200` and the saved `numClouds` was dead (D5-15).
+    /// The saved `cloudBGActive` only feeds `Main.cloudBGAlpha` in the C# —
+    /// the port's alpha is `rain::Rain::cloud_bg`, which nothing here seeds
+    /// (B8); the countdown below is always re-rolled, exactly like `:2144`.
     ///
     /// The re-roll draws on a dedicated world-seeded stream: the first draw
     /// repeats `:761`'s `weatherCounter` (already armed by
@@ -284,13 +286,14 @@ impl CloudField {
             self.num_clouds = world.num_clouds;
             self.num_clouds_temp = world.num_clouds;
         }
-        // `:2143`: alpha is 1 only for an active bank; the port's alpha is
-        // derived from the same live value at draw time.
-        self.cloud_bg_active = if world.cloud_bg_active >= 1 {
-            1.0
-        } else {
-            0.0
-        };
+        // `:2143`: the C# turns the saved `cloudBGActive` into
+        // `Main.cloudBGAlpha` (1 for an active bank, else 0) and ramps it in
+        // `DrawSurfaceBG` (`Main.cs:59358-59373`). The port's alpha lives on
+        // `Rain` (`rain::Rain::cloud_bg`, `cloud_bg_draw_step`) and nothing
+        // here seeds it; wiring the saved value through needs the install path
+        // (`app/mod.rs`) and `rain.rs` (B8 — outside this file). The
+        // `cloud_bg_active` written below is only the re-rolled countdown,
+        // exactly like `:2144`.
         let mut rng = UnifiedRandom::new((world.seed ^ LOAD_WEATHER_SEED) as i32);
         let _ = rng.next_range(3600, 18000); // `:761`'s weatherCounter draw
         self.cloud_bg_active = -rng.next_range(8640, 86400) as f32; // `:2144`

@@ -14,6 +14,10 @@
 //! - 94 Mana Sickness (`:10318-10327`) — `player.rs`'s scan arm →
 //!   `potions::apply_mana_sickness_arm` (the `DebugOptions.ManaPotionDelay`
 //!   mirror `:10320-10323` stays constants-off).
+//! - The 18 lunar-orb ids 95-100 / 170-181 (`:10342-10461`) — KEEP-ONE:
+//!   they route EXCLUSIVELY to `buff_effects_orbs.rs::apply_orb_arm`
+//!   (`docs/research/W4-g27-orb-keep-one.md`); census-only here, the
+//!   duplicated d74 orb arms are deleted.
 //! - The 19 summon keep-alives 49…386 (`:10486-10808`) —
 //!   `player.rs::SUMMON_BUFF_ARMS` + `run_baby_bird_arm`; the
 //!   `TAIL_CENSUS` table below pins the census per id.
@@ -22,17 +26,17 @@
 //!   flag, the frame counter pair, the light request and the
 //!   above-half-life `DelBuff(j); j--`).
 //!
-//! RNG census: the whole block draws NO `Main.rand` — the orb-tier ladders,
-//! the nebula step and the ice frames are deterministic. (The beetle-orb
+//! RNG census: the whole block draws NO `Main.rand` — the Ice Barrier frames
+//! are deterministic. (The beetle-orb
 //! VISUAL drift `UpdateArmorSets_Always_Beetle` `:16466-16467` draws two
 //! `Next(-100, 101)` per orb per tick but sits OUTSIDE this range — the
 //! unported draw family, recorded in ANALYSIS.)
 //!
 //! Per-tick lifecycle the wiring must honour (`ResetEffects`): `iceBarrier`
-//! `:18446`, `beetleOrbs`/`beetleBuff` `:18501-18502`, `solarShields`
-//! `:18505`, `manaHeat = 1f` `:18593`, the nebula trio `:18755` — all clear
-//! before `UpdateBuffs` (`Player.cs:25491` → `:25566`), so the tier/level
-//! fields here are ASSIGNMENTS (last live slot wins), not accumulations.
+//! `:18446`, `manaHeat = 1f` `:18593` — both clear before `UpdateBuffs`
+//! (`Player.cs:25491` → `:25566`). The orb-tier/level assignments
+//! (`beetleOrbs`/`beetleBuff`/`solarShields` `:18501-18505`, the nebula trio
+//! `:18755`) belong to the keep-one orb module, `buff_effects_orbs.rs`.
 
 /// The per-tick context the arms read besides `buffType`/`buffTime`.
 /// `whoAmI == Main.myPlayer` collapses to true in the single-player port,
@@ -67,9 +71,12 @@ pub struct TailEffectContext {
     pub latest_mana_potion_duration: f32,
 }
 
-/// One tick's accumulated writes of the tail block. Flags OR, damage/regen
-/// stats ADD per slot exactly like the C# chain; the `Option` setters are
-/// assignments (`beetleOrbs = …`, `buffTime[j] = …`, the nebula levels).
+/// One tick's accumulated writes of this module's tail ids (396/62). The
+/// orb-family fields below are the d74 request vocabulary kept for the
+/// canonical 1:1 mapping (`docs/research/W4-g27-orb-keep-one.md`); those
+/// arms live in `buff_effects_orbs.rs`, so this module no longer writes
+/// them, and the flags so set are OR / the stats ADD per slot as the C#
+/// chain does.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct TailEffects {
     /// `DelBuff(j)` (`:10350`/`:10369`/`:10385`/`:10404`/`:10415`/`:10436`/
@@ -127,38 +134,6 @@ pub struct TailEffects {
     pub life_regen: i32,
 }
 
-/// `Player.UpdateBuffs_NebulaBuffs` (`Player.cs:12070-12079`): the level is
-/// `1 + buffType[b] - baseBuffId`; at `buffTime == 2` with level > 1 the
-/// tier steps DOWN (level--, buffType[b]--, buffTime = 480) instead of
-/// expiring. Returns the post-step level; the type/time writes ride the
-/// accumulator (`buff_type_decrement`, `buff_time_set`).
-fn nebula_level_step(e: &mut TailEffects, buff_type: i32, buff_time: i32, base_buff_id: i32) -> i32 {
-    let mut level = 1 + buff_type - base_buff_id; // `:12072`
-    if buff_time == 2 && level > 1 {
-        // `:12073-12078`
-        level -= 1;
-        e.buff_type_decrement = true;
-        e.buff_time_set = Some(480);
-    }
-    level
-}
-
-/// The shared orb-tier ladder of the Beetle Defense (`:10346-10364`),
-/// Solar (`:10381-10399`) and Beetle Might (`:10411-10429`) arms: with a
-/// DIFFERENT non-zero count already up, a higher count drops THIS slot
-/// (`DelBuff(j); j--`), a lower count purges every slot holding the tiers
-/// below it (`DelBuff(m); m--` over `base..=base+num-1`).
-fn orb_tier_ladder(e: &mut TailEffects, orbs: i32, num: i32, base: i32) {
-    if orbs > 0 && orbs != num {
-        if orbs > num {
-            e.delete_buff = true;
-            e.rescan_slot = true;
-        } else {
-            e.clear_buff_range = Some((base, base + num - 1));
-        }
-    }
-}
-
 /// One arm of the `UpdateBuffs` post-debuff tail (`Player.cs:10318-10808`).
 /// Returns `true` when the id is handled HERE (the caller's `else if` chain
 /// stops), `false` for ids outside this wave's missing set — including the
@@ -186,73 +161,6 @@ pub fn apply_tail_effect_arm(
             bonus *= ratio; // `:10336-10339` (the `0f == 0f` arm is always taken)
             e.mana_heat_add += bonus; // `:10340`
         }
-        // `:10342-10376` — Beetle Defense tiers (95-97): the 5-tick pin,
-        // the ladder, then the set gate.
-        95..=97 => {
-            e.buff_time_set = Some(5); // `:10344`
-            let num = 1 + buff_type - 95; // `:10345`
-            orb_tier_ladder(e, ctx.beetle_orbs, num, 95);
-            e.beetle_orbs_set = Some(num); // `:10365`
-            if !ctx.beetle_defense {
-                // `:10366-10371` — no set bonus: zero the count, drop.
-                e.beetle_orbs_set = Some(0);
-                e.delete_buff = true;
-                e.rescan_slot = true;
-            } else {
-                e.beetle_buff = true; // `:10374`
-            }
-        }
-        // `:10377-10407` — Solar Flare shields (170-172): the same ladder
-        // with NO beetleBuff flag on the keep path.
-        170..=172 => {
-            e.buff_time_set = Some(5); // `:10379`
-            let num = 1 + buff_type - 170; // `:10380`
-            orb_tier_ladder(e, ctx.solar_shields, num, 170);
-            e.solar_shields_set = Some(num); // `:10400`
-            if !ctx.set_solar {
-                e.solar_shields_set = Some(0); // `:10403`
-                e.delete_buff = true;
-                e.rescan_slot = true;
-            }
-        }
-        // `:10408-10443` — Beetle Might tiers (98-100): NO time pin; the
-        // damage/speed adds ride the post-ladder count.
-        98..=100 => {
-            let num = 1 + buff_type - 98; // `:10410`
-            orb_tier_ladder(e, ctx.beetle_orbs, num, 98);
-            e.beetle_orbs_set = Some(num); // `:10430`
-            e.melee_damage += 0.1 * num as f32; // `:10431`
-            e.melee_speed += 0.1 * num as f32; // `:10432`
-            if !ctx.beetle_offense {
-                e.beetle_orbs_set = Some(0); // `:10435`
-                e.delete_buff = true;
-                e.rescan_slot = true;
-            } else {
-                e.beetle_buff = true; // `:10441`
-            }
-        }
-        // `:10444-10447` — Nebula Mana tiers (176-178): level only.
-        176..=178 => {
-            let level = nebula_level_step(e, buff_type, buff_time, 176);
-            e.nebula_level_mana = Some(level);
-        }
-        // `:10448-10452` — Nebula Life tiers (173-175): +6 regen per level.
-        173..=175 => {
-            let level = nebula_level_step(e, buff_type, buff_time, 173);
-            e.nebula_level_life = Some(level);
-            e.life_regen += 6 * level; // `:10451`
-        }
-        // `:10453-10461` — Nebula Damage tiers (179-181): +15% per level
-        // to all four classes.
-        179..=181 => {
-            let level = nebula_level_step(e, buff_type, buff_time, 179);
-            e.nebula_level_damage = Some(level);
-            let add = 0.15 * level as f32; // `:10456`
-            e.melee_damage += add; // `:10457`
-            e.ranged_damage += add; // `:10458`
-            e.magic_damage += add; // `:10459`
-            e.minion_damage += add; // `:10460`
-        }
         // `:10462-10485` — Ice Barrier (62): at or below half life the
         // flag + light + frame pair (the endurance +0.25 half already
         // rides the `player.rs` scan arm — NOT duplicated here); above
@@ -279,7 +187,8 @@ pub fn apply_tail_effect_arm(
                 e.rescan_slot = true;
             }
         }
-        // 94 + the 19 summon keep-alives: witness-only, handled elsewhere.
+        // 94 + the 18 lunar-orb ids + the 19 summon keep-alives: witness-only,
+        // handled elsewhere (orb module / player scan / summon arms).
         _ => return false,
     }
     true
@@ -296,34 +205,39 @@ pub enum TailOwner {
     SummonArms,
     /// Split: the endurance half inline, the rest here (Ice Barrier 62).
     SplitIceBarrier,
+    /// The 18 lunar-orb ids (95-100 / 170-181) — `buff_effects_orbs.rs`'s
+    /// `apply_orb_arm` is the sole owner (keep-one,
+    /// `docs/research/W4-g27-orb-keep-one.md`); this module declines them.
+    OrbModule,
 }
 
 /// The full 40-id census of `Player.cs:10318-10808`, in the C# `else if`
 /// chain's verbatim order. One row per id — the per-id witness map: the
 /// `Tail`/`SplitIceBarrier` rows are handled by `apply_tail_effect_arm`,
-/// the rest MUST return `false` there (their live path already exists —
+/// the `OrbModule` rows by `buff_effects_orbs.rs::apply_orb_arm` (keep-one),
+/// and the rest MUST return `false` here (their live path already exists —
 /// a second grant would double-apply).
 pub const TAIL_CENSUS: [(i32, TailOwner); 40] = [
     (94, TailOwner::PlayerScan),   // `:10318` Mana Sickness
     (396, TailOwner::Tail),        // `:10328` Mana Heat
-    (95, TailOwner::Tail),         // `:10342` Beetle Defense I
-    (96, TailOwner::Tail),         //          Beetle Defense II
-    (97, TailOwner::Tail),         //          Beetle Defense III
-    (170, TailOwner::Tail),        // `:10377` Solar Shield I
-    (171, TailOwner::Tail),        //          Solar Shield II
-    (172, TailOwner::Tail),        //          Solar Shield III
-    (98, TailOwner::Tail),         // `:10408` Beetle Might I
-    (99, TailOwner::Tail),         //          Beetle Might II
-    (100, TailOwner::Tail),        //          Beetle Might III
-    (176, TailOwner::Tail),        // `:10444` Nebula Mana I
-    (177, TailOwner::Tail),        //          Nebula Mana II
-    (178, TailOwner::Tail),        //          Nebula Mana III
-    (173, TailOwner::Tail),        // `:10448` Nebula Life I
-    (174, TailOwner::Tail),        //          Nebula Life II
-    (175, TailOwner::Tail),        //          Nebula Life III
-    (179, TailOwner::Tail),        // `:10453` Nebula Damage I
-    (180, TailOwner::Tail),        //          Nebula Damage II
-    (181, TailOwner::Tail),        //          Nebula Damage III
+    (95, TailOwner::OrbModule),    // `:10342` Beetle Defense I
+    (96, TailOwner::OrbModule),    //          Beetle Defense II
+    (97, TailOwner::OrbModule),    //          Beetle Defense III
+    (170, TailOwner::OrbModule),   // `:10377` Solar Shield I
+    (171, TailOwner::OrbModule),   //          Solar Shield II
+    (172, TailOwner::OrbModule),   //          Solar Shield III
+    (98, TailOwner::OrbModule),    // `:10408` Beetle Might I
+    (99, TailOwner::OrbModule),    //          Beetle Might II
+    (100, TailOwner::OrbModule),   //          Beetle Might III
+    (176, TailOwner::OrbModule),   // `:10444` Nebula Mana I
+    (177, TailOwner::OrbModule),   //          Nebula Mana II
+    (178, TailOwner::OrbModule),   //          Nebula Mana III
+    (173, TailOwner::OrbModule),   // `:10448` Nebula Life I
+    (174, TailOwner::OrbModule),   //          Nebula Life II
+    (175, TailOwner::OrbModule),   //          Nebula Life III
+    (179, TailOwner::OrbModule),   // `:10453` Nebula Damage I
+    (180, TailOwner::OrbModule),   //          Nebula Damage II
+    (181, TailOwner::OrbModule),   //          Nebula Damage III
     (62, TailOwner::SplitIceBarrier), // `:10462` Ice Barrier
     (49, TailOwner::SummonArms),   // `:10486` Pygmy
     (83, TailOwner::SummonArms),   // `:10505` Raven

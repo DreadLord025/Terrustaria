@@ -525,30 +525,26 @@ pub(crate) fn style_for_wall(styles: &[RoomStyle], wall_type: u16) -> Option<usi
                 // Style/GetPlatformStyle/GetBookshelfMinMaxSizes, so the
                 // port returns a synthetic index past the slice end and
                 // `style_at` resolves it (see below).
-                return Some(styles.len() + sub_index(s, sub));
+                return Some(styles.len() + sub_index(i, s, sub));
             }
         }
     }
     None
 }
 
-/// The sub-style's position in its parent's `sub_styles` — the synthetic
-/// index `style_for_wall` encodes as `styles.len() + parent_offset + sub`.
-fn sub_index(parent: &RoomStyle, sub: &RoomStyle) -> usize {
-    // Parents have at most 3 sub-styles; encode parent slot * 4 + sub slot
-    // so the synthetic index never collides (max 2 parents per quad).
-    let parent_slot = match parent.style {
-        1 => 0, // Cavern
-        6 => 1, // Hallow
-        8 => 2, // Jungle
-        _ => 3,
-    };
+/// The sub-style's position in its parent's `sub_styles`, encoded as a
+/// synthetic index past the slice: `styles.len() + parent_index * 4 + sub_slot`.
+/// Using the parent's actual position (not its `style` id) keeps every
+/// sub-style parent resolvable; C# returns the sub-style object itself
+/// (`DungeonGenerationStyles.cs:176-181`).
+fn sub_index(parent_index: usize, parent: &RoomStyle, sub: &RoomStyle) -> usize {
+    // Parents have at most 3 sub-styles; a stride of 4 keeps the slots distinct.
     let sub_slot = parent
         .sub_styles
         .iter()
         .position(|s| s.style == sub.style)
         .unwrap_or(0);
-    parent_slot * 4 + sub_slot
+    parent_index * 4 + sub_slot
 }
 
 /// Resolve a `style_for_wall` index (top-level or synthetic sub-style).
@@ -557,19 +553,13 @@ pub(crate) fn style_at<'a>(styles: &'a [RoomStyle], idx: usize) -> &'a RoomStyle
         return &styles[idx];
     }
     let enc = idx - styles.len();
-    let (parent_slot, sub_slot) = (enc / 4, enc % 4);
-    let parent_style = match parent_slot {
-        0 => 1u8,
-        1 => 6,
-        2 => 8,
-        _ => 0,
-    };
-    for s in styles {
-        if s.style == parent_style {
-            return &s.sub_styles[sub_slot];
+    let (parent_index, sub_slot) = (enc / 4, enc % 4);
+    if let Some(parent) = styles.get(parent_index) {
+        if let Some(sub) = parent.sub_styles.get(sub_slot) {
+            return sub;
         }
     }
-    unreachable!("style_for_wall only encodes sub-styles of listed parents")
+    unreachable!("style_for_wall only encodes sub-styles of parents in `styles`")
 }
 
 /// `ItemID.Sets.DerivedPlacementDetails[item].tileStyle` for the platform
@@ -2395,18 +2385,16 @@ fn actually_generate_furniture(
         // placement does not count (the C# falls through to `return false`).
         place_furniture_item(world, r, num3, j, items.bookcase);
     } else if items.chair > -1 && kind == 4 {
-        // `:748-765`
+        // `:748-765` — C# bumps `frameX` unconditionally after `PlaceTile`
+        // (`DungeonGlobalGroundFurniture.cs:753-755`), whether or not the
+        // placement took the cell.
         if r.range(0, 2) == 0 {
             place_furniture_item(world, r, num3, j, items.chair);
-            if let Some((tile, _)) = furniture_tile(items.chair) {
-                if is_active_kind(world, num3, j, tile) {
-                    if let Some(t) = world.tile_mut(num3, j) {
-                        t.frame_x += 18;
-                    }
-                    if let Some(t) = world.tile_mut(num3, j - 1) {
-                        t.frame_x += 18;
-                    }
-                }
+            if let Some(t) = world.tile_mut(num3, j) {
+                t.frame_x += 18;
+            }
+            if let Some(t) = world.tile_mut(num3, j - 1) {
+                t.frame_x += 18;
             }
         } else {
             place_furniture_item(world, r, num3, j, items.chair);
@@ -2521,6 +2509,9 @@ pub(crate) fn ground_furniture(
             while !solid_gen(world, x, k) && k < world.height - 200 {
                 k += 1;
             }
+            // `:224`,`:249` — on a keep iteration C# does `j--` before the call,
+            // so `stricterSpecialCheck` sees the decremented `j`.
+            let strict_special_check = (if keep { j - 1 } else { j }) < attempts / 2;
             actually_generate_furniture(
                 world,
                 fp,
@@ -2532,7 +2523,7 @@ pub(crate) fn ground_furniture(
                 &mut alch,
                 &mut bewitch,
                 &mut candles,
-                j < attempts / 2,
+                strict_special_check,
                 false,
                 r,
             );
