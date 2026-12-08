@@ -6583,10 +6583,56 @@ impl App {
             inventory,
             equip: {
                 let mut equip = inv::EquipSlots::empty();
-                // The saved character's armor first (`Player.LoadPlayer`); the
-                // `TR_ARMOR` env below overrides it so the armor layers stay
-                // screenshotable without a drag-and-drop flow (vanilla equips
-                // through `Player.EquipArmor`).
+                // `Player.cs:55308-55339`: `Deserialize` reads the WHOLE
+                // 20-slot armour array and the 10 dyes from the `.plr`
+                // (`Serialize:54812-54823` writes them back), plus the five
+                // `miscEquips`/`miscDyes` pairs (`:55420-55446`) and the
+                // coin/ammo slots of the 58-entry inventory (`:55343-55362`).
+                // The `.trplayer` sidecar mirrors only the three armour pieces
+                // and the dyes for a file-less session; its overrides follow.
+                // Without this block a world with no sidecar loaded an empty
+                // kit and the next save wrote the empty slots back over the
+                // character file (save-data loss).
+                if let Some(file) = loaded_character.as_ref() {
+                    for (slot, &(kind, prefix, _)) in
+                        equip.armor.iter_mut().zip(file.armor.iter())
+                    {
+                        *slot = plr_inventory_slot(kind, 1, prefix);
+                    }
+                    for (slot, &(kind, prefix, _)) in
+                        equip.dye.iter_mut().zip(file.dye.iter())
+                    {
+                        *slot = plr_inventory_slot(kind, 1, prefix);
+                    }
+                    for (i, &(kind, prefix, dye_kind, dye_prefix)) in
+                        file.misc.iter().enumerate()
+                    {
+                        equip.misc_equips[i] = plr_inventory_slot(kind, 1, prefix);
+                        equip.misc_dyes[i] = plr_inventory_slot(dye_kind, 1, dye_prefix);
+                    }
+                    for (k, &(kind, stack, prefix)) in file
+                        .inventory
+                        .iter()
+                        .skip(INV)
+                        .take(inv::COINS)
+                        .enumerate()
+                    {
+                        equip.coins[k] = plr_inventory_slot(kind, stack, prefix);
+                    }
+                    for (k, &(kind, stack, prefix)) in file
+                        .inventory
+                        .iter()
+                        .skip(INV + inv::COINS)
+                        .take(inv::AMMO)
+                        .enumerate()
+                    {
+                        equip.ammo[k] = plr_inventory_slot(kind, stack, prefix);
+                    }
+                }
+                // The `.trplayer` sidecar's three armour kinds override the
+                // file above; the `TR_ARMOR` env below overrides both so the
+                // armor layers stay screenshotable without a drag-and-drop
+                // flow (vanilla equips through `Player.EquipArmor`).
                 for (slot, kind) in equip.armor.iter_mut().zip(armor_kinds) {
                     if kind != 0 {
                         *slot = ItemSlot {
@@ -6597,32 +6643,9 @@ impl App {
                         };
                     }
                 }
-                // a4 review P2 #2 — the played `.plr`'s accessory row
-                // (`Player.armor[3..10]`, `Serialize:54812-54817`) reaches
-                // the live equip set. The `.trplayer` sidecar mirrors only
-                // the three armor pieces, so without this the Journey kit's
-                // Creative Wings (`armor[3] = 4978`) never equip after a
-                // reload — and `hydrate_from_file`'s `LoadPlayer_LastMinuteFixes`
-                // derivation needs the live carrier to survive the first
-                // tick's `UpdateEquips`. `miscEquips[3]` (the mount slot)
-                // rides the same file. A non-positive type is the C#
-                // `netDefaults(0)` air arm (`plr_inventory_slot`).
-                if let Some(file) = loaded_character.as_ref() {
-                    for (slot, &(kind, prefix, _)) in equip
-                        .armor
-                        .iter_mut()
-                        .skip(3)
-                        .take(7)
-                        .zip(file.armor.iter().skip(3))
-                    {
-                        *slot = plr_inventory_slot(kind, 1, prefix);
-                    }
-                    let (kind, prefix, _, _) = file.misc[3];
-                    equip.misc_equips[3] = plr_inventory_slot(kind, 1, prefix);
-                }
-                // The saved character's dye slots (sidecar v6; each restores as
-                // a single stack — the vanilla keeps dyes at stack 1 in
-                // `Player.dye`, `ItemSlot.cs:1182-1187`).
+                // The `.trplayer` sidecar's dye kinds override the file above
+                // (sidecar v6; each restores as a single stack — the vanilla
+                // keeps dyes at stack 1 in `Player.dye`, `ItemSlot.cs:1182-1187`).
                 for (slot, kind) in equip.dye.iter_mut().zip(dye_kinds) {
                     if kind != 0 {
                         *slot = ItemSlot {
@@ -8280,6 +8303,10 @@ fn build_atlas_inner(
             let mut rebuilt = assets::load_world_sheets(assets_dir, world, &tile_ids, &wall_ids)?;
             rebuilt.extend(static_cache.as_deref().unwrap_or(&[]).iter().cloned());
             rebuilt.push(font_img.0);
+            // The overflow rebuild must keep the resource-pack icons the first
+            // build appended (`resource_pack::icon_images`), or `Lookups::build`
+            // cannot resolve `pack_icons` on an overflowing world.
+            rebuilt.extend(crate::resource_pack::icon_images());
             atlas = Atlas::build_ref(&rebuilt, 8192);
         } else {
             log::warn!("atlas exceeds 8192 px in height; some sheets may be cut off on strict GPUs");
