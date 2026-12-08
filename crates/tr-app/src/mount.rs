@@ -2871,6 +2871,8 @@ impl MountState {
                 if self.kind == 56 || self.kind == 61 {
                     num26 = ((vx * vx + vy * vy).sqrt() * 0.5).clamp(1.0, 2.0);
                 }
+                // `:4354` — the pre-increment frame the 62-65 arm reads.
+                let frame_before = self.frame;
                 self.frame_counter += num26;
                 if self.frame_counter > row.in_air.delay as f32 {
                     self.frame_counter -= row.in_air.delay as f32;
@@ -2881,10 +2883,20 @@ impl MountState {
                 {
                     self.frame = row.in_air.start;
                 }
-                // `:4365-4381` — the 62-65 `frameCounter` 5/6 pin has no rows
-                // in this table (S1-L-9); the post-switch `dashDelay` pin
-                // (`:4507-4510`) is likewise unreachable for them.
-                if self.kind == 4 {
+                // `:4365-4381` — the Chillet family (62-65): the pre-increment
+                // frame seeds the counter, then the 6-tick window pins frame 5.
+                if matches!(self.kind, 62..=65) {
+                    let mut num27 = row.in_air.delay - 1;
+                    if frame_before < 4 {
+                        self.frame_counter = num27 as f32;
+                    }
+                    num27 = 6;
+                    if self.frame_counter < num27 as f32 {
+                        self.frame = 5;
+                    } else {
+                        self.frame_counter = num27 as f32;
+                    }
+                } else if self.kind == 4 {
                     // `:4382-4392` — the Turtle: rising = 3, falling = 6.
                     self.frame = if vy < 0.0 { 3 } else { 6 };
                 } else if self.kind == 52 || self.kind == 55 {
@@ -3024,6 +3036,11 @@ impl MountState {
                 }
             }
             _ => {}
+        }
+        // `:4507-4510` — the Chillet family's dash window pins frame 5 after
+        // the switch (`dashDelay` in -5..-1).
+        if matches!(self.kind, 62..=65) && dash_delay < 0 && dash_delay >= -5 {
+            self.frame = 5;
         }
     }
 
