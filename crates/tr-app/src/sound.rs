@@ -161,12 +161,11 @@ pub fn play_sound(
     }
     // `if (WorldGen.isGeneratingOrLoadingWorld) return null;` +
     // `if (Main.netMode == 2) return null;` (`LegacySoundPlayer.cs:382-388`):
-    // the position-walk's worldgen/server guards — S1-E-24. The unpositioned
-    // `x == -1` path in the C# checks them AFTER the `flag = true` arm, so a
-    // generation-time unpositioned call would still pass; the port's rig
-    // never reaches a worldgen play, so the guards gate the positioned walk
-    // verbatim.
-    if (x != -1.0 || y != -1.0) && (listener.generating_or_loading || listener.server) {
+    // both guards sit INSIDE the `else` of `if (x == -1 || y == -1)`
+    // (`:376-390`), so they gate only the fully positioned walk — a call with
+    // the -1 sentinel in either axis takes the `flag = true` arm first and
+    // bypasses them.
+    if x != -1.0 && y != -1.0 && (listener.generating_or_loading || listener.server) {
         return None;
     }
 
