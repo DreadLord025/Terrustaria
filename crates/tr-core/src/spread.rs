@@ -131,14 +131,34 @@ pub enum ConversionFlavor {
 /// `WorldGen.Convert(i, j, conversionType, tiles: true, walls)`'s
 /// single-cell arm (`:55085-55260`): the flavor's tile/wall maps over the
 /// cell. The SpreadGrass arms call it with `walls: false`.
+///
+/// This entry point has no caller stream: it seeds a private stream from the
+/// world seed for the `ConvertTreeAndGround`/`KillTile` draws. The live
+/// worldgen callers (the infection loops and the remix hallow band) pass the
+/// phase's active stream through `convert_cell_flavor_rng` instead.
 pub fn convert_cell_flavor(world: &mut World, x: i32, y: i32, flavor: ConversionFlavor, walls: bool) {
+    let mut rng = crate::UnifiedRandom::new(world.seed as i32);
+    convert_cell_flavor_rng(world, x, y, flavor, walls, &mut rng);
+}
+
+/// The stream-threaded form of [`convert_cell_flavor`]: the tree cross-kill /
+/// frame rolls ride the caller's `genRand` (`:56317`), matching the C#'s
+/// `Convert_ActuallyConvertTile` draw accounting.
+fn convert_cell_flavor_rng(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    flavor: ConversionFlavor,
+    walls: bool,
+    rng: &mut UnifiedRandom,
+) {
     // `:55087` — the InWorld(1) gate. `tiles` is always true for this
     // wrapper, so the both-halves-off refusal cannot trigger.
     if !in_world(world, x, y, 1) {
         return;
     }
-    let (kind, wall) = match world.tile(x, y) {
-        Some(t) => (t.kind, t.wall),
+    let (kind, wall, frame_y) = match world.tile(x, y) {
+        Some(t) => (t.kind, t.wall, t.frame_y),
         None => return,
     };
     let active = world.tile(x, y).is_some_and(|t| t.active());
@@ -160,16 +180,30 @@ pub fn convert_cell_flavor(world: &mut World, x: i32, y: i32, flavor: Conversion
                     }
                 }
             }
-            // `:55142-55173`/`:55303-55334` — the tile ladder through
-            // `Convert_ActuallyConvertTile` (`:56312-56327`): the active +
-            // different gate, the tree-above validity kill and the re-frame.
-            if let Some(new_kind) = convert_tile(kind, corruption) {
-                actually_convert_tile(world, x, y, kind, active, new_kind);
+            // `:55138-55141`/`:55299-55302` — the torch arm is the FIRST tile
+            // arm of both evil cases: a convertible style restyles to 19
+            // (crimson) / 18 (corruption) through `Convert_ActuallyConvertTorch`
+            // (`:56287-56310`).
+            let conversion_type = if corruption { 1 } else { 4 };
+            if active && kind == 4 && torch_convertible(frame_y as i32 / 22, conversion_type) {
+                let cur = frame_y as i32 / 22;
+                let new_style: i16 = if corruption { 18 } else { 19 };
+                if cur != i32::from(new_style) {
+                    if let Some(t) = world.tile_mut(x, y) {
+                        t.frame_y = new_style * 22;
+                    }
+                    crate::framing::reframe_area(world, x, y, 1, false);
+                }
+            } else if let Some(new_kind) = convert_tile(kind, corruption) {
+                // `:55142-55173`/`:55303-55334` — the tile ladder through
+                // `Convert_ActuallyConvertTile` (`:56312-56327`): the active +
+                // different gate, the tree-above validity kill and the re-frame.
+                actually_convert_tile_rng(world, x, y, kind, active, new_kind, rng);
             }
         }
         // `:55176-55260` — the real type-2 cell (not the GERunner map).
         ConversionFlavor::Hallow => {
-            convert_hallow_cell_halves(world, x, y, true, walls);
+            convert_hallow_cell_halves_rng(world, x, y, true, walls, rng);
         }
     }
 }
@@ -254,9 +288,9 @@ fn nearby_chlorophyte(world: &World, x: i32, y: i32, rng: &mut UnifiedRandom) ->
 
 /// `ChlorophyteDefense` (`:69456-69462`): the remix worlds run the type-10
 /// purge conversion on the defended cell; the normal worlds do nothing.
-fn chlorophyte_defense(world: &mut World, x: i32, y: i32) {
+fn chlorophyte_defense(world: &mut World, x: i32, y: i32, rng: &mut UnifiedRandom) {
     if world.seeds.contains(crate::seeds::SeedFlags::REMIX) {
-        convert_chlorophyte_cell(world, x, y, 10);
+        convert_chlorophyte_cell_rng(world, x, y, 10, rng);
     }
 }
 
@@ -374,7 +408,7 @@ pub fn hard_update_world_gated(
                 && top_ok
                 && can_chlorophyte_grow(world, nx, ny)
             {
-                convert_chlorophyte_cell(world, nx, ny, 8);
+                convert_chlorophyte_cell_rng(world, nx, ny, 8, rng);
             }
         }
         // The 211/346 source arms (`:69661-69701`).
@@ -395,7 +429,7 @@ pub fn hard_update_world_gated(
                         .is_some_and(|t| t.active() && matches!(t.kind, 59 | 60))
                     && can_chlorophyte_grow(world, nx, ny)
                 {
-                    convert_chlorophyte_cell(world, nx, ny, 8);
+                    convert_chlorophyte_cell_rng(world, nx, ny, 8, rng);
                 }
             }
             // The ±6 purge pick (`:69689-69700`): the C#'s `while (flag)`
@@ -410,7 +444,7 @@ pub fn hard_update_world_gated(
             if in_world(world, nx, ny, 2)
                 && world.tile(nx, ny).is_some_and(|t| t.active())
             {
-                convert_chlorophyte_cell(world, nx, ny, 9);
+                convert_chlorophyte_cell_rng(world, nx, ny, 9, rng);
             }
         }
     }
@@ -457,7 +491,7 @@ fn spread_loop(world: &mut World, x: i32, y: i32, conversion_type: u8, rng: &mut
             break;
         }
         if nearby_chlorophyte(world, tx, ty, rng) {
-            chlorophyte_defense(world, tx, ty);
+            chlorophyte_defense(world, tx, ty, rng);
             // The defended cell ends this iteration WITHOUT a re-roll
             // (the C#'s else-arm never runs, `flag2` stays false).
             break;
@@ -479,7 +513,7 @@ fn spread_loop(world: &mut World, x: i32, y: i32, conversion_type: u8, rng: &mut
             break;
         }
         let reroll = rng.next_max(2) == 0;
-        convert_cell_flavor(
+        convert_cell_flavor_rng(
             world,
             tx,
             ty,
@@ -489,6 +523,7 @@ fn spread_loop(world: &mut World, x: i32, y: i32, conversion_type: u8, rng: &mut
                 ConversionFlavor::Crimson
             },
             false,
+            rng,
         );
         if !reroll {
             break;
@@ -521,7 +556,7 @@ fn spread_loop_hallow(world: &mut World, x: i32, y: i32, rng: &mut UnifiedRandom
             break;
         }
         let reroll = rng.next_max(2) == 0;
-        convert_cell_flavor(world, tx, ty, ConversionFlavor::Hallow, false);
+        convert_cell_flavor_rng(world, tx, ty, ConversionFlavor::Hallow, false, rng);
         if !reroll {
             break;
         }
@@ -1264,6 +1299,20 @@ pub fn convert_hallow_cell(world: &mut World, x: i32, y: i32) {
 /// `None` (type 2 draws nothing); the `RainbowSandAndBlackSandWalls` paint
 /// arms are the d1-documented skip.
 pub fn convert_hallow_cell_halves(world: &mut World, x: i32, y: i32, tiles: bool, walls: bool) {
+    let mut rng = crate::UnifiedRandom::new(world.seed as i32);
+    convert_hallow_cell_halves_rng(world, x, y, tiles, walls, &mut rng);
+}
+
+/// The stream-threaded form of `convert_hallow_cell_halves`: the tree
+/// cross-kill / frame rolls ride the caller's `genRand` (`:56317`).
+fn convert_hallow_cell_halves_rng(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    tiles: bool,
+    walls: bool,
+    rng: &mut UnifiedRandom,
+) {
     // `:55087` — the InWorld(1) gate + the both-halves-off refusal.
     if !in_world(world, x, y, 1) || (!tiles && !walls) {
         return;
@@ -1330,7 +1379,7 @@ pub fn convert_hallow_cell_halves(world: &mut World, x: i32, y: i32, tiles: bool
         if let Some(new_kind) = new_kind {
             // `Convert_ActuallyConvertTile` (`:56312-56327`).
             if active && kind != new_kind {
-                try_kill_invalid_tree_above_legacy(world, x, y, new_kind);
+                try_kill_invalid_tree_above(world, x, y, new_kind, rng);
                 if let Some(t) = world.tile_mut(x, y) {
                     t.kind = new_kind;
                 }
@@ -1354,7 +1403,7 @@ pub fn convert_hallow_cell_halves(world: &mut World, x: i32, y: i32, tiles: bool
         .any(|t| t.is_some_and(|t| t.kind == 109))
     {
         if active && kind != 0 {
-            try_kill_invalid_tree_above_legacy(world, x, y, 0);
+            try_kill_invalid_tree_above(world, x, y, 0, rng);
             if let Some(t) = world.tile_mut(x, y) {
                 t.kind = 0;
             }
@@ -1587,6 +1636,19 @@ pub fn convert_sized_chlorophyte(
 /// differs; the re-frame is the `reframe_area` superset (the cleanse/d1
 /// precedent).
 pub fn convert_chlorophyte_cell(world: &mut World, x: i32, y: i32, conversion_type: u8) {
+    let mut rng = crate::UnifiedRandom::new(world.seed as i32);
+    convert_chlorophyte_cell_rng(world, x, y, conversion_type, &mut rng);
+}
+
+/// The stream-threaded form of `convert_chlorophyte_cell`: the tree
+/// cross-kill / frame rolls ride the caller's `genRand` (`:56317`).
+fn convert_chlorophyte_cell_rng(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    conversion_type: u8,
+    rng: &mut UnifiedRandom,
+) {
     let Some(t) = world.tile(x, y) else {
         return;
     };
@@ -1598,7 +1660,7 @@ pub fn convert_chlorophyte_cell(world: &mut World, x: i32, y: i32, conversion_ty
     // Type 8 (`:55665-55670`): `tiles && (type == 59 || type == 60)`.
     if conversion_type == 8 {
         if matches!(kind, 59 | 60) && active && kind != 211 {
-            try_kill_invalid_tree_above_legacy(world, x, y, 211);
+            try_kill_invalid_tree_above(world, x, y, 211, rng);
             if let Some(t) = world.tile_mut(x, y) {
                 t.kind = 211;
             }
@@ -1623,7 +1685,7 @@ pub fn convert_chlorophyte_cell(world: &mut World, x: i32, y: i32, conversion_ty
     };
     if let Some(new_kind) = new_kind {
         if active && kind != new_kind {
-            try_kill_invalid_tree_above_legacy(world, x, y, new_kind);
+            try_kill_invalid_tree_above(world, x, y, new_kind, rng);
             if let Some(t) = world.tile_mut(x, y) {
                 t.kind = new_kind;
             }
@@ -1884,8 +1946,23 @@ pub fn convert_biome_cell(world: &mut World, x: i32, y: i32, conversion_type: u8
 /// The `RainbowSandAndBlackSandWalls` paint arm (`:56319-56323`) is the
 /// d1-documented skip; the `NetMessage` tail is MP-only.
 fn actually_convert_tile(world: &mut World, x: i32, y: i32, kind: u16, active: bool, new_kind: u16) {
+    let mut rng = crate::UnifiedRandom::new(world.seed as i32);
+    actually_convert_tile_rng(world, x, y, kind, active, new_kind, &mut rng);
+}
+
+/// [`actually_convert_tile`] with the caller's stream for the tree cross-kill
+/// / frame rolls (`:56317`).
+fn actually_convert_tile_rng(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    kind: u16,
+    active: bool,
+    new_kind: u16,
+    rng: &mut UnifiedRandom,
+) {
     if active && kind != new_kind {
-        try_kill_invalid_tree_above_legacy(world, x, y, new_kind);
+        try_kill_invalid_tree_above(world, x, y, new_kind, rng);
         if let Some(t) = world.tile_mut(x, y) {
             t.kind = new_kind;
         }
@@ -2177,7 +2254,14 @@ pub fn initialize_hard_mode(world: &mut World, rng: &mut UnifiedRandom) {
                                     || crate::tiledata::SET_CORRUPT.has(t.kind)
                             });
                         if hallow_direct || recruit {
-                            convert_cell_flavor(world, i, j, ConversionFlavor::Hallow, true);
+                            convert_cell_flavor_rng(
+                                world,
+                                i,
+                                j,
+                                ConversionFlavor::Hallow,
+                                true,
+                                rng,
+                            );
                         }
                     }
                 }
@@ -2192,7 +2276,14 @@ pub fn initialize_hard_mode(world: &mut World, rng: &mut UnifiedRandom) {
                                     || crate::tiledata::SET_CORRUPT.has(t.kind)
                             });
                         if hallow_direct || recruit {
-                            convert_cell_flavor(world, k, l, ConversionFlavor::Hallow, true);
+                            convert_cell_flavor_rng(
+                                world,
+                                k,
+                                l,
+                                ConversionFlavor::Hallow,
+                                true,
+                                rng,
+                            );
                         }
                     }
                 }
