@@ -1246,12 +1246,21 @@ fn square_tile_frame(
     world: &mut World,
     x: i32,
     y: i32,
-    no_item: bool,
+    _no_item: bool,
     destroy_object: &mut bool,
     kill: &mut TileKill,
     rng: &mut UnifiedRandom,
     chest_holds_items: &dyn Fn(i32, i32) -> bool,
 ) {
+    // A4-F4 — `WorldGen.SquareTileFrame`/`TileFrame` carry no `noItem`
+    // parameter: the nested `Check*` kills run with the C# default
+    // `noItem: false` (`CheckTree` :54645, `PlantCheck` :80574/:80580,
+    // `CheckAlch` :46090), while `noItem` gates only the hit cell's own
+    // `KillTile_DropItems` (:63860 — that hit-cell gate stays in
+    // `kill_tile_cascading`). Threading the hit cell's flag into this framing
+    // walk suppressed the nested tree/herb loot the C# spawns, so the walk is
+    // always no-item-free.
+    let no_item = false;
     for (dx, dy) in SQUARE_FRAME_ORDER {
         let (cx, cy) = (x + dx, y + dy);
         // `TileFrame` guard (:81330) — no framing within 5 tiles of the edge,
@@ -1475,21 +1484,19 @@ fn square_tile_frame(
         // gated: the C# `noItem` only gates `KillTile_DropItems` for the hit
         // cell (`WorldGen.cs:63552`/`:63860`). The piggy/bowl/lantern drops
         // therefore still spawn under a `noItem` cascade break.
-        if let Some(drop) = plan.drop {
-            kill.object_drops.push(drop);
-        }
-        if !no_item {
-            // The herb event stands for the killed cell's `KillTile_DropItems`
-            // roll (`WorldGen.cs:63860-63864`), so it carries the `noItem`
-            // gate; the pile loot blocks are `Check2x1`/`Check3x2`-level
-            // `Item.NewItem` calls and are not gated (:47130-47245,
-            // :49828-49839).
-            if let Some(herb) = plan.herb_event {
-                kill.herb_events.push(herb);
-            }
-        }
-        if let Some(pile) = plan.pile_event {
-            kill.pile_events.push(pile);
+        //
+        // A4-F1 — the guarded checks' check-level `Item.NewItem` runs AFTER
+        // the destroy loop (`Check2x1` :47108-47116 then the workbench
+        // :47128-47131; `Check3x2` :49418-49431 then the table :49432-49435).
+        // Hold the drop and the pile loot and push them at the C# position
+        // below; the unguarded checks keep their pre-loop order.
+        let check_drop = plan.drop;
+        let check_pile = plan.pile_event;
+        // A4-F4 — a herb killed by this framing walk is a nested `KillTile`
+        // with the C# default `noItem: false` (`CheckAlch` :46090), so it is
+        // never suppressed by the hit cell's `noItem`.
+        if let Some(herb) = plan.herb_event {
+            kill.herb_events.push(herb);
         }
         // `CheckChand`'s Pigronata loot block is likewise a `Check*`-level
         // `Item.NewItem` family (:52880-52963) — not `noItem`-gated.
@@ -1531,7 +1538,25 @@ fn square_tile_frame(
                 chest_holds_items,
             );
             *destroy_object = false;
+            // A4-F1 — the guarded check's own `Item.NewItem` follows the
+            // destroy loop in C# (`Check2x1` :47128-47131, `Check3x2`
+            // :49432-49435), so the table/bench/pile-loot spawn lands after
+            // the nested kills' drops.
+            if let Some(drop) = check_drop {
+                kill.object_drops.push(drop);
+            }
+            if let Some(pile) = check_pile {
+                kill.pile_events.push(pile);
+            }
         } else {
+            // The unguarded checks kill their single cell directly; their
+            // check-level record (if any) keeps the pre-loop order.
+            if let Some(drop) = check_drop {
+                kill.object_drops.push(drop);
+            }
+            if let Some(pile) = check_pile {
+                kill.pile_events.push(pile);
+            }
             kill_plan_cells(
                 world,
                 &plan.cells,
