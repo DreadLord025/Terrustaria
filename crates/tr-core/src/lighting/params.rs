@@ -33,13 +33,16 @@ impl LightMode {
         }
     }
 
-    /// Wraps around; `F2` in the app uses this.
+    /// `F2` in the app uses this: `Lighting.NextLightMode` bumps the mode and
+    /// resets the undefined value `4` to `White` (`Lighting.cs:165-173`), so
+    /// after `Trippy` the cycle returns to `White`, not `Color` (`Color` is
+    /// only reachable at boot/settings).
     pub fn next(self) -> Self {
         match self {
             LightMode::Color => LightMode::White,
             LightMode::White => LightMode::Retro,
             LightMode::Retro => LightMode::Trippy,
-            LightMode::Trippy => LightMode::Color,
+            LightMode::Trippy => LightMode::White,
         }
     }
 }
