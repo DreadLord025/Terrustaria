@@ -467,11 +467,20 @@ impl ItemDropDatabase {
         }
     }
 
-    /// `RemoveFromMultipleNPCs` — the last registered rule per id.
-    pub fn remove_from_multiple(&mut self, net_ids: &[i32]) {
+    /// `RemoveFromMultipleNPCs` (`ItemDropDatabase.cs:108-116`): removes the
+    /// EXACT registered `entry` (the C# `List.Remove(entry)` reference match)
+    /// wherever it sits in each id's list — not whichever rule happened to be
+    /// registered last.
+    pub fn remove_from_multiple(&mut self, net_ids: &[i32], entry: &dyn ItemDropRule) {
         for id in net_ids {
             if let Some(list) = self.rules.get_mut(id) {
-                list.pop();
+                if let Some(pos) = list.iter().position(|rule| {
+                    let registered: *const dyn ItemDropRule = rule.as_ref();
+                    let wanted: *const dyn ItemDropRule = entry;
+                    std::ptr::eq(registered, wanted)
+                }) {
+                    list.remove(pos);
+                }
             }
         }
     }
@@ -1332,6 +1341,21 @@ impl ItemDropRule for DropLocalPerClientAndResetsMoney {
             }
         }
     }
+
+    /// `CommonDrop.ReportDroprates` (`CommonDrop.cs:50-56`), inherited by
+    /// `DropLocalPerClientAndResetsNPCMoneyTo0` (the class overrides only
+    /// `CanDrop`/`TryDroppingItem`): rate `1 / chanceDenominator * parent`,
+    /// the row's item and stack range, then the chains at the rule's own rate.
+    fn report_droprates(&self, drops: &mut Vec<DropRateInfo>, feed: &DropRateInfoChainFeed) {
+        let num = 1.0 / self.chance_denominator as f32;
+        drops.push(DropRateInfo {
+            item_id: self.item,
+            stack_min: self.amount_min,
+            stack_max: self.amount_max,
+            drop_rate: num * feed.parent_droprate_chance,
+        });
+        report_chained_rules(self.chained_rules(), num, drops, feed);
+    }
 }
 impl_chains!(DropLocalPerClientAndResetsMoney);
 
@@ -1485,6 +1509,15 @@ impl_chains!(DropBasedOnExtraGel);
 /// The `OnSuccess`/`OnFailedRoll`/`OnFailedConditions` chain builders as a
 /// trait so they are callable on `Box<ConcreteRule>` and `Box<dyn
 /// ItemDropRule>` alike (the C# extension methods on `IItemDropRule`).
+///
+/// Deliberate divergence (F8): the C# extension methods append to `rule` and
+/// `return ruleToChain` (`Chains.cs:93-109`), so a fluent reuse sees the NEW
+/// chained rule. A Rust `Box<Self>` receiver cannot return a different erased
+/// `Box<dyn ItemDropRule>` without losing `Self`, so these return the PARENT
+/// (the rule that received the chain). Discard the result when the C# result
+/// is unused; to keep chaining on the sub-rule, use the sub-rule's own handle
+/// or the free [`chain_on_success`]/[`chain_on_failed_roll`]/
+/// [`chain_on_failed_conditions`] builders' root.
 pub trait ChainSugar {
     fn on_failed_roll(self: Box<Self>, rule: Box<dyn ItemDropRule>) -> Box<dyn ItemDropRule>;
     fn on_success(self: Box<Self>, rule: Box<dyn ItemDropRule>) -> Box<dyn ItemDropRule>;
@@ -1521,6 +1554,12 @@ impl<T: ItemDropRule + 'static> ChainSugar for T {
 /// The erased-rule chain builders (the C# extension methods
 /// `Chains.OnSuccess`/`OnFailedRoll`/`OnFailedConditions` over `IItemDropRule`
 /// references; the `self: Box<Self>` receivers do not erase across `dyn`).
+///
+/// These return the PARENT (`rule`) so a builder chain keeps the root to
+/// register — the C# methods `return ruleToChain` instead (`Chains.cs:93-109`).
+/// That is why the generated table nests them
+/// (`chain_on_failed_roll(chain_on_failed_roll(root, a), b)`) and stays
+/// equivalent to the C# even though the returned object differs.
 pub fn chain_on_success(
     mut rule: Box<dyn ItemDropRule>,
     sub: Box<dyn ItemDropRule>,
@@ -2128,6 +2167,14 @@ impl ItemDropRule for DropPerPlayerOnThePlayer {
         // the PLAIN `rng.Next(chanceDenominator) < chanceNumerator`
         // (`CommonCode.cs:45/:51` — NOT RollLuck), and the CommonCode
         // tail zeroes `npc.value` unconditionally (`CommonCode.cs:55`).
+        //
+        // The loop below is the single-player arm: `netMode != 2` takes ONE
+        // plain `Next(chanceDenominator)` roll (`CommonCode.cs:52-54`), which
+        // `active_players == 1` reproduces exactly (the live SP death path
+        // passes 1). The server arm's 255-slot
+        // `player.active && npc.playerInteraction[i]` walk (`:44-50`) is not
+        // modelled: `DropAttemptInfo` carries no net-mode/player-interaction
+        // snapshot and net play does not drive loot yet.
         let stack = info.rng.next_range(self.amount_min, self.amount_max + 1);
         let mut hit = false;
         for _ in 0..info.active_players {
@@ -2157,6 +2204,21 @@ impl ItemDropRule for DropPerPlayerOnThePlayer {
         DropAttemptResult {
             state: DropResultState::Success,
         }
+    }
+
+    /// `CommonDrop.ReportDroprates` (`CommonDrop.cs:50-56`), inherited by
+    /// `DropPerPlayerOnThePlayer` (the class overrides only
+    /// `CanDrop`/`TryDroppingItem`): rate `1 / chanceDenominator * parent`,
+    /// the row's item and stack range, then the chains at the rule's own rate.
+    fn report_droprates(&self, drops: &mut Vec<DropRateInfo>, feed: &DropRateInfoChainFeed) {
+        let num = 1.0 / self.chance_denominator as f32;
+        drops.push(DropRateInfo {
+            item_id: self.item,
+            stack_min: self.amount_min,
+            stack_max: self.amount_max,
+            drop_rate: num * feed.parent_droprate_chance,
+        });
+        report_chained_rules(self.chained_rules(), num, drops, feed);
     }
 }
 impl_chains!(DropPerPlayerOnThePlayer);
