@@ -5062,7 +5062,9 @@ impl App {
         }
         // The ctx-3 arms are the world-chest panel's (`chest >= 0`) — banks
         // keep the STORE-1 panel and no cursor-8/9 shift route (the recorded
-        // panel-fidelity deviation; `TryPlacingInChest` refuses banks too).
+        // panel-fidelity deviation: the port's `try_placing_from` refuses
+        // banks, whereas the C# `TryPlacingInChest` deposits into the open
+        // bank via `GetCurrentContainer`).
         // While a shop is open the shop grid owns the (73, 258) rect, so the
         // chest-cell probe stands down (the chest panel does not draw).
         if chest >= 0 && !self.crafting_open && self.shop_npc.is_none() {
@@ -5084,6 +5086,15 @@ impl App {
                     self.cursor_override = CURSOR_TO_CHEST;
                 }
             }
+            return;
+        }
+        // An open BANK (`chest -2..-5`) is an open container: the C# ctx-0 arm
+        // deposits via `TryPlacingInChest` → `GetCurrentContainer`
+        // (`ItemSlot.cs:680-689`, `Player.cs:33492-33502`). The port's
+        // `try_placing_from` refuses banks (the unported bank-store follow-up),
+        // so the trash/sell tail below must NOT fire — it would dump the held
+        // stack into the trash and destroy the previous trash item (item loss).
+        if chest != crate::bank::CHEST_CLOSED {
             return;
         }
         // The tail arm — `GetAlternateClickAction`'s else-chain close

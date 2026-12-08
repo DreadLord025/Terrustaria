@@ -1758,22 +1758,10 @@ pub(crate) fn tick_open(app: &mut App) {
     if let Some(p) = app.player.as_mut() {
         p.prev_synced_chest = p.chest;
     }
-    // W4-g56 — `Player.ChestChangeEvents` (`Player.cs:28760-28775`, the
-    // `:25384` call): a change to a WORLD chest (`lastChest != chest && chest
-    // >= 0`) arms `ItemSlot.forceClearGlowsOnChest` (`:28771`), consumed by
-    // the next glow decay. The bank values (−2..−5) never arm it (the C#
-    // `chest >= 0` gate); the gas-trap / big-mimic halves (`:28766`/:28770`)
-    // are unported. `lastChest` updates every tick.
-    let (cur_chest, last_chest) = app
-        .player
-        .as_ref()
-        .map_or((-1, -1), |p| (p.chest, p.last_chest));
-    if last_chest != cur_chest && cur_chest >= 0 {
-        app.slot_glow.force_clear_chest = true;
-    }
-    if let Some(p) = app.player.as_mut() {
-        p.last_chest = p.chest;
-    }
+    // The `ChestChangeEvents` open/close edges + the `lastChest` latch are
+    // owned by [`chest_change_events`] (the `Player.cs:25384` call runs after
+    // this `:25290` `HandleBeingInChestRange`, so the latch lands once, after
+    // both edge probes) — not duplicated here.
 }
 
 /// `:31080-31090` — the force close: `chest = -1`. Returns the legacy sound
@@ -1819,8 +1807,10 @@ pub(crate) fn chest_change_events(app: &mut App) {
     }
     // `:28768-28772`: the open edge — `GasTrapCheck` (the gas-trap item 5346,
     // `Projectile.cs:41242-41290`) is unported (no gas-trap projectile family);
-    // `ItemSlot.forceClearGlowsOnChest` is a render flag with no port target.
-    // Both are cited skips (ANALYSIS "The key-summon (W4-g61)").
+    // `ItemSlot.forceClearGlowsOnChest` arms the next glow decay.
+    if chest != last_chest && chest >= 0 {
+        app.slot_glow.force_clear_chest = true;
+    }
     if let Some(p) = app.player.as_mut() {
         p.last_chest = p.chest; // `:28773`
     }
@@ -2067,7 +2057,7 @@ fn in_interaction_range_to_multi_tile_hitbox(
     // 20 cap, S1-P-i43), not the frozen 5/3 defaults.
     let (reach_x, reach_y) = p.tile_interaction_reach();
     let lx = (p.x / 16.0) as i32 - reach_x;
-    let hx = ((p.x + player::WIDTH) / 16.0).ceil() as i32 - 1 + reach_x;
+    let hx = ((p.x + p.width) / 16.0).ceil() as i32 - 1 + reach_x;
     let ly = (p.y / 16.0) as i32 - reach_y;
     let hy = ((p.y + p.height) / 16.0).ceil() as i32 - 1 + reach_y;
     (lx..=hx).contains(&tx) && (ly..=hy).contains(&ty)
