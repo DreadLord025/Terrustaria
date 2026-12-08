@@ -25,10 +25,11 @@ pub(crate) struct WorldUpdateStepper {
     /// — the C#'s early `return` from a paused `Update` (`Main.cs:17197-17199`)
     /// never reaches the `:17278` gate, so an in-game-paused frame freezes it.
     pub(crate) step_held_count: u32,
-    /// `DrawnThisUpdate` (`:9`): false at a step's head (`Main.cs:17747`),
-    /// true on the draw side (`Main.cs:62478`). Its C# consumer (the dust
-    /// pass) is unported, so nothing reads it yet — the flag is still pinned
-    /// 1:1 for the behaviour.
+    /// `DrawnThisUpdate` (`:9`): false at a step's head (`Main.cs:17747`,
+    /// port `app/frame/world.rs`), true on the draw side (`Main.cs:62478`,
+    /// port `app/frame.rs`). Read inverted by the `FocusHelper.Allow*` gates
+    /// (`FocusHelper.cs:27-39`) — the port's dust and inferno-ring effect
+    /// gates in `app/frame/draw.rs`.
     pub(crate) drawn_this_update: bool,
 }
 
