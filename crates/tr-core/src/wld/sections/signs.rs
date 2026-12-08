@@ -23,7 +23,9 @@
 //!
 //! The file is untrusted input: a count above `Sign.maxSigns`, a sign whose
 //! text prefix overruns, or any short read is refused rather than trusted,
-//! and no record pre-allocates from a hostile length.
+//! and no record pre-allocates from a hostile length. A negative count is
+//! **not** refused: the C# `for (i = 0; i < num; i++)` runs zero times for
+//! it (`WorldFile.cs:2832`), i.e. "no signs", and the load continues.
 
 use super::{SectionData, SectionPayload};
 use crate::binio::{Reader, Writer};
@@ -61,9 +63,12 @@ pub fn implemented() -> bool {
 /// live in [`apply_loaded`].
 pub fn read(r: &mut Reader, _version: i32) -> Option<Vec<WldSign>> {
     let count = r.i16()?;
-    if !(0..=MAX_SIGNS).contains(&count) {
+    if count > MAX_SIGNS {
         return None; // `Main.sign[i]` has 32 000 slots (`LoadSigns:2841`)
     }
+    // A negative count is "no signs": `for (i = 0; i < num; i++)`
+    // (`WorldFile.cs:2832`) runs zero times, then the tail pass nulls every
+    // slot — the port's empty store.
     let mut signs: Vec<WldSign> = Vec::new();
     for _ in 0..count {
         signs.push(WldSign {
