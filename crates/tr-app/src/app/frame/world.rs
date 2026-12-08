@@ -930,13 +930,13 @@ impl App {
     }
 
     /// W4-c39 — `SkyManager.Update` (`Main.cs:17139`, `SkyManager.cs:24-46`):
-    /// the two event skies step `max(1, dayRate)` times per 60 Hz tick. The
-    /// lantern sky reads `LanternNight.LanternsUp`; the party sky's opacity
-    /// ramps toward the town-NPC presence (`SceneState.cs:106`). The
-    /// activation edges ride the schedulers' UpdateTime (weather.rs).
+    /// the party sky steps `max(1, dayRate)` times per 60 Hz tick; its
+    /// opacity ramps toward the town-NPC presence (`SceneState.cs:106`).
+    /// The lantern sky is f40's `render/lantern_sky.rs` (dropped from this
+    /// half at the merge, research/114 §1b). The activation edges ride the
+    /// schedulers' UpdateTime (weather.rs).
     fn event_skies_phase(&mut self, dt: f32) {
         self.phase("event_skies");
-        let lanterns_up = crate::world_events::lanterns_up(&self.world_events);
         let wind = self.wind.speed_current;
         let day_rate = self.world.day_rate();
         let town_present = self.scene_metrics.town_npc_count > 0;
@@ -956,7 +956,6 @@ impl App {
         while self.event_skies_accumulator >= STEP {
             self.event_skies_accumulator -= STEP;
             for _ in 0..day_rate.max(1) {
-                self.event_skies.update_lanterns(lanterns_up, wind, &ctx);
                 self.event_skies.update_party(day_rate, wind, &ctx);
             }
         }

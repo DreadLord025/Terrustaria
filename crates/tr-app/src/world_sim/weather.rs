@@ -471,11 +471,12 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
                 &mut app.world_events,
                 lantern_can_persist,
             );
-        // W4-c39 — the `SkyManager.Activate/Deactivate` edges
-        // (`LanternNight.cs:133-150`, `BirthdayParty.cs:185-197`): the
-        // lanterns-up / party-up flip regenerates (or starts leaving) the
-        // matching sky. The per-tick sky update rides the frame's
-        // `event_skies_phase` (the `SkyManager.Update` slot).
+        // W4-c39 — the `SkyManager.Activate/Deactivate` edge for the party
+        // sky (`BirthdayParty.cs:185-197`): the party-up flip regenerates
+        // (or starts leaving) the balloon field. The lantern half is f40's
+        // `lantern_sky` (activated by the f40 block below). The per-tick
+        // sky update rides the frame's `event_skies_phase` (the
+        // `SkyManager.Update` slot).
         let sky_ctx = crate::event_skies::SkyCtx {
             screen_position_y: app.camera.y - scr_h * 0.5 / app.zoom,
             screen_height: scr_h,
@@ -483,13 +484,6 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
             max_tiles_y: world.height,
             world_surface: world.world_surface,
         };
-        if let Some(up) = lantern_edge {
-            if up {
-                app.event_skies.activate_lanterns(&sky_ctx);
-            } else {
-                app.event_skies.deactivate_lanterns();
-            }
-        }
         if let Some(up) = party_edge {
             if up {
                 app.event_skies.activate_party(&sky_ctx);
