@@ -215,8 +215,22 @@ pub fn antlion_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut Unifi
         let num277 = (cx / 16.0) as i32;
         let num278 = ((npc.y + h + 8.0) / 16.0) as i32;
         if flag28 {
+            // `NPC.cs:24459` — `Collision.CanHit(this, player5)` walks the
+            // Bresenham line between the full NPC/player boxes' centre tiles
+            // (`projectile::can_hit`), unlike the FlyingAntlion's `:30932`
+            // 1×1-centre `CanHit` and this module's other `CanHitLine` call.
             if crate::npc_ai_bat::global_firing_distance_check(npc.center(), player.center())
-                && crate::projectile::can_hit_line(world, cx, cy, 1.0, 1.0, player.center().0, player.center().1, 1.0, 1.0)
+                && crate::projectile::can_hit(
+                    world,
+                    npc.x,
+                    npc.y,
+                    w,
+                    h,
+                    player.x,
+                    player.y,
+                    player.width,
+                    player.height,
+                )
             {
                 npc.ai[0] = 200.0;
                 npc.wants_hostile_shot_ai.push(HostileShotAi {
