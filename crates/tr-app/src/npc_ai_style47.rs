@@ -232,10 +232,14 @@ pub(crate) fn ai_047_golem_fist(npc: &mut Npc, world: &World, player: &Player) {
     // `:19451-19502` — the state-3 hover is dead in the vanilla AI (no
     // code sets `ai[0] = 3` for the fists) and is not carried (ANALYSIS).
 
-    // The raw `noTileCollide`/`noGravity` step + the off-world kill — the
-    // `update_golem` shared-tail shape the fists rode pre-axis.
-    npc.facing = if npc.vx >= 0.0 { 1 } else { -1 };
-    npc.sprite_dir = npc.facing;
+    // The raw `noTileCollide`/`noGravity` step — the `update_golem`
+    // shared-tail shape the fists rode pre-axis. `AI_047_GolemFist` never
+    // writes `direction`/`spriteDirection` (the `TargetClosest` calls own
+    // `facing`; `sprite_dir` keeps the ctor's `-1`, `NPC.cs:6515`), so the
+    // pre-axis velocity-sign facing write is dropped. The off-world kill
+    // below is port-local: no C# counterpart was found (`NPC.cs`/`Main.cs`;
+    // audit B4 is ambiguous about a `Main.UpdateNPCs` site), so it is kept
+    // only as the golem family's standing guard.
     npc.x += npc.vx;
     npc.y += npc.vy;
     if npc.y > world.height as f32 * TILE_PX + 400.0 {
