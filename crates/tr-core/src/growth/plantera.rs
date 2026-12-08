@@ -143,9 +143,12 @@ pub fn generate_plantera_bulb_on_all_mechs_defeated(
     let underworld = height - 200; // `Main.UnderworldLayer` (`Main.cs:2790`)
     let rect_w = x1 - x0;
     let rect_h = underworld - y0;
-    if rect_w <= 0 || rect_h <= 0 {
-        return false;
-    }
+    // No degenerate-band guard: the C# builds `new Rectangle(x0, y0, x1-x0,
+    // UnderworldLayer-y0)` and draws `Next(Width)`/`Next(Height)` from it
+    // (`:74130-74140`); once a band is negative, `UnifiedRandom.Next` throws
+    // `ArgumentOutOfRangeException` (`UnifiedRandom.cs:136-139`). `next_max`
+    // asserts on the same negative bound, so a degenerate world aborts the
+    // event exactly where the C# throws instead of returning `false`.
     let mut num4 = 2500;
     while num4 > 0 {
         let force_bulb = num4 < 500;
