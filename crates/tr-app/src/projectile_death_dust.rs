@@ -91,9 +91,12 @@ fn lerp_color(a: Color, b: Color, t: f32) -> Color {
     Color::new(l(a.r, b.r), l(a.g, b.g), l(a.b, b.b), l(a.a, b.a))
 }
 
-/// `Vector2.Normalize` with the zero guard the walking arms rely on (the C#
-/// `vector53.Normalize()` on a zero vector leaves it zero in XNA's
-/// `Normalize` — the port's `normalize_or_zero` matches).
+/// `Vector2.Normalize` with a zero guard for the walking arms. The C# sites it
+/// covers (507/508, 385, 417, 661) call XNA's `Normalize` unguarded, which
+/// divides by the length and yields `NaN` for an exactly-zero vector — NOT
+/// zero. The port's `normalize_or_zero` maps that single case to `(0, 0)`, a
+/// deliberate divergence: the C# NaN would instead cull the dust on the
+/// rectangle cast.
 fn safe_normalize(v: Vec2) -> Vec2 {
     v.normalize_or_zero()
 }
@@ -110,18 +113,10 @@ fn lerp_vec(a: Vec2, b: Vec2, t: f32) -> Vec2 {
     a + (b - a) * t
 }
 
-/// `Vector2.RotatedBy(angle)` about the origin (XNA): the float cos/sin spin —
-/// the 385 ring's per-spoke rotation.
-fn rotate_vec(v: Vec2, angle: f32) -> Vec2 {
-    let (s, c) = angle.sin_cos();
-    Vec2::new(v.x * c - v.y * s, v.x * s + v.y * c)
-}
-
 /// `Utils.RotatedBy(radians)` (`Utils.cs:1675-1684`, centre = 0): the cos/sin
 /// run in DOUBLE of the widened float angle, cast back to f32, then the f32
-/// component multiply-add — the firework rings' per-spoke spin (the
-/// `projectile_ai_empress::rotated_by` precision order, distinct from the
-/// f32-native [`rotate_vec`] the 385 arm keeps).
+/// component multiply-add — the firework rings' and the 385 ring's per-spoke
+/// spin (the C# `.RotatedBy(angle)` binds the `double` overload).
 fn rotated_by(v: Vec2, angle: f32) -> Vec2 {
     let c = (angle as f64).cos() as f32;
     let s = (angle as f64).sin() as f32;
@@ -1296,7 +1291,7 @@ fn death_bursts(
             let base_vec = safe_normalize(s.vel) * Vec2::new(s.w as f32 / 2.0, s.h as f32) * 0.75;
             for i in 0..num437 {
                 let angle = (i - (num437 / 2 - 1)) as f32 * (std::f32::consts::PI * 2.0) / num437 as f32;
-                let v49 = rotate_vec(base_vec, angle) + center;
+                let v49 = rotated_by(base_vec, angle) + center;
                 let v50 = v49 - center;
                 let idx = dust.new_dust(rng, ctx, world, v49 + v50, 0, 0, 172, v50.x * 2.0, v50.y * 2.0, 100, Color::default(), 1.4);
                 let d = dust.slot_mut(idx);
@@ -3536,6 +3531,9 @@ fn death_bursts(
         // 1 fadeIn 1.5 noGravity colour (255,255,255,0)×0.3, vel×0.7,
         // position += vel×5; then 3 gore-Direct 1008 rows (the
         // NextFloatDirection scale + the kicks, vel×4 body skipped).
+        // NOTE: g16's `kill712_gores` exists for this same site but is not in
+        // `gore_death_arms`; this inline census MUST drop once that is wired
+        // (otherwise the 3 gore rows double-feed ×3).
         712 => {
             let center = Vec2::new(s.pos.x + s.w as f32 * 0.5, s.pos.y + s.h as f32 * 0.5);
             let count = rng.next_range(6, 12);
@@ -3759,10 +3757,9 @@ fn death_bursts(
         // `:75684-75712` — the 12 sparkle ring: 7× dust-58 speed vel×0.1
         // alpha 150 scale 0.8; a num+=0.125 ring (8) of dust-278 Perfect
         // CornflowerBlue (tenth-anniversary → HotPink A/=2) + a num+=0.25
-        // ring (4) Gold; the screen-gated 7-gore loop (the on-screen test
-        // folds true for the local pool — the corpse is on screen at death,
-        // recorded). The damage<100 extra burst (10 dust-57 + 3 gores) is
-        // the 12's own tail.
+        // ring (4) Gold; the screen-gated 7-gore loop (`:75704-75710`). The
+        // damage<100 extra burst (10 dust-57 + 3 gores) is unreachable
+        // (`:75736`), so it is not ported.
         12 => {
             let center = Vec2::new(s.pos.x + s.w as f32 * 0.5, s.pos.y + s.h as f32 * 0.5);
             let anniversary = world.seeds.contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY);
@@ -3791,14 +3788,25 @@ fn death_bursts(
                 dust.slot_mut(idx).no_gravity = true;
                 num += 0.25;
             }
-            // The screen-gated 7 gores (the on-screen fold): each a
-            // CircularEdge(0.5,0.5) unit NextFloat, the SelectRandom
-            // (16,17×7) type, the kicks.
-            for _ in 0..7 {
-                let _ = rng.next_float();
-                let _ = rng.next_from_slice(&[16, 17, 17, 17, 17, 17, 17, 17]);
-                let _ = rng.next_range(10, 31);
-                let _ = rng.next_range(-20, 21);
+            // `:75704-75710` — the 7 gores are gated on the int-truncated
+            // padded-screen hitbox (`CenteredRectangle(screenPosition + size/2,
+            // size + 400)`: left/top = screenPosition − 200). Same predicate as
+            // `ProjectilePool::trail_on_screen`; an off-screen death skips the
+            // whole 4-draw ×7 block.
+            let rx = (ctx.screen_position.x - 200.0) as i32;
+            let ry = (ctx.screen_position.y - 200.0) as i32;
+            let rw = (ctx.screen_size.x + 400.0) as i32;
+            let rh = (ctx.screen_size.y + 400.0) as i32;
+            let hx = s.pos.x as i32;
+            let hy = s.pos.y as i32;
+            let on_screen = hx < rx + rw && hx + s.w > rx && hy < ry + rh && hy + s.h > ry;
+            if on_screen {
+                for _ in 0..7 {
+                    let _ = rng.next_float();
+                    let _ = rng.next_from_slice(&[16, 17, 17, 17, 17, 17, 17, 17]);
+                    let _ = rng.next_range(10, 31);
+                    let _ = rng.next_range(-20, 21);
+                }
             }
             // (The C# `damage < 100` block is unreachable: type 12 already
             // took the `type == 12 || type == 955` branch, `:75736`.)
@@ -3847,8 +3855,10 @@ fn death_bursts(
                 d.velocity.y += rng.next_range(-50, 51) as f32 * 0.05;
                 d.scale *= 1.0 + rng.next_range(-30, 31) as f32 * 0.01;
             }
-            // MERGER DROP (346 §2c hunk 27): the 284 confetti gores are g16's
-            // kill284_confetti - live body carries the 10-draw ladder ×5.
+            // MERGER DROP (346 §2c hunk 27): the 284 confetti gores live in
+            // g16's `kill284_confetti`, which is DEFINED-ONLY — it has no
+            // `gore_death_arms` dispatcher arm yet, so its 10-draw ladder ×5
+            // is NOT on the UpdateProjectiles stream today.
         }
         // `:76000-76018` — the 286 ExplodingBullet: 7× dust-31 alpha 100
         // scale 1.5; 3 PAIRS dust-6 alpha 100 (scale 2.5 noGravity vel×3,
@@ -3867,8 +3877,9 @@ fn death_bursts(
                 let idx = dust.new_dust(rng, ctx, world, s.pos, s.w, s.h, 6, 0.0, 0.0, 100, Color::default(), 1.5);
                 dust.slot_mut(idx).velocity *= 2.0;
             }
-            // MERGER DROP (346 §2c hunk 28): the 286 gore row is g16's
-            // kill286_gore - live body carries the type+kicks+nudges.
+            // MERGER DROP (346 §2c hunk 28): the 286 gore row lives in g16's
+            // `kill286_gore`, which is DEFINED-ONLY — not in `gore_death_arms`
+            // yet, so the type+kicks+nudges draws are NOT on the stream today.
         }
         // `:76308-76330` — the 41 Hellfire: 10× dust-31 alpha 100 scale
         // 1.5; 5 PAIRS dust-6 alpha 100 (scale 2.5 noGravity vel×3, then
@@ -3888,8 +3899,9 @@ fn death_bursts(
                 let idx = dust.new_dust(rng, ctx, world, s.pos, s.w, s.h, 6, 0.0, 0.0, 100, Color::default(), 1.5);
                 dust.slot_mut(idx).velocity *= 2.0;
             }
-            // MERGER DROP (346 §2c hunk 29): the 41 gore pair is g16's
-            // kill41_gores - live body carries the type+kicks+nudges ×2.
+            // MERGER DROP (346 §2c hunk 29): the 41 gore pair lives in g16's
+            // `kill41_gores`, which is DEFINED-ONLY — not in `gore_death_arms`
+            // yet, so its type+kicks+nudges ×2 are NOT on the stream today.
         }
         // `:75684-75712` — the 955: the 12 sparkle ring WITHOUT the
         // damage<100 extra burst (7 dust-58 + 8 CornflowerBlue/HotPink +
