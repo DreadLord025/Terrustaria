@@ -1133,7 +1133,19 @@ pub fn draw(
     if scrollbar_attaches(l.list[3], content_h) {
         // `UIScrollbar.DrawSelf` (`:103-124`) draws the handle at the live
         // `_viewPosition` — the same value `UIList.cs:181` lifts the rows by.
-        panel::draw_scrollbar(r, lookups, l.scrollbar, l.list[3], content_h, l.scroll, false);
+        // `UICharacterSelect.cs:54` is a default `new UIScrollbar()` (Blue
+        // `"Images/UI/Scrollbar"`, `UIScrollbar.cs:56-66`), not Scrollbar2.
+        panel::draw_scrollbar_themed(
+            r,
+            lookups,
+            l.scrollbar,
+            l.list[3],
+            content_h,
+            l.scroll,
+            false,
+            lookups.ui_scrollbar_blue,
+            0.85,
+        );
     }
 
     // The header never hovers — no `OnMouseOver` is subscribed (`:59-64`).

@@ -363,8 +363,10 @@ pub fn draw_scrollbar(
 /// ctor's `ColorTheme` (`UIScrollbar.cs:56-66`): the default **Blue** theme
 /// reads `Images/UI/Scrollbar`, the Cyan theme `Images/UI/Scrollbar2`. The
 /// bestiary info page's bar is `new UIScrollbar()` — Blue
-/// (`UIBestiaryEntryInfoPage.cs:47`); the crafting/creation bars are Cyan.
-/// The handle is `ScrollbarInner` either way (`:67`).
+/// (`UIBestiaryEntryInfoPage.cs:47`); the character-creation hair list and
+/// the crafting grid also construct a default `UIScrollbar` (Blue) and must
+/// pass `ui_scrollbar_blue`, not [`draw_scrollbar`]'s Cyan default. The
+/// handle is `ScrollbarInner` either way (`:67`).
 pub fn draw_scrollbar_themed(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
