@@ -917,9 +917,9 @@ impl SceneMetrics {
     /// is `Main.maxTilesX`; `raining` is `Main.raining`; `sandstorm_happening`
     /// is `Sandstorm.Happening`. The depth flags the heat/water filters read
     /// (`ZoneOverworldHeight`, …) derive straight from `tile_center` in the
-    /// phase-3 driver. The `drunkWorld` dungeon override (`:683-686`) and the
-    /// remix atmospherics override (`:699-701`) belong to seeds the port does
-    /// not generate.
+    /// phase-3 driver. The `drunkWorld` dungeon override (`:683-685`) is applied
+    /// by the scan driver before this call (`scene_scan::scan_scene_full`); the
+    /// remix atmospherics override (`:699-701`) is not ported.
     pub fn calculate_zones(
         &mut self,
         world_surface: f64,

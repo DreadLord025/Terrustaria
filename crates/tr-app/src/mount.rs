@@ -2518,14 +2518,16 @@ impl MountState {
     /// dash-window `state = 5` re-route + `_frameExtra` latch (`:3849-3865`),
     /// the case-44 forced-run + `_mountSpecificData` bool latch
     /// (`:3920-3933`), the case-45 latch (`:3982-3994`) and the case-14
-    /// Basilisk charge fold. `snap` is the player read at the C# call
+    /// Basilisk dusts (the `basiliskCharge` fold is player-side, `:4093`).
+    /// `snap` is the player read at the C# call
     /// moment; the emitters queue onto `dust_out` (the
     /// `pending_mount_dust` channel — the drain draws on `UpdatePlayers`).
     /// Returns the possibly re-routed state for the frame-table switch.
     /// The non-dust extras (drill rotation :3505-3533, bee wings, the
     /// case-47 WoF-Goat particle request :3903-3915 — e4's orch lane) stay
     /// with their machines. The `cMount == 0` FloorVisuals hop
-    /// (`:4110-4115`) is the documented drop (module doc, mount_dust.rs).
+    /// (`:4110-4115`) is returned by [`Self::update_frame_extras`] (the
+    /// caller applies it around its `FloorVisuals` pass).
     pub(crate) fn frame_extras(
         &mut self,
         state: i32,

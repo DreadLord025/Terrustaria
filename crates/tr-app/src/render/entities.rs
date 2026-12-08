@@ -1729,10 +1729,7 @@ fn npc_add_height(n: &Npc) -> f32 {
         SolarCrawltipedeHead | SolarCrawltipedeBody | SolarCrawltipedeTail => 18.0,
         // `NPC.cs:22121-22124`: DesertScorpionWall (531) and the wall
         // crawlers 165/237/238/240 all take the 10-px row.
-        DesertScorpionWall
-        | WallCreeperWall
-        | JungleCreeperWall
-        | BlackRecluseWall
+        DesertScorpionWall | WallCreeperWall | JungleCreeperWall | BlackRecluseWall
         | BloodCrawlerWall => 10.0,
         // `:22049-22052` 10/11/12 (the Giant Worm's segments) 8.
         GiantWormHead | GiantWormBody | GiantWormTail => 8.0,
