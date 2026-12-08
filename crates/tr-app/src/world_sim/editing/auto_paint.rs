@@ -105,8 +105,10 @@ fn burn_one(app: &mut App, src: &mut PaintSource) {
 /// placement's `Main.rand`).
 fn paint_effect(app: &mut App, x: i32, y: i32, color: u8, old_color: u8) {
     let color2 = if color == 0 { old_color } else { color };
-    let [r, g, b] = tr_core::tile_light::paint_color_bytes(color2);
-    let new_color = Color::new(r, g, b, 255);
+    // The FULL `paintColor` Color, alpha included: white 255 except the
+    // negative-paint 30 arm, which is `white.A = 150` (`WorldGen.cs:44026-
+    // 44032`, read through `:44072`'s `paintColor(color2)`).
+    let new_color = super::paint::paint_dust_color(color2);
     let ctx = app.spawn_ctx();
     for _ in 0..10 {
         let idx = app.dust.new_dust(
