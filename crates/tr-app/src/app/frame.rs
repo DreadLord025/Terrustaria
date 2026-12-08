@@ -455,14 +455,17 @@ impl App {
         // (`LegacySoundPlayer.cs:383-397` — `flag` false skips the block;
         // the case bodies are `:1249-1279` + `:1279-1307`).
         // `Main.Ambience` runs only at `:17233` — in-world, unpaused, not on
-        // the menu and not on a client (`netMode != 1`). Its internal cadence
-        // is 15 *calls* (`Main.cs:13468-13473`), not a wall-clock accumulator.
+        // the menu. It is NOT net-gated: the call is a plain statement in
+        // `Update` (`:17233`); the only nearby `netMode` gates are
+        // `updateCloudLayer` (`:17224`) and `snowing` (`:17234`). The
+        // `netMode != 1` belongs to `Main.AmbienceServer.Update` (`:17214`), a
+        // different system. Its internal cadence is 15 *calls*
+        // (`Main.cs:13468-13473`), not a wall-clock accumulator.
         let amb_world_live = self.menu.is_none()
             && self.front.is_none()
             && !self.capture.is_capturing()
             && !self.game_paused
-            && !self.can_pause_game()
-            && !matches!(self.net, crate::app::NetRole::Client);
+            && !self.can_pause_game();
         if amb_world_live {
             self.ambient_counter += 1.0;
         }
