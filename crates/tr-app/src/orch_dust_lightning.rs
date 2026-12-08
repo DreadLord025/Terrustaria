@@ -159,11 +159,14 @@ pub(crate) fn storm_lightning_dust(
     }
     lightning_explosion_dust(rng, dust, ctx, world, end_position, white);
     // `:1100-1103` — four gore siblings (g17's lane): RandomVector2's two
-    // NextDouble draws then the 61 + Next(3) type, per gore.
+    // NextDouble draws, the 61 + Next(3) type, then the two `Gore.NewGore`
+    // velocity kicks (`Gore.cs:1327-1328`), per gore.
     for _ in 0..4 {
         rng.next_double();
         rng.next_double();
         let _gore_type = 61 + rng.next_max(3);
+        rng.next_range(10, 31);
+        rng.next_range(-20, 21);
     }
     // `:1132-1161` — the RandomizedFrame loop (num6 = 24 weapon / 12
     // storm): Next(14,22) + circular(6,6) + circular(6,3) per step.

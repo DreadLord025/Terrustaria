@@ -365,6 +365,9 @@ pub(crate) fn dead_cells_flint(
                 // `:1849-1870` — the gore sibling + its sparkle (g17's).
                 let _num10 = (num3 - i).abs() as f32 / (num7 / 2.0);
                 let _gore_type = 61 + rng.next_max(3);
+                // `Gore.cs:1327-1328` — the two `Gore.NewGore` velocity kicks.
+                rng.next_range(10, 31);
+                rng.next_range(-20, 21);
                 let _gore_vel = rng.next_float();
                 let _num11 = rng.next_range(20, 40);
                 let _sx = rng.next_float();
