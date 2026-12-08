@@ -37,11 +37,14 @@ pub fn pass_names_from_payload(payload: &[u8]) -> Result<Vec<String>> {
     Ok(pass_names_from_blob(blob))
 }
 
-/// ASCII-run scan of the effect blob, keeping pass-name-shaped identifiers.
-/// `ScreenShader.fx` pass names all start with `Filter`; everything else in the
-/// blob is either a `u*` parameter name, an HLSL compiler string, or one of the
-/// non-scene passes (`Default`, `OverlayGlow`, `MonoFix`, `Technique1`,
-/// `WaterDebugDraw` — a `GameShaders.Misc` pass, `DyeInitializer.cs:427`).
+/// ASCII-run scan of the effect blob, keeping pass/technique-name-shaped
+/// identifiers. A compiled effect's string table holds the `u*` parameter
+/// names, HLSL compiler strings (spaces/punctuation) and the CamelCase
+/// technique/pass names — so a CamelCase identifier is a pass regardless of its
+/// prefix: the screen filters (`Filter*`), but also `Default`/`WaterDebugDraw`
+/// in `ScreenShader.xnb` (`SimpleOverlay.cs:23-27`, `DyeInitializer.cs:427`) and
+/// the `PixelShader.xnb` families (`ForceField`, `WaterProcessor`, …,
+/// `DyeInitializer.cs:423-441`).
 fn pass_names_from_blob(blob: &[u8]) -> Vec<String> {
     let mut names = Vec::new();
     let mut start: Option<usize> = None;
@@ -67,14 +70,18 @@ fn pass_names_from_blob(blob: &[u8]) -> Vec<String> {
     names
 }
 
-/// Pass-name shape: `Filter` + identifier characters (`FilterGraveyard`,
-/// `FilterTest2`, …). Keeps the scan honest against random ASCII runs.
+/// Pass/technique-name shape: a CamelCase identifier (`FilterGraveyard`,
+/// `Default`, `WaterDebugDraw`, `ForceField`, …). Parameter names are lowercase
+/// `u*` and compiler strings contain spaces/punctuation, so an uppercase first
+/// letter + alphanumerics + at least one lowercase letter keeps the scan honest
+/// without assuming the `Filter*` screen-filter prefix (non-filter passes such
+/// as `Default` are real). A bare `Filter` is not a pass name.
 fn is_pass_name(s: &str) -> bool {
-    s.len() > "Filter".len()
-        && s.starts_with("Filter")
-        && s["Filter".len()..]
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric())
+    s.len() >= 4
+        && s != "Filter"
+        && s.chars().next().is_some_and(|c| c.is_ascii_uppercase())
+        && s.chars().all(|c| c.is_ascii_alphanumeric())
+        && s.chars().any(|c| c.is_ascii_lowercase())
 }
 
 #[cfg(test)]
