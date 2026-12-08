@@ -718,6 +718,13 @@ pub(crate) fn chests_in_range(
     from_nearby: bool,
 ) -> Vec<usize> {
     let mut out = Vec::new();
+    // `Recipe.cs:375-377`: the open container is added unconditionally
+    // (`Recipe._recipeChests.Add(player.GetCurrentContainer())`), before and
+    // independently of the nearby toggle. The port's world-chest arm covers
+    // indices >= 0 (the bank arms -2..-5 are the F2 gap, cross-file).
+    if player.chest >= 0 && (player.chest as usize) < chests.len() {
+        out.push(player.chest as usize);
+    }
     if !from_nearby {
         return out;
     }
@@ -744,6 +751,11 @@ pub(crate) fn chests_in_range(
                 continue;
             }
             if let Some(idx) = chests.iter().position(|c| c.tile == (i, j)) {
+                // The open chest was already added above (the C# adds it
+                // unconditionally before this loop).
+                if out.contains(&idx) {
+                    continue;
+                }
                 // `Recipe.cs:397`: the locked/in-use chest contributes nothing.
                 if crate::chest::is_locked_or_in_use(chests, world, idx, player.chest) {
                     continue;
@@ -1233,16 +1245,20 @@ pub(crate) fn try_craft_qty(
     qty: u32,
 ) -> Vec<CreatedItem> {
     let mut crafted: Vec<CreatedItem> = Vec::new();
+    // `Main.TryAllowingToCraftRecipe` (`Main.cs:42325`): the gate compares the
+    // **accumulated** cursor stack (`item.stack + createItem.stack <= maxStack`),
+    // not the last single craft — `Main.mouseItem.stack += result.stack`.
+    let mut cursor: Option<(u16, u32)> = None;
     for _ in 0..qty {
         // `Main.CursorHasSpaceToCraftRecipe` (`Main.cs:42309-42345`): the
         // next craft needs room for its result. The C#'s cursor holds the
-        // previous result, and the gate refuses a prefixable item outright
+        // accumulated result, and the gate refuses a prefixable item outright
         // (`!item.CanHavePrefixes()`) or one that cannot stack with the
         // recipe's item — so a shift-craft of a weapon yields a single item,
         // while a stackable one (the torches) fills the cursor. The port
-        // grants into the inventory, so the "cursor" is the last result.
-        if let Some(prev) = crafted.last() {
-            if !result_fits_next(prev, recipe) {
+        // grants into the inventory, so the "cursor" is the running total.
+        if let Some((kind, total)) = cursor {
+            if !result_fits_next(kind, total, recipe) {
                 break;
             }
         }
@@ -1253,6 +1269,10 @@ pub(crate) fn try_craft_qty(
                 if made.count == 0 {
                     break;
                 }
+                match &mut cursor {
+                    Some((kind, total)) if *kind == made.kind => *total += made.count,
+                    _ => cursor = Some((made.kind, made.count)),
+                }
                 crafted.push(made);
             }
             None => break,
@@ -1262,16 +1282,16 @@ pub(crate) fn try_craft_qty(
 }
 
 /// `Main.CursorHasSpaceToCraftRecipe`'s condition (`Main.cs:42325-42327`):
-/// the previous result can take the next one — the kind cannot carry
+/// the accumulated cursor can take the next one — the kind cannot carry
 /// prefixes, it stacks with the recipe's item, and the stack still fits.
-fn result_fits_next(previous: &CreatedItem, recipe: &Recipe) -> bool {
-    if crate::prefix::can_have_prefixes(previous.kind) {
+fn result_fits_next(kind: u16, accumulated: u32, recipe: &Recipe) -> bool {
+    if crate::prefix::can_have_prefixes(kind) {
         return false;
     }
-    if previous.kind != recipe.create.0 {
+    if kind != recipe.create.0 {
         return false;
     }
-    previous.count + recipe.create.1 <= crate::registry::max_stack(previous.kind)
+    accumulated + recipe.create.1 <= crate::registry::max_stack(kind)
 }
 
 #[allow(clippy::too_many_arguments)]
