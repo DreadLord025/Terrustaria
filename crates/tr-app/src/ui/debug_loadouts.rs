@@ -388,7 +388,7 @@ fn draw_row(
         inner[0] + 12.0,
         inner[1] - 2.0,
         1.1,
-        &[[1.0, 1.0]],
+        &text::BORDER_STRING_SHADOW,
         [1.0; 4],
         &entry.name,
     );
