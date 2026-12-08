@@ -108,15 +108,19 @@ impl StarField {
         FastRandom::new(self.seed ^ self.spawn_counter.wrapping_mul(0xA076_1D64_78BD_642F))
     }
 
-    /// `Star.SpawnStars(int s = -1)` (`Star.cs:86-158`). `None` rolls the
-    /// 200..400 count and respawns the whole field; `Some(i)` respawns one
-    /// slot with the 10-candidate farthest-from-neighbours X pick
-    /// (`:100-125`) and `fadeIn = 1`.
+    /// `Star.SpawnStars(int s = -1)` (`Star.cs:86-158`). `None` uses the
+    /// 200..400 count (`:89`) to respawn the whole field; `Some(i)`
+    /// respawns one slot with the 10-candidate farthest-from-neighbours X
+    /// pick (`:100-125`) and `fadeIn = 1`. The count draw is unconditional
+    /// (it precedes the optional-slot branch), so `Some(i)` still consumes
+    /// it and the candidate X draws start at stream index 1.
     pub fn spawn_stars(&mut self, s: Option<usize>) {
         let mut rng = self.spawn_rng();
+        // `:89`: drawn before the `s >= 0` branch — draw #1 on both paths
+        // (unused for a single-slot respawn, but it shifts the recipe).
+        let count = rng.next_range(200, 400) as usize;
         let (lo, hi) = match s {
             None => {
-                let count = rng.next_range(200, 400) as usize;
                 self.stars = vec![Star::default(); count];
                 (0, count)
             }
