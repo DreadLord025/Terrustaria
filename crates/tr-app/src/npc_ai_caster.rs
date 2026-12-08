@@ -291,12 +291,12 @@ fn teleport_burst_draws(rng: &mut UnifiedRandom, net_id: i32) {
 }
 
 /// W4-f42 — the Djinn curse volley's tile search (`NPC.cs:21137-21160`):
-/// up to 50 attempts, X then Y (`Next(±6+1)` each), outside BOTH the
-/// target's ±2 box and the caster's ±6 box, the tile not active, no lava,
-/// no solid ±2 box. Returns the picked tile; the caller spawns the 596 at
-/// its centre. The >2000-px gate (`:21133-21136`) is the CALLER's (it
-/// draws nothing either way). Shared by the live bat step and the
-/// faithful re-port (one copy).
+/// up to 50 attempts, X then Y (`Next(±6+1)` each), outside the target's
+/// ±0 box (`num92 = 0`, i.e. only the exact player tile) and the caster's
+/// ±6 box, the tile not `nactive()`, no lava, no solid ±2 box. Returns the
+/// picked tile; the caller spawns the 596 at its centre. The >2000-px gate
+/// (`:21133-21136`) is the CALLER's (it draws nothing either way). Shared
+/// by the live bat step and the faithful re-port (one copy).
 pub(crate) fn djinn_curse_search(
     world: &World,
     rng: &mut UnifiedRandom,
@@ -309,12 +309,15 @@ pub(crate) fn djinn_curse_search(
         // `:21140-21141` — X first, then Y.
         let x = rng.next_range(tgt_pt.0 - 6, tgt_pt.0 + 6 + 1);
         let y = rng.next_range(tgt_pt.1 - 6, tgt_pt.1 + 6 + 1);
-        // `:21142` — outside BOTH boxes, and the tile not active.
-        let outside_target =
-            y < tgt_pt.1 - 2 || y > tgt_pt.1 + 2 || x < tgt_pt.0 - 2 || x > tgt_pt.0 + 2;
+        // `:21142` — outside BOTH boxes (`num92 = 0` for the target, so
+        // only the exact player tile is excluded), and the tile not
+        // `nactive()` (active AND not actuated, `Tile.cs:240-247`).
+        let outside_target = x != tgt_pt.0 || y != tgt_pt.1;
         let outside_self =
             y < self_pt.1 - 6 || y > self_pt.1 + 6 || x < self_pt.0 - 6 || x > self_pt.0 + 6;
-        if !outside_target || !outside_self || world.tile(x, y).is_some_and(|t| t.active()) {
+        if !outside_target || !outside_self
+            || world.tile(x, y).is_some_and(|t| t.active() && !t.inactive())
+        {
             continue;
         }
         // `:21145-21152` — no lava, no solid ±2 box.
@@ -472,15 +475,18 @@ pub fn caster_ai(npc: &mut Npc, env: &CasterEnv<'_>, rng: &mut UnifiedRandom) ->
                         // `:21140-21141` — X first, then Y.
                         let x = rng.next_range(tgt_pt.0 - 6, tgt_pt.0 + 6 + 1);
                         let y = rng.next_range(tgt_pt.1 - 6, tgt_pt.1 + 6 + 1);
-                        // `:21142` — outside BOTH the target's ±2 box and
-                        // the caster's ±6 box, and the tile not active.
-                        let outside_target =
-                            y < tgt_pt.1 - 2 || y > tgt_pt.1 + 2 || x < tgt_pt.0 - 2 || x > tgt_pt.0 + 2;
+                        // `:21142` — outside BOTH boxes (`num92 = 0` for the
+                        // target: only the exact player tile is excluded)
+                        // and the tile not `nactive()`.
+                        let outside_target = x != tgt_pt.0 || y != tgt_pt.1;
                         let outside_self =
                             y < self_pt.1 - 6 || y > self_pt.1 + 6 || x < self_pt.0 - 6 || x > self_pt.0 + 6;
                         if outside_target
                             && outside_self
-                            && !env.world.tile(x, y).is_some_and(|t| t.active())
+                            && !env
+                                .world
+                                .tile(x, y)
+                                .is_some_and(|t| t.active() && !t.inactive())
                         {
                             // `:21145-21152` — no lava, no solid ±2 box.
                             if env.world.tile(x, y).is_some_and(|t| {

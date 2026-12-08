@@ -110,8 +110,8 @@ impl Default for ProjSync {
 /// The `case 27` body's field snapshot (`NetMessage.cs:776-841`): the key,
 /// position/velocity, `(short)type`, and the flag-gated ai/damage fields.
 /// The `(short)` casts are C# unchecked truncations — Rust `as i16` matches.
-/// `bannerIdToRespondTo` (`:790-793`) has no pool field yet (the banner
-/// response is unported); it rides as 0 until that lands.
+/// `bannerIdToRespondTo` rides as `(ushort)` when non-zero (`:789-793`,
+/// `:824`) — the spawn site fills the pool field.
 pub(crate) fn state_of(pool: &ProjectilePool, slot: usize) -> net::ProjectileState {
     let p = &pool.slots()[slot];
     net::ProjectileState {
@@ -123,7 +123,7 @@ pub(crate) fn state_of(pool: &ProjectilePool, slot: usize) -> net::ProjectileSta
         kind: p.kind as i16,
         ai0: if p.ai[0] != 0.0 { Some(p.ai[0]) } else { None },
         ai1: if p.ai[1] != 0.0 { Some(p.ai[1]) } else { None },
-        banner_id: 0,
+        banner_id: p.banner_id_to_respond_to as u16,
         damage: p.damage as i16,
         knock_back: p.knock_back,
         original_damage: p.original_damage as i16,
@@ -213,12 +213,12 @@ impl ProjSync {
     /// per fixed step **after** the AI pass, in ascending slot order (the
     /// C# `Main.projectile` loop). The block sits inside the sub-step
     /// `while` (`:16676`), so it runs `1 + extraUpdates` times per tick;
-    /// per sub-step, in the source's order: owner gate → `netUpdate2`
+    /// per sub-step, in the source's order: `netUpdate = false`
+    /// (`:16772`, head of the sub-step) → owner gate → `netUpdate2`
     /// promotion → inactive spam reset → the budget gate (`< 60` send /
     /// cost 5, else park) → the refill decrement. The `netUpdate = false`
     /// tail (`:17244`) is **outside** the loop and the owner gate — it
-    /// clears every slot's flag every tick, remote ones included (the
-    /// pre-AI clear `:16772` is the same flag's head-of-update reset).
+    /// clears every slot's flag every tick, remote ones included.
     pub(crate) fn update_cadence(
         &mut self,
         pool: &ProjectilePool,
@@ -235,6 +235,13 @@ impl ProjSync {
             if p.active && p.owner == local_id {
                 for _ in 0..(1 + p.extra_updates) {
                     self.cadence_slot(pool, slot, local_id, online, &mut sends);
+                    // `:16772` — the C# clears `netUpdate` at the HEAD of
+                    // each sub-step, BEFORE that sub-step's `AI()` re-arms
+                    // it. The port's AI pass ran before this loop, so the
+                    // equivalent moment is the end of the sub-step's send
+                    // decision: the next sub-step then starts clean and
+                    // cannot re-send the same dirty flag (`:17222-17233`).
+                    self.slots[slot].net_update = false;
                 }
             }
             // `:17244` — the tail clear, every slot, once per update.

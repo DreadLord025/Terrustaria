@@ -650,18 +650,21 @@ pub struct HoverDust {
 
 impl HoverParams {
     /// The Eater of Souls (type 6; `NPC.cs:50304-50307`: num 4, num2 0.02).
-    /// `flag5` is false for it (`:50447`) and it flies through the tiles
-    /// (`SetDefaults` case 6: `noTileCollide`), so it never bounces; the
-    /// rotation is the aim tilt (`:50643-50646`). The num8 bob (`:50445`,
-    /// the >100px gate) and the type-6 <150px boost (`:50474`) stay OFF
-    /// here — the EoS behaviour is frozen; they ride the hover-family
-    /// wiring wave (the bee precedent's drift is bee-local).
+    /// `flag5` is false for it (`:50447`); its `SetDefaults` case 6
+    /// (`:8733-8762`) sets `noGravity` ONLY — no `noTileCollide` row (the
+    /// head default false, `:8522`) — so it COLLIDES with the tiles and takes
+    /// the `:50659-50661` ±0.4 bounce (the same arm the Crimera's comment
+    /// names for the colliding 6/173 pair). The rotation is the aim tilt
+    /// (`:50643-50646`). The num8 bob (`:50445`, the >100px gate) and the
+    /// type-6 <150px boost (`:50474`) stay OFF here — the EoS behaviour is
+    /// frozen; they ride the hover-family wiring wave (the bee precedent's
+    /// drift is bee-local).
     pub const EATER_OF_SOULS: Self = Self {
         max_speed: 4.0,
         accel: 0.02,
         surface_damped: false,
         double_add: false,
-        no_tile_collide: true,
+        no_tile_collide: false,
         bounce: 0.4,
         rotation: HoverRotation::Aim,
         bob_drift: false,
@@ -744,8 +747,8 @@ impl HoverParams {
     /// writes `noGravity` ONLY — no `noTileCollide` row (the head default
     /// false, `:8522`) — so the Crimera COLLIDES; the ×0.4 restitution
     /// arm exists precisely for the colliding 6/173 pair. (The base
-    /// EATER_OF_SOULS row's `no_tile_collide: true` claim predates this
-    /// audit — left untouched, recorded for the Lead.)
+    /// EATER_OF_SOULS row's old `no_tile_collide: true` claim was the same
+    /// pre-audit error — corrected to match `:8733-8745`.)
     pub const CRIMERA: Self = Self {
         max_speed: 4.0,
         accel: 0.02,

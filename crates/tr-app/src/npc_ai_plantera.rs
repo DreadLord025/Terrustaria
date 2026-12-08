@@ -59,11 +59,12 @@ pub struct PlanteraTuning {
 
 /// `NPC.cs:31763-31808` — the tuning bands. `life < lifeMax/2` doubles the
 /// cap to 5 and the accel to 0.05; `< lifeMax/4` raises the cap to 7 (the
-/// accel stays 0.05). The enrage (player out of the jungle band, or dead)
-/// adds 8 to the cap and pins the accel at 0.15, and widens the leash by
-/// 350. Expert (`(n+1)*1.1`, `+150`) and getGood (`*1.15`) are constants-
-/// off — classic only.
-pub fn tuning(life: i32, life_max: i32, enraged: bool, target_dead: bool) -> PlanteraTuning {
+/// accel stays 0.05). The JUNGLE band (`:31774-31779`, `jungle_gate`) adds 8
+/// to the cap and pins the accel at 0.15; the leash +350 is `flag55` — the
+/// jungle band OR a dead target (`:31726`) — and the dead flee adds another
+/// +8 (`:31793-31798`). Expert (`(n+1)*1.1`, `+150`) and getGood (`*1.15`)
+/// are constants-off — classic only.
+pub fn tuning(life: i32, life_max: i32, jungle_gate: bool, target_dead: bool) -> PlanteraTuning {
     let mut speed = 2.5f32; // num747 (`:31763`)
     let mut accel = 0.025f32; // num748 (`:31764`)
     if life < life_max / 2 {
@@ -75,8 +76,9 @@ pub fn tuning(life: i32, life_max: i32, enraged: bool, target_dead: bool) -> Pla
         // `:31770-31773`
         speed = 7.0;
     }
-    if enraged {
-        // `:31774-31779`'s flag55 arm
+    if jungle_gate {
+        // `:31774-31779` (the `!ZoneJungle || out-of-band` arm — NOT the
+        // dead-target flag).
         speed += 8.0;
         accel = 0.15;
     }
@@ -86,8 +88,9 @@ pub fn tuning(life: i32, life_max: i32, enraged: bool, target_dead: bool) -> Pla
         speed += 8.0;
     }
     let mut leash = 500.0f32; // num752 (`:31800`)
-    if enraged {
-        leash += 350.0; // `:31801-31804`
+    if jungle_gate || target_dead {
+        // `:31800-31805` — flag55 (`:31726` sets it alongside flag56).
+        leash += 350.0;
     }
     PlanteraTuning { speed, accel, leash }
 }
@@ -288,10 +291,14 @@ pub fn step(
     rng: &mut UnifiedRandom,
     hook_anchor: (f32, f32),
 ) {
-    // `:31722-31726` — the dead target sets both flags (flee + enrage).
+    // `:31722-31726` — a dead target sets BOTH flags: flag56 (the flee) and
+    // flag55 (the leash + the later phase stats/cadence/volley). The
+    // speed/accel jungle band is a SEPARATE condition (`:31774-31779`) and
+    // must NOT run just because the target died inside the jungle.
     let target_dead = player.dead;
-    let enrage = enraged(world, player) || target_dead;
-    let t = tuning(npc.hp, npc.max_hp, enrage, target_dead);
+    let jungle_gate = enraged(world, player);
+    let enrage = jungle_gate || target_dead; // flag55 (`:31726`)
+    let t = tuning(npc.hp, npc.max_hp, jungle_gate, target_dead);
     let center = npc.center();
     let player_center = player.center();
 

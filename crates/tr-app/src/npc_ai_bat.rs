@@ -116,8 +116,11 @@ impl TelefragPlayer {
         Self {
             x: p.x,
             y: p.y,
-            width: crate::player::WIDTH as i32,
-            height: crate::player::HEIGHT as i32,
+            // `player.Hitbox` = live `width`/`height` (`Player.cs:19115`'s
+            // Rectangle), not the stock 20x42 constants — mounts and
+            // transformations resize the live fields.
+            width: p.width as i32,
+            height: p.height as i32,
             vx: p.vx,
             vy: p.vy,
             dead: p.dead,
@@ -592,8 +595,9 @@ pub fn ai_style_8_step(
         ghost: false,
         x: player.x,
         y: player.y,
-        width: crate::player::WIDTH as i32,
-        height: crate::player::HEIGHT as i32,
+        // `player.Hitbox` (`NPC.cs:18987`): the live `width`/`height`.
+        width: player.width as i32,
+        height: player.height as i32,
         aggro: 0,
         item_animation: player.frame_inputs.swing_anim as i32,
         npc_type_no_aggro: false,
@@ -1160,11 +1164,12 @@ pub fn global_firing_distance_check(shoot: (f32, f32), target: (f32, f32)) -> bo
 /// `:20932-20991` arrival — the two loops are per-type identical). Per
 /// kind: 29/45 → type 27 with the `Next(1,3)` scale ARGUMENT (drawn even
 /// when `NewDust` culls), 32 → type 172 scale 1.5, 693 → type 269 scale
-/// 1.5 White (`NewDustDirect`, `:20880-20885`/`:20949-20954`), 283/284 →
-/// type 173 (defaults, then ×2 velocity + scale 1.4), 285/286 → type 174
-/// scale 1.5, 281/282 → type 175 scale 1.5, 172 → type 106 scale 2.5,
-/// 533 → type 27 scale 2.5, the else group (24) → type 6 scale 2.5. All
-/// post-spawn writes land on whatever slot `NewDust` returned (sentinel
+/// 1.5 White through `Dust.NewDustDirect` (`:20880-20885`/`:20949-20954`,
+/// the NaN velocity zeroed) plus `noLight`/`noGravity`, 283/284 → type 173
+/// (bare `NewDust` args, then ×2 velocity + absolute scale 1.4), 285/286 →
+/// type 174 scale 1.5, 281/282 → type 175 scale 1.5, 172 → type 106 scale
+/// 2.5, 533 → type 27 scale 2.5, the else group (24) → type 6 scale 2.5.
+/// All post-spawn writes land on whatever slot `NewDust` returned (sentinel
 /// included).
 fn caster_teleport_burst(
     npc: &Npc,
@@ -1202,28 +1207,19 @@ fn caster_teleport_burst(
                 d.velocity *= 3.0;
                 d.no_gravity = true;
             }
-            // `:20910-20915` / `:20979-20984` — 533, type 27 scale 2.5.
-            NpcKind::DesertDjinn => {
-                let idx = dust.new_dust(
-                    rng, ctx, world, pos, wi, hi, 27, 0.0, 0.0, 100, Color::default(), 2.5,
-                );
-                let d = dust.slot_mut(idx);
-                d.velocity *= 3.0;
-                d.no_gravity = true;
-            }
-            // `:20880-20885` / `:20949-20954` — 693, type 269 scale 1.5
-            // White through `Dust.NewDustDirect`; `noLight` + `noGravity`.
+            // `:20880-20885` / `:20949-20954` — 693, type 269 (NewDustDirect,
+            // white colour, no `velocity *= 3`; sets `noLight`).
             NpcKind::LibrarianSkeleton => {
-                let idx = dust.new_dust(
+                let idx = dust.new_dust_direct(
                     rng, ctx, world, pos, wi, hi, 269, 0.0, 0.0, 100, Color::WHITE, 1.5,
                 );
                 let d = dust.slot_mut(idx);
                 d.no_light = true;
                 d.no_gravity = true;
             }
-            // `:20886-20891` / `:20961-20966` — 283/284, type 173 with the
-            // call-site defaults (alpha 0, default colour, scale 1), then
-            // the doubled velocity and the ABSOLUTE scale 1.4.
+            // `:20886-20891` / `:20955-20960` — 283/284, type 173 with the
+            // BARE `NewDust` args (alpha 0, stock scale 1) then
+            // `velocity *= 2f`, `scale = 1.4f`.
             NpcKind::Necromancer | NpcKind::NecromancerArmored => {
                 let idx = dust.new_dust(
                     rng, ctx, world, pos, wi, hi, 173, 0.0, 0.0, 0, Color::default(), 1.0,
@@ -1232,7 +1228,7 @@ fn caster_teleport_burst(
                 d.velocity *= 2.0;
                 d.scale = 1.4;
             }
-            // `:20892-20897` / `:20967-20972` — 285/286, type 174 scale 1.5.
+            // `:20892-20897` / `:20961-20966` — 285/286, type 174 scale 1.5.
             NpcKind::DiabolistRed | NpcKind::DiabolistWhite => {
                 let idx = dust.new_dust(
                     rng, ctx, world, pos, wi, hi, 174, 0.0, 0.0, 100, Color::default(), 1.5,
@@ -1241,7 +1237,7 @@ fn caster_teleport_burst(
                 d.velocity *= 3.0;
                 d.no_gravity = true;
             }
-            // `:20898-20903` / `:20973-20978` — 281/282, type 175 scale 1.5.
+            // `:20898-20903` / `:20967-20972` — 281/282, type 175 scale 1.5.
             NpcKind::RaggedCaster | NpcKind::RaggedCasterOpenCoat => {
                 let idx = dust.new_dust(
                     rng, ctx, world, pos, wi, hi, 175, 0.0, 0.0, 100, Color::default(), 1.5,
@@ -1250,10 +1246,19 @@ fn caster_teleport_burst(
                 d.velocity *= 3.0;
                 d.no_gravity = true;
             }
-            // `:20904-20909` / `:20955-20960` — 172, type 106 scale 2.5.
+            // `:20904-20909` / `:20973-20978` — 172, type 106 scale 2.5.
             NpcKind::RuneWizard => {
                 let idx = dust.new_dust(
                     rng, ctx, world, pos, wi, hi, 106, 0.0, 0.0, 100, Color::default(), 2.5,
+                );
+                let d = dust.slot_mut(idx);
+                d.velocity *= 3.0;
+                d.no_gravity = true;
+            }
+            // `:20910-20915` / `:20979-20984` — 533, type 27 scale 2.5.
+            NpcKind::DesertDjinn => {
+                let idx = dust.new_dust(
+                    rng, ctx, world, pos, wi, hi, 27, 0.0, 0.0, 100, Color::default(), 2.5,
                 );
                 let d = dust.slot_mut(idx);
                 d.velocity *= 3.0;

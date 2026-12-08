@@ -86,15 +86,21 @@
 //!   obligations, cited here so the census gap is fully mapped.
 //! When `ai[0]` holds state 8 the step still runs the timer/exit and
 //! reports it on `CultistOut::deferred_state` (the 523 scan is the only
-//! skipped part); states 4 and 7 are fully landed.
+//! skipped part); states 4 and 7 are fully landed. The selector's C#
+//! hand-off (`:64809-64837`) therefore enters all three states.
 //!
 //! **RNG by construction** — every `Main.rand` draw in the ported
 //! scope, in stream order (the port consumes the sound-gate draws
 //! even though the sounds themselves are skipped):
 //! 1. `:64416` `Next(1000)` — ONLY when `ai[0] != -1` (the `&&`
 //!    short-circuit); on a zero roll `:64418` `Next(88, 92)` (the
-//!    sound-style pick — a DISCARDED draw here, the sound is skipped
-//!    but the stream must advance);
+//!    sound-style pick) then the case-29 pitch `Next(-10, 11)`
+//!    (`LegacySoundPlayer.cs:1041-1048`) — the style pick is a
+//!    DISCARDED draw here, the sounds are skipped but the stream must
+//!    advance;
+//! 1b. `:64589` and `:64618` — one case-29 pitch `Next(-10, 11)` each
+//!    (the first-tick latch and the one-shot intro hand-off, the latter
+//!    gated on `localAI[2] != 13`);
 //! 2. `:64761` `Next(maxValue)` — ONLY when `expertMode & flag`
 //!    (half hp); drawn BEFORE the `num13 != 0 && num13 != 4 &&
 //!    num13 != 5 && CountNPCS(523) < 10` tests, so it is consumed
@@ -602,8 +608,13 @@ pub fn cultist_ai_step(
     // draw on a zero roll).
     if s.ai0 != -1.0 {
         if rng.next_max(1000) == 0 {
-            // `:64418` — Main.rand.Next(88, 92), the sound-style pick.
+            // `:64418` — Main.rand.Next(88, 92), the sound-style pick, then
+            // the `PlaySound(29, ..)` case-29 pitch draw (`Main.rand.Next(-10,
+            // 11)`, `LegacySoundPlayer.cs:1041-1048`). The port pays the draw
+            // (stream parity); the attenuation / volume / already-playing
+            // gates are folded open.
             let _style = rng.next_range(88, 92);
+            let _ = rng.next_range(-10, 11);
         }
     }
 
@@ -679,8 +690,11 @@ pub fn cultist_ai_step(
                 s.life = 0;
                 out.despawn = true;
                 fx.boss_interrupt = true;
-                // `:64496` — the BOSS's `obj.netUpdate = true`; the
-                // clone itself gets no netUpdate in C# (B3).
+                // `:64496` — the netUpdate lands on the BOSS
+                // (`Main.npc[(int)ai[3]]`), not on the stepped clone: it
+                // belongs to the boss slot (B3; the clone itself gets no
+                // netUpdate in C#), reported on the effects seam beside the
+                // `boss_interrupt` rewrite the clone-wiring consumer applies.
                 fx.boss_net_update = true;
             }
         } else {
@@ -716,8 +730,9 @@ pub fn cultist_ai_step(
                 fx.killed_clones.push(clone.who_am_i);
             }
         }
-        // `:64547-64551` — `TryGetActive(490)`: only a LIVE tracked ritual
-        // is cancelled (`env.ritual_center` is that resolved key, B2).
+        // `:64547-64551` — `if (ai[2].TryGetActive(490)) { proj.ai[1] = -1 }`:
+        // only a LIVE tracked ritual is cancelled (the port's live 490
+        // stand-in is `env.ritual_center`, B2).
         if env.ritual_center.is_some() {
             fx.ritual_cancel = true;
         }
@@ -750,10 +765,11 @@ pub fn cultist_ai_step(
     // `:64586` — the clone's ai[3] save (restored at the tail).
     let num11 = s.ai3;
 
-    // `:64587-64598` — the first-tick latch. The sound (29, style 89)
-    // is skipped — it draws NO RNG. netMode != 1 is the port's
-    // single-player true.
+    // `:64587-64598` — the first-tick latch. The `PlaySound(29, .., 89)`
+    // pays one case-29 pitch draw on the first tick (stream parity; the
+    // attenuation / playing-instance gates fold open).
     if s.local_ai0 == 0.0 {
+        let _ = rng.next_range(-10, 11);
         s.local_ai0 = 1.0;
         s.alpha = 255;
         s.rotation = 0.0;
@@ -776,10 +792,14 @@ pub fn cultist_ai_step(
             s.ai1 = 0.0;
             out.net_update = true;
         } else if s.ai1 > 360.0 {
-            // `:64613-64621` — the 0.95 damp + the one-shot sound
-            // gate (localAI[2] != 13; the sound draws no RNG).
+            // `:64613-64621` — the 0.95 damp + the one-shot sound gate
+            // (localAI[2] != 13). The `PlaySound(29, .., 105)` pays one
+            // case-29 pitch draw when the gate is open.
             s.vx *= 0.95;
             s.vy *= 0.95;
+            if s.local_ai2 != 13.0 {
+                let _ = rng.next_range(-10, 11);
+            }
             s.local_ai2 = 13.0;
         } else if s.ai1 > 300.0 {
             // `:64622-64626` — velocity = -Vector2.UnitY.
@@ -928,7 +948,11 @@ pub fn cultist_ai_step(
                     }
                 }
             }
-            // `:64809-64837` — the attack hand-off.
+            // `:64809-64837` — the attack hand-off, 1:1 with the C# table:
+            // num13 3/5/6 enter states 4/7/8 (states 4/7 are landed, state
+            // 8 advances its timer/exit with the 523 scan deferred), so the
+            // old "deferred selection falls back to the volley/mist" gate is
+            // retired — it would make the landed states unreachable.
             match num13 {
                 1 => {
                     s.ai0 = 3.0;
