@@ -69,7 +69,7 @@
 #![allow(dead_code)] // wiring lands with the update_caster migration
 
 use crate::npc::Npc;
-use crate::npc_target::{target_closest, TargetCandidate};
+use crate::npc_target::{target_closest, TargetCandidate, NO_TARGET};
 use tr_core::{UnifiedRandom, World};
 
 /// The read-only per-tick inputs the C# arm takes from `Main` statics.
@@ -214,7 +214,8 @@ fn find_teleport_spot(
         for i in y_start..target_tile.1 + radius {
             // `:18955-18958` — the caster's own ±1 box, then !nactive.
             if (i >= num2 - 1 && i <= num2 + 1 && x >= num - 1 && x <= num + 1)
-                || !world.tile(x, i).is_some_and(|t| t.active())
+                || !world.tile(x, i)
+                    .is_some_and(|t| t.active() && !t.inactive())
             {
                 continue;
             }
@@ -351,8 +352,11 @@ pub fn caster_ai(npc: &mut Npc, env: &CasterEnv<'_>, rng: &mut UnifiedRandom) ->
     // `:20829` — TargetClosest (the S1-D-3p helper; faceTarget default
     // true, aiStyle 8). RNG-free.
     target_closest(npc, env.world, env.players, true, 8, env.ticker);
-    // `:20830` — the target player snapshot, read once.
-    let p = &env.players[npc.target as usize];
+    // `:20830` — the target player snapshot, read once. The C# array is a
+    // fixed 256 slots, so a `ClearTarget` sentinel 255 reads the inactive
+    // dummy; the port's slice may be shorter, so fall back to `NO_TARGET`
+    // instead of indexing (`npc_target.rs:63-82`).
+    let p = env.players.get(npc.target as usize).unwrap_or(&NO_TARGET);
     let pcx = p.x + p.width as f32 / 2.0;
     let pcy = p.y + p.height as f32 / 2.0;
     // `:20831-20835` — the X stand decay + the ±0.1 snap.
