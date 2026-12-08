@@ -241,8 +241,11 @@ pub fn find_frame_c(kind: FindFrameKind, s: &mut FrameState, i: &FrameInput) {
         // `7*4-1 = 27`), the `vx * 0.3` tilt, and the type-356-only
         // colour bank: `frame.Y += (int)(num*3 * (ai[2]-1))` — the
         // 24-row sheet is eight 3-row banks. The C# cast truncates
-        // toward zero; vanilla `ai[2]` is 1..8 so the offset is >= 0
-        // (the clamp below only guards a non-vanilla negative bank).
+        // toward zero and adds the offset to the signed pixel
+        // `frame.Y` with no floor; divided by `num` that is
+        // `row += 3*(ai[2]-1)` for vanilla's integer `ai[2]` (1..8).
+        // The port's row is unsigned, so an out-of-vanilla `ai[2] < 1`
+        // wraps instead of going negative (the C# `frame.Y` would).
         FindFrameKind::Butterfly => {
             let num143 = 7.0f32;
             s.rotation = i.vx * 0.3;
@@ -261,7 +264,7 @@ pub fn find_frame_c(kind: FindFrameKind, s: &mut FrameState, i: &FrameInput) {
                 }
             }
             let bank = (3.0f32 * (i.ai2 - 1.0)) as i32;
-            s.row = (s.row as i32 + bank).max(0) as u32;
+            s.row = s.row.wrapping_add_signed(bank);
         }
         // `case 357` (`NPC.cs:72774-72828`, shared with 448/484/606):
         // the `localAI[0] = -2` pin, the grounded idle row 1, the
