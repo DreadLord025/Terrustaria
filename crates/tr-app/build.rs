@@ -27,12 +27,10 @@ fn main() {
     // not just drop the icon. Fall back to a 1x1 transparent PNG.
     match std::fs::read(&app_ico) {
         Ok(bytes) => match largest_png(&bytes) {
-            Some(png) => {
-                let _ = std::fs::write(out.join("icon.png"), png);
-            }
+            Some(png) => write_icon(&out, png),
             None => {
                 println!("cargo:warning=app.ico has no PNG entry; using a blank window icon");
-                let _ = std::fs::write(out.join("icon.png"), FALLBACK_PNG);
+                write_icon(&out, FALLBACK_PNG);
             }
         },
         Err(e) => {
@@ -40,7 +38,7 @@ fn main() {
                 "cargo:warning=cannot read {} ({e}); using a blank window icon",
                 app_ico.display()
             );
-            let _ = std::fs::write(out.join("icon.png"), FALLBACK_PNG);
+            write_icon(&out, FALLBACK_PNG);
         }
     }
 
@@ -51,13 +49,14 @@ fn main() {
                 Some(rc) => {
                     let rc_file = out.join("app.rc");
                     let ico_path = app_ico.display().to_string().replace('\\', "\\\\");
-                    // The exe's version metadata: the port ships the original game's
-                    // 4-part version (Cargo's SemVer carries it as `1.4.5+8`).
+                    // The exe's version metadata is derived from Cargo's SemVer
+                    // (`1.4.5+8`), the same single source as the crate version.
+                    let ([v0, v1, v2, v3], ver) = game_version();
                     let rc_text = format!(
                         r#"1 ICON "{ico_path}"
 1 VERSIONINFO
-FILEVERSION 1,4,5,8
-PRODUCTVERSION 1,4,5,8
+FILEVERSION {v0},{v1},{v2},{v3}
+PRODUCTVERSION {v0},{v1},{v2},{v3}
 FILEFLAGSMASK 0x3fL
 FILEFLAGS 0x0L
 FILEOS 0x40004L
@@ -69,12 +68,13 @@ BEGIN
     BLOCK "040904b0"
     BEGIN
       VALUE "CompanyName", "Terraria-Rust"
-      VALUE "FileDescription", "Terraria 1.4.5.8 (Rust port)"
-      VALUE "FileVersion", "1.4.5.8"
+      VALUE "FileDescription", "Terraria {ver} (Rust port)"
+      VALUE "FileVersion", "{ver}"
       VALUE "InternalName", "terraria-rust"
+      VALUE "LegalCopyright", "Copyright (c) 2026 Re-Logic"
       VALUE "OriginalFilename", "terraria-rust.exe"
       VALUE "ProductName", "Terraria"
-      VALUE "ProductVersion", "1.4.5.8"
+      VALUE "ProductVersion", "{ver}"
     END
   END
   BLOCK "VarFileInfo"
@@ -104,6 +104,35 @@ END
             }
         }
     }
+}
+
+/// Writes the mandatory `OUT_DIR/icon.png`. The build script cannot return an
+/// error, and `app/loop.rs` `include_bytes!`s this file, so a failed write must
+/// fail the build here rather than surface later as a missing input.
+fn write_icon(out: &std::path::Path, png: &[u8]) {
+    let path = out.join("icon.png");
+    if let Err(e) = std::fs::write(&path, png) {
+        panic!("failed to write {} ({e})", path.display());
+    }
+}
+
+/// The 4-part game version derived from Cargo's SemVer, which carries the
+/// fourth component as build metadata (`1.4.5+8` -> `[1, 4, 5, 8]`).
+fn game_version() -> ([u32; 4], String) {
+    let raw = std::env::var("CARGO_PKG_VERSION").unwrap_or_default();
+    let (core, build) = raw.split_once('+').unwrap_or((raw.as_str(), ""));
+    let mut nums = [0u32; 4];
+    for (slot, part) in nums.iter_mut().zip(core.split('.')) {
+        *slot = part.parse().unwrap_or(0);
+    }
+    if let Some(build) = build.split('.').next().and_then(|p| p.parse().ok()) {
+        nums[3] = build;
+    }
+    if nums == [0, 0, 0, 0] {
+        nums = [1, 4, 5, 8];
+    }
+    let text = format!("{}.{}.{}.{}", nums[0], nums[1], nums[2], nums[3]);
+    (nums, text)
 }
 
 /// The largest PNG-compressed image inside an `.ico` container (the ICO's
@@ -136,18 +165,57 @@ fn largest_png(ico: &[u8]) -> Option<&[u8]> {
     best.map(|(_, png)| png)
 }
 
-/// Finds the newest `rc.exe` of the installed Windows SDK (build tools are x64).
+/// Finds the newest `rc.exe` of the installed Windows SDK. The build tools are
+/// usually x64, but some SDK SKUs install only x86, so both are tried.
 fn find_rc() -> Option<PathBuf> {
-    let kits = std::path::Path::new("C:/Program Files (x86)/Windows Kits/10/bin");
-    let mut versions: Vec<_> = std::fs::read_dir(kits)
-        .ok()?
-        .filter_map(|e| e.ok())
-        .map(|e| e.path())
-        .collect();
-    versions.sort();
-    versions.reverse();
-    versions
-        .into_iter()
-        .map(|v| v.join("x64/rc.exe"))
-        .find(|p| p.is_file())
+    let mut roots: Vec<PathBuf> = Vec::new();
+    if let Some(dir) = std::env::var_os("WindowsSdkDir") {
+        // `WindowsSdkDir` points at the SDK root (…\Windows Kits\10); the
+        // version directories live directly under its `bin`.
+        roots.push(PathBuf::from(dir).join("bin"));
+    }
+    for var in ["ProgramFiles(x86)", "ProgramFiles"] {
+        if let Some(pf) = std::env::var_os(var) {
+            roots.push(
+                PathBuf::from(pf)
+                    .join("Windows Kits")
+                    .join("10")
+                    .join("bin"),
+            );
+        }
+    }
+    // The historical fixed location, kept as a last resort for shells that do
+    // not export the SDK environment variables.
+    roots.push(PathBuf::from("C:/Program Files (x86)/Windows Kits/10/bin"));
+
+    for bin in roots {
+        let Ok(entries) = std::fs::read_dir(&bin) else {
+            continue;
+        };
+        let mut versions: Vec<PathBuf> = entries
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .filter(|p| p.is_dir())
+            .collect();
+        // Numeric, not lexicographic: `10.0.9999.0` sorts below `10.0.26100.0`.
+        versions.sort_by(|a, b| version_key(b).cmp(&version_key(a)));
+        for version in &versions {
+            for arch in ["x64", "x86"] {
+                let rc = version.join(arch).join("rc.exe");
+                if rc.is_file() {
+                    return Some(rc);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// The numeric sort key of an SDK version directory
+/// (`10.0.26100.0` -> `[10, 0, 26100, 0]`); non-numeric names sort as `[0]`.
+fn version_key(dir: &std::path::Path) -> Vec<u32> {
+    dir.file_name()
+        .and_then(|name| name.to_str())
+        .map(|name| name.split('.').map(|p| p.parse().unwrap_or(0)).collect())
+        .unwrap_or_default()
 }
