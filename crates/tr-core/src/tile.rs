@@ -5,6 +5,13 @@ pub const FLAG_HALF_BRICK: u8 = 1 << 1;
 pub const FLAG_ACTUATOR: u8 = 1 << 2;
 pub const FLAG_INACTIVE: u8 = 1 << 3;
 pub const FLAG_FULLBRIGHT: u8 = 1 << 4;
+// Port-internal liquid-kind encoding, deliberately NOT the managed `bTileHeader`
+// packing: the C# stores the kind as `(bTileHeader & 0x60) >> 5` (lava `0x20`, honey
+// `0x40`, shimmer `0x60`; `Tile.cs:216-240`, `:345-394`) and uses bit 7 for the yellow
+// wire (`wire4()`, `Tile.cs:437-440`). The port gives each kind its own bit (5/6/7) and
+// keeps wire4 in `World.wires`, so `flags` is not a valid `bTileHeader`. Serializers must
+// map through `liquid_kind()`/`set_liquid_kind()` (the `.wld` codec already does) — never
+// copy `flags` straight into a tile header byte.
 pub const FLAG_LIQUID_LAVA: u8 = 1 << 5;
 pub const FLAG_LIQUID_HONEY: u8 = 1 << 6;
 pub const FLAG_LIQUID_SHIMMER: u8 = 1 << 7;

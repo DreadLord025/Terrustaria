@@ -529,11 +529,20 @@ pub fn style117_step(npc: &mut Npc, env: &mut Style117Env<'_>) -> Style117Outcom
             }
             if npc.ai[2] > 5.0 {
                 npc.vy = -2.5;
-                npc.alpha = npc.alpha.saturating_sub(10);
+                // `:47207-47219` — `alpha` is a C# `int`; do the arithmetic in
+                // `i32` (a `u8` overflows at 245 + 15) and apply the floor 0
+                // only after the collision add, exactly as the source does.
+                let mut alpha = npc.alpha as i32 - 10;
                 if crate::player::Player::solid_collision(env.world, npc.x, npc.y, w, h) {
-                    npc.alpha = (npc.alpha + 15).min(150);
+                    alpha += 15;
+                    if alpha > 150 {
+                        alpha = 150;
+                    }
                 }
-                // the alpha floor 0 — saturating_sub already floors.
+                if alpha < 0 {
+                    alpha = 0;
+                }
+                npc.alpha = alpha as u8;
             }
             npc.ai[2] += 1.0;
             if npc.ai[2] >= 50.0 {

@@ -399,18 +399,12 @@ fn skull(
     if p.vel.length() < 18.0 {
         p.vel *= 1.02;
     }
-    // `:56075-56088` — the first-tick latch; `SoundID.Item8` queues with the
-    // `localAI[0] = 1f` one-shot (S1-E-21h d76, `:56078` — `base.position`),
-    // the 10× dust 5 burst stays SKIPPED (no rand draw survives).
+    // `:56075-56088` — the first-tick latch: `SoundID.Item8` (S1-E-21h d76,
+    // `:56078` — `base.position`) and the 10× dust-5 burst (`:56079-56087`)
+    // share the ONE C# `localAI[0] == 0f` guard, so both fire together.
     if p.local_ai[0] == 0.0 {
         p.local_ai[0] = 1.0;
         p.wants_sound = Some((2, 8, p.pos.x, p.pos.y, 0.0, 1.0));
-
-    }
-    // `:56075-56088` — the first-tick latch; `SoundID.Item8` stays
-    // skipped. W4-g63: the 10× dust 5 burst RE-ARMED (no explicit draws).
-    if p.local_ai[0] == 0.0 {
-        p.local_ai[0] = 1.0;
         crate::projectile_trail_dust::skull_first_burst(
             &crate::projectile_trail_dust::TrailSlot::of(p),
             rng, dust, dust_ctx, world,

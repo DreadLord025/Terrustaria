@@ -234,16 +234,28 @@ pub fn grow_cat_tail(world: &mut World, x: i32, j: i32, rng: &mut UnifiedRandom)
     let frame_x = cell(world, x, num).map(|t| t.frame_x).unwrap_or(0);
     let frame_y = cell(world, x, num).map(|t| t.frame_y).unwrap_or(0);
     let paint = cell(world, x, num).map(|t| t.paint()).unwrap_or(0);
-    // The `CopyPaintAndCoating` target (`:59035`/`:59059`/`:59075`): the new
-    // cell above inherits the base cell's paint.
+    let glow = cell(world, x, num).is_some_and(|t| t.fullbright_block());
+    let echo = world.invisible_block(x, num);
+    // `:59023-59029`/`:59043-59049`/`:59056-59062`/`:59069-59075`: the new
+    // cell above inherits the base cell's paint + Echo/Glow coating
+    // (`Tile.CopyPaintAndCoating`, `Tile.cs:867-872`) and drops any stale
+    // half-brick/slope left in the emptied cell.
     let place_above = |world: &mut World, frame_x_above: i16| {
         if let Some(t) = world.tile_mut(x, num - 1) {
             t.flags |= FLAG_ACTIVE;
             t.kind = 519;
             t.frame_x = frame_x_above;
             t.frame_y = frame_y;
+            t.flags &= !crate::tile::FLAG_HALF_BRICK;
+            t.set_slope(0);
             t.set_paint(paint);
+            if glow {
+                t.flags |= crate::tile::FLAG_FULLBRIGHT;
+            } else {
+                t.flags &= !crate::tile::FLAG_FULLBRIGHT;
+            }
         }
+        world.set_invisible_block(x, num - 1, echo);
     };
     if frame_x == 0 {
         // `:59006-59012`: the first segment.
@@ -273,18 +285,24 @@ pub fn grow_cat_tail(world: &mut World, x: i32, j: i32, rng: &mut UnifiedRandom)
                     t.frame_x = 108;
                 }
                 place_above(world, 90);
+                // `SquareTileFrame(x, num)` (`:59050`).
+                crate::framing::reframe_area(world, x, num, 1, true);
             } else {
                 let pick = rng.next_max(3) as i16;
                 if let Some(t) = world.tile_mut(x, num) {
                     t.frame_x = 126 + pick * 18;
                 }
                 place_above(world, 180 + pick * 18);
+                // `SquareTileFrame(x, num)` (`:59063`).
+                crate::framing::reframe_area(world, x, num, 1, true);
             }
         } else {
             if let Some(t) = world.tile_mut(x, num) {
                 t.frame_x = 108;
             }
             place_above(world, 90);
+            // `SquareTileFrame(x, num)` (`:59076`).
+            crate::framing::reframe_area(world, x, num, 1, true);
         }
     }
     // `:59080`: the final reframe of the cell pair, `resetFrame: false`.
@@ -565,10 +583,13 @@ pub fn plant_dye(world: &mut World, i: i32, j: i32, exotic: bool, rng: &mut Unif
     let num = if exotic { 240 } else { 90 };
     let water_above_full = cell(world, i, j - 1).is_some_and(|t| t.liquid == 255)
         && cell(world, i, j - 2).is_some_and(|t| t.liquid == 255);
-    // `:71300-71301`: the free-above gate shared by both bands.
+    // `:71298`/`:71382`: the free-above gate shared by both bands — only the
+    // plant kinds C# frees (3/51/61/73/74/184); the
+    // echo replicas 697/703 are NOT in this gate (they stay in
+    // `DYE_FREE_SIDES`, which mirrors the separate `PlaceDye` list).
     let free_above = |world: &World| {
         cell(world, i, j - 1).is_some_and(|t| {
-            !t.active() || matches!(t.kind, 3 | 51 | 61 | 73 | 74 | 184 | 697 | 703)
+            !t.active() || matches!(t.kind, 3 | 51 | 61 | 73 | 74 | 184)
         })
     };
     // The band 1 arm (`:71298-71377`): `j < worldSurface || remixWorldGen`

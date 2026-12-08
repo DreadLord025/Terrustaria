@@ -31,7 +31,7 @@
 use super::noise::Rng;
 use super::{TILE_ASH, TILE_SAND, WALL_DIRT};
 use crate::seeds::SeedFlags;
-use crate::tile::{LiquidKind, Tile, FLAG_ACTIVE, FLAG_LIQUID_LAVA};
+use crate::tile::{LiquidKind, Tile, FLAG_ACTIVE, FLAG_HALF_BRICK, FLAG_LIQUID_LAVA};
 use crate::tiledata::{SET_CAN_BE_CLEARED_DURING_GENERATION, SET_ORE, TILE_SOLID, TILE_STONE};
 use crate::tileobject::tile_cut;
 use crate::world::World;
@@ -457,7 +457,10 @@ pub(crate) fn tile_runner(
                 if !protected {
                     tile.kind = kind as u16;
                     if clears_slope {
+                        // `Tile.ClearSlope` (`Tile.cs:130-134`): slope 0 + no
+                        // half-brick (`WorldGen.cs:76980-76983`).
                         tile.set_slope(0);
+                        tile.flags &= !FLAG_HALF_BRICK;
                     }
                 }
                 if opts.add_tile {

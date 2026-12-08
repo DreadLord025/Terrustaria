@@ -40,6 +40,12 @@ pub const CONNECT_VERSION: &str = "Terraria326";
 /// server, `:64540-64544` client) ≈ 2 minutes at 60 ticks/s.
 pub const IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 
+/// The accelerated deadline for a `FRESH` (State 0) slot: the C# adds 3 extra
+/// ticks per update while `State == 0` (`Main.cs:64612-64615`), so the same
+/// `> 7200` threshold is reached in 7200/4 = 1800 ticks ≈ 30 s. A socket that
+/// never sent `1 Connect` is therefore held 4× shorter than an in-world peer.
+const IDLE_TIMEOUT_FRESH: Duration = Duration::from_secs(30);
+
 /// `Netplay.MaxConnections = 256` (`Netplay.cs:189`'s server-full kick).
 pub const MAX_CONNECTIONS: usize = 256;
 
@@ -9008,8 +9014,12 @@ impl Server {
         }
     }
 
-    /// Broadcasts to every slot — `SendData(msg, -1, -1, ...)`'s default arm
-    /// (`NetMessage.cs:1801-1811`).
+    /// Broadcasts to every slot through the `SendData` **default arm**
+    /// (`NetMessage.cs:1801-1811`). Not a universal send: ids `20`, `27` and
+    /// `28` are their own arms (`:1708-1800`) and read a `RelayCtx`, so a
+    /// ctx-less call for one of them reaches **no** slot (see
+    /// `fanout_filtered`). Use [`Self::relay_tile_square`] /
+    /// [`Self::relay_projectile`] / [`Self::relay_strike`] for those ids.
     pub fn broadcast(&self, msg: &S2c) {
         self.fanout(msg, None);
     }
@@ -9052,19 +9062,29 @@ impl Server {
         }
     }
 
-    /// Drops peers idle for longer than [`IDLE_TIMEOUT`]; returns their ids so
-    /// the caller can clean up game state (`Main.cs:64610-64618`'s timeout
-    /// terminate, driven by the `TimeOutTimer` the readers reset).
+    /// Drops peers idle for longer than their state's deadline; returns their
+    /// ids so the caller can clean up game state (`Main.cs:64610-64618`'s
+    /// `TimeOutTimer` terminate, driven by the stamp the readers reset). A
+    /// `FRESH` (State 0) slot uses the accelerated 30 s deadline
+    /// (`TimeOutTimer += 3` per update at `:64612-64615`); every authenticated
+    /// state uses the 120 s one. The C# only sets `PendingTermination` here and
+    /// sends no `2 Disconnect` (`:64616-64617`); the port has no deferred
+    /// next-packet teardown, so the `Disconnect` below doubles as the only
+    /// socket-release path (otherwise the writer never gets its close flag).
     pub fn sweep_timeouts(&self) -> Vec<u32> {
         let mut dead = Vec::new();
         if let Ok(mut s) = self.slots.lock() {
             let now = Instant::now();
             let ids: Vec<u32> = s.keys().copied().collect();
             for id in ids {
-                let timed_out = s
-                    .get(&id)
-                    .map(|c| now.duration_since(c.last_seen) >= IDLE_TIMEOUT)
-                    .unwrap_or(false);
+                let timed_out = s.get(&id).is_some_and(|c| {
+                    let deadline = if c.state == slot_state::FRESH {
+                        IDLE_TIMEOUT_FRESH
+                    } else {
+                        IDLE_TIMEOUT
+                    };
+                    now.duration_since(c.last_seen) >= deadline
+                });
                 if timed_out {
                     s.remove(&id);
                     dead.push(id);
@@ -9138,10 +9158,19 @@ impl Server {
         let Some(c) = s.get_mut(&id) else {
             return;
         };
-        if c.sections_w == 0 || sx < 0 || sy < 0 {
+        let w = c.sections_w;
+        if w <= 0 || sx < 0 || sy < 0 {
             return;
         }
-        let i = (sy * c.sections_w + sx) as usize;
+        // The C# bounds test is `i < maxSectionsX && j < maxSectionsY`
+        // (`RemoteClient.cs:162-165`); the port's grid has no extra edge row, so
+        // an at/past-edge coordinate must be rejected rather than aliasing into
+        // the next row through the flat index.
+        let h = (c.section_check_time.len() / w as usize) as i32;
+        if sx >= w || sy >= h {
+            return;
+        }
+        let i = (sy * w + sx) as usize;
         if let Some(t) = c.section_check_time.get_mut(i) {
             *t = now;
         }
@@ -18976,30 +19005,27 @@ pub fn section_active_at(last_check: u32, now: u32) -> bool {
 fn slot_section_range(c: &Slot, size: i32, first_x: i32, first_y: i32) -> bool {
     // The four corner offsets, the C#'s i = 0..3 order.
     const CORNERS: [(i32, i32); 4] = [(0, 0), (1, 0), (0, 1), (1, 1)];
-    if c.sections_w == 0 {
+    let w = c.sections_w;
+    if w <= 0 {
         return false;
     }
+    // The C# indexes `TileSections` directly (a negative coordinate throws
+    // inside SendData's try) and its array carries an extra, never-written row
+    // and column (`RemoteClient.cs:31-33`). The port's latch has no such slack,
+    // so an at/past-edge corner must read as absent rather than aliasing into
+    // the next row through the flat index.
+    let h = (c.sections.len() / w as usize) as i32;
     for (dx, dy) in CORNERS {
         let sx = section_x(first_x + dx * size);
         let sy = section_y(first_y + dy * size);
-        // The C# indexes TileSections directly (a negative coordinate throws
-        // inside SendData's try); the port refuses out-of-grid.
-        if sx < 0 || sy < 0 {
+        if sx < 0 || sy < 0 || sx >= w || sy >= h {
             continue;
         }
-        let i = (sy * c.sections_w + sx) as usize;
+        let i = (sy * w + sx) as usize;
         if c.sections.get(i) == Some(&true) {
             return true;
+        }
     }
-    }
-
-    // ---- W4-d97 (S1-I-1 player-family second half): per-id round trips ----
-    // Each test pins the frame's id byte, the exact C# body bytes
-    // (`NetMessage.cs`'s writer arms) and the decode round trip.
-
-
-
-
     false
 }
 
@@ -19008,11 +19034,20 @@ fn slot_section_range(c: &Slot, size: i32, first_x: i32, first_y: i32) -> bool {
 /// `[0, maxSections]` (`ActiveSections.cs:53-56`); an unallocated or
 /// out-of-grid slot reads inactive.
 fn slot_section_active(c: &Slot, sx: i32, sy: i32, now: u32) -> bool {
-    if c.sections_w == 0 {
+    let w = c.sections_w;
+    if w <= 0 {
         return false;
     }
+    // The C# clamps to `[0, maxSections]` and then reads its extra, never-written
+    // row/column (`ActiveSections.cs:53-56`, `RemoteClient.cs:220-224`). The
+    // port's grid has no such slack, so a coordinate at/past the edge is absent
+    // (inactive) rather than aliasing into the next row via the flat index.
+    let h = (c.section_check_time.len() / w as usize) as i32;
     let (sx, sy) = (sx.max(0), sy.max(0));
-    let i = (sy * c.sections_w + sx) as usize;
+    if sx >= w || sy >= h {
+        return false;
+    }
+    let i = (sy * w + sx) as usize;
     c.section_check_time
         .get(i)
         .is_some_and(|&t| section_active_at(t, now))
