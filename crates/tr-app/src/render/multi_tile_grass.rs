@@ -347,8 +347,10 @@ pub(crate) fn climb_cat_tail(world: &World, origin_x: i32, origin_y: i32) -> i32
 /// `height - 1`. The wind-place gate probes only the TOP row
 /// (`InAPlaceWithWind(topLeftX, topLeftY, sizeX, 1)`, `:8935`), not the full
 /// stem. The bottom-centre anchor is `(topLeftX*16 + 8, topLeftY*16 +
-/// 16*height)`; default 0.15. `frameY` is the biome row (constant down the
-/// stem), so the row within the object comes from the cell's Y offset.
+/// 16*height)`; the 519 arm KEEPS `num = 0.07f` (`:8920`) — it never enters
+/// the `default: num = 0.15f` arm (`:8937-8938`). `frameY` is the biome row
+/// (constant down the stem), so the row within the object comes from the
+/// cell's Y offset.
 pub(crate) fn cattail_sway(
     wind: &Wind,
     world: &World,
@@ -373,7 +375,9 @@ pub(crate) fn cattail_sway(
     }
     BulbSway {
         dy: cycle.abs() * 2.0 * num3,
-        rot: cycle * 0.15 * num3,
+        // `float num = 0.07f` (`:8920`) — the 519 arm only overrides the
+        // wind-place flag (`:8934-8936`), not the default 0.15.
+        rot: cycle * 0.07 * num3,
         pivot: [
             (top_left_x * 16 + 8 - tx * 16) as f32,
             (top_left_y * 16 + 16 * height - ty * 16 - tile_top as i32) as f32,
