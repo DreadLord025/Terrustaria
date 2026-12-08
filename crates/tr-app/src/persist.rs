@@ -1,6 +1,6 @@
 //! Sidecar save for the player state (`.trplayer` next to a `.trwld`).
 //!
-//! The world format stays tile-only; the player's position, HP and hotbar counts live in a
+//! The world format stays tile-only; the player's position, HP, mana and hotbar counts live in a
 //! small versioned text file. Loading validates that the saved position is not inside a
 //! solid tile.
 //!
@@ -91,6 +91,12 @@ pub struct SavedPlayer {
     pub x: f32,
     pub y: f32,
     pub hp: i32,
+    /// `Player.statMana` (`Player.cs:54774`'s write, `:55225`'s read
+    /// with the `:55231-55234` 400 clamp) — the live mana pool, the
+    /// header line's optional FOURTH token. `None` on files written
+    /// before the token landed, so the loader leaves the live pool
+    /// (hydrated from the `.plr`) untouched.
+    pub mana: Option<i32>,
     /// `Player.statLifeMax` / `statLifeMax2` (`Player.cs:54773`'s write,
     /// `:55220-55224`'s read) — version 7 of the sidecar (W4-g88: the
     /// Life Fruit's permanent +5 and the crystals' +20, `life_fruit.rs`
@@ -317,7 +323,10 @@ pub fn save(
     // the pairs, the bread flag, the loadout block and the f33
     // biome-torch pair line LAST (the v11 append).
     let mut s = format!("7\n{} {} {}\n", player.x, player.y, player.hp);
-    let mut s = format!("11\n{} {} {}\n", player.x, player.y, player.hp);
+    let mut s = format!(
+        "11\n{} {} {} {}\n",
+        player.x, player.y, player.hp, player.mana
+    );
     for (kind, count) in inventory {
         s.push_str(&format!("{kind} {count} "));
     }
@@ -428,6 +437,13 @@ pub fn load(world: &Path) -> Option<SavedPlayer> {
     let x = pos.next()?.parse().ok()?;
     let y = pos.next()?.parse().ok()?;
     let hp = pos.next()?.parse().ok()?;
+    // `Player.statMana` (`Player.cs:55225`, clamped to 400 at `:55231-55234`)
+    // — the optional FOURTH header token; older files (the v1-v11 3-token
+    // `x y hp` line) load `None` and keep the `.plr`-hydrated pool.
+    let mana = pos
+        .next()
+        .and_then(|t| t.parse::<i32>().ok())
+        .map(|m| m.min(400));
     // Version 1 stored up to ten hotbar slots; version 2 stores all fifty. Accept
     // any number up to the version's cap and leave the remaining slots empty.
     let mut inv_line = lines.next()?.split_whitespace();
@@ -687,6 +703,7 @@ pub fn load(world: &Path) -> Option<SavedPlayer> {
         x,
         y,
         hp,
+        mana,
         life_max,
         mana_max,
         used_aegis_fruit,
