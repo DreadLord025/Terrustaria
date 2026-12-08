@@ -2867,9 +2867,8 @@ pub(crate) fn pass_temple_part2(
                 }
             }
             if flag {
-                if num2 > 10000 {
-                    break;
-                }
+                // `:34653-34656`: flagged cells just `continue` and bypass the
+                // `num2 > 10000` give-up check below.
                 continue;
             }
             if place_painting(world, num19, num20, 88) {
@@ -2907,16 +2906,16 @@ pub(crate) fn pass_lihzahrd_altar(world: &mut World, l_altar_x: i32, l_altar_y: 
             t.frame_x = (i * 18) as i16;
             t.frame_y = (j * 18) as i16;
         }
+        // `:21959-21962`: the base row is written unconditionally (no `x + i`
+        // or height guard); the anchor is always inside the temple, so the
+        // bounds-safe lookup only protects `index()` from a malformed anchor.
         let py = y + 2;
-        if x + i < 2 || py >= world.height - 2 {
-            continue;
+        if let Some(t) = world.tile_mut(x + i, py) {
+            t.flags |= FLAG_ACTIVE;
+            t.set_slope(0);
+            t.flags &= !crate::tile::FLAG_HALF_BRICK;
+            t.kind = TILE_TEMPLE_BRICK;
         }
-        let idx2 = world.index(x + i, py);
-        let t = &mut world.tiles[idx2];
-        t.flags |= FLAG_ACTIVE;
-        t.set_slope(0);
-        t.flags &= !crate::tile::FLAG_HALF_BRICK;
-        t.kind = TILE_TEMPLE_BRICK;
     }
     for k in 0..3 {
         for l in 0..2 {
