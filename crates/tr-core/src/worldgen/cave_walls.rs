@@ -284,10 +284,11 @@ fn spread_wall2(world: &mut World, x: i32, y: i32, wall: u16) {
 
 /// The `Cave Walls` pass (`WorldGen.cs:17711-17839`). The skyblock gate
 /// (`denyAllGeneration`, `:17716`) lives in the step adapter. Sub-vanilla
-/// size guard: the x bands need > 400 wide, the first y band needs
-/// height − 220 above its floor, the remix bands need their own floors,
-/// and the jungle sweep needs lavaLine above the surface — the C# `Next`
-/// throws otherwise; the port skips before any draw.
+/// size guard: a band is skipped only when the C# `Next(min, max)` would be
+/// illegal (`min > max`, which `UnifiedRandom.cs:122-125` throws on). A
+/// collapsed band (`min == max`) is legal and still consumes a `Sample`
+/// (`UnifiedRandom.cs:126-129`, `PassRng::range`), so the guard compares
+/// with `<`, not `<=`.
 pub(crate) fn pass_cave_walls(
     world: &mut World,
     world_surface: f64,
@@ -297,12 +298,12 @@ pub(crate) fn pass_cave_walls(
     rng: &mut Rng,
 ) {
     let band1 = ((world_surface + rock_layer) as i32) / 2;
-    if world.width <= 400
-        || world.height - 220 <= band1
-        || lava_line <= world_surface as i32
+    if world.width < 400
+        || world.height - 220 < band1
+        || lava_line < world_surface as i32
         || (remix
-            && (rock_layer as i32 <= world_surface as i32 + 25
-                || world.height - 350 <= rock_layer as i32))
+            && (rock_layer as i32 < world_surface as i32 + 25
+                || world.height - 350 < rock_layer as i32))
     {
         return;
     }
