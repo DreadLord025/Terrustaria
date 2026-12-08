@@ -257,7 +257,7 @@ pub fn style126_step(npc: &mut Npc, env: &mut Style126Env<'_>) -> Style126Outcom
         }
         npc.local_ai[0] += 1.0;
         let p = target_of(npc, env.players);
-        let pc = Vec2::new(p.x + (p.width / 2) as f32, p.y + (p.height / 2) as f32);
+        let pc = Vec2::new(p.x + p.width as f32 / 2.0, p.y + p.height as f32 / 2.0);
         let to_npc = center - pc;
         if !p.dead && length(to_npc) < 96.0 {
             // `Collision.CanHit(this, player)` — the box sight.
@@ -363,7 +363,7 @@ pub fn style126_step(npc: &mut Npc, env: &mut Style126Env<'_>) -> Style126Outcom
     let p = target_of(npc, env.players);
     let p_bottom = p.y + p.height as f32;
     let p_top = p.y;
-    let pc = Vec2::new(p.x + (p.width / 2) as f32, p.y + (p.height / 2) as f32);
+    let pc = Vec2::new(p.x + p.width as f32 / 2.0, p.y + p.height as f32 / 2.0);
     if npc.vy > 0.0 && npc.y > p_bottom {
         if crate::player::Player::solid_collision(env.world, npc.x, npc.y, w, h) {
             hop = true;
@@ -422,7 +422,7 @@ pub fn style126_step(npc: &mut Npc, env: &mut Style126Env<'_>) -> Style126Outcom
         let mut lift = (npc.y + h - (p.y + p.height as f32)) / 40.0; // num10
         lift = if !p.dead { lift.clamp(0.0, 10.0) } else { 0.0 };
         npc.vy = -9.01 - lift;
-        let mut side = (center.x - (p.x + (p.width / 2) as f32)).abs() / 50.0; // num11
+        let mut side = (center.x - (p.x + p.width as f32 / 2.0)).abs() / 50.0; // num11
         if side > 12.0 {
             side = 12.0;
         }
