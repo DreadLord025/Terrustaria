@@ -3200,10 +3200,10 @@ impl App {
         // The `BagEnv` scalars: the player's Demon-Heart slot + the Portal
         // Gun duplicate gate (`HasItem(3384)`, `Player.cs:55894-55904` — the
         // 0..58 scan covers the grid + coin + ammo rows), the world's
-        // difficulty/evil/seed flags. `master_mode`/`value_multiplier` stay
-        // classic (the World carries no game mode — the e25 seam, the
-        // recurring constants-off note); the bag money reads the unscaled
-        // `SetDefaults` value exactly like the C# classic path.
+        // difficulty/evil/seed flags. `master_mode` reads `Main.masterMode`
+        // (`Main.cs:2698`, `world.game_mode == 2`) and the money curve the
+        // `SetDefaults`→`ScaleStats` value (`NPC.cs:18176`,
+        // `GameDifficultyData.cs:87`: Classic 1 / Expert·Master 2.5).
         let has_portal_gun = self
             .inventory
             .iter()
@@ -3211,8 +3211,8 @@ impl App {
             .chain(self.equip.ammo.iter())
             .any(|s| s.count > 0 && s.kind == 3384);
         let env = crate::boss_bags::BagEnv {
-            master_mode: false,
-            crimson: false, // the port persists no world-evil type (shop.rs)
+            master_mode: self.world.game_mode == 2,
+            crimson: self.world.crimson,
             remix: self.world.seeds.contains(tr_core::seeds::SeedFlags::REMIX),
             tenth_anniversary: self
                 .world
@@ -3220,7 +3220,10 @@ impl App {
                 .contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY),
             extra_accessory: self.player.as_ref().is_some_and(|p| p.extra_accessory),
             has_portal_gun,
-            value_multiplier: 1.0,
+            value_multiplier: match self.world.game_mode {
+                1 | 2 => 2.5,
+                _ => 1.0,
+            },
         };
         // The bag rolls draw the bare-`Main.rand` stand-in; snapshot it
         // across the field borrows below (the transfer precedent).
