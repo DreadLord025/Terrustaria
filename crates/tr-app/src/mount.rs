@@ -2974,7 +2974,9 @@ impl MountState {
         if vx.abs() <= self.run_speed() / 2.0 || vy != 0.0 {
             return None;
         }
-        // `:4110` — the sandwich only runs in the default mount slot.
+        // `:4110` — `cMount == 0` (an undyed mount; every dye item, ported or
+        // not, has a nonzero id — see `dye::shader_id_for`), so the sandwich
+        // only runs in the default mount slot.
         if ctx.c_mount != 0 {
             return None;
         }
