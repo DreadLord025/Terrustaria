@@ -237,12 +237,20 @@ pub(crate) fn armor_lights(p: &Player) -> Vec<(i32, i32, [f32; 3])> {
 /// burns warm, the rest purple. The 8-dust loop after it is skipped (RNG).
 pub(crate) fn chillet_dash_light(p: &Player) -> Option<(i32, i32, [f32; 3])> {
     // `:21346`: `Math.Sign(velocity.X) != direction || dashType != 6` ends the
-    // dash (no light); the else arm lights. The port's dash_movement uses the
-    // same `vx.signum() as i32 != facing` convention (`player.rs:8745`).
+    // dash (no light); the else arm lights. `Math.Sign(0.0) == 0`, so a zero vx
+    // takes the stop branch; Rust's `f32::signum(0.0)` is `1.0`, hence the
+    // explicit 3-way sign below instead of `p.vx.signum()`.
     if p.dash != 6 || p.dash_delay >= 0 || p.dash_type != 6 {
         return None;
     }
-    if p.vx.signum() as i32 != p.facing {
+    let vx_sign = if p.vx > 0.0 {
+        1
+    } else if p.vx < 0.0 {
+        -1
+    } else {
+        0
+    };
+    if vx_sign != p.facing {
         return None;
     }
     let kind = p.mount.kind();
@@ -441,7 +449,13 @@ pub(crate) fn chillet_swing_light(
     let def = crate::registry::get(kind)?;
     // `sItem.melee && !noMelee && !noUseGraphic` — the port reads the melee
     // class flag (noMelee/noUseGraphic have no ItemDef fields, module docs).
-    if !def.melee || crate::item::use_style(kind) != 1 {
+    // C# has NO useStyle predicate (`:45028`): ANY held melee item lights
+    // while mounted. The rect below stays the useStyle-1 `melee_hitbox` for
+    // every style — the true useStyle-3/5 spear/thrust `itemRectangle.Center`
+    // needs the unported use-style rect (`melee_swing.rs` out-of-scope branch),
+    // so non-style-1 weapons light at the broadsword-arc centre (approximation,
+    // the light was previously omitted entirely).
+    if !def.melee {
         return None;
     }
     let loc = swing_placement(p, kind, frame_w, frame_h)?;
