@@ -714,6 +714,13 @@ impl App {
     // the step-gated time phase (it used to ride the `!paused`-only weather
     // cluster, so a stepper-blocked frame still advanced it).
     crate::world_sim::weather::update_world_time(self, dt);
+    // `Main.UpdateTimeRate` (`Main.cs:64960`) computes `Main.dayRate` at the
+    // top of `UpdateTime`, BEFORE the day/night boundary clears a dial's
+    // fast-forward flag; the tax pump (`:64997`) reads that pre-boundary
+    // value. Capture it here, ahead of `advance_time_with_events`'s boundary
+    // cross — otherwise a fast-forward crossing tick clears the flag first
+    // and the pump would add 1 instead of 60 (B9).
+    let tax_day_rate = self.world.day_rate();
     // `CreditsRollEvent.UpdateTime` (`Main.cs:64968` →
     // `CreditsRollEvent.cs:35-38`): one decrement per UpdateTime call,
     // independent of the day rate — the C# runs UpdateTime even while
@@ -759,8 +766,9 @@ impl App {
     // the boss spawn + shake), the tax pump (`:64995-65003`) and the dawn
     // `StartInvasion` resolve (`:65454`). They used to run in the NPC phase
     // before the clock add; now they see the advanced clock exactly as C#.
+    // The pump takes the `Main.dayRate` captured at the top of the tick
+    // (`Main.cs:64960`), not a re-read after the boundary reset (`:64997`).
     crate::world_sim::lunar::update_moon_lord_countdown(self);
-    let tax_day_rate = self.world.day_rate();
     crate::world_sim::clock::update_taxes(&mut self.world, tax_day_rate);
     crate::world_sim::npcs::resolve_pending_invasion(self);
     }
@@ -1126,8 +1134,11 @@ impl App {
     m.age_pings(dt);
     // `MapUpdateQueue.Update()` (`Main.cs:61862`): the edit-side
     // refresh drains through `WorldMap.UpdateType`; the changed
-    // tiles re-upload (`MapRenderer.QueueChange`'s analog).
-    let changed = self.map_queue.update(&self.world, m);
+    // tiles re-upload (`MapRenderer.QueueChange`'s analog). The drain
+    // carries `Main.sectionManager.TileLoaded` (`WorldMap.cs:81-84`).
+    let changed = self
+        .map_queue
+        .update_with_sections(&self.world, m, &self.section_manager);
     // `MapUpdateQueue.UpdateTiles`/`UpdateAreas` (`MapUpdateQueue.cs:82`,
     // `:97`): every changed tile queues through `MapRenderer.QueueChange`
     // — the 2048-per-target threshold arms `refreshMap` (`:295-298`).
