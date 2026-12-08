@@ -73,8 +73,9 @@ pub fn string_color(string_color_id: i32, disco: [f32; 3], rainbow: [f32; 3]) ->
             rgb
         }
     };
-    // The 0.4 alpha (`:35410`).
-    let alpha = 255.0 * 0.4;
+    // The 0.4 alpha (`:35410`). The rainbow branch then rebuilds the colour
+    // as `new Color(r, g, b, 0)` (`:35515`), so its A is 0, not 102.
+    let alpha = if string_color_id == 29 { 0.0 } else { 255.0 * 0.4 };
     [rgb[0] / 255.0, rgb[1] / 255.0, rgb[2] / 255.0, alpha / 255.0]
 }
 
@@ -262,7 +263,7 @@ pub fn segment_color(
 ) -> [f32; 4] {
     let mut c = string_color(string_color_id, disco, rainbow);
     // The id-0 path's alpha comes from `:28038` (the white's 0.4) — the
-    // painted path already carries it from `:35410`; both end at 102/255.
+    // painted path already carries it from `:35410`; both are 102/255 here.
     if string_color_id <= 0 {
         c[3] *= 0.4;
     }
@@ -270,6 +271,10 @@ pub fn segment_color(
         for i in 0..3 {
             c[i] *= light[i];
         }
+        // `Lighting.GetColor` rebuilds the colour as `new Color(Vector3)`
+        // (`Lighting.cs:204`), whose constructor takes RGB only — A becomes
+        // 255, discarding the 102 above.
+        c[3] = 1.0;
     }
     // `num10 = 0.5` (`:28045`) — every channel halves.
     let out = [c[0] * 0.5, c[1] * 0.5, c[2] * 0.5, c[3] * 0.5];
