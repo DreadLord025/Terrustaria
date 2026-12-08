@@ -616,10 +616,17 @@ fn draw_dead_cells_jar(
         ];
         if let Some((iuv, iw, ih)) = lookups.item_icon(it.kind) {
             // `DrawItem_GetColorAndScale` (`ItemSlot.cs:2966-2975`): the
-            // longest side clamped to `sizeLimit` before the item scale.
+            // longest side clamped to `sizeLimit` before the item scale, then
+            // the 5669 pet item's fixed half-scale override (F8).
             let scale = crate::registry::get(it.kind).map_or(1.0, |d| d.scale);
             let longest = iw.max(ih);
-            let limit = if longest > num10 { num10 / longest } else { 1.0 };
+            let mut limit = if longest > num10 { num10 / longest } else { 1.0 };
+            // `if (item.type == 5669 && sizeLimit == 20f) num = 0.5f;`
+            // (`ItemSlot.cs:2971-2974`); `num10` is one of the exact literals
+            // 18/20/22, so the C# `== 20f` test is exact.
+            if it.kind == 5669 && num10 == 20.0 {
+                limit = 0.5;
+            }
             let s = scale * limit;
             let (w, h) = (iw * s, ih * s);
             r.push_ui_sprite(
