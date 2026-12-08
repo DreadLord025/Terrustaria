@@ -57,28 +57,21 @@ pub(crate) fn use_extractinator(app: &mut App, tx: i32, ty: i32, world_pos: Vec2
     // (`ItemTrader.cs:65-80`).
     if is_chlorophyte {
         if let Some((giving, taking)) = extract::chlorophyte_trade(held.kind, held.count) {
-            // W4-e10 — `Player.cs:41681`: `SoundEngine.PlaySound(7)` —
-            // UNPOSITIONED (the flag arm), BEFORE `ApplyItemTime`
-            // (`:41682`). Case 7's one `Next(-10, 11) * 0.01` pitch draw
-            // (`LegacySoundPlayer.cs:725`) rides `UpdatePlayers` (the
-            // `PlaceThing` caller under the `Main.cs:17754` swap), after
-            // the gate. The positioned tile-corner `play_at` stand-in is
-            // retired.
-            app.audio.play_pickup_sound(
-                false,
-                app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-            );
-            let mut secs = apply_item_time_secs(app, true);
-            // `Player.cs:41681` — `SoundEngine.PlaySound(7)`: UNPOSITIONED
-            // (the int overload's x/y default -1), one case-7
-            // `Next(-10, 11) * 0.01` pitch on `UpdatePlayers`
-            // (`PlaceThing_ItemInExtractinator` runs in `Player.ItemCheck`
-            // under the `Main.cs:17754` swap), the Grab voice Stop/re-create.
+            // `Player.cs:41681`: `SoundEngine.PlaySound(7)` — ONE cue,
+            // UNPOSITIONED (the int overload's x/y default -1), BEFORE
+            // `ApplyItemTime` (`:41682`). Case 7's single
+            // `Next(-10, 11) * 0.01` pitch draw (`LegacySoundPlayer.cs:725`)
+            // rides `UpdatePlayers` (the `PlaceThing` caller under the
+            // `Main.cs:17754` swap) and the Grab voice is Stop/re-created.
+            // `play_grab_sound` is the complete case-7 call: the retired
+            // `play_pickup_sound(false)` double-emitted and drew the pitch
+            // a second time (B1/F1).
             app.audio.play_grab_sound(
                 -1.0,
                 -1.0,
                 app.rngs.stream(crate::app::RngKey::UpdatePlayers),
             );
+            let mut secs = apply_item_time_secs(app, true);
             // `context.SkipItemConsumption = true` (`:41683`) + the trader's
             // own decrement (`:41684-41688`) — the standard consumable path is
             // skipped so it cannot double-spend.
@@ -133,14 +126,12 @@ pub(crate) fn use_extractinator(app: &mut App, tx: i32, ty: i32, world_pos: Vec2
         return None;
     }
     let secs = apply_item_time_secs(app, is_chlorophyte);
-    // W4-e10 — `Player.cs:41694`: `SoundEngine.PlaySound(7)` —
-    // UNPOSITIONED, AFTER `ApplyItemTime` (`:41693`) and the roll above,
-    // BEFORE `ExtractinatorUse`'s drop. The one case-7 pitch draw rides
-    // `UpdatePlayers` after the gate (the trader arm's contract).
-    app.audio.play_pickup_sound(
-        false,
-        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-    );
+    // `Player.cs:41694`: the ONE `SoundEngine.PlaySound(7)` of the roll arm
+    // was already emitted above (UNPOSITIONED, BEFORE `ExtractinatorUse`)
+    // by `play_grab_sound`, which carries the single case-7
+    // `Next(-10, 11)` pitch draw. The retired `play_pickup_sound(false)`
+    // here double-emitted and drew the pitch twice (B1/F1) — the
+    // `UpdatePlayers` stream and the audible cue must match the C#.
     // The held stack decrements one per action (the C#'s generic consumable
     // path, `Player.cs:43280`): the silt/slush/fossil inputs are consumable in
     // vanilla and the port's `itemdata` carries that flag for all of them but
