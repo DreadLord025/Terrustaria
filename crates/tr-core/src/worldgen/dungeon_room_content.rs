@@ -984,7 +984,7 @@ pub(crate) fn place_pot(world: &mut World, r: &mut Rng, x: i32, y: i32, kind: u1
                 && !t.inactive()
                 && !t.half_brick()
                 && t.slope() == 0
-                && crate::tiledata::TILE_SOLID.has(t.kind)
+                && CrackedSolidity(false).solid_kind(t.kind)
         });
         if !floor_ok {
             flag = false;
@@ -1957,12 +1957,15 @@ fn mark_important(world: &mut World, kind: u16) {
 }
 
 /// `WorldGen.SolidTile` (`WorldGen.cs:69957-69969`) for the furniture
-/// walk: active, solid, non-solid-top, not a half brick, no slope.
+/// walk: active, solid, non-solid-top, not a half brick, no slope. The crawl
+/// runs with `SetCrackedBrickSolidity(false)` (`DungeonCrawler.cs:350`), so
+/// `Main.tileSolid[481/482/483]` is false here (`CrackedSolidity(false)`).
 fn solid_gen(world: &World, x: i32, y: i32) -> bool {
+    let cracked = CrackedSolidity(false);
     world.tile(x, y).is_some_and(|t| {
         t.active()
             && !t.inactive()
-            && crate::tiledata::TILE_SOLID.has(t.kind)
+            && cracked.solid_kind(t.kind)
             && !crate::tiledata::TILE_SOLID_TOP.has(t.kind)
             && !t.half_brick()
             && t.slope() == 0
@@ -2591,8 +2594,10 @@ pub(crate) fn ground_furniture_dual(
     r: &mut Rng,
 ) {
     let has_style0 = styles.iter().any(|s| s.style == 0);
+    // `DungeonCrawler.cs:369`: `Math.Max(1.0, dungeonRooms.Count / 20.0)`.
+    let global_feature_scalar = (rooms.len() as f64 / 20.0).max(1.0);
     let (mut alch, mut bewitch, mut candles) =
-        dual_furniture_budgets(world.width, 1.0, has_style0);
+        dual_furniture_budgets(world.width, global_feature_scalar, has_style0);
     let max_x = world.width;
     let max_y = world.height;
     // `DungeonUtils.IsConsideredDungeonWall` reads the per-dungeon clone

@@ -213,34 +213,20 @@ fn arm_27_45_scale(d: &Dust) -> f32 {
     s
 }
 
-/// The 35 gravity wet-arm's pre-light scale replay (`Dust.cs:1953-1995`, d50
+/// The 35 gravity wet-arm's pre-light scale (`Dust.cs:1953-1995`, d50
 /// `type_chain` `:790-816`). The wet probe gates the whole arm: dry sets
-/// `scale = 0` (`:1957`); wet runs the alpha kill then the 35/152
-/// `alpha++`/`scale -= 0.01` (`:1973-1974`). The light's `num73 = scale*0.3 +
-/// 0.4` reads the POST-wet scale.
-///
-/// **The alpha kill is draw-dependent at the boundary**: `alpha += Next(2)`
-/// (`:1961`) then `if (alpha > 255) scale = 0` (`:1962`). For `alpha >= 256`
-/// the kill fires on EVERY draw; for `alpha <= 254` it NEVER fires; only
-/// `alpha == 255` splits on the `Next(2)` result. The `Next(2)` is d50's
-/// physics draw — the pure collector cannot take it, so it mirrors the
-/// draw-independent kill (`alpha > 255`) and leaves the `alpha == 255`
-/// boundary to the physics wiring (research/206 §4: d50's chain writes the
-/// post-kill scale, the replay retires). The alpha/velocity writes themselves
-/// are d50's physics column.
+/// `scale = 0` (`:1957`); wet's `alpha++`/`scale -= 0.01` (`:1973-1974`) has
+/// already run in `dust_physics::type_chain`, so the record's scale IS the
+/// post-wet scale the light's `num73 = scale*0.3 + 0.4` reads. The alpha kill
+/// (`alpha += Next(2)`, `:1961-1962`) is d50's physics column too.
 #[inline]
 fn arm_35_wet_scale(d: &Dust, env: &ChainLightEnv<'_>) -> f32 {
     if !(env.wet_collision)(Vec2::new(d.position.x, d.position.y - 8.0), 4.0, 4.0) {
         return 0.0; // `:1955-1958` — dry: scale = 0
     }
-    let mut s = d.scale;
-    if d.alpha > 255 {
-        s = 0.0; // `:1962-1965` — the draw-independent kill (alpha >= 256)
-    }
-    s -= 0.01; // `:1974` — the 35/152 else-arm shrink (34's +0.005 is not 35)
+    let s = d.scale;
     s
 }
-
 /// The scale the C# arm reads at its `AddLight`, replayed from the post-move
 /// record. Most arms read `d.scale` verbatim (the light precedes any scale
 /// mutation, or the arm has none); the exceptions replay their pre-light
@@ -271,24 +257,12 @@ fn light_scale(d: &Dust, env: &ChainLightEnv<'_>) -> f32 {
     }
 }
 
-/// The position the C# arm anchors its `AddLight` at, replayed from the
-/// post-move record. Only the 27/45 noLight player-push (`:1679-1686`) moves
-/// the dust BEFORE its light; every other arm anchors the post-move position
-/// (the customData followers are dropped, and the second-chain followers run
-/// AFTER their lights). The push is d50's physics column (`type_chain`
-/// `:636-641`); the collector replays it so the anchor tile matches.
+/// The position the C# arm anchors its `AddLight` at. The 27/45 noLight
+/// player-push (`:1679-1686`) already ran in `dust_physics::type_chain`
+/// before the feed reads the record, so the anchor is the stored position.
 #[inline]
-fn light_position(d: &Dust, env: &ChainLightEnv<'_>) -> Vec2 {
-    if (d.dust_type == 27 || d.dust_type == 45) && d.no_light {
-        let push = if env.player_wet {
-            env.player_velocity * 0.5 // `:1681`
-        } else {
-            env.player_velocity // `:1685`
-        };
-        d.position + push
-    } else {
-        d.position
-    }
+fn light_position(d: &Dust, _env: &ChainLightEnv<'_>) -> Vec2 {
+    d.position
 }
 
 /// The `Dust.UpdateDust` SECOND-chain light contribution of one dust record

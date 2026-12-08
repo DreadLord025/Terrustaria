@@ -1166,17 +1166,21 @@ fn stock_chest(
     let family_main = main_item == 0
         && !(ctx.dungeon && chest_style != 0)
         && (ctx.desert || ctx.ice || flag8 || chest_style == 15);
-    let has_main = preset_main || family_main;
+    // The dungeon cycle's `num10` (`:36505`/`:36805`) is a `num10 > 0` main
+    // too: folding it in keeps `stock_band` off the weapon ELSE branch.
+    let has_main = preset_main || family_main || (ctx.dungeon && chest_style != 0);
     // Resolve the main ROW and roll its `Prefix(-1)` HERE, before the band
     // rows — the C# writes `prefix` at the top of the band arm. This covers
     // ALL mains (the family pick, the preset sites, the dungeon cycle and
     // the jungle/Pyramid cycles), not only the family main.
     let mut main_row: Option<Row> = None;
-    if ctx.dungeon && chest_style != 0 {
+    if ctx.dungeon && chest_style != 0 && main_item == 0 {
         // `flag9` (`:36163-36166`): kind 21 && num9 != 0 && IsDungeon —
         // the dungeon-family chests cycle the fixed loot item
         // (`DungeonUtils.cs:342-355`); the style-0 natural chests keep the
-        // plain `num10 == 0` weapon branch.
+        // plain `num10 == 0` weapon branch. A caller-preset main (the locked
+        // biome chest's unique weapon) takes the `num10 > 0` arm below
+        // instead of the cycle.
         if let Some(item) = dungeon.take(ev.hell) {
             let mut row = Row::plain(item.0);
             roll_prefix_on(rng, &mut row);
@@ -1287,16 +1291,10 @@ fn stock_chest(
     // The slot-0 insert (visible order, after the band rows) — the main plus
     // its C# companions. The prefix was already rolled above.
     if let Some(row) = main_row {
-        if ctx.dungeon && chest_style != 0 {
+        if ctx.dungeon && chest_style != 0 && main_item == 0 {
             rows.insert(0, row);
         } else if ctx.jungle && main_item != 0 {
             rows.insert(0, row);
-            // `:36240-36243` / `:36507-36511` — the LivingWoodWand 832 main
-            // carries the LeafWand 933 companion (surface slot 1 / mid slot 0).
-            if main_item == 832 {
-                let slot = if band == Band::Surface { 1 } else { 0 };
-                rows.insert(slot, Row::plain(933));
-            }
         } else if flag11 {
             rows.insert(0, row);
             if main_item == 848 {
@@ -1306,6 +1304,13 @@ fn stock_chest(
             }
         } else {
             rows.insert(0, row);
+        }
+        // `:36240-36243` / `:36507-36511` — the LivingWoodWand 832 main
+        // carries the LeafWand 933 companion (surface slot 1 / mid slot 0),
+        // gated on the main id alone (not the jungle neighbourhood).
+        if main_item == 832 && !(ctx.dungeon && chest_style != 0) {
+            let slot = if band == Band::Surface { 1 } else { 0 };
+            rows.insert(slot, Row::plain(933));
         }
     }
     rows.extend(extra_rows);

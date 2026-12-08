@@ -150,9 +150,15 @@ pub fn update_buff_frame(
         ); // `:9863`
     }
 
-    // The set flags stay false until the armor-set lane lands (the g27
-    // contract: `ApplySetBonus_*` unported -- the arms zero + delete like C#).
-    let orb_ctx = OrbContext::default();
+    // The live set flags (`beetleDefense`/`beetleOffense`/`setSolar`, armed
+    // by `UpdateArmorSets` before this scan, `Player.cs:16499-16532`,
+    // `:16366-16369`): the C# orb arms gate the orb counts/buffs on them
+    // (`:10366`/`:10401`/`:10433`).
+    let orb_ctx = OrbContext {
+        beetle_defense: p.beetle_defense,
+        beetle_offense: p.beetle_offense,
+        set_solar: p.set_solar,
+    };
     let mut orb_e = OrbEffects::default();
 
     let booster_ctx = BoosterEffectContext {
@@ -495,6 +501,11 @@ fn fold_orb(p: &mut Player, e: &OrbEffects) {
     p.nebula_level_mana = p.orb_scan.nebula_level_mana;
     p.nebula_level_life = p.orb_scan.nebula_level_life;
     p.nebula_level_damage = p.orb_scan.nebula_level_damage;
+    // The scan's `beetleOrbs`/`solarShields` ASSIGNs (`Player.cs:10365`,
+    // `:10400`, `:10430`) — the `Player` fields the armor-set machines and
+    // `Hurt`/`ConsumeSolarFlare` read.
+    p.beetle_orbs = p.orb_scan.beetle_orbs;
+    p.solar_shields = p.orb_scan.solar_shields;
 }
 
 fn fold_booster(p: &mut Player, e: &BoosterEffects, s: &BoosterState) {
