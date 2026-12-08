@@ -579,14 +579,13 @@ pub(crate) fn update_scene(app: &mut App, dt: f32, screen: Vec2) {
                 tr_core::scene::ScreenDarknessNpc {
                     npc_type,
                     center: [cx, cy],
-                    // The C# fields this arm reads are `ai[0]`/`ai[2]` on the
-                    // 370 row and `localAI[1]` on the 113 one; the port folds the
-                    // WoF abandonment ramp into `ai[0]` (`npc.rs:9160`). The
-                    // Fishron machine writes the real `ai[0]`/`ai[2]` back
-                    // (`npc.rs:13139-13140`).
+                    // `:28`: the WoF row reads `localAI[1]` (the abandonment
+                    // ramp maintained at `NPC.cs:25939-25954`; the port keeps
+                    // the real field too, `npc_ai_style27.rs:500-522`).
+                    // `:19`: the Fishron row reads `ai[0]`/`ai[2]`.
                     ai0: n.ai[0],
                     ai2: n.ai[2],
-                    local_ai1: n.ai[0],
+                    local_ai1: n.local_ai[1],
                 }
             })
             .collect();
@@ -614,12 +613,25 @@ pub(crate) fn update_scene(app: &mut App, dt: f32, screen: Vec2) {
     // `SlotId`s, the split landing on the `ActiveSound.Volume` override,
     // and the `SlotId.Invalid` drops when the sound died at volume 0.
     let blizzard_on = metrics.zone_rain && metrics.zone_snow;
+    // `SceneState.MoveTowards` (`SceneState.cs:472-491`) SNAPS to the target
+    // when `skipTransitions` is set (the load frame); the ramp only runs
+    // otherwise. Feed the snapped start into the shared ±0.01 ramp so the
+    // load frame starts at 1.0/0.0 instead of one step in.
+    let blizzard_start = if skip {
+        if blizzard_on {
+            1.0
+        } else {
+            0.0
+        }
+    } else {
+        scene_state.blizzard_sound_volume
+    };
     let (strong_volume, inside_volume, blizzard_volume) =
         crate::ambient_sound::blizzard_loop_volumes(
             blizzard_on,
             rain.visual_alpha(),
             scene_state.outside_weather_effect_intensity,
-            scene_state.blizzard_sound_volume,
+            blizzard_start,
         );
     scene_state.blizzard_sound_volume = blizzard_volume;
     // `:197-206`: while blizzard, both sounds exist (a dead slot re-plays).
