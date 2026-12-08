@@ -339,8 +339,11 @@ pub enum HoverRef {
 pub struct InventoryHit {
     pub hovered: Option<HoverRef>,
     /// `(x, y)` to pass to `chrome::draw_defense_counter`, i.e. the armour column
-    /// origin and the **last** accessory row's `y` (`Main.cs:41421-41424`, where
-    /// `num37 == num35`). `None` on the misc page, where the counter is not drawn.
+    /// origin and the `num35` defence row's `y` (`Main.cs:41380-41386`,
+    /// `:41421-41424`, where `num37 == num35`): normally the last accessory row,
+    /// one row up when `_settingsButtonIsPushedToSide` moved the Settings button
+    /// beside the column (`:45505-45520`). `None` on the misc page, where the
+    /// counter is not drawn.
     pub defense_anchor: Option<(f32, f32)>,
     /// The hovered housing cell as `(head, npc)` (`Main.cs:42059-42065`) — the
     /// tooltip layer turns it into a name (`housing::label`). Copy-friendly, so
@@ -1452,12 +1455,29 @@ pub fn draw(
             row += 1;
         }
 
-        // `Main.cs:41421-41424`: `DrawDefenseCounter(num39, num40)` is called while
-        // the loop is at the last accessory row (`num37 == num35 == num19 - 1`);
-        // `num39 = screenWidth - 92`, `num40` = that row's `y` (with the `+4` shift,
-        // since every accessory row > 2). With the Demon Heart row shown the
-        // anchor drops to row 8 (`num19 = 9`).
-        let last_row = (BASE_ACCESSORY_SLOTS + extra.count() - 1) as usize;
+        // `Main.cs:41380-41386`: `num35 = num19 - 1`, and `num35--` when
+        // `Main._settingsButtonIsPushedToSide` — the Settings button was moved
+        // beside the accessory column because it would collide with the column
+        // foot on a short screen (`:45505-45520`). `DrawDefenseCounter(num39,
+        // num40)` then draws at that row (`:41421-41424`), not the last one.
+        // The port latches the same flag in `ingame_options::refresh_button`
+        // from `hud_screen_size`/`main_m_h`/the row count; the inventory draw
+        // does not receive it, so re-derive it here from this frame's identical
+        // `screen`/`m_h`/`extra` inputs (the inventory path is never the dead
+        // or options-open branch, and `PushEquipmentAreaUp` is unmodelled =
+        // `false`, matching the frame pass).
+        let mut last_row = (BASE_ACCESSORY_SLOTS + extra.count() - 1) as usize;
+        let (_pos, settings_pushed_to_side) = super::ingame_options::settings_button_pos(
+            screen,
+            m_h,
+            false,
+            false,
+            extra.count(),
+            false,
+        );
+        if settings_pushed_to_side {
+            last_row = last_row.saturating_sub(1);
+        }
         hit.defense_anchor = Some((armor_x, equip_row_y(base_y, last_row, true, INVENTORY_SCALE)));
     }
 
