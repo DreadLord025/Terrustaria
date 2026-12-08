@@ -71,10 +71,10 @@ pub fn open(app: &mut App) {
         app.old_hair_color = p.hair_color; // `:43661`
     }
     app.hair_window = true; // `:43662`
-    app.hair_start = 0; // the grid resets at the open (the C# hairStart static)
-    app.hair_buy_hover = false;
-    app.hair_cancel_hover = false;
-    app.hair_grab_slider = 0;
+    // `:43653-43664` touches none of the transient draw state: `hairStart`
+    // is written only inside `DrawHairWindow` (`:43734/43739/43758/43772/
+    // 43780/43784`) and `grabColorSlider` only on `!mouseLeft` (`:43990-43994`),
+    // so a re-opened window keeps its (clamped) grid page.
     crate::chest::play_menu_sound(app, 10); // `:43663`
 }
 
@@ -243,17 +243,20 @@ pub fn seed_and_recompose(app: &mut App) {
 /// `Main.DrawHairWindow`'s Buy/Cancel click tail (`Main.cs:43974-43989`):
 /// on the left press edge, the Buy hover charges `BuyItem(num11)` and a
 /// successful buy routes to `BuyHairWindow`; the Cancel hover routes to
-/// `CancelHairWindow`. The port's `BuyItem` is the aggregate-purse gate
-/// (`self.coins >= price`, the recorded coin model) — the charge deducts
-/// and the buy closes the window. Returns true when a click fired.
+/// `CancelHairWindow`. The Buy focus is armed only for `num11 > 0`
+/// (`:43860-43874`), so a zero-price label is not clickable. The port's
+/// `BuyItem` is the aggregate-purse gate (`self.coins >= price`, the
+/// recorded coin model) — the charge deducts and the buy closes the window.
+/// Returns true when a click fired.
 pub fn buy_cancel_click(app: &mut App, left_edge: bool) -> bool {
     if !left_edge {
         return false;
     }
     if app.hair_buy_hover {
+        // `:43860` — the buy label is focusable only for `num11 > 0`;
         // `:43978` — `BuyItem(num11)`: the purse gate then the charge.
         let price = restyle_price(app);
-        if price >= 0 && app.coins >= price as u64 {
+        if price > 0 && app.coins >= price as u64 {
             app.coins -= price as u64;
             buy(app); // `:43980`
             return true;
