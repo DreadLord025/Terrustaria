@@ -7809,7 +7809,7 @@ impl Npc {
             // the depth gravity, the 184 volleys); the old `update_slime`
             // sin-timer stand-in is retired from the live axis.
             1 if !matches!(self.kind, NpcKind::Grasshopper | NpcKind::GoldGrasshopper) => {
-                self.update_slime_family(world, player, rng)
+                self.update_slime_family(world, player, rng, dust, dust_ctx)
             }
             // F2 (c0062) wiring: the PIGRON trio (170/171/180) rides its
             // own aiStyle-2 adapter — the `local_ai[1]` phase-latch mirror,
@@ -15054,7 +15054,7 @@ impl Npc {
             | NpcKind::SlimeRibbonGreen
             | NpcKind::SlimeRibbonRed
             | NpcKind::SlimeMasked
-            | NpcKind::HoppinJack => self.update_slime_family(world, player, rng),
+            | NpcKind::HoppinJack => self.update_slime_family(world, player, rng, dust, dust_ctx),
             // W4-b2b: the seven eye kinds' aiStyle 2 rides the style axis
             // above (`ai_002_eye_family` в†’ `npc_ai_eye::floating_eye_ai`);
             // `ai_style()` maps them unconditionally, so the fallthrough
@@ -22041,7 +22041,14 @@ impl Npc {
     /// (or the `-1` "checked, empty" latch) once at spawn, and the death loot
     /// (`SlimeBodyItemDropRule`) drops it. The `ai[1] > 0` content stat rows
     /// (`:60694-61040`) remain the content slice.
-    fn update_slime_family(&mut self, world: &World, player: &Player, rng: &mut UnifiedRandom) {
+    fn update_slime_family(
+        &mut self,
+        world: &World,
+        player: &Player,
+        rng: &mut UnifiedRandom,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+    ) {
         // W4-d33 restored — `AI_001_Slimes`' balloon-slave leash
         // (`NPC.cs:61046-61052`): `ai[0] == -999` pins frame 0, zeroes the
         // counter + rotation and RETURNS (the balloon's ride pass owns the
@@ -22084,6 +22091,34 @@ impl Npc {
         }
         if fx.reset_frame_counter {
             self.frame_counter = 0.0;
+        }
+        // `:60349-60354` — the type-1 75-lantern's type-228 dust (W4-04
+        // follow-up). The arm-level `Next(12)` gate + the 3 `NextFloat`
+        // rolls already rode this tick's `UpdateNPCs` stream in-arm
+        // (`npc_ai_slime::ai_001_slimes`); `Dust.NewDustPerfect(pos, 228,
+        // vel, 127)` and its post-spawn writes run here on the SAME stream
+        // (the `fx.shots` consumer seam — the request is only produced for
+        // `t == 1 && ai[1] == 75`, so the queue is empty for every other
+        // kind). The pool-allocator draws land after the AI's own draws,
+        // the gallop/shimmer dust convention (ANALYSIS "W-10 unicorn
+        // tails").
+        for d in fx.lantern_dust {
+            let idx = dust.new_dust_perfect(
+                rng,
+                dust_ctx,
+                world,
+                Vec2::new(d.x, d.y),
+                228,
+                Some(Vec2::new(d.vx, d.vy)),
+                127,
+                tr_core::particles::Color::default(),
+                1.0,
+            );
+            let slot = dust.slot_mut(idx);
+            slot.scale = 0.5;
+            slot.fade_in = 1.1;
+            slot.no_gravity = true;
+            slot.no_light = true;
         }
         // `NPC.UpdateNPC_UpdateGravity` (`NPC.cs:90878-90955`) — the slime
         // family's depth-scaled 0.3/10 dry row + the shimmer 0.15/5.5,
