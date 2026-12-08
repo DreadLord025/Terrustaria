@@ -263,6 +263,14 @@ pub fn ai_style50(
     }
     // `:31715` — the tilt rides the final velocity.
     npc.rotation = npc.vx * 0.2;
+    // `:90473-90476` — the shared post-AI X dead-band (double f64
+    // compare) that `NPC.UpdateNPC` applies to every style after `AI()`:
+    // a sub-0.005 vx snaps to an exact stop. `rotation` above still
+    // rides the pre-snap velocity, exactly as the C# sets it at `:31715`
+    // inside `AI()` and snaps at `:90473` after the arm.
+    if (npc.vx as f64) < 0.005 && (npc.vx as f64) > -0.005 {
+        npc.vx = 0.0;
+    }
     Style50Outcome {
         no_tile_collide,
         died_on_contact: false,
