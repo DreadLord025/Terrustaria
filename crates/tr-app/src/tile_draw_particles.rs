@@ -409,9 +409,10 @@ fn solid_tile(tile: Option<&Tile>) -> bool {
         && t.slope() == 0
 }
 
-/// `WorldGen.ActiveAndWalkableTile` (`WorldGen.cs:70300-70318`): the
-/// null tile counts walkable (the C# `tile == null → true` arm); the
-/// out-of-bounds catch returns false.
+/// `WorldGen.ActiveAndWalkableTile` (`WorldGen.cs:70300-70318`): the C# null
+/// arm reads a null `Main.tile` cell as walkable, but that can only happen out
+/// of bounds, where the C# `catch` returns false — so the port's out-of-bounds
+/// `None` arm returns false to match the observable result.
 fn active_and_walkable(world: &World, x: i32, y: i32) -> bool {
     match world.tile(x, y) {
         None => false,
