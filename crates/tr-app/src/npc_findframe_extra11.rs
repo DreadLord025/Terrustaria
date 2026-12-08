@@ -32,8 +32,14 @@
 //!   `ExtraFramesCount[550]` = 9 (`NPCID.cs:10464`) — the walk wraps at
 //!   25 − 9 = 16 (the e8 SkeletonMerchant precedent); num108 = 6,
 //!   num109 = row 2, idle row 0 (not the 140/489 pair), air row 1 (not
-//!   in the `:69647` pin list). The ai[0] pose zones (`:68662-69488`,
-//!   with their chat-bubble Main.rand draws) are the documented skip.
+//!   in the `:69647` pin list). The in-play `ai[0]` poses the town AI
+//!   writes for 550 — sit `== 2f` (`:55329`), talk `== 9f` (`:55415`)
+//!   and the 20-22 pet-idle holds (`:55763`) — are ported (num58 =
+//!   25 − AttackFrameCount 4 = 21). The remaining emote/attack zones
+//!   (`:68662-69488`) stay a documented skip: they branch on
+//!   `Main.rand` chat-bubble/emote draws, `Main.netMode` and the NPC
+//!   table, none of which this pure frame machine receives (the same
+//!   skip the sibling humanoid-walk modules carry).
 //! * **552-554 the DD2 goblins** — their shared case (`:67452-67492`):
 //!   the ai[0] > 0 attack ladder rows 10-13 (the ai[1] == 29 reset, the
 //!   ++counter >= 6 step gated on row < 13 — at row 13 the counter
@@ -318,19 +324,74 @@ pub fn find_frame_extra11(kind: FindFrameExtra11Kind, s: &mut FrameState, i: &Fr
         // precedent). Not a town slime (`NPCID.cs:10119`'s set =
         // 670/678-684 — num108 = 6, num109 = row 2), not the 140/489
         // idle-row-1 pair (idle snaps row 0), NOT in the `:69647` air
-        // pin list (the air holds row 1). The ai[0] pose zones
-        // (`:68662-69488`, with their chat-bubble Main.rand draws) are
-        // the documented skip.
+        // pin list (the air holds row 1). The in-play ai[0] poses (sit
+        // `2`, talk `9`, the `20-22` pet-idle holds) are ported below;
+        // the other pose zones (`:68662-69488`, with the Main.rand
+        // chat-bubble draws) remain the documented skip.
         FindFrameExtra11Kind::DD2Bartender => {
             if i.vy == 0.0 {
-                // `:68649-68656` — only direction ±1 writes.
+                // `:68649-68656` — the grounded ±1 flip runs BEFORE the
+                // ai[0] pose chain, so the poses inherit it too.
                 if i.direction == 1 {
                     s.sprite_dir = 1;
                 }
                 if i.direction == -1 {
                     s.sprite_dir = -1;
                 }
-                if i.vx == 0.0 {
+                // `:68661` — num58 = npcFrameCount − AttackFrameCount(550)
+                // = 25 − 4 = 21 (the pose zones use num58, not num57 = 9).
+                let num58 = kind.frame_count() - 4;
+                if i.ai0 == 2.0 {
+                    // `:68918-68935` — the sit pose: counter++, toggle
+                    // rows 0 <-> num58−1 at the 5/40 bands; any other row
+                    // snaps to 0. (The town AI sets this at `:55329`.)
+                    s.counter += 1.0;
+                    if s.row == num58 - 1 && s.counter >= 5.0 {
+                        s.row = 0;
+                        s.counter = 0.0;
+                    } else if s.row == 0 && s.counter >= 40.0 {
+                        s.row = num58 - 1;
+                        s.counter = 0.0;
+                    } else if s.row != 0 && s.row != num58 - 1 {
+                        s.row = 0;
+                        s.counter = 0.0;
+                    }
+                } else if i.ai0 == 9.0 {
+                    // `:69057-69078` — the talk pose: rows 0 / num58−5 /
+                    // num58−4 by the counter, with the ai[1] < 16 / < 10
+                    // overrides. (The town AI sets this at `:55415`.)
+                    s.counter += 1.0;
+                    let r = s.row;
+                    if r != 0
+                        && r != num58 - 1
+                        && r != num58 - 2
+                        && r != num58 - 4
+                        && r != num58 - 3
+                    {
+                        s.row = 0;
+                        s.counter = 0.0;
+                    }
+                    let mut pose = if s.counter < 10.0 {
+                        0
+                    } else if s.counter < 16.0 {
+                        num58 - 5
+                    } else {
+                        num58 - 4
+                    };
+                    if i.ai1 < 16.0 {
+                        pose = num58 - 5;
+                    }
+                    if i.ai1 < 10.0 {
+                        pose = 0;
+                    }
+                    s.row = pose;
+                } else if (20.0..=22.0).contains(&i.ai0) {
+                    // `:68680-68916` — the 20/21/22 pet-idle zones are
+                    // NO-OPs for 550 (its type matches none of the
+                    // 656/637/638 sub-cases), so row + counter HOLD here
+                    // instead of falling through to the walk. (The town
+                    // AI sets these at `:55763`.)
+                } else if i.vx == 0.0 {
                     // `:69515-69519`.
                     s.row = 0;
                     s.counter = 0.0;
