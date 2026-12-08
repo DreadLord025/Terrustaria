@@ -1060,13 +1060,17 @@ pub(crate) fn full_desert(
                         {
                             continue;
                         }
-                        let limit = j + rng.range(4, 7);
+                        // `Next(4, 7)` sits in the loop *condition* and is
+                        // re-drawn on every iteration (including the
+                        // terminating check), not hoisted once per cell
+                        // (`WorldGen.cs:12534`). Keep the draw inline so the
+                        // worldgen stream stays 1:1.
                         let mut k = j;
-                        while k < limit
+                        while k < j + rng.range(4, 7)
                             && world.tile(i, k + 1).is_some_and(|t| t.active())
-                            && world
-                                .tile(i, k)
-                                .is_some_and(|t| matches!(t.kind, TILE_SANDSTONE | TILE_HARDENED_SAND))
+                            && world.tile(i, k).is_some_and(|t| {
+                                matches!(t.kind, TILE_SANDSTONE | TILE_HARDENED_SAND)
+                            })
                         {
                             if let Some(t) = world.tile_mut(i, k) {
                                 t.kind = TILE_SAND;
