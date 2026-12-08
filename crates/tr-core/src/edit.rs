@@ -500,9 +500,13 @@ pub fn interact_at(
     // 159 (:32618-32623), 354 Bewitching Table → 150 (:32624-32629), 287
     // Ammo Box → 93 (:32630-32635). All but the cake grant 108000 ticks;
     // every arm consumes the click (`flag2 = true`). The buff + cue land
-    // app-side. The 699 capture supersedes the old station-tail craft-filter
-    // click: the C# arm grants the buff and never reaches `:33279` (the
-    // adjacency alchemy-table flag, `craft.rs`'s `AdjTiles`, is separate).
+    // app-side. The C# arm does NOT stop at the grant: it falls through to
+    // the unconditional crafting-filter tail (`:33279-33285`), so 125 also
+    // opens the filtered crafting UI (it is a station — `recipes_gen.rs`
+    // `stations: &[125]`). The port's early return drops that tail
+    // (deviation — see F3); the 699 capture supersedes only the old
+    // station-tail click. The adjacency alchemy-table flag (`craft.rs`'s
+    // `AdjTiles`) is separate.
     let station = match t.kind {
         125 => Some((29, 108_000)),
         621 => Some((192, 7_200)),
@@ -540,10 +544,13 @@ pub fn interact_at(
     {
         if crate::tiledata::SET_CAMPFIRES.has(t.kind) {
             // `Player.cs:32238-32262`: the 3×2 anchor from the frame mods,
-            // the all-active-and-same-kind validation (the inline shape —
-            // the right-click arm does NOT kill mismatched cells, unlike
-            // `ValidateTileSquareIsActiveAndOfType`'s door use), then the
-            // ±36 frameY flip on every matching cell.
+            // the validation, then the ±36 frameY flip on every matching
+            // cell. Vanilla validates with
+            // `WorldGen.ValidateTileSquareIsActiveAndOfType` (`:32244` →
+            // `WorldGen.cs:37894-37913`), which KILLS each matching cell and
+            // drops its item on any mismatch. This scan is read-only
+            // (deviation — the kills need `ObjectDrop`s threaded to the app,
+            // and `RightClickToggle` carries none yet; see B2/F2).
             let num19 = i32::from(t.frame_x) % (3 * 18) / 18;
             let num20 = i32::from(t.frame_y) % (2 * 18) / 18;
             let (num21, num22) = (i - num19, j - num20);

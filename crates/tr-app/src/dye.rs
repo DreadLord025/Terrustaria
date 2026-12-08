@@ -874,8 +874,9 @@ pub(crate) struct DyeParamGpu {
     pub(crate) secondary: [f32; 4],
 }
 
-/// The uniform table's hard cap (`sprite.rs` uploads must fit; 36 deduped
-/// vanilla slots leave plenty of headroom).
+/// The uniform table's hard cap (`sprite.rs` uploads must fit; 37 deduped
+/// vanilla slots — 36 washes plus the unported-pass plain row — leave plenty
+/// of headroom).
 pub(crate) const MAX_DYE_SLOTS: usize = 48;
 
 static PARAMS: std::sync::OnceLock<Vec<DyeParamGpu>> = std::sync::OnceLock::new();
@@ -886,11 +887,7 @@ static PARAMS: std::sync::OnceLock<Vec<DyeParamGpu>> = std::sync::OnceLock::new(
 fn build_params() -> Vec<DyeParamGpu> {
     let mut out: Vec<DyeParamGpu> = Vec::new();
     for e in registry() {
-        let (mode, color, secondary) = match e.core {
-            DyeCore::Colored => (1u32, dye_color(e), [0.0; 4]),
-            DyeCore::Gradient => (2u32, dye_color(e), dye_secondary(e)),
-            DyeCore::Unimplemented => continue,
-        };
+        let (mode, color, secondary) = entry_row(e);
         if out
             .iter()
             .any(|p| p.mode == mode && p.color == color && p.secondary == secondary)
@@ -920,24 +917,39 @@ fn dye_secondary(e: &DyeEntry) -> [f32; 4] {
     [r, g, b, 1.0]
 }
 
+/// The `(mode, color, secondary)` row a binding contributes to the deduped
+/// table. An unported pass shares the plain row (`mode == 0`, zero colors):
+/// the shader's dispatch only recolors modes 1/2 and returns the texel
+/// untouched for anything else, so the pixel stays plain — but the id must
+/// stay nonzero because in C# **every** dye item has a nonzero
+/// `GetShaderIdFromItemId` (`ArmorShaderDataSet.cs:14-19`) and the
+/// `Mount.cs:4110` `cMount == 0` gate asks "is this mount dyed", not "is the
+/// pass ported".
+fn entry_row(e: &DyeEntry) -> (u32, [f32; 4], [f32; 4]) {
+    match e.core {
+        DyeCore::Colored => (1u32, dye_color(e), [0.0; 4]),
+        DyeCore::Gradient => (2u32, dye_color(e), dye_secondary(e)),
+        DyeCore::Unimplemented => (0u32, [0.0; 4], [0.0; 4]),
+    }
+}
+
 /// The deduped uniform table, in first-binding order.
 pub(crate) fn dye_params() -> &'static [DyeParamGpu] {
     PARAMS.get_or_init(build_params)
 }
 
 /// `GameShaders.Armor.GetShaderIdFromItemId(type)` (`Item.cs:48713`) mapped
-/// onto the port's uniform slots: 0 = not a dye (or an unimplemented pass —
-/// both render plain), else the 1-based `dye_params()` index. The per-tick
-/// `c*` cache and the per-instance render channel both carry this value.
+/// onto the port's uniform slots: 0 = not a dye, else the 1-based
+/// `dye_params()` index. An unported pass still gets a nonzero id (it shares
+/// the table's plain row, so it keeps rendering plain) — C#'s `cMount` is
+/// nonzero for every dye and the `Mount.cs:4110` gate keys on "is dyed", not
+/// "is the pass ported" (F7). The per-tick `c*` cache and the per-instance
+/// render channel both carry this value.
 pub(crate) fn shader_id_for(kind: u16) -> u32 {
     let Some(e) = registry().iter().find(|e| e.item == kind) else {
         return 0;
     };
-    let (mode, color, secondary) = match e.core {
-        DyeCore::Colored => (1u32, dye_color(e), [0.0; 4]),
-        DyeCore::Gradient => (2u32, dye_color(e), dye_secondary(e)),
-        DyeCore::Unimplemented => return 0,
-    };
+    let (mode, color, secondary) = entry_row(e);
     dye_params()
         .iter()
         .position(|p| p.mode == mode && p.color == color && p.secondary == secondary)

@@ -308,7 +308,9 @@ pub struct Foliage {
 impl Foliage {
     /// Chooses the texture set from the ground tile the tree grows on. The original
     /// also randomises forest styles per world region (`TreeTops.GetTreeStyle`); our
-    /// generated world uses style 0, so loaded forest trees do too.
+    /// generated world uses style 0, so loaded forest trees do too. World-dependent
+    /// variants (jungle surface/underground, snow, hallow) are layered on top by
+    /// [`Foliage::for_ground_at`].
     pub fn for_ground(kind: u16, ground_kind: u16, frame_y: i16) -> Option<Self> {
         let frame = tree_frame(frame_y);
         match TreeVariant::of(kind) {
@@ -384,10 +386,99 @@ impl Foliage {
             },
         })
     }
+
+    /// `WorldGen.GetCommonTreeFoliageData` (`WorldGen.cs:62882-63025`): the
+    /// world-dependent overrides on top of [`Foliage::for_ground`]'s kind table —
+    /// the jungle surface/underground split (`TreeTops.GetTreeStyle(5)` at
+    /// `:62934-62943`), the snow `TreeTops.GetTreeStyle(6)` variants
+    /// (`:62945-62978`) and the hallow `GetHollowTreeFoliageStyle` style/frame
+    /// (`:62979-63020`). `marker_x` is the canopy/branch marker column (the C#
+    /// `i` of the `i % 3` / `i % 6` / `i % 10` bumps) and `ground_y` the walked
+    /// ground row (`floorY`, for the jungle `floorY > Main.worldSurface` test).
+    /// The gem/vanity/ash tables have no world-dependent arm.
+    pub fn for_ground_at(
+        world: &World,
+        marker_x: i32,
+        ground_y: i32,
+        kind: u16,
+        ground_kind: u16,
+        frame_y: i16,
+    ) -> Option<Self> {
+        let mut f = Self::for_ground(kind, ground_kind, frame_y)?;
+        if matches!(
+            TreeVariant::of(kind),
+            Some(TreeVariant::Gem | TreeVariant::Vanity | TreeVariant::Ash)
+        ) {
+            return Some(f);
+        }
+        match ground_kind {
+            // `:62930-62944` — jungle: surface style 2 (114 px), style 11 when
+            // `TreeTops(5) == 1`, and style 13 (116 px) underground (last wins).
+            60 => {
+                if world.tree_tops[5] == 1 {
+                    f.style = 11;
+                    f.top_w = 116.0;
+                }
+                if ground_y as f64 > world.world_surface {
+                    f.style = 13;
+                    f.top_w = 116.0;
+                }
+            }
+            // `:62945-62978` — snow: `TreeTops(6)` picks 12 (18 for `i % 10 == 0`)
+            // or the 16/17 sheet pair by parity and the world's left/right half.
+            147 => {
+                let num2 = world.tree_tops[6];
+                if num2 == 0 {
+                    f.style = 12;
+                    if marker_x.rem_euclid(10) == 0 {
+                        f.style = 18;
+                    }
+                }
+                if matches!(num2, 2 | 3 | 32 | 4 | 42 | 5 | 7) {
+                    f.style = if num2 % 2 == 0 {
+                        if marker_x < world.width / 2 { 16 } else { 17 }
+                    } else if marker_x > world.width / 2 {
+                        16
+                    } else {
+                        17
+                    };
+                }
+            }
+            // `:62979-63020` — hallow: `GetHollowTreeFoliageStyle` (19 → 120 px,
+            // 20 → style 20) plus the marker-column `treeFrame` bump.
+            109 | 492 => {
+                let hollow = hollow_tree_foliage_style(world);
+                f.style = hollow as usize;
+                if hollow == 19 {
+                    f.top_w = 120.0;
+                }
+                let bump: usize = if hollow == 20 {
+                    match marker_x.rem_euclid(6) {
+                        1 => 3,
+                        2 => 6,
+                        3 => 9,
+                        4 => 12,
+                        5 => 15,
+                        _ => 0,
+                    }
+                } else {
+                    match marker_x.rem_euclid(3) {
+                        1 => 3,
+                        2 => 6,
+                        _ => 0,
+                    }
+                };
+                f.frame += bump;
+            }
+            _ => {}
+        }
+        Some(f)
+    }
 }
 
 /// Finds the ground tile below a tree marker and returns its foliage data.
-/// Mirrors `WorldGen.GetCommonTreeFoliageData`'s downward search (100 tiles).
+/// Mirrors `WorldGen.GetCommonTreeFoliageData`'s downward search (100 tiles)
+/// plus the world-dependent overrides of [`Foliage::for_ground_at`].
 pub fn foliage_at(
     world: &World,
     x: i32,
@@ -403,7 +494,7 @@ pub fn foliage_at(
                 break;
             };
             if t.active() && !is_tree(t.kind) && variant.ground_valid(t.kind as i32) {
-                return Some(Foliage::for_ground(kind, t.kind, frame_y).unwrap());
+                return Foliage::for_ground_at(world, x, y + dy, kind, t.kind, frame_y);
             }
         }
         return None;
@@ -413,10 +504,10 @@ pub fn foliage_at(
             break;
         };
         if t.active() && !is_tree(t.kind) {
-            return Some(Foliage::for_ground(kind, t.kind, frame_y).unwrap());
+            return Foliage::for_ground_at(world, x, y + dy, kind, t.kind, frame_y);
         }
     }
-    return Some(Foliage::for_ground(kind, 2, frame_y).unwrap());
+    Foliage::for_ground_at(world, x, y, kind, 2, frame_y)
 }
 
 /// Biome section of the trunk sheet (`Tiles_5.png`), the `GetTileDrawData`
@@ -456,9 +547,9 @@ pub fn hollow_tree_foliage_style(world: &World) -> i32 {
 /// `(treeFrame, passStyle)`; `passStyle == -1` = no leaf family. The
 /// hallowed arm bumps `treeHeight` by 5 (`:29593`) — the caller's `ref`
 /// write, returned as the third element. The `render::foliage`
-/// `tree_leaf_pass_style` twin reads the same table for the ambient
-/// leaves (its hallow arm is the style-20-unreachable simplification;
-/// this port carries both branches).
+/// `tree_leaf_pass_style` twin delegates here for the ambient leaves, so
+/// both hallow arms (style 3/19 `917 + …` and style 20 `1113 + …`) have a
+/// single implementation.
 pub fn tree_leaf(
     world: &World,
     x: i32,
