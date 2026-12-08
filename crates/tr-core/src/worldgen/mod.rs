@@ -348,8 +348,8 @@ pub fn generate_with_progress<'a>(
     chest_stock: Option<&'a mut chest_stock::ChestStockHook<'a>>,
     progress: &'a mut dyn pipeline::GenProgressHook,
 ) -> (World, pipeline::GenOutcome) {
-    let width = opts.width.max(512);
-    let height = opts.height.max(512);
+    let width = opts.width;
+    let height = opts.height;
     let mut world = World::new(opts.name.clone(), width, height);
     // A5-3: the C# `Main.ActiveWorldFileData.Seed` is live for the whole
     // generation (`WorldFileData.SetSeed` runs before `Reset`), so every
@@ -392,8 +392,8 @@ pub fn generate_with_chest_stock<'a>(
     opts: &GenOptions,
     chest_stock: Option<&'a mut chest_stock::ChestStockHook<'a>>,
 ) -> World {
-    let width = opts.width.max(512);
-    let height = opts.height.max(512);
+    let width = opts.width;
+    let height = opts.height;
     let mut world = World::new(opts.name.clone(), width, height);
     // A5-3: stamp the real seed before any pass applies (C#
     // `Main.ActiveWorldFileData.Seed` is live through `Reset`/the pass loop).
