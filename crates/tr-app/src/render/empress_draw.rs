@@ -538,12 +538,11 @@ pub(crate) fn lacewing_afterimage(
         + 0.5)
         .max(get_lerp_value(0.0, 60.0, ai2, true));
     let num58 = lerp_f(0.0, 3.0, get_lerp_value(0.0, 60.0, ai2, true));
-    let base = [
-        127u8.saturating_sub(alpha),
-        127u8.saturating_sub(alpha),
-        127u8.saturating_sub(alpha),
-        0,
-    ];
+    // `new Color(127 - alpha, .., .., 0)` (`:23434`): the int argument is
+    // truncated to a byte by the XNA ctor, so alpha > 127 wraps to a bright
+    // grey instead of flooring at 0 (the `gore.rs` `byte` convention).
+    let base_ch = (127 - alpha as i32) as u8;
+    let base = [base_ch, base_ch, base_ch, 0];
     let hue = hsl_bytes((global_time_wrapped_hourly + j as f32 / 6.0) % 1.0, 1.0, 0.5);
     // `Color.MultiplyRGBA` is the `Utils` extension, `(a*b)/255f`
     // (`Utils.cs:1995-1998`) — not the `>>8` cage-halo approximation.
