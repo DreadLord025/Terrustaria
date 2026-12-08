@@ -4720,13 +4720,6 @@ impl App {
         t.wall_frame = rec.wall_frame;
         t.frame_x = if rec.frame_important { rec.frame_x } else { -1 };
         t.frame_y = if rec.frame_important { rec.frame_y } else { -1 };
-        t.liquid = rec.liquid;
-        t.set_liquid_kind(match rec.liquid_kind {
-            1 => tr_core::tile::LiquidKind::Lava,
-            2 => tr_core::tile::LiquidKind::Honey,
-            3 => tr_core::tile::LiquidKind::Shimmer,
-            _ => tr_core::tile::LiquidKind::Water,
-        });
         let mut flags = 0u8;
         if rec.active {
             flags |= tr_core::tile::FLAG_ACTIVE;
@@ -4744,6 +4737,17 @@ impl App {
             flags |= tr_core::tile::FLAG_FULLBRIGHT;
         }
         t.flags = flags;
+        // `MessageBuffer.cs:1431-1435` writes the liquid bytes *after* the
+        // flag byte; the port packs the kind into those same bits
+        // (`tr-core/src/tile.rs:142-149`), so the kind has to be applied after
+        // the whole-byte assignment above or it is immediately wiped.
+        t.liquid = rec.liquid;
+        t.set_liquid_kind(match rec.liquid_kind {
+            1 => tr_core::tile::LiquidKind::Lava,
+            2 => tr_core::tile::LiquidKind::Honey,
+            3 => tr_core::tile::LiquidKind::Shimmer,
+            _ => tr_core::tile::LiquidKind::Water,
+        });
         t.meta = (rec.slope & 0x07) | ((rec.paint & 0x1F) << 3);
         // The sparse extras byte: wall paint + the invisible/fullbright quad.
         let mut extras = rec.wall_paint & 0x1F;
