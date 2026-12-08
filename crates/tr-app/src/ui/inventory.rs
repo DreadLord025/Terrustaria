@@ -585,6 +585,16 @@ fn hit_test(mouse: Vec2, x: f32, y: f32, scale: f32, cell: f32) -> bool {
     mouse.x >= x && mouse.x <= x + cell * scale && mouse.y >= y && mouse.y <= y + cell * scale
 }
 
+/// `Main.cs:41175,41284`: the misc (-equip/-dye) page builds
+/// `Rectangle(0, 0, (int)(W*scale), (int)(H*scale))` and tests
+/// `r.Contains(value)` — an **int-truncated, half-open** box (exclusive
+/// right/bottom), unlike the equipment page's inclusive float test
+/// (`:41446` → [`hit_test`]).
+fn misc_hit(mouse: Vec2, x: f32, y: f32, cell: f32) -> bool {
+    let c = (cell * INVENTORY_SCALE) as i32 as f32;
+    mouse.x >= x && mouse.x < x + c && mouse.y >= y && mouse.y < y + c
+}
+
 /// `ChatManager.DrawColorCodedStringWithShadow` (`ChatManager.cs:333-353`): the
 /// four `±1.5` px black copies then the text — `ChestUI.cs:164` (title) and
 /// `:245` (buttons). The same helper is private to `ui/chest.rs` and
@@ -639,7 +649,7 @@ pub(crate) fn equip_cell_at(
             let x = misc_x - l as f32 * MISC_PITCH;
             for m in 0..crate::inv::MISC {
                 let y = misc_row_y(base_y, m);
-                if hit_test(mouse, x, y, INVENTORY_SCALE, cell) {
+                if misc_hit(mouse, x, y, cell) {
                     return Some(if l == 0 { (MISC_CONTEXT[m], m) } else { (33, m) });
                 }
             }
@@ -1061,7 +1071,7 @@ pub fn draw(
                         dim_fade,
                         highlight,
                     );
-                    if hit.hovered.is_none() && hit_test(mouse, x, y, INVENTORY_SCALE, cell) {
+                    if hit.hovered.is_none() && misc_hit(mouse, x, y, cell) {
                         hit.hovered = Some(HoverRef::MiscEquip(m));
                     }
                 } else {
@@ -1093,7 +1103,7 @@ pub fn draw(
                         dim_fade,
                         highlight,
                     );
-                    if hit.hovered.is_none() && hit_test(mouse, x, y, INVENTORY_SCALE, cell) {
+                    if hit.hovered.is_none() && misc_hit(mouse, x, y, cell) {
                         hit.hovered = Some(HoverRef::MiscDye(m));
                     }
                 }
@@ -1120,7 +1130,11 @@ pub fn draw(
                 if let Some(rect) = sheet {
                     let (uv, tw, th) = super::chrome::sheet_frame(rect, lookups.atlas_size);
                     r.push_ui_sprite([pos.x, pos.y], [tw, th], uv, [1.0, 1.0, 1.0, 0.7]);
-                    if in_tick(mouse, tick_rect(pos, (tw, th))) {
+                    // `Main.cs:41225-41233`: the hit rect is built from
+                    // `InventoryTickOn`'s size BEFORE the OFF sprite swap, so
+                    // it stays the ON sheet's box even while the OFF one is
+                    // drawn.
+                    if in_tick(mouse, tick_rect(pos, tick)) {
                         hit.hovered = Some(HoverRef::HideMisc(m));
                     }
                 }
