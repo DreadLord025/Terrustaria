@@ -95,6 +95,22 @@ pub(crate) fn content_height(rows: usize) -> f32 {
     rows as f32 * ROW_HEIGHT
 }
 
+/// Rows in `0..=index` that append no `GenPassResult` and so never bump
+/// `completed_steps` (`end_step`): a special-seed-disabled row (`!enabled`,
+/// `DisablePassesForSpecialSeeds`) and the one conditional registration, the
+/// `Dual Dungeons Dither Snake` (`pass_registration_gate_closed`,
+/// `WorldGen.cs:14753-14755` — a classic world never registers it). Counting
+/// through the row itself keeps its own marker correct; the same
+/// `enabled && vanilla != "Dual Dungeons Dither Snake"` filter the progress
+/// test uses (`app/worldgen_job.rs`).
+fn skipped_through(steps: &[ExecutedStep], index: usize) -> usize {
+    let end = (index + 1).min(steps.len());
+    steps[..end]
+        .iter()
+        .filter(|s| !s.enabled || s.vanilla == "Dual Dungeons Dither Snake")
+        .count()
+}
+
 /// `GenPassElement`'s state for one executed step (`UIWorldGenDebug.cs:243-275`):
 /// `IsRunning` = `Controller.CurrentPass == Pass` (`:245`), `HasCompleted` =
 /// `GenPassResults.Count > Index` (`:247`), `Skipped` = the result's flag
@@ -102,17 +118,24 @@ pub(crate) fn content_height(rows: usize) -> f32 {
 /// alt-click highlight / pause target — both off in the read-only driver (no
 /// controller actions, d86 scope).
 ///
-/// Skipped-pass limitation (documented, dual-dungeons only): the C# `RunPass`
-/// appends a `Skipped=true` `GenPassResult` for a disabled pass WITHOUT the
-/// `Start`/`End` bookends (`WorldGenerator.cs:488-495`), so `GenPassResults.
-/// Count` counts it; the port's `apply_step` skips a disabled pass without
-/// notifying the `GenProgressHook`, so `completed_steps` (bumped by `end_step`)
-/// counts only the enabled passes that ran. For a classic world (no disabled
-/// passes) the two align exactly; for a DUAL_DUNGEONS world the completed
-/// marker's row alignment shifts past the first disabled step. The port's
-/// progress feed already excludes disabled passes from `total_weight`, so this
-/// is the same model — the driver reads `enabled` from the special-seed gate
-/// and leaves `skipped` false (the hook reports no per-step skip flag).
+/// Skipped-row alignment: the C# `HasCompleted` compares the result count to the
+/// pass's registered-list `Index`. Two kinds of row append NO `GenPassResult` and
+/// so never bump `completed_steps` (the `end_step` count): a
+/// special-seed-disabled pass (`DisablePassesForSpecialSeeds`, which the C#
+/// appends as `Skipped=true` WITHOUT the `Start`/`End` bookends,
+/// `WorldGenerator.cs:488-495`) and the conditionally-registered `Dual Dungeons
+/// Dither Snake` (`pass_registration_gate_closed`, `WorldGen.cs:14753-14755` — a
+/// CLASSIC world never `AddGenerationPass`es it). Comparing `completed_steps` to
+/// the raw row index lags the marker one row after every such step, so
+/// `skipped_through` adds those rows back and the classic world's dither-snake
+/// gap no longer shifts every later row. The port leaves `skipped` false (the
+/// hook reports no per-step skip flag).
+///
+/// Residual (dual-dungeons worlds): the feed does not carry the registration
+/// gate, so the dither snake is treated as unregistered on every world. On a
+/// DUAL_DUNGEONS world the pass IS registered and does increment
+/// `completed_steps`, so the boundary around that one row can read completed one
+/// step early.
 pub(crate) fn pass_state(
     step: &ExecutedStep,
     index: usize,
@@ -121,7 +144,7 @@ pub(crate) fn pass_state(
 ) -> PassState {
     PassState {
         running: !feed.current_step.is_empty() && feed.current_step == step.name,
-        completed: feed.completed_steps > index,
+        completed: feed.completed_steps + skipped_through(&feed.steps, index) > index,
         skipped: false,
         enabled: step.enabled,
         highlighted: false,
@@ -245,18 +268,89 @@ pub(crate) fn draw(
         true,
     );
 
-    // The hovered row's tooltip (`Main.DisplayAndGetFakeItem`'s name/desc,
-    // `:52`) — the port prints it as mouse text below the cursor.
+    // The hovered row's tooltip — `TooltipElement.DrawSelf` (`:41-56`) sets a
+    // fake `Main.DisplayAndGetFakeItem(ItemRarityColor.StrongRed10)` item whose
+    // name override is the title and whose `ItemTooltip.FromHardcodedText` line
+    // is the description (`:52-54`); the engine then draws it through
+    // `Main.MouseText_DrawItemTooltip` (`Main.cs:20322-20446`). The port draws
+    // that same item-tooltip box with the name in the rarity colour and the
+    // description line(s) in white.
     if let Some((title, desc)) = hovered {
-        let text = if desc.is_empty() { title } else { format!("{title}\n{desc}") };
-        super::tooltip::draw_mouse_text(
-            r,
-            lookups,
-            mouse,
-            &text,
-            screen,
-            super::UiPulse::default(),
-        );
+        draw_fake_item_tooltip(r, lookups, mouse, &title, &desc, screen);
+    }
+}
+
+/// `Main.cs:20402`: `new Color(23, 25, 81, 255) * 0.925f`, the `DrawInvBG`
+/// tooltip fill (`tooltip::TOOLTIP_BG` is private to that module).
+const FAKE_TOOLTIP_BG: [f32; 4] = [
+    23.0 / 255.0 * 0.925,
+    25.0 / 255.0 * 0.925,
+    81.0 / 255.0 * 0.925,
+    0.925,
+];
+
+/// `TooltipElement.DrawSelf`'s fake item (`UIWorldGenDebug.cs:41-56`) drawn the
+/// way the C# renders it: `Main.DisplayAndGetFakeItem(StrongRed10)` with a name
+/// override and an `ItemTooltip.FromHardcodedText` description, painted by
+/// `Main.MouseText_DrawItemTooltip` (`Main.cs:20322-20446`). The name line uses
+/// the StrongRed10 rarity colour (`item_name_color(TOOLTIP_ITEM_RARITY)`); each
+/// description line is the vanilla hardcoded white. The live
+/// `Main.ThickMouse`/`mouseTextColor` pulse is the front-end `UiPulse::default()`
+/// stand-in (this driver is handed no live pulse — same as the sibling
+/// front-end tooltips).
+fn draw_fake_item_tooltip(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    mouse: Vec2,
+    title: &str,
+    desc: &str,
+    screen: Vec2,
+) {
+    // `ItemTooltip.FromHardcodedText`: the name override plus the description's
+    // newline-split lines. An empty description adds no blank row.
+    let name_color = super::tooltip::item_name_color(elements::TOOLTIP_ITEM_RARITY);
+    let mut lines: Vec<(String, [f32; 4])> = vec![(title.to_string(), name_color)];
+    for line in desc.split('\n') {
+        if !line.is_empty() {
+            lines.push((line.to_string(), [1.0, 1.0, 1.0, 1.0]));
+        }
+    }
+    let lh = super::text::line_height(lookups);
+    let mut w = 0.0f32;
+    for (text, _) in &lines {
+        w = w.max(super::text::hud_text_width(r, lookups, text, 1.0));
+    }
+    let h = lh * lines.len() as f32;
+    // `Main.MouseTextInner`: mouse +14, then `ThickMouse` +6/+6
+    // (`Main.cs:20196-20207`); `MouseText_DrawItemTooltip` adds the box/text
+    // layout (`:20378-20403`). The box is on (the setting defaults true,
+    // `Main.cs:66513`).
+    let pulse = super::UiPulse::default();
+    let thick = if pulse.thick_mouse { 6.0 } else { 0.0 };
+    let (rect, tx, ty) =
+        super::tooltip::item_tooltip_layout(mouse + Vec2::splat(thick), w, h, screen, true);
+    if let Some(rect) = rect {
+        super::tooltip::draw_inv_bg(r, lookups, rect, FAKE_TOOLTIP_BG);
+    }
+    let tint = pulse.text;
+    let mut line_y = 0.0;
+    for (text, color) in &lines {
+        let line = [color[0] * tint, color[1] * tint, color[2] * tint, tint];
+        // `ChatManager.DrawColorCodedStringWithShadow` (`ChatManager.cs:333-344`)
+        // at the interface `spread = 2`.
+        for dir in [(-2.0f32, 0.0f32), (2.0, 0.0), (0.0, -2.0), (0.0, 2.0)] {
+            hud_text(
+                r,
+                lookups,
+                tx + dir.0,
+                ty + line_y + dir.1,
+                1.0,
+                [0.0, 0.0, 0.0, tint],
+                text,
+            );
+        }
+        hud_text(r, lookups, tx, ty + line_y, 1.0, line, text);
+        line_y += lh;
     }
 }
 
