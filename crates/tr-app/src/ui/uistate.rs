@@ -496,8 +496,10 @@ pub struct TextPanelStyle {
 /// (32 if large else 16)*scale + PaddingTop + PaddingBottom`, applied to the
 /// caller-resolved hint box (the rect the layout pass produced). The C# clamps
 /// the *width* through the layout pass; here the hint box already carries the
-/// width the caller wants, so only the `SetText` minimums can grow it.
-#[allow(dead_code)] // Parked: no caller yet (the creation-screen panels measure their own text).
+/// width the caller wants, so only the `SetText` minimums can grow it. A zero
+/// width hint therefore yields exactly `MinWidth` — the `UI.Keybindings` title
+/// plate (`ui/manage_controls.rs`) sets no `Width` (`UIManageControls.cs:248-254`)
+/// and relies on this.
 pub fn text_panel_rect(style: &TextPanelStyle, text_w: f32, box_hint: [f32; 4]) -> [f32; 4] {
     // `this._textSize = new Vector2(MeasureString(text).X, large ? 32f : 16f) * textScale;` (`:132`).
     let text_size_x = text_w * style.text_scale;
