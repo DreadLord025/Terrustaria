@@ -357,8 +357,9 @@ pub fn find_frame_extra11(kind: FindFrameExtra11Kind, s: &mut FrameState, i: &Fr
                         s.counter = 0.0;
                     }
                 } else if i.ai0 == 9.0 {
-                    // `:69057-69078` — the talk pose: rows 0 / num58−5 /
-                    // num58−4 by the counter, with the ai[1] < 16 / < 10
+                    // `:69057-69078` — the talk pose: the valid rows are 0
+                    // and num58−1/−2/−4/−5 (`:69062`); the counter drives
+                    // 0 / num58−5 / num58−4, with the ai[1] < 16 / < 10
                     // overrides. (The town AI sets this at `:55415`.)
                     s.counter += 1.0;
                     let r = s.row;
@@ -366,7 +367,7 @@ pub fn find_frame_extra11(kind: FindFrameExtra11Kind, s: &mut FrameState, i: &Fr
                         && r != num58 - 1
                         && r != num58 - 2
                         && r != num58 - 4
-                        && r != num58 - 3
+                        && r != num58 - 5
                     {
                         s.row = 0;
                         s.counter = 0.0;
