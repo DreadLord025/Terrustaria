@@ -58,11 +58,13 @@ pub struct TargetCandidate {
     pub tank_pet: Option<TankPet>,
 }
 
-/// `Main.player[255]` — the inactive dummy target slot (`NPC.cs:53280`,
-/// `:77736`): `target == 255` (the `ClearTarget` sentinel) reads this shape in
-/// the C# (`position` = `Vector2.Zero`, every flag false, stock box). The port
-/// keeps it as a `const` so a sentinel/stale slot can never index past a
-/// one-element `players` slice (`npc_ai_town_critter.rs` was the panic site).
+/// `Main.player[255]` — the C# `Main.player` array is a fixed 256 slots
+/// (`Main.cs:6700-6704`), so every `Main.player[this.target]` read is in
+/// bounds even for the `ClearTarget` sentinel 255; that element is the
+/// inactive dummy (position `Vector2.Zero`, stock 20×42 box, every flag
+/// false, no tank pet). The port's `players` is a slot-indexed slice that may
+/// be shorter, so a sentinel/stale `target` falls back to this shape instead
+/// of indexing (`npc_ai_town_critter.rs`, `set_target_tracking_values`).
 pub const NO_TARGET: TargetCandidate = TargetCandidate {
     active: false,
     dead: false,
@@ -261,11 +263,16 @@ fn set_target_tracking_values(
             npc.direction_y = -1;
         }
     } else {
-        // `:77731-77734` — the no-player fallback keeps slot 0.
+        // `:77731-77734` — the no-player fallback clamps a stale/sentinel
+        // `target` to slot 0, then `:77736` reads `Main.player[this.target]`.
+        // `Main.player` is a fixed 256-slot array, so the C# read can never
+        // miss; the port's slice is slot-indexed and may be shorter (or
+        // empty in a test/front-end tick), so fall back to the C# inactive
+        // dummy slot instead of indexing.
         if npc.target < 0 || npc.target >= 255 {
             npc.target = 0;
         }
-        let p = &players[npc.target as usize];
+        let p = players.get(npc.target as usize).unwrap_or(&NO_TARGET);
         // `:77735` — `new Rectangle((int)position.X, (int)position.Y, w, h)`.
         npc.target_rect = (p.x as i32, p.y as i32, p.width, p.height);
         // `:77736-77743` — a dead or no-aggro target is tracked, not faced.

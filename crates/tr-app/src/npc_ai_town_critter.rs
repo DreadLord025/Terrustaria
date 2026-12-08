@@ -137,10 +137,12 @@ pub fn town_critter_step(
     // the home tile on the first grounded tick.
     if town::town_critter(net_id) && npc.target == 255 {
         target_closest(npc, world, ctx.players, true, 7, ctx.ticker);
-        // `NPC.cs:53280` reads `Main.player[this.target]`; with the `ClearTarget`
-        // sentinel (255) that is the inactive dummy slot, not a live player.
-        // The port's `players` is a slot-indexed slice, so a sentinel/stale
-        // `target` indexes past it - use the C# dummy shape instead of panicking.
+        // `NPC.cs:53280-53282` reads `Main.player[this.target]`; the fixed
+        // 256-slot array always has that entry (`TargetClosest` normally
+        // clamps the 255 sentinel to slot 0, `:77731-77734`), but the port's
+        // `players` is a slot-indexed slice that can be shorter than 256. Use
+        // the C# inactive dummy shape for a sentinel/stale target instead of
+        // indexing past the slice.
         let p = ctx.players.get(npc.target as usize).unwrap_or(&NO_TARGET);
         if npc.x < p.x {
             npc.facing = 1;
