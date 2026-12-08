@@ -617,9 +617,11 @@ pub fn modify_tagged_hit(e: &TagEffect, changes: &mut TagDamageChanges, rng: &mu
 
 /// `WhipTagEffect_*.ModifyProcHit` (`GameContent/Items/`) — the proc hit's pure arms:
 /// the SwordWhip's +30 flat, the Firecracker's ×2.75 multiplier and the ElectricEel's
-/// `50 + 50·n` (n = the nearby-NPC count the caller counted, the chain damage itself is
-/// a documented follow-up). The remaining classes' proc bodies only spawn projectiles
-/// or particles.
+/// `50 + 50·n`. The `n` term is live in this engine but the production caller
+/// (`projectile.rs` via `tag_effects::modify_hit`) passes 0, so the C#
+/// `CreateLightningBlast` nearby-NPC count / chain damage is a recorded follow-up
+/// (needs NPC positions + `TryHittingNPC`, outside this crate). The remaining
+/// classes' proc bodies only spawn projectiles or particles.
 pub fn modify_proc_hit(e: &TagEffect, changes: &mut TagDamageChanges, nearby_count: i32) {
     match e.class {
         TagEffectClass::SwordWhip => changes.added_flat_damage += PROC_SWORDWHIP_FLAT,
