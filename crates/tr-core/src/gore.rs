@@ -860,13 +860,14 @@ impl GorePool {
 /// `WorldGen.SolidTile` (`WorldGen.cs:69957-69974` and `:70111-70121`) — the
 /// solid test of the leaf/cloud arms: a null tile counts as solid, otherwise
 /// the tile must be active (and not framed off), solid, not a solid-top, not
-/// a half brick and not sloped. The living-wood blocks (192) are walk-through
-/// after the worldgen pass (`WorldGen.cs:16607`), as in the port's collision.
+/// a half brick and not sloped. The living-wood blocks (192) and mushroom
+/// blocks (190) are walk-through after the worldgen pass (`WorldGen.cs:16606-16607`),
+/// as in the port's collision.
 fn solid_tile(tile: Option<&crate::tile::Tile>) -> bool {
     let Some(t) = tile else { return true; };
     t.active()
         && !t.inactive()
-        && t.kind != 192
+        && !matches!(t.kind, 190 | 192)
         && crate::tiledata::TILE_SOLID.has(t.kind)
         && !crate::tiledata::TILE_SOLID_TOP.has(t.kind)
         && !t.half_brick()
@@ -1559,7 +1560,9 @@ impl GorePool {
             } else {
                 self.slots[num].velocity.x *= 0.97;
             }
-            if self.slots[num].velocity.x > -0.01 && self.slots[num].velocity.x < 0.01 {
+            if self.slots[num].velocity.x as f64 > -0.01
+                && (self.slots[num].velocity.x as f64) < 0.01
+            {
                 self.slots[num].velocity.x = 0.0;
             }
         }
@@ -1956,7 +1959,7 @@ impl GorePool {
                 self.slots[num].rotation = to_rotation(vector3) + std::f32::consts::FRAC_PI_2;
             }
             vector3.x *= 0.94;
-            if !flag || (vector3.x > -0.01 && vector3.x < 0.01) {
+            if !flag || (vector3.x as f64 > -0.01 && vector3.x as f64 < 0.01) {
                 vector3.x = 0.0;
             }
             if self.slots[num].time_left > 0 {
@@ -2049,7 +2052,7 @@ impl GorePool {
                 size as f32,
             );
             vector.x *= 0.97;
-            if vector.x > -0.01 && vector.x < 0.01 {
+            if vector.x as f64 > -0.01 && vector.x as f64 < 0.01 {
                 vector.x = 0.0;
             }
             if self.slots[num].time_left > 0 {
