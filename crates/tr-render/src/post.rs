@@ -212,10 +212,12 @@ pub struct FilterPass {
     pub pass: PassId,
 }
 
-/// Longest chain [`PostPipeline::apply_filters`] runs (heat + tint + water =
-/// 3 in M1; one spare). Each slot owns a uniform buffer because a single
-/// submit sees only the last `write_buffer` per buffer.
-pub const MAX_CHAIN: usize = 4;
+/// Longest chain the vanilla `FilterManager` runs in one `EndCapture`: the
+/// `_filterLimit` preference defaults to 16 (`FilterManager.cs:15`) and the
+/// loop applies every visible filter up to it (`FilterManager.cs:160-187`).
+/// Each slot owns a uniform buffer because a single submit sees only the last
+/// `write_buffer` per buffer.
+pub const MAX_CHAIN: usize = 16;
 
 /// True when the offscreen target must be (re)created: no target yet, or the
 /// surface was resized away from it (DW-2.2 — `WindowEvent::Resized` reconfigures
@@ -268,16 +270,22 @@ pub struct PostPipeline {
     /// Surface format the targets and the pipeline were built for.
     format: wgpu::TextureFormat,
     pipeline: wgpu::RenderPipeline,
-    /// One uniform buffer per chain slot ([`MAX_CHAIN`]).
+    /// One uniform buffer per chain slot, at least [`MAX_CHAIN`]; grown if a
+    /// longer (non-vanilla) chain ever arrives.
     params_bufs: Vec<wgpu::Buffer>,
     /// Bound when no water mask is supplied: 1x1, R = 0 (nothing is water).
     mask_fallback: (wgpu::Texture, wgpu::TextureView),
     /// Nearest/clamp — pixel-exact scene read (identity precondition, DW-2.1).
     scene_sampler: wgpu::Sampler,
-    /// Vanilla noise sampler rule (`ScreenShaderData.cs:175-182`); the content set
-    /// only ships POT noise images (noise.xnb is 256x256), so one wrap sampler
-    /// covers them; a future non-POT image needs the `noise_address_mode` clamp arm.
+    /// POT arm of the vanilla noise sampler rule: `LinearWrap`
+    /// (`ScreenShaderData.cs:175-177`). `Images/Misc/noise` is 256x256.
     noise_sampler: wgpu::Sampler,
+    /// Non-POT arm of the same rule: `AnisotropicClamp` (`ScreenShaderData.cs:179-181`),
+    /// reproduced here as `Linear` + `ClampToEdge`.
+    noise_sampler_clamp: wgpu::Sampler,
+    /// The explicit `PointWrap` image sampler (`ScreenShaderData.cs:171-173`):
+    /// Noir registers its noise with it (`ScreenEffectInitializer.cs:29`).
+    noise_sampler_point: wgpu::Sampler,
     /// Bound when a filter requests a noise image the content lacks.
     fallback_noise: (wgpu::Texture, wgpu::TextureView),
 }
@@ -422,6 +430,26 @@ impl PostPipeline {
             address_mode_v: noise_address_mode(256, 256),
             ..Default::default()
         });
+        let noise_sampler_clamp = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("post-noise-sampler-clamp"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            // Non-POT image: `AnisotropicClamp` (`ScreenShaderData.cs:179-181`).
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            ..Default::default()
+        });
+        let noise_sampler_point = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("post-noise-sampler-point"),
+            mag_filter: wgpu::FilterMode::Nearest,
+            min_filter: wgpu::FilterMode::Nearest,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            // Explicit `PointWrap` (`ScreenEffectInitializer.cs:29`).
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            ..Default::default()
+        });
 
         let pattern = fallback_checkerboard();
         let fallback_tex = device.create_texture_with_data(
@@ -477,6 +505,8 @@ impl PostPipeline {
             mask_fallback: (mask_tex, mask_view),
             scene_sampler,
             noise_sampler,
+            noise_sampler_clamp,
+            noise_sampler_point,
             fallback_noise: (fallback_tex, fallback_view),
         }
     }
@@ -575,10 +605,31 @@ impl PostPipeline {
         images: FilterImages<'_>,
     ) {
         assert!(
-            !passes.is_empty() && passes.len() <= MAX_CHAIN,
+            !passes.is_empty(),
             "post chain length {} outside 1..={MAX_CHAIN}",
             passes.len()
         );
+        // Vanilla caps the chain at the `_filterLimit` preference
+        // (`FilterManager.cs:15`), so a longer chain is a driver bug. Render it
+        // anyway (the ping-pong pair supports any length) instead of dropping
+        // the frame; the debug build still flags the bug.
+        debug_assert!(
+            passes.len() <= MAX_CHAIN,
+            "post chain length {} outside 1..={MAX_CHAIN}",
+            passes.len()
+        );
+        // Each pass owns a uniform buffer (a single submit sees only the last
+        // `write_buffer` per buffer). Preallocated [`MAX_CHAIN`]; grow instead
+        // of indexing out of bounds for an over-long release chain.
+        while self.params_bufs.len() < passes.len() {
+            self.params_bufs
+                .push(device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("post-params"),
+                    size: std::mem::size_of::<FilterParams>() as u64,
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                }));
+        }
         let (w, h) = self
             .target_size
             .expect("post target (render the scene first)");
@@ -597,6 +648,19 @@ impl PostPipeline {
         let mask_view = match images.water_mask {
             Some(tex) => tex.create_view(&wgpu::TextureViewDescriptor::default()),
             None => self.mask_fallback.1.clone(),
+        };
+        // Vanilla picks the sampler from the bound image, not per filter
+        // (`ScreenShaderData.cs:166-182`): an explicit sampler wins (Noir is the
+        // only initializer row that sets one — `PointWrap` at
+        // `ScreenEffectInitializer.cs:29`), otherwise POT images wrap linearly
+        // and non-POT images clamp. `Images/Misc/noise` is 256x256 POT; the
+        // fallback checkerboard is 8x8 POT.
+        let (noise_w, noise_h) = images
+            .noise
+            .map_or((8, 8), |tex| (tex.width(), tex.height()));
+        let default_noise_sampler = match noise_address_mode(noise_w, noise_h) {
+            wgpu::AddressMode::Repeat => &self.noise_sampler,
+            _ => &self.noise_sampler_clamp,
         };
         let layout = self.pipeline.get_bind_group_layout(0);
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -637,7 +701,11 @@ impl PostPipeline {
                     },
                     wgpu::BindGroupEntry {
                         binding: 4,
-                        resource: wgpu::BindingResource::Sampler(&self.noise_sampler),
+                        resource: wgpu::BindingResource::Sampler(if fp.pass == PassId::NOIR {
+                            &self.noise_sampler_point
+                        } else {
+                            default_noise_sampler
+                        }),
                     },
                     wgpu::BindGroupEntry {
                         binding: 5,
