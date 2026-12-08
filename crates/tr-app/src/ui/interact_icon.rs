@@ -21,9 +21,9 @@
 //!   `Main.cs:46515-46540`) IS ported (S1-W4-g81: the wiring/mining in-reach
 //!   latch writes the cache, `app/mod.rs::item_icon_cache_update`; the
 //!   verification decays it in `app/frame/draw.rs` after this pass) — the
-//!   batch-H keep-one compose feeds the `(kind, time)` pair in and the
-//!   `flag | cache` gate (`:45063-45066`) draws the lingered kind when the
-//!   flag is down (the C# `Utils.Swap` arm).
+//!   batch-H keep-one compose feeds the `(kind, time)` pair in; the
+//!   `flag | cache` gate (`:45063-45066`) keeps the pass alive while the
+//!   flag is down, but the icon drawn is still `num` (never the cached id).
 //! * `Item.GetAlpha`'s spectre gFade arm (`Item.cs:49246-49252`) needs
 //!   `Main.gFade` (unported); every tint here is `GetAlpha`'s default arm
 //!   at alpha 0 — white (`Item.cs:49324-49339`). `ItemSlot.GetItemLight`'s
@@ -46,7 +46,7 @@ use super::slot;
 /// biome-converted while `UsingBiomeTorches` — the torch 8 through
 /// `BiomeTorchHoldStyle` (`:45050`), the campfire 966 through
 /// `BiomeCampfireHoldStyle` (`:45053`). The `cursorItemIconID != 0`
-/// override (`:45057-45060`) has no ported setter (module note).
+/// override (`:45057-45060`) is applied by the caller (`draw`'s `icon_id`).
 pub(crate) fn interact_icon_kind(
     held_kind: u16,
     player: &Player,
@@ -158,25 +158,28 @@ pub(crate) fn draw(
         kind = icon_id as u16;
     }
     let flag = interact_icon_gate(p.cursor_item_icon_enabled, kind, mouse_item);
-    // `:45063-45066` — `flag | (_itemIconCacheTime > 0 && mouseItem.type < 1)`.
-    let mouse_air = mouse_item.kind == 0 || mouse_item.count == 0;
-    let cache_live = icon_cache.1 > 0 && mouse_air;
+    // `:45063-45066` — `flag | (_itemIconCacheTime > 0 && Main.mouseItem.type < 1)`:
+    // the cache lane tests the cursor's TYPE only (`type < 1`), NOT `IsAir` —
+    // an empty stack of a real kind still refuses the linger.
+    let cache_live = icon_cache.1 > 0 && mouse_item.kind == 0;
     if !(flag | cache_live) {
         return;
     }
-    // `:45067-45071` — `t = _itemIconCacheSelectedItemID`; when `!flag` the
-    // C# swaps `t` with `cursorItemIconID` (0 here — no ported setter), so
-    // the lingered draw rides the CACHED kind; the flag arm draws `num`.
-    let draw_kind = if flag { kind } else { icon_cache.0 };
-    // `:45072-45081` — the tint chain reduces to white (module note: the
-    // gFade/GetItemLight arms are unported, the icon-ID override never
-    // fires). `:45087-45092` — the main icon at cursorScale, sizeLimit
-    // 9999 (no clamp), pushed by `cursorItemIconPush`.
-    if draw_kind > 0 {
-        if let Some((uv, iw, ih)) = slot::item_icon_rect(lookups, draw_kind) {
+    // `:45067-45071` — `t = _itemIconCacheSelectedItemID` is swapped into
+    // `cursorItemIconID` (and back at `:45111-45114`) only to arm the tint
+    // override; it is never drawn. The icon is ALWAYS `num` — the current
+    // post-biome, post-override `kind`, in both the flag and linger lanes.
+
+    // `:45072-45081` — the tint chain reduces to white: the gFade/GetItemLight
+    // arms are unported, and the `cursorItemIconID != 0` white override
+    // (`:45074-45078`) matches that default white anyway. `:45087-45092` —
+    // the main icon at cursorScale, sizeLimit 9999 (no clamp), pushed by
+    // `cursorItemIconPush`.
+    if kind > 0 {
+        if let Some((uv, iw, ih)) = slot::item_icon_rect(lookups, kind) {
             let pushed = [mouse[0] + icon_push as f32, mouse[1] + icon_push as f32];
             let center = icon_center(pushed, iw, ih, cursor_scale);
-            let icon = ItemSlot { kind: draw_kind, ..held };
+            let icon = ItemSlot { kind, ..held };
             if icon_reversed {
                 // `:45083-45086` — `SpriteEffects.FlipHorizontally` mirrors
                 // the UV quad (the player_layers.rs mirror precedent).
@@ -192,7 +195,7 @@ pub(crate) fn draw(
         // `:45093-45100` — the ammo preview, only while the drawn kind IS
         // the held kind (the icon-ID override would skip it): the paint
         // tools' `FindPaintOrCoating` pick at the verbatim offsets.
-        if draw_kind == held.kind {
+        if kind == held.kind {
             if let Some((ammo, offset)) = crate::item::paint_tool_preview(held.kind, inventory, equip)
             {
                 if let Some((uv, iw, ih)) = slot::item_icon_rect(lookups, ammo.kind) {
