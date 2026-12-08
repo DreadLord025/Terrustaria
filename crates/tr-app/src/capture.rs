@@ -41,8 +41,8 @@ pub(crate) struct CaptureSettings {
 
 impl Default for CaptureSettings {
     /// The field initializers (`CaptureSettings.cs:10-22`); the ctor's
-    /// timestamp stamp is `with_timestamp` (the tests pin the shape, not
-    /// the wall clock).
+    /// timestamp stamp is [`CaptureSettings::now`] (the tests pin the
+    /// `with_timestamp` shape, not the wall clock).
     fn default() -> Self {
         CaptureSettings {
             area: CaptureRect::default(),
@@ -58,6 +58,36 @@ impl Default for CaptureSettings {
 }
 
 impl CaptureSettings {
+    /// The ctor's `OutputName` stamp (`CaptureSettings.cs:24-28`):
+    /// `"Capture " + yyyy-MM-dd + " " + HH_mm_ss`, D4/D2 pads. The port owns
+    /// no time-zone database, so the clock is the host's UTC now (the
+    /// `clock.rs` documented deviation).
+    pub(crate) fn now() -> Self {
+        let secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let days = (secs / 86_400) as i64;
+        let rem = secs % 86_400;
+        let (hour, minute, second) = (
+            (rem / 3_600) as u32,
+            ((rem / 60) % 60) as u32,
+            (rem % 60) as u32,
+        );
+        // Hinnant's civil_from_days (the `death.rs`/`world_select` twin).
+        let z = days + 719_468;
+        let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+        let doe = z - era * 146_097;
+        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+        let y = yoe + era * 400;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        let day = (doy - (153 * mp + 2) / 5 + 1) as u32;
+        let month = (if mp < 10 { mp + 3 } else { mp - 9 }) as u32;
+        let year = (y + (month <= 2) as i64) as i32;
+        Self::with_timestamp(year, month, day, hour, minute, second)
+    }
+
     /// The ctor's `OutputName` stamp (`CaptureSettings.cs:24-28`):
     /// `"Capture " + yyyy-MM-dd + " " + HH_mm_ss`, local time, D4/D2 pads.
     pub(crate) fn with_timestamp(
@@ -1426,7 +1456,7 @@ impl CaptureManager {
         self.capture(CaptureSettings {
             area: CaptureRect::new(2660, 100, 1000, 1000),
             use_scaling: false,
-            ..CaptureSettings::default()
+            ..CaptureSettings::now()
         })
     }
 
