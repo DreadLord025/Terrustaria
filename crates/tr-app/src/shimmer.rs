@@ -544,11 +544,17 @@ pub(crate) fn apply_due_transforms(app: &mut App, indices: &[u32]) {
                 air_out(app, idx);
             }
             ShimmerOutcome::Transform { new_type } => {
-                // `:1720-1726` — SetDefaults + the stack is kept + shimmered.
+                // `:1720-1726` — `int num = stack; inner.SetDefaults(new);
+                // stack = num; shimmered = true`. `SetDefaults` →
+                // `ResetStats` zeroes the prefix (`Item.cs:48968`) alongside
+                // the per-type stats this drop does not model, and only the
+                // stack is restored — the target ships a prefix-0 default
+                // even when the source was prefixed.
                 // The shared tail (`:1835-1846`) sets shimmerTime = 1 (the
                 // stack survives), shimmerWet/wet, velocity *= 0.1 — applied
                 // by `shimmer_tail` below, not per-arm.
                 drop_mut.kind = new_type;
+                drop_mut.prefix = 0;
                 drop_mut.shimmered = true;
             }
             ShimmerOutcome::SlimeRainbowUnlock => {
