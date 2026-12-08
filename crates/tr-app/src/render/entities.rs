@@ -4105,6 +4105,13 @@ fn snap_to_screen(pos: [f32; 2], camera: Vec2, zoom: f32, screen: Vec2) -> [f32;
 /// unframed (`ItemSlot.DrawItemIcon`'s clamp applies to the HUD slot, not the
 /// world sprite).
 fn held_item_quad(lookups: &assets::Lookups, kind: u16) -> Option<([f32; 4], [f32; 2])> {
+    // `PlayerDrawLayers.cs:3072-3076`: the Acorn Slingshot swaps the item
+    // sheet for `TextureAssets.Extra[285]` and its full frame.
+    if kind == 5629 {
+        if let Some((uv, w, h)) = lookups.glow_frame_uv("Extra_285") {
+            return Some((uv, [w, h]));
+        }
+    }
     if let Some((uv, w, h)) = lookups.item_icon(kind) {
         return Some((uv, [w, h]));
     }
@@ -4310,6 +4317,12 @@ pub(crate) fn player_draw_layers(
     // `Player.cs:55888-55892` (hair): `Lighting.GetColor` (the ×1.2 variant)
     // at the head tile.
     let light_head_bright = style.shade(light.get(tx, ty_head), tx, ty_head, anim_time);
+    // `DrawPlayer_38_EyebrellaCloud` (`PlayerDrawLayers.cs:4047`):
+    // `Lighting.GetColor((Top + (0,-30)).ToTileCoordinates())`. `Top` is
+    // `position + (width/2, 0)` (`Entity.cs:86-91`), so the x tile is the
+    // already-computed `tx`; the y sample sits 30 px above the hitbox top.
+    let ty_eyebrella = ((position_y - 30.0) / TILE_PX as f32) as i32;
+    let light_eyebrella = style.shade(light.get(tx, ty_eyebrella), tx, ty_eyebrella, anim_time);
     // F6-23 — the draw-only accessory slots + dyes (`Player.cs:36753-37001`).
     let acc = super::player_layers::visible_accessory_slots(player);
     let state = PlayerCompositeState {
@@ -4370,6 +4383,7 @@ pub(crate) fn player_draw_layers(
         light_head,
         light_legs,
         light_head_bright,
+        light_eyebrella,
         female: !player.male(),
         // `PlayerDrawSet.cs:1754-1768`: only the merman tilts the head.
         head_rotation: if player.merman && !player.dead {
@@ -4446,6 +4460,9 @@ pub(crate) fn player_draw_layers(
         } else {
             None
         },
+        // `Mount.cs:5708`: the Chillet mounts show frame 12 while their own
+        // mount petting is active.
+        petting_mount: player.petting.is_petting && player.petting.mount,
         // `UpdateDyes`' cache (`Player.cs:9587-9614`): the per-layer dye the
         // builders stamp onto the armor/mount pieces (`apply_dye`).
         c_head: player.c_head,
