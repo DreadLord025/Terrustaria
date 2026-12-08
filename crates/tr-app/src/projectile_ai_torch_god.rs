@@ -74,19 +74,34 @@ fn new_dust_census(rng: &mut dyn DropRng, dust_id: i32) {
 /// (the stock default). Returns whether a hit landed (the C# `Hurt > 0`
 /// gate — the port's `hurt_with_source` bool).
 fn self_hurt_players(p: &mut Projectile, player: &mut Player, rng: &mut dyn DropRng) -> bool {
-    // `:15028` — active (the player exists), !dead, !immune, the box overlap.
+    // `:15028` — `!localPlayer.active`, `dead`, `immune`, the box overlap.
+    // The port's `Player` has no `active` field (one always-present local
+    // player): the caller's `Some(pl)` binding IS the active player, so
+    // presence subsumes the C# `!active` short-circuit here.
     if player.dead || player.immune {
         return false;
     }
     let (pcx, _pcy) = player.center();
     let proj_cx = p.pos.x + p.w * 0.5;
-    // XNA `Rectangle.Intersects` — the int-cast rects, strict `<` on all
-    // four edges. The player box is the live hitbox (the mount framework's
-    // `p.height`, the S1-P-i41 convention).
-    let overlaps = (p.pos.x as i32) < (player.x + player.width) as i32
-        && (player.x as i32) < (p.pos.x + p.w) as i32
-        && (p.pos.y as i32) < (player.y + player.height) as i32
-        && (player.y as i32) < (p.pos.y + p.h) as i32;
+    // `Colliding(base.Hitbox, localPlayer.Hitbox)` → the fall-through
+    // `myRect.Intersects(targetRect)` (`Projectile.cs:15887-15891`; 949 is
+    // not a special-hitbox type). `Entity.Hitbox` is
+    // `new Rectangle((int)position, width, height)` (`Entity.cs:171`), so
+    // each right/bottom edge is `(int)pos + size` — NOT
+    // `(pos + size) as i32`, which is up to 1 px tighter on a fractional
+    // edge. Width/height are C# ints, i.e. the port's integral f32s.
+    let proj_left = p.pos.x as i32;
+    let proj_top = p.pos.y as i32;
+    let proj_right = proj_left + p.w as i32;
+    let proj_bottom = proj_top + p.h as i32;
+    let pl_left = player.x as i32;
+    let pl_top = player.y as i32;
+    let pl_right = pl_left + player.width as i32;
+    let pl_bottom = pl_top + player.height as i32;
+    let overlaps = proj_left < pl_right
+        && pl_left < proj_right
+        && proj_top < pl_bottom
+        && pl_top < proj_bottom;
     if !overlaps {
         return false;
     }
