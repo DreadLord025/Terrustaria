@@ -20,17 +20,18 @@
 //! Eyezor, the Parrot and the Reaper (`ID/NPCID.cs:11143-11183`).
 //! Landed 5 kinds per commit.
 //!
-//! Shape: the kinds are NOT in `NpcKind` yet (their AI/spawn machines
-//! are later rounds), so — like `npc_findframe_a.rs` /
-//! `npc_findframe_b.rs` (S1-D-3 waves A/B) and the f26 extra-3 wave —
-//! the frame machines land first as pure functions over a small
-//! [`FrameState`]/[`FrameInput`] pair. The wiring seam is
-//! [`find_frame_kind_extra4`]: when a kind joins `NpcKind`, its
-//! `find_frame` arm copies `row`/`counter`/`sprite_dir`/`rotation`
-//! out, runs one tick and copies them back (the
-//! `Npc::find_frame_wave_a` bridge precedent). No arm draws
-//! `Main.rand` — the floater group's only draw (`NPC.cs:74844`) is
-//! gated `type == 634`, not 253 — so the wiring cannot move a stream.
+//! Shape: the kinds ARE in `NpcKind` and their live `find_frame` arms
+//! sit inline in `npc.rs`; this file lands the frame machines first as
+//! pure functions over a small [`FrameState`]/[`FrameInput`] pair, like
+//! `npc_findframe_a.rs` / `npc_findframe_b.rs` (S1-D-3 waves A/B) and
+//! the f26 extra-3 wave. The bridge seam is [`find_frame_kind_extra4`]:
+//! it copies `row`/`counter`/`sprite_dir`/`rotation` out, runs one tick
+//! and copies them back (the `Npc::find_frame_wave_a` precedent). The
+//! bridge is NOT dispatched yet — no call site reaches
+//! `find_frame_wave_extra4`, the inline `npc.rs` arms are live, and this
+//! module is dead code meanwhile. No arm draws `Main.rand` — the
+//! floater group's only draw (`NPC.cs:74844`) is gated `type == 634`,
+//! not 253 — so wiring it cannot move a stream.
 //!
 //! Row convention: the port tracks frame ROW indices, not pixels —
 //! the C#'s `num` (the sheet height / `Main.npcFrameCount[type]`,
@@ -55,8 +56,8 @@
 //!   inverted ground flip + the air velocity-sign flip) is 301's,
 //!   not 252's; 252 rides the plain `|vx| > 0.5` flip.
 
-// The wiring is a later round (the kinds are not in `NpcKind` yet) —
-// the `npc_findframe_a.rs`/`npc_findframe_b.rs` precedent.
+// The bridge is not dispatched yet: the kinds' live `find_frame` arms
+// are inline in `npc.rs` (this file stays dead code until they call it).
 #![allow(dead_code)]
 
 /// The extra-wave-4 kinds, keyed by their VANILLA `NPC.type`
