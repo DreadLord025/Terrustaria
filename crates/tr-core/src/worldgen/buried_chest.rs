@@ -144,6 +144,9 @@ pub(crate) struct BuriedChestPlace {
     pub y: i32,
     pub style: i32,
     pub kind: u16,
+    /// The caller-preset `mainItemInChest` (`num10 > 0`): a locked biome
+    /// chest's unique weapon. `0` when the stocking hook resolves the main.
+    pub main_item: u16,
     /// `flag14` — the hell arm advanced the counter.
     pub hell: bool,
 }
@@ -425,7 +428,7 @@ pub(crate) fn add_buried_chest(
                     *gv_hell = 0;
                 }
             }
-            return Some(BuriedChestPlace { x: ax, y: ay, style: num9, kind: chest_tile_type, hell: flag14 });
+            return Some(BuriedChestPlace { x: ax, y: ay, style: num9, kind: chest_tile_type, hell: flag14, main_item });
         }
         // `:37554-37564` — the trySlope restore on failure.
         if try_slope {
@@ -534,7 +537,7 @@ pub(crate) fn pass_surface_chests(
             };
             if let Some(p) = placed {
                 super::chest_stock::stock_placed_chest(
-                    world, stock.as_deref_mut(), rng, p.x, p.y, p.style, p.kind, 0, true,
+                    world, stock.as_deref_mut(), rng, p.x, p.y, p.style, p.kind, p.main_item, true,
                 );
                 flag = true;
             } else {
