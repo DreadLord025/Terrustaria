@@ -454,8 +454,14 @@ fn gem_band_count(i: i32, width: i32) -> f64 {
 /// bands (63..68, densities 0.3/0.1/0.25/0.45/0.5/0.05 × width × 0.2) with
 /// the 3-attempt stone-site do-while, then the two-direction sand-edge
 /// slide (the desert rect's columns are exempt). The C#'s
-/// `Main.tileSolid[484] = false` poke (`:15055`) is a load-order detail
-/// the port's tile data does not model (the `desert.rs` precedent).
+/// `Main.tileSolid[484] = false` poke (`:15055`) has no reader inside the
+/// pass — `TileRunner` gates on `TileFrameImportant`/`TileCut`/`SaveSlopes`/
+/// `CanBeClearedDuringGeneration` (`:76871-76927`), never `tileSolid`, and
+/// the slide tests only `active()`/`Main.tileSand` (`:15116-15129`) — so
+/// keeping 484 solid is behaviour-identical here. The poke's window ends at
+/// the boulder restore (`:18012`); no port pass in that window threads a
+/// 484 exception, which is the recorded deviation (the `desert.rs` /
+/// `settle_liquids.rs` precedent).
 pub(crate) fn pass_gems(
     world: &mut World,
     world_surface: f64,
