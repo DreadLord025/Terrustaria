@@ -4,9 +4,10 @@
 //!
 //! The pick order is `Player.AmmoSlotOrder_Default` (`Player.cs:57141-57144`):
 //! the coin slots 50-53, the ammo slots 54-57, then the main grid 0-53 — the
-//! port's `equip.coins` → `equip.ammo` → `App.inventory`. The vanilla's
-//! `ammoCyclingMode` defaults to `None` (no cycling), so the first matching
-//! slot in the order wins; a granted mode rotates the pick behind
+//! port's `equip.coins` → `equip.ammo` → `App.inventory` (the grid tail 0-53
+//! repeats the coin slots 50-53, so a cycling count sees them twice). The
+//! vanilla's `ammoCyclingMode` defaults to `None` (no cycling), so the first
+//! matching slot in the order wins; a granted mode rotates the pick behind
 //! `ammoCyclingOffset` instead (`pick`'s `cycling` parameter, Phase 4).
 //!
 //! The drain lives inside `PickAmmo` itself
@@ -124,7 +125,10 @@ fn nth_match(slots: &[ItemSlot], use_ammo: i32, mut skip: i32) -> (Option<usize>
 
 /// `AmmoSlotOrder_Default` (`Player.cs:57141-57144`) as one walk: the coin
 /// slots 50-53, the ammo slots 54-57, then the grid 0-53 — the port's three
-/// arrays, with the cycler's `skip` carried across them.
+/// arrays, with the cycler's `skip` carried across them. `Enumerable.Range(0,
+/// 54)` is slots 0..53 of the 59-slot `inventory` (`Player.cs:1576`), so the
+/// four coin slots 50-53 appear a SECOND time at the tail of the walk (the
+/// grid array here is only 0-49); the trailing `Coin` group models that.
 fn pick_ordered(
     coins: &[ItemSlot],
     ammo: &[ItemSlot],
@@ -132,10 +136,12 @@ fn pick_ordered(
     use_ammo: i32,
     skip: i32,
 ) -> Option<AmmoSource> {
-    let groups: [(fn(usize) -> AmmoSource, &[ItemSlot]); 3] = [
+    let groups: [(fn(usize) -> AmmoSource, &[ItemSlot]); 4] = [
         (AmmoSource::Coin as fn(usize) -> AmmoSource, coins),
         (AmmoSource::Ammo as fn(usize) -> AmmoSource, ammo),
         (AmmoSource::Grid as fn(usize) -> AmmoSource, inventory),
+        // `Range(0, 54)`'s tail: slots 50-53 are the coin slots again.
+        (AmmoSource::Coin as fn(usize) -> AmmoSource, coins),
     ];
     let mut skip = skip;
     for (ctor, slots) in groups {
@@ -149,15 +155,16 @@ fn pick_ordered(
 }
 
 /// `AmmoSlotOrder_Default`'s matching-stack count — `PickAmmo_IterateRange`'s
-/// `num2` (`Player.cs:53691-53700`) over the whole order, which the C# can sum
-/// in one loop because its inventory is one 59-slot array.
+/// `num2` (`Player.cs:53691-53700`) over the whole order. The duplicated coin
+/// slots 50-53 (see [`pick_ordered`]) count twice here as well, which is what
+/// fixes the cycling modulus for a Coin Gun with coins in the equip slots.
 fn count_ordered(
     coins: &[ItemSlot],
     ammo: &[ItemSlot],
     inventory: &[ItemSlot; INV],
     use_ammo: i32,
 ) -> usize {
-    [coins, ammo, inventory]
+    [coins, ammo, inventory.as_slice(), coins]
         .iter()
         .flat_map(|slots| slots.iter())
         .filter(|slot| is_ammo_match(slot, use_ammo))
