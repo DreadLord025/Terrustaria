@@ -115,9 +115,15 @@ impl GameCulture {
             .unwrap_or(GameCulture::DEFAULT)
     }
 
-    /// `GameCulture.FromCultureName`.
-    pub fn from_culture_name(index: usize) -> GameCulture {
-        CULTURES.get(index).copied().unwrap_or(GameCulture::DEFAULT)
+    /// `GameCulture.FromCultureName`: the `CultureName` keys are 1-based
+    /// (`English = 1` … `ChineseTraditional = 12`); `Unknown = 9999` and
+    /// every other value fall back to the default culture (`GameCulture.cs:9-24,40-47`).
+    pub fn from_culture_name(index: i32) -> GameCulture {
+        CULTURES
+            .iter()
+            .copied()
+            .find(|c| c.legacy_id() == index)
+            .unwrap_or(GameCulture::DEFAULT)
     }
 
     /// `LanguageManager.GetLanguageFilesForCulture` filter: the manifest resource names
