@@ -168,7 +168,7 @@ mod sun_gradients {
         [138.0, 95.0, 155.0],  // _Sunrise_Aluminum[7]
     ];
     pub const SUNSETS: [Gradient; 4] = [
-        [192.0, 106.0, 115.0], // _Sunset_Blue[7]
+        [171.0, 103.0, 125.0], // _Sunset_Blue[7]
         [47.0, 23.0, 45.0],    // _Sunset_Dark[7]
         [173.0, 93.0, 145.0],  // _Sunset_Pink[7]
         [64.0, 32.0, 45.0],    // _Sunset_Red[7]
@@ -1180,7 +1180,8 @@ fn draw_cloud_pass(
         // `DrawData(…, position = (X, cY) + asset.Size()/2, origin =
         // asset.Size()/2, scale, spriteDir)` (`NextHorizonRenderer.cs:244-251`):
         // the UNSCALED half-size offset cancels the origin, so the sprite's
-        // top-left lands at `(X, cY)` and it rotates about its scaled centre.
+        // top-left lands at `(X, cY)` and its centre is the UNSCALED half-size
+        // point regardless of `scale`.
         let w = tex.w * c.scale;
         let h = tex.h * c.scale;
         let uv = if c.flip {
@@ -1193,7 +1194,7 @@ fn draw_cloud_pass(
             camera,
             zoom,
             screen,
-            [c.position.x + w * 0.5, cy + h * 0.5],
+            [c.position.x + tex.w * 0.5, cy + tex.h * 0.5],
             [w, h],
             uv,
             color,
@@ -1226,7 +1227,7 @@ fn forest_hill_tex(
     if id < 0 {
         return None;
     }
-    sky.forest_mnt[n][row].or_else(|| sky.forest_mnt_anim.get(&id).copied())
+    sky.forest_mnt_anim.get(&id).copied().or_else(|| sky.forest_mnt[n][row])
 }
 
 /// `DrawSurfaceBG_DrawChangeOverlay` (`Main.cs:61098-61107`): a full-screen
@@ -1577,7 +1578,7 @@ pub(crate) fn draw_sky(
     let stars_visible = shimmer_alpha != 1.0
         && star_opacity > 0.0
         && (remix_stars || 255.0 * (1.0 - cloud_alpha * atmo) - sky_r as f32 - 25.0 > 0.0);
-    if stars_visible {
+    if !map_fullscreen && stars_visible {
         // `:63113-63117`: the tiny-surface worlds pin bgTopY to 0.
         let star_top = if world.world_surface <= 30.0 { 0.0 } else { bg_top_y };
         for (i, s) in stars.iter().enumerate() {
@@ -1692,7 +1693,7 @@ pub(crate) fn draw_sky(
     // `Main.dayTime`. W4-g70 lane 8: the event bodies (eclipse Sun3, the
     // Sunglasses Sun2 + Extra_280 overlay, the Smiley/Pumpkin/Snow moons),
     // the byte-exact colour chain and the `DrawSun` flare quads.
-    if view_top / TILE_PX < world.world_surface as f32 + 2.0 {
+    if !map_fullscreen && view_top / TILE_PX < world.world_surface as f32 + 2.0 {
         let bg_top_y = tr_core::sky::sky_bg_top_y(view_top, world.world_surface);
         let remix = world.seeds.contains(tr_core::seeds::SeedFlags::REMIX);
         let drunk = world.seeds.contains(tr_core::seeds::SeedFlags::DRUNK);
@@ -2972,10 +2973,11 @@ pub(crate) fn draw_surface_bg(
         // magic numbers (no `SetBackgroundOffsets` call — 26/27 are not in
         // the table).
         let desert_set = world.desert_bg_set();
-        // The C# walks `l` ascending (`Main.cs:59529`), so 5 fires before 13
-        // before 14; only one alpha is non-zero at a time in practice, but the
-        // order is kept verbatim.
-        for (style, variant) in [(5usize, 1usize), (13, 3), (14, 2)] {
+        // The C# walks `l` ascending (`Main.cs:59529`), so style 5 draws here
+        // (before hallow/forest) while the 13/14 desert arms draw after the
+        // forest sets 2-4 (see the second loop below). Only one alpha is
+        // non-zero at a time in practice, but the order is kept verbatim.
+        for (style, variant) in [(5usize, 1usize)] {
             let alpha = bg_alpha_front[style];
             if alpha <= 0.0 {
                 continue;
@@ -3236,6 +3238,57 @@ pub(crate) fn draw_surface_bg(
             if alpha > 0.0 {
                 draw_change_overlay(r, camera, zoom, screen, flash_power[n]);
             }
+        }
+
+        // `DrawSurfaceBG_GoodEvilDesert`'s `l == 13/14` arms (`Main.cs:59573-
+        // 59577`) sit AFTER the forest sets 2-4 in the ascending walk, not
+        // next to style 5. Same body as the style-5 loop above.
+        for (style, variant) in [(13usize, 3usize), (14, 2)] {
+            let alpha = bg_alpha_front[style];
+            if alpha <= 0.0 {
+                continue;
+            }
+            let rows = desert_set[variant];
+            let (ids, texs) = if tr_core::world::desert_variant_has_any(rows) {
+                (
+                    rows,
+                    [
+                        sky.desert_variants[variant - 1][0],
+                        sky.desert_variants[variant - 1][1],
+                        sky.desert_variants[variant - 1][2],
+                    ],
+                )
+            } else {
+                (
+                    [26, 27, -1],
+                    [sky.desert_fallback[0], sky.desert_fallback[1], None],
+                )
+            };
+            let d = front_layers(
+                ids,
+                [
+                    (1.25, 0.37, 1800.0, 1750.0),
+                    (1.34, 0.49, 2100.0, 2150.0),
+                    (1.34, 0.49, 2100.0, 2150.0),
+                ],
+                texs,
+                hack,
+            );
+            draw_front_trees(
+                r,
+                camera,
+                zoom,
+                screen,
+                &d,
+                alpha,
+                magic,
+                sc_adj,
+                tint,
+                counter,
+                amb_pass.as_mut(),
+                false,
+            );
+            draw_change_overlay(r, camera, zoom, screen, flash_power[9]);
         }
     }
     horizon_layer(r, 3); // `:59601` — after the front-layer loop
