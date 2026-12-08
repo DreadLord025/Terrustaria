@@ -329,8 +329,36 @@ pub fn wyvern_head_step(
     let num67 = num45 / num62;
     num48 *= num67;
     num49 *= num67;
-    // `:52003-52051` — flag6 (the corruption/desert escape): the type
-    // tests are 7/13/513/510 — none is 87, flag6 stays false.
+    // `:52003-52016` — flag6. The type-tested terms (7/13 corrupt,
+    // 513/510 desert) never fire for 87, but the `|| player.dead`
+    // disjunct is NOT type-gated: a dead target arms flag6 for the
+    // wyvern too.
+    if p.dead {
+        // `:52018-52026` — flag7: no live player in the corruption.
+        // `TargetCandidate` does not carry `ZoneCorrupt`; the slice is
+        // the session's players, so a live non-dead player is read as
+        // the corruption disjunct (the single-player config starves it
+        // anyway — the target itself is the only slot and it is dead).
+        let flag7 = !players.iter().any(|q| q.active && !q.dead);
+        if flag7 {
+            // `:52028-52047` — the `netMode != 1` deep-underground chain
+            // kill. `(double)(position.Y / 16f)` is an f32 divide then
+            // an f64 compare; `Main.maxTilesY` is the world height. The
+            // head deactivates (`hp = 0`, the port's `active = false`
+            // stand-in); the followers' orphan-leader switch cascades
+            // the same pass (the C#'s `ai[0]` while loop).
+            if ctx.net_mode != 1
+                && (npc.y / 16.0) as f64 > (world.rock_layer + world.height as f64) / 2.0
+            {
+                npc.hp = 0;
+            }
+            // `:52048-52049` — the snapped aim is replaced with straight
+            // up. Only the reversal gate below reads it, and the climb
+            // gate fires on `player.dead` regardless.
+            num48 = 0.0;
+            num49 = num45;
+        }
+    }
     // `:52052-52078` — the ALTITUDE GATES (flag8), the wyvern's own arm.
     let mut flag8 = false;
     // `:52055-52062` — the reversal turn-boost: any axis of the velocity
@@ -519,15 +547,18 @@ pub fn wyvern_follower_step(npc: &mut Npc, leader: Option<&Npc>) {
 /// `(double)num738 < dmg / (double)this.lifeMax * 50.0`); the DEATH half
 /// is 10 dusts + `Next(1, 4)` gores, each gore's type a further
 /// `Next(11, 14)` draw. The gore draws are REAL RNG — the plan returns
-/// the counts and the wiring feeds them to its stream in this order
-/// (one Next(1,4), then one Next(11,14) per gore). The AI itself never
+/// the dust count only (RNG-free by contract) and the wiring feeds the
+/// gore draws to its stream in this order (one Next(1,4), then one
+/// Next(11,14) per gore). The AI itself never
 /// calls HitEffect; only the strike/death path does.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum WyvernHitDust {
     /// The hit half (`:88911-88919`): `count` dusts, no gore, no draws.
     Hit { count: u32 },
-    /// The death half (`:88921-88932`): 10 dusts + `gores` gore spawns
-    /// (the `Next(1, 4)` result; each gore draws `Next(11, 14)`).
+    /// The death half (`:88921-88932`): 10 dusts. The C# then draws
+    /// `Next(1, 4)` gores (`Next(11, 14)` per gore); this plan is
+    /// RNG-free by contract, so the count is NOT resolved here and
+    /// `gores` is always 0 — the wiring owns that draw, in that order.
     Death { dust: u32, gores: u32 },
 }
 
@@ -546,9 +577,10 @@ pub fn wyvern_hit_dust_plan(life: i32, dmg: f64, life_max: i32) -> WyvernHitDust
         }
         return WyvernHitDust::Hit { count };
     }
-    // `:88921-88932` — the flat 10 dusts; the gore count is the wiring's
-    // `Next(1, 4)` draw (1..=3). The plan carries the dust count and the
-    // gore-count RANGE; the wiring resolves the draw.
+    // `:88921-88932` — the flat 10 dusts. The `Next(1, 4)` gore draw
+    // (1..=3, then `Next(11, 14)` per gore) is the WIRING's stream —
+    // this plan is RNG-free (the module census), so `gores` stays 0 and
+    // carries a count only once a caller resolves the draw.
     WyvernHitDust::Death { dust: 10, gores: 0 }
 }
 
@@ -688,6 +720,15 @@ pub fn wyvern_family_step(
             }
             // The orphan-LEADER death — the FIRST switch (`:51401-51405`
             // + `:51425-51433`): 88-92 check `ai[1]` (the leader).
+            // `:51867` — the C# DISPATCH gate is the stored
+            // `ai[1] > 0f && ai[1] < Main.npc.Length`, not the stable
+            // segment identity: a link whose head assembled at pool slot
+            // 0 carries `ai[1] == 0` and runs the head fly machine
+            // (type-88 tunables 8/0.07) in the C#. The port keys the
+            // dispatch on `seg_index` and always snaps; reproducing the
+            // quirk needs a stable `whoAmI` analogue (the compacting
+            // pool's `slot` is the live index, not the spawn slot).
+            // Deliberate deviation — see the module's pool-index note.
             let (wid, seg) = (npcs[i].worm_id, npcs[i].seg_index);
             let li = npcs.iter().position(|n| {
                 n.worm_id == wid && n.seg_index == seg - 1 && n.hp > 0 && n.kind.ai_style() == 6
