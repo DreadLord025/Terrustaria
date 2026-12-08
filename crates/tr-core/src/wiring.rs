@@ -2553,14 +2553,13 @@ impl Wiring {
             return;
         };
         // Copy the tile state upfront — the device arms below mutate the
-        // world through `world`.
+        // world through `world`. The FRAMES are the exception: C# keeps a
+        // live `Tile` reference and reads `frameX`/`frameY` after
+        // `ActuateForced` has re-framed the cell (`Wiring.cs:1001-1002`,
+        // `:2136`), so they are re-read below, post-actuation.
         let kind = tile.kind;
         let wall = tile.wall;
         let actuator = tile.flags & FLAG_ACTUATOR != 0;
-        let anchor_frame_x = (tile.frame_x / 18) as i32;
-        let anchor_frame_y = (tile.frame_y / 18) as i32;
-        let tile_frame_x = tile.frame_x;
-        let tile_frame_y = tile.frame_y;
         let half_brick = tile.half_brick();
         // `doSkipWires = true` (`Wiring.cs:998`) is a Toggle*-helper argument,
         // NOT a blanket skip: the C# only skips the cells each device arm
@@ -2574,6 +2573,12 @@ impl Wiring {
         if !world.tile_active(i, j) {
             return;
         }
+        // The live frames after `ActuateForced` (F3) — the C# arms decode
+        // these, not the pre-actuation snapshot.
+        let tile_frame_x = world.tile_frame_x(i, j) as i16;
+        let tile_frame_y = world.tile_frame_y(i, j) as i16;
+        let anchor_frame_x = i32::from(tile_frame_x / 18);
+        let anchor_frame_y = i32::from(tile_frame_y / 18);
         match kind {
             // The timer re-arms through HitSwitch (`:1012-1016`), then the
             // `SquareTileFrame` wake (`:1014`) — the port's object-cascade
@@ -3048,9 +3053,11 @@ impl Wiring {
                 // The W4-f22 retire census replaces the earlier 2x2-box scan:
                 // a record at a NON-origin cell of the box is not ReadSign's
                 // answer (and a stale record on a non-sign origin dies).
+                // `Sign.ReadSign` tests only `Main.tileSign[type]` (`Sign.cs:30`):
+                // no `active()` test (an inactive-but-sign cell still reads).
                 let origin_live = world
                     .tile(num7, num8)
-                    .is_some_and(|t| t.active() && matches!(t.kind, 55 | 85 | 425 | 573));
+                    .is_some_and(|t| matches!(t.kind, 55 | 85 | 425 | 573));
                 if !origin_live {
                     world.signs.retain(|s| !(s.x == num7 && s.y == num8)); // `Sign.KillSign` (`:32`)
                     return; // ReadSign -1 (`:1196`)
@@ -3603,7 +3610,7 @@ impl Wiring {
         self.actuation_drops.extend(drops);
     }
 
-    /// `WorldGen.CanKillTile(i, j)` (`WorldGen.cs:70237-70330` for the
+    /// `WorldGen.CanKillTile(i, j)` (`WorldGen.cs:62213-62326` for the
     /// DeActive call site) — the anchored-tile slice: the bounds, the
     /// inactive/air tiles refuse, wall 350 (the C#'s kill-protected echo
     /// wall) refuses, the tree-trunk / cactus / chest / lantern anchors
@@ -3673,8 +3680,11 @@ impl Wiring {
         if BOULDERS.contains(&tile.kind) {
             return false;
         }
-        // `case 10`: `WorldGen.IsLockedDoor` refuses (`:70286-70293`) — the
-        // port's doors carry no lock state yet (edit.rs), so the case passes.
+        // `case 10`: `WorldGen.IsLockedDoor` refuses (`WorldGen.cs:62290-62295`);
+        // `edit::is_locked_door` is the ported lock test (`WorldGen.cs:69191-69197`).
+        if crate::edit::is_locked_door(tile) {
+            return false;
+        }
         true
     }
 }
