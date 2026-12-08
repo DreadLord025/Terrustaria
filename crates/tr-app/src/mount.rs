@@ -2747,14 +2747,14 @@ impl MountState {
         }
         // `:3632-3636`: `emitsLight` — no row in this table sets it.
         // `:3638-3648` — the Pixie (61) head converts a state-4 tick back to
-        // the dashing state 2 before the frame table runs (the C# `case 61`
+        // the in-air state 2 before the frame table runs (the C# `case 61`
         // arm; its fairy-light request is the player-side half and stays with
         // the caller).
         if self.kind == 61 && self.frame_state == 4 {
-            self.frame_state = FRAME_DASHING;
+            self.frame_state = FRAME_IN_AIR;
         }
         let state = if self.kind == 61 && state == FRAME_SWIMMING {
-            FRAME_DASHING
+            FRAME_IN_AIR
         } else {
             state
         };
