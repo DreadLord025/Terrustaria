@@ -280,6 +280,18 @@ fn dist_to_mouse(x: i32, y: i32, mouse: (f32, f32)) -> f32 {
     (x as f32 * 16.0 + 8.0 - mouse.0).hypot(y as f32 * 16.0 + 8.0 - mouse.1)
 }
 
+/// `Math.Sign(f)` (`Math.Sign(0f) == 0`, unlike `f32::signum`'s `±1`): the
+/// hammer/pickaxe aim deltas and the axis strides.
+fn math_sign(v: f32) -> i32 {
+    if v > 0.0 {
+        1
+    } else if v < 0.0 {
+        -1
+    } else {
+        0
+    }
+}
+
 /// The seed/herb steps' shared neighbour halves (`:236-239`): `flag` =
 /// any of the four orthogonal neighbours inactive, `flag2` = any of the
 /// four diagonals. The C# reads the neighbours' raw `active()` (a present
@@ -2643,8 +2655,8 @@ pub fn step_pickaxe_mine_solids(
     // `:2370-2381` — the axis snap: an axis beyond 3× the other zeroes its
     // perpendicular and pins the mouse to the centre's axis.
     let (dx, dy) = (mouse.0 - center.0, mouse.1 - center.1);
-    let mut num = dx.signum() as i32;
-    let mut num2 = dy.signum() as i32;
+    let mut num = math_sign(dx);
+    let mut num2 = math_sign(dy);
     if dx.abs() > dy.abs() * 3.0 {
         num2 = 0;
         mouse.1 = center.1;
@@ -2994,15 +3006,31 @@ fn hit_line_wall(w: &crate::World, x1: i32, y1: i32, x2: i32, y2: i32) -> (i32, 
 /// clear — the caller does that for the port when the step hits.
 pub fn step_hammers(w: &crate::World, l: &Lookup, fx: i32, fy: i32) -> Option<(i32, i32)> {
     let (width, height) = (l.player_width, l.player_height);
+    // `:1546-1555` mutates the shared `providedInfo.mouse`; the wall phase
+    // below votes with that snapped value (`:1707`).
+    let vote_mouse = {
+        let mut m = l.mouse;
+        if l.item.hammer > 0 && fx == -1 && fy == -1 {
+            let center = player_center(l);
+            let (vx, vy) = (l.mouse.0 - center.0, l.mouse.1 - center.1);
+            if vx.abs() > vy.abs() * 3.0 {
+                m.1 = center.1;
+            }
+            if vy.abs() > vx.abs() * 3.0 {
+                m.0 = center.0;
+            }
+        }
+        m
+    };
     // `:1539` — the hammer's beam gate.
     if l.item.hammer > 0 && fx == -1 && fy == -1 {
         let center = player_center(l);
         // `:1541-1556` — the axis snap (the hammer's own copy, the same 3×
         // rule as the pickaxe's).
         let (vector_x, vector_y) = (l.mouse.0 - center.0, l.mouse.1 - center.1);
-        let mut num = vector_x.signum() as i32;
-        let mut num2 = vector_y.signum() as i32;
-        let mut mouse = l.mouse;
+        let mut num = math_sign(vector_x);
+        let mut num2 = math_sign(vector_y);
+        let mut mouse = vote_mouse;
         if vector_x.abs() > vector_y.abs() * 3.0 {
             num2 = 0;
             mouse.1 = center.1;
@@ -3137,7 +3165,7 @@ pub fn step_hammers(w: &crate::World, l: &Lookup, fx: i32, fy: i32) -> Option<(i
     for &(x, y) in &targets {
         if let Some(t) = w.tile(x, y) {
             if !t.active() || t.kind != 26 {
-                let d = dist_to_mouse(x, y, l.mouse);
+                let d = dist_to_mouse(x, y, vote_mouse);
                 if best_dist == -1.0 || d < best_dist {
                     best_dist = d;
                     best = Some((x, y));
@@ -3203,9 +3231,10 @@ pub fn reachable_rect(
 /// family per the setting (the pickaxe family itself is unported).
 ///
 /// The interactable-block gate (`IsHoveringOverAnInteractableTileThatBlocksSmartCursor`,
-/// :193 — the port has no sign/chest hover routing yet) stays a no-op that
-/// always passes, and the rect clamps stay the caller's (the C# clamps in
-/// `GetTileRegion`, `TileReachCheckSettings.cs:45-52`).
+/// :193-209) runs at the chain head: an active `DisableSmartCursor` tile (or a
+/// track 314 at normal gravity) on the screen target returns `None` while that
+/// target sits inside the reachable rect. The rect clamps stay the caller's
+/// (the C# clamps in `GetTileRegion`, `TileReachCheckSettings.cs:45-52`).
 ///
 /// Returns the re-pointed tile or `None` (the C# writeback
 /// `Main.SmartCursorX/Y = fX/fY`, :157-162, stands when nothing moved).
@@ -3239,6 +3268,18 @@ pub fn smart_cursor_lookup(
         *state = ContinuityState::default();
     }
     if !SMART_CURSOR_IS_USED {
+        return None;
+    }
+    // `:92,104` — `IsHoveringOverAnInteractableTileThatBlocksSmartCursor`
+    // (`:193-209`): an active `DisableSmartCursor` tile (or a minecart track
+    // 314 under normal gravity) on the screen target suppresses the whole
+    // chain while that target stays inside the reachable rect.
+    let blocked = w.tile(fx, fy).is_some_and(|t| {
+        t.active()
+            && (crate::tiledata::SET_DISABLE_SMART_CURSOR.has(t.kind)
+                || (t.kind == 314 && l.grav_dir == 1.0))
+    });
+    if blocked && fx >= l.start_x && fx <= l.end_x && fy >= l.start_y && fy <= l.end_y {
         return None;
     }
     let mut focus = (fx, fy);

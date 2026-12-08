@@ -192,7 +192,8 @@ pub struct RegenInputs {
     pub grappling: bool,
     // — W4-e1 second-batch dust gates —
     /// `flag` (`:18944-18948`): `shinyStone && IsConsideredStandingStill &&
-    /// itemAnimation == 0`. Gates the regen sparkle (site 19273) and the
+    /// itemAnimation == 0`. Gates the still-regen block (`:19108-19110`,
+    /// `:19125-19133`, `:19215-19224`), the regen sparkle (site 19273) and the
     /// `lifeRegenCount++` (`:19270`).
     pub shiny_stone_still: bool,
     /// `crimsonRegen` (`:19292`): each heal chunk spawns a 10-dust burst
@@ -287,6 +288,25 @@ pub fn update_life_regen(
     if state.life_regen < 0 && in_.nebula_level_life > 0 {
         state.life_regen = 0;
     }
+    // `:19108-19110` — `flag && lifeRegen < 0` halves the drain (the Shiny
+    // Stone's negative-regen mitigation). In the C# this runs AFTER the
+    // `ResetEffects` accessory/buff fold (the port's `extra_regen`, applied
+    // above) and AFTER the Nebula Life zero (`:19104-19107`), and BEFORE the
+    // `flag` block's own `+4` below — hence this slot, not the DoT block.
+    if in_.shiny_stone_still && state.life_regen < 0 {
+        state.life_regen /= 2;
+    }
+    // `:19125-19133` — the Shiny Stone `flag` block: snap a mid ramp to 1800,
+    // then `lifeRegenTime += 4` / `lifeRegen += 4`. The port's folded
+    // `extra_time`/`extra_regen` slots carry the other adds; the snap and this
+    // +4 pair cannot ride a multiplier, hence the inline arm.
+    if in_.shiny_stone_still {
+        if state.life_regen_time > 90.0 && state.life_regen_time < 1800.0 {
+            state.life_regen_time = 1800.0;
+        }
+        state.life_regen_time += 4.0;
+        state.life_regen += 4;
+    }
     if in_.campfire {
         state.life_regen += 1;
     }
@@ -308,7 +328,14 @@ pub fn update_life_regen(
             num3 += 1.0;
         }
     }
-    if state.life_regen_time >= LIFE_REGEN_TIME_CAP {
+    if in_.shiny_stone_still {
+        // `:19215-19224` — shine's `(lifeRegenTime − 3000)/300` extra tiers,
+        // capped at 30.
+        let num4 = (state.life_regen_time - 3000.0) / 300.0;
+        if num4 > 0.0 {
+            num3 += num4.min(30.0);
+        }
+    } else if state.life_regen_time >= LIFE_REGEN_TIME_CAP {
         num3 += 1.0;
         state.life_regen_time = LIFE_REGEN_TIME_CAP;
     }
@@ -322,6 +349,11 @@ pub fn update_life_regen(
         num3 * 1.25
     };
     num3 *= in_.extra_ramp_scale;
+    // NOTE: C# also applies shinyStone ×1.1 (`:19246-19249`) for ANY holder
+    // and the expert/rabid `!shinyStone ? /2 : *0.75` (`:19254-19261`). The
+    // port now carries the `shiny_stone` input (main's F3), but the ×1.1 arm
+    // and the expert-mode shiny branch are still unwired — the rabid arm
+    // below is the only one ported.
     if in_.campfire {
         num3 *= 1.1;
     }

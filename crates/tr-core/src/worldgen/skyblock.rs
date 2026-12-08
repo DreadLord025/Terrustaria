@@ -1085,9 +1085,11 @@ pub(crate) fn skyblock_island(
 /// (`:59923`). The port routes through the `tileobject` registry (the
 /// faithful `TileObject.CanPlace`/`Place` seam, the temple buried-chest
 /// convention); `style` is the C# `style` argument. The placement RNG is the
-/// world's `place_rng` (the C# `Main.rand` at the call site — the objects'
-/// random-style draws ride it; the pass stream `rng` is untouched, matching
-/// the C# where `PlaceTile` draws on `Main.rand`, not `genRand`).
+/// world's `place_rng`. `WorldGen.genRand` IS `Main.rand`
+/// (`WorldGen.cs:4445`), so the pass stream and this one are the same stream in
+/// the C#; the three target placements (`Place3x3` 220, `Place2xX` 658,
+/// `PlaceMB` 139) draw no rand, so routing through `place_rng` writes identical
+/// tiles. A future `PlaceTile` path that DOES draw must use the pass `rng`.
 fn place_object(world: &mut World, _rng: &mut super::Rng, x: i32, y: i32, kind: u16, style: i32) {
     let Some(def) = crate::tileobject::def_for_tile(kind) else {
         return;
@@ -1420,8 +1422,10 @@ pub(crate) fn generate_skyblock_world(
                     }
                 }
             }
-            // noInfection: the style-4 dirt islands.
+            // noInfection: the style-4 dirt islands. The C# call evaluates the
+            // x argument first, then y (`:22709-22720`), so the x draw leads.
             if micro.contains(MicroSeedFlags::NO_INFECTION) {
+                let range0 = rng.range(BEACH_DISTANCE, max_x - BEACH_DISTANCE);
                 let y = if l == 0 {
                     rng.range(100, num22 - 50)
                 } else if l <= num / 5 + 1 {
@@ -1429,47 +1433,49 @@ pub(crate) fn generate_skyblock_world(
                 } else {
                     rng.range(100, max_y - 100)
                 };
-                let range0 = rng.range(BEACH_DISTANCE, max_x - BEACH_DISTANCE);
                 skyblock_island(world, rng, flags, micro,
                     range0, y, 4, -1, false, &mut gv.landmass_data);
             }
-            // surfaceIsDesert: the style-3 sand islands.
+            // surfaceIsDesert: the style-3 sand islands (x drawn before y).
             if micro.contains(MicroSeedFlags::SURFACE_IS_DESERT) {
+                let range0 = rng.range(BEACH_DISTANCE, max_x - BEACH_DISTANCE);
                 let y = if l == 0 {
                     rng.range(100, num22 - 50)
                 } else {
                     rng.range(100, underworld_layer - 100)
                 };
-                let range0 = rng.range(BEACH_DISTANCE, max_x - BEACH_DISTANCE);
                 skyblock_island(world, rng, flags, micro,
                     range0, y, 3, -1, false, &mut gv.landmass_data);
             }
-            // worldIsFrozen: the style-2 snow islands.
+            // worldIsFrozen: the style-2 snow islands (x drawn before y).
             if micro.contains(MicroSeedFlags::WORLD_IS_FROZEN) {
+                let range0 = rng.range(BEACH_DISTANCE, max_x - BEACH_DISTANCE);
                 let y = if l == 0 {
                     rng.range(100, num22 - 50)
                 } else {
                     rng.range(100, underworld_layer - 100)
                 };
-                let range0 = rng.range(BEACH_DISTANCE, max_x - BEACH_DISTANCE);
                 skyblock_island(world, rng, flags, micro,
                     range0, y, 2, -1, false, &mut gv.landmass_data);
             }
-            // hallowOnTheSurface: the style-5 hallow islands.
+            // hallowOnTheSurface: the style-5 hallow islands (x drawn before y).
             if micro.contains(MicroSeedFlags::HALLOW_ON_THE_SURFACE) {
+                let range0 = rng.range(BEACH_DISTANCE, max_x - BEACH_DISTANCE);
                 let y = if l == 0 {
                     rng.range(100, num22 - 50)
                 } else {
                     rng.range(100, underworld_layer - 100)
                 };
-                let range0 = rng.range(BEACH_DISTANCE, max_x - BEACH_DISTANCE);
                 skyblock_island(world, rng, flags, micro,
                     range0, y, 5, -1, false, &mut gv.landmass_data);
             }
-            // worldIsInfected: the style-6/7 evil islands (drunk rolls 6-8).
+            // worldIsInfected: the style-6/7 evil islands (drunk rolls 6-8;
+            // the C# argument order is x, y, style — `:22759-22783`).
             if micro.contains(MicroSeedFlags::WORLD_IS_INFECTED) {
                 let drunk = flags.contains(SeedFlags::DRUNK);
                 if l == 0 {
+                    let range0 = rng.range(BEACH_DISTANCE, max_x - BEACH_DISTANCE);
+                    let range1 = rng.range(100, num22 - 50);
                     let style = if drunk {
                         rng.range(6, 8)
                     } else if crimson {
@@ -1477,12 +1483,12 @@ pub(crate) fn generate_skyblock_world(
                     } else {
                         6
                     };
-                    let range0 = rng.range(BEACH_DISTANCE, max_x - BEACH_DISTANCE);
-                    let range1 = rng.range(100, num22 - 50);
                     skyblock_island(world, rng, flags, micro,
                         range0,
                         range1, style, -1, false, &mut gv.landmass_data);
                 } else {
+                    let range0 = rng.range(BEACH_DISTANCE, max_x - BEACH_DISTANCE);
+                    let range1 = rng.range(100, underworld_layer - 100);
                     let style = if drunk {
                         rng.range(6, 8)
                     } else if crimson {
@@ -1490,8 +1496,6 @@ pub(crate) fn generate_skyblock_world(
                     } else {
                         6
                     };
-                    let range0 = rng.range(BEACH_DISTANCE, max_x - BEACH_DISTANCE);
-                    let range1 = rng.range(100, underworld_layer - 100);
                     skyblock_island(world, rng, flags, micro,
                         range0,
                         range1, style, -1, false, &mut gv.landmass_data);

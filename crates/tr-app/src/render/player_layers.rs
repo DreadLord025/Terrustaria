@@ -4803,7 +4803,7 @@ fn webbed_layer(s: &PlayerCompositeState, a: &PlayerAssets, back: bool) -> Optio
         s.light[0] * 0.75,
         s.light[1] * 0.75,
         s.light[2] * 0.75,
-        1.0,
+        0.75,
     ];
     Some(LayerSprite {
         part: if back {
@@ -5083,7 +5083,15 @@ fn ctg_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSprite> {
     let num4 = s.misc_counter as f32 / 300.0 * tau;
     let num5 = tau / count;
     let mut num6 = 0.0f32;
-    let center = [s.position[0] + s.player_size[0] / 2.0, s.position[1] - 38.0];
+    // `PlayerDrawLayers.cs:3979`: `38f - HeightOffsetVisual`, then the ring y
+    // is `Position.Y - 38` because `Position` had `-= HeightOffsetVisual`
+    // applied already; the port's `position` carries the mount's
+    // `PlayerOffset` shift instead, so cancel it here.
+    let player_offset = s.mount.map_or(0, |m| m.player_offset) as f32;
+    let center = [
+        s.position[0] + s.player_size[0] / 2.0,
+        s.position[1] - 38.0 + player_offset,
+    ];
     let mouse = 255.0f32;
     let mut out = Vec::new();
     for j in 0..7 {
@@ -5399,17 +5407,26 @@ pub(crate) fn assemble_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec
     // `LegacyPlayerRenderer.cs:178` backpacks, `:180` tails: both behind the
     // wings. The tail adds the female +2 x and the sitting −2 y
     // (`PlayerDrawLayers.cs:555-565`).
-    if let Some(bp) = body_acc_layer(
-        s,
-        s.backpack,
-        crate::id_tables::ARMOR_BACK_COUNT,
-        PlayerPart::Backpack,
-        a.acc_back.get(s.backpack.max(0) as usize).copied().flatten(),
-        0.0,
-        s.body_frame,
-        body_light,
-    ) {
-        out.push(bp);
+    // `PlayerDrawLayers.cs:466`: the backpack draws only unmounted or on the
+    // mounts whose `MountID.Sets.DoesNotOverrideBackpackDraw` is set
+    // (`MountID.cs:40` = 57..=60).
+    let backpack_ok = match s.mount {
+        None => true,
+        Some(m) => matches!(m.id, 57 | 58 | 59 | 60),
+    };
+    if backpack_ok {
+        if let Some(bp) = body_acc_layer(
+            s,
+            s.backpack,
+            crate::id_tables::ARMOR_BACK_COUNT,
+            PlayerPart::Backpack,
+            a.acc_back.get(s.backpack.max(0) as usize).copied().flatten(),
+            0.0,
+            s.body_frame,
+            body_light,
+        ) {
+            out.push(bp);
+        }
     }
     if let Some(mut tail) = body_acc_layer(
         s,
@@ -5559,39 +5576,50 @@ pub(crate) fn assemble_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec
     out.extend(beetle_orb_layers(s, a));
     // `:257` 38_EyebrellaCloud (the fractal post-pass follows after assembly).
     out.extend(eyebrella_layers(s, a));
-    // `PlayerDrawSet.cs:1684-1693`: the ride adjustments hide the player over
-    // mounts 52/55/56/61 (all) and 54 (all but the helmet). The mount keeps
-    // `colorMount`, so it is not filtered; the held item is already suppressed
-    // for 55/56/61 in `held_item_layers` (`DontHoldItems`), so only mount 52's
-    // item survives this whitelist. For 54 the head/eyes are not drawn at all:
-    // `21_Head_TheFace` takes the `mountHandlesHeadDraw` arm, which only emits
-    // the eyelid and face accessories (`PlayerDrawLayers.cs:2508-2526`), and `hideHair`
-    // clears the hair frame; only `colorArmorHead` (the helmet) survives.
-    match mount_hide_mode(s) {
-        1 => out.retain(|l| matches!(l.part, PlayerPart::Mount | PlayerPart::HeldItem)),
-        2 => out.retain(|l| match l.part {
-            PlayerPart::Mount | PlayerPart::HeldItem => true,
-            // `PlayerDrawLayers.cs:2049-2055`: mount 54 keeps only the
-            // `CanDrawOnVelociraptorMount` helmets.
-            PlayerPart::Helmet => {
-                s.head_armor > 0
-                    && crate::id_tables::can_draw_head_on_velociraptor(s.head_armor)
+    // `PlayerDrawSet.cs:1684-1693`: the ride adjustments do NOT delete layers —
+    // they overwrite the body/armour tints with `Color.Transparent`, so the
+    // hard-coded-colour overlays (CTG, solar shield, electrified, forbidden
+    // ring, Safeman sun, Eyebrella, ice barrier) keep drawing. Mount 54 keeps
+    // only the `CanDrawOnVelociraptorMount` helmet/face set and the eyelid; the
+    // rest are transparent. Implement by zeroing the alpha of the hidden
+    // layers rather than dropping them from the list.
+    let hide = mount_hide_mode(s);
+    if hide != 0 {
+        for l in out.iter_mut() {
+            let keep = match l.part {
+                PlayerPart::Mount | PlayerPart::HeldItem => true,
+                PlayerPart::Ctg
+                | PlayerPart::SolarShield
+                | PlayerPart::ElectrifiedFront
+                | PlayerPart::ElectrifiedBack
+                | PlayerPart::ForbiddenRing
+                | PlayerPart::SafemanSun
+                | PlayerPart::Eyebrella
+                | PlayerPart::IceBarrier => true,
+                _ if hide == 1 => false,
+                // `PlayerDrawLayers.cs:2049-2055`: mount 54 keeps only the
+                // `CanDrawOnVelociraptorMount` helmets.
+                PlayerPart::Helmet => {
+                    s.head_armor > 0 && crate::id_tables::can_draw_head_on_velociraptor(s.head_armor)
+                }
+                // `:2074-2077`/`:2519`: the face accessories with the same set.
+                PlayerPart::FaceAcc => {
+                    (s.face > 0 && crate::id_tables::can_draw_face_on_velociraptor(s.face))
+                        || (s.face_head > 0
+                            && crate::id_tables::can_draw_face_on_velociraptor(s.face_head))
+                }
+                PlayerPart::FaceHead | PlayerPart::FaceMask => {
+                    (s.face_mask > 0 && crate::id_tables::can_draw_face_on_velociraptor(s.face_mask))
+                        || (s.face > 0 && crate::id_tables::can_draw_face_on_velociraptor(s.face))
+                }
+                // `PlayerDrawSet.cs:1811` `mountDrawsEyelid` keeps the eyelid.
+                PlayerPart::Eyelid => true,
+                _ => false,
+            };
+            if !keep {
+                l.color[3] = 0.0;
             }
-            // `:2074-2077`/`:2519`: the face accessories with the same set.
-            PlayerPart::FaceAcc => {
-                (s.face > 0 && crate::id_tables::can_draw_face_on_velociraptor(s.face))
-                    || (s.face_head > 0
-                        && crate::id_tables::can_draw_face_on_velociraptor(s.face_head))
-            }
-            PlayerPart::FaceHead | PlayerPart::FaceMask => {
-                (s.face_mask > 0 && crate::id_tables::can_draw_face_on_velociraptor(s.face_mask))
-                    || (s.face > 0 && crate::id_tables::can_draw_face_on_velociraptor(s.face))
-            }
-            // `PlayerDrawSet.cs:1811` `mountDrawsEyelid` keeps the eyelid.
-            PlayerPart::Eyelid => true,
-            _ => false,
-        }),
-        _ => {}
+        }
     }
     apply_dye(&mut out, s);
     apply_shadow(&mut out, s.shadow);

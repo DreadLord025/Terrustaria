@@ -314,10 +314,10 @@ pub(crate) fn item_icon_rect(
 /// `Main.InitializeItemAnimations` (`Main.cs:3634-3680`) reduced to the
 /// inventory-affecting arms (K1-11). `ticks` = `DrawAnimationVertical`'s
 /// `TicksPerFrame`, `frames` its `FrameCount`; `ping_pong`/`not_animating`
-/// mirror the two flags. The `IsFood` arm is `(int.MaxValue, 3)` — it never
-/// advances within a session, so it is omitted; 5644's scrying-orb override
-/// passes `frameCounterOverride = 0` in `DrawItemIcon` (`ItemSlot.cs:2860`),
-/// so it is frozen too (it is not listed).
+/// mirror the two flags. The `IsFood` arm is `(int.MaxValue, 3)` and 5644 is
+/// the scrying orb `(int.MaxValue-ish, 9)`; both stay on frame 0 in the icon
+/// (`ItemSlot.cs:2860` passes `frameCounterOverride = 0`), but the multi-row
+/// crop still applies (the whole strip must not be drawn).
 fn item_animation(kind: u16) -> Option<(u32, u32, bool, bool)> {
     Some(match kind {
         // `Main.cs:3641-3655` — the (ticks, frames) rows.
@@ -327,6 +327,11 @@ fn item_animation(kind: u16) -> Option<(u32, u32, bool, bool)> {
         575 | 547 | 520 | 548 | 521 | 549 | 3453 | 3454 | 3455 => (6, 4, false, false),
         // `Main.cs:3656-3667` — `NotActuallyAnimating`: the frame stays 0.
         4068 | 4069 | 4070 => (6, 4, false, true),
+        // `Main.cs:3668-3675` — the `IsFood` registration (int.MaxValue, 3)
+        // and the 5644 scrying orb (9 rows): frozen at frame 0, cropped to
+        // one row.
+        5644 => (u32::MAX, 9, false, true),
+        _ if crate::sortdata::IS_FOOD.get(kind) => (u32::MAX, 3, false, true),
         _ => return None,
     })
 }
@@ -610,10 +615,11 @@ const PHASE_COLORS: [[u8; 4]; 9] = [
 ];
 
 /// `Utils.MultiLerp` (`Utils.cs:292-303`) over [`PHASE_COLORS`]: the segment
-/// walk stops at index 7, so a `percent > 1` EXTRAPOLATES past the last pair
-/// (XNA's `Color.Lerp` does not clamp the amount; the byte write truncates
-/// like the C# `(byte)` cast — `miscCounterNormalized = miscCounter / 300f`
-/// grows past 1, `Player.cs:3389`).
+/// walk stops at index 7, so a `percent > 1` extrapolates past the last pair.
+/// The caller passes [`Item.GetPhaseColor`]'s wrapped
+/// `miscCounterNormalized = miscCounter / 300f` (`Player.cs:3389`, the
+/// `miscCounter` resets at 300 — `:29295-29301`), so `percent` stays in
+/// `[0, 1)`.
 fn phase_multi_lerp(percent: f32) -> [u8; 4] {
     let num = 1.0 / (PHASE_COLORS.len() as f32 - 1.0);
     let mut num2 = num;
@@ -635,7 +641,9 @@ pub(crate) fn phase_color(shoot: u16, misc_counter: u32, draw_color: bool) -> [u
     if !matches!(shoot, 1101 | 1102) {
         return [255, 255, 255, 255];
     }
-    let mut c = phase_multi_lerp(misc_counter as f32 / 300.0);
+    // `Player.miscCounter` resets at 300 (`:29295-29301`); the port's counter
+    // keeps incrementing, so `% 300` recovers the C# normaliser.
+    let mut c = phase_multi_lerp((misc_counter % 300) as f32 / 300.0);
     if draw_color {
         c[3] = 127;
     }
@@ -1492,34 +1500,6 @@ fn draw_slot_flagged(
     } else {
         (background_for(lookups, context, index), tint)
     };
-    // W4-g56 — `ItemSlot.cs:2314-2326`: the chest-glow arm runs AFTER the
-    // context sheet chain and overrides it (a glowing non-air non-favorited
-    // slot in context 3/4/32 swaps to `Inventory_Back13` + the lerped tint).
-    // The favorite gate (`!inv[slot].favorited`) and the air gate
-    // (`!inv[slot].IsAir`) match the C#; the favorite arm above already won
-    // for a favorited slot, so this only fires for the plain ones.
-    let (back, tint) = if !favorite && item.count > 0 {
-        let tinted = glow.and_then(|(time, hue)| {
-            if matches!(context, 0 | 2) {
-                grid_glow_tint(context, time, hue)
-            } else {
-                super::glow::chest_glow_tint(context, time, hue)
-            }
-        });
-        match tinted {
-            Some(glow_tint) => {
-                // `:2316`: `num8 = Main.invAlpha / 255f` scales BOTH the base
-                // and the hsl side. For the bank/vault the caller's `tint` IS
-                // `Main.inventoryBack` = `(invAlpha,)*4/255`, so multiplying
-                // the glow colour by it is exactly the C# factor (K1-22).
-                (lookups.ui_inv_bg13, scale_glow_by_inv_alpha(glow_tint, tint))
-            }
-            None => (back, tint),
-        }
-    } else {
-        (back, tint)
-    };
-    // `ItemSlot.cs:2499`: cell = `value.Size()`, the chosen sheet's native size
     // `ItemSlot.cs:2160-2165`: the new-and-shiny arm (the duplication grid's
     // override). It sits in the same if/else chain as the context pick, so the
     // context 29/34 tint is skipped and `color2` is `Main.inventoryBack`
@@ -1553,6 +1533,34 @@ fn draw_slot_flagged(
     } else {
         (back, tint)
     };
+    // W4-g56 — `ItemSlot.cs:2305-2326`: the grid/chest glow arm runs AFTER the
+    // sheet chain (new-and-shiny included) and overrides it (a glowing
+    // non-air non-favorited slot swaps to `Inventory_Back13` + the lerped
+    // tint). The favorite gate (`!inv[slot].favorited`) and the air gate
+    // (`!inv[slot].IsAir`) match the C#; the favorite arm above already won
+    // for a favorited slot, so this only fires for the plain ones.
+    let (back, tint) = if !favorite && item.count > 0 {
+        let tinted = glow.and_then(|(time, hue)| {
+            if matches!(context, 0 | 2) {
+                grid_glow_tint(context, time, hue)
+            } else {
+                super::glow::chest_glow_tint(context, time, hue)
+            }
+        });
+        match tinted {
+            Some(glow_tint) => {
+                // `:2316`: `num8 = Main.invAlpha / 255f` scales BOTH the base
+                // and the hsl side. For the bank/vault the caller's `tint` IS
+                // `Main.inventoryBack` = `(invAlpha,)*4/255`, so multiplying
+                // the glow colour by it is exactly the C# factor (K1-22).
+                (lookups.ui_inv_bg13, scale_glow_by_inv_alpha(glow_tint, tint))
+            }
+            None => (back, tint),
+        }
+    } else {
+        (back, tint)
+    };
+    // `ItemSlot.cs:2499`: cell = `value.Size()`, the chosen sheet's native size
     // (the retail `Inventory_Back*` sheets are 52x52; the 56 px is the layout
     // pitch, `Main.cs:41026`). Contexts 14/21/37 (`flag3`, `ItemSlot.cs:2236-2240`)
     // draw no background at all — the mouse item rides on them — but still centre
@@ -1709,47 +1717,16 @@ fn draw_slot_flagged(
             let text = item.count.to_string();
             hud_item_text_shadowed(r, lookups, tx, ty, text_scale, text_color, text_scale, &text);
         }
-        // K1-13 — `ItemSlot.cs:2717-2732`: the `TextureAssets.Cd`
-        // (`Images/CoolDown`) cooldown ring on the hotbar (potion / mana) and
-        // the context-34 half-alpha ring, plus the `expertOnly` marker in the
-        // accessory slots 10/18 while the world is not Expert.
+        // K1-13 — `ItemSlot.cs:2729-2732`: the `expertOnly` marker in the
+        // accessory slots 10/18 while the world is not Expert. The potion /
+        // mana / context-34 rings live in the single `:2717-2727` block below
+        // (they were drawn twice here, and this copy's mana factor was the
+        // inverse of `Utils.Remap`).
         if let Some(cd) = lookups.ui_cd {
             let def = &crate::itemdata::ITEMS[item.kind as usize];
-            let cd_alpha = if context == 13 && def.potion {
-                // `:2719`: `item.GetAlpha(color) * potionDelay / potionDelayTime`
-                // (`Item.potionDelay = 3600`, `Item.cs:49968`; the philosopher-
-                // stone scale cancels in the ratio).
-                Some((pulse.potion_delay as f32 / 3600.0).clamp(0.0, 1.0))
-            } else if context == 13 && def.heal_mana > 0 {
-                // `:2723`: `Utils.Remap(manaPotionDelay, 300, 0, 1, 0)`.
-                Some(((300.0 - pulse.mana_potion_delay as f32) / 300.0).clamp(0.0, 1.0))
-            } else if context == 34 {
-                // `:2727`: `item.GetAlpha(color) * 0.5f`.
-                Some(0.5)
-            } else {
-                None
-            };
             let (cw, ch) = (cd.width as f32 * scale, cd.height as f32 * scale);
             let cd_tl = [center.0 - cw * 0.5, center.1 - ch * 0.5];
-            if let Some(f) = cd_alpha {
-                if let Some(uv) = lookups.hud_uv(Some(&cd)) {
-                    let base = crate::render::te_furniture::item_get_alpha(
-                        item.kind,
-                        0,
-                        pulse.g_fade,
-                        pulse.disco,
-                        color_bytes(light_color),
-                    );
-                    let c = [
-                        base[0] as f32 / 255.0 * f,
-                        base[1] as f32 / 255.0 * f,
-                        base[2] as f32 / 255.0 * f,
-                        base[3] as f32 / 255.0 * f,
-                    ];
-                    r.push_ui_sprite(cd_tl, [cw, ch], uv, c);
-                }
-            }
-            if matches!(context, 10 | 18) && def.expert && !pulse.expert_mode {
+            if matches!(context, 10 | 18) && def.expert_only && !pulse.expert_mode {
                 // `:2731`: `Color.White * itemFade`.
                 if let Some(uv) = lookups.hud_uv(Some(&cd)) {
                     r.push_ui_sprite(cd_tl, [cw, ch], uv, [item_fade; 4]);
