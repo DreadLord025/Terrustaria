@@ -2979,12 +2979,6 @@ fn portrait_data(
                 .unwrap_or(31.0);
             (sheet_i, h, 50.0, h, white)
         }
-        (NpcKind::GiantFlyingAntlion, _) => {
-            let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 9.0)
-                .unwrap_or(31.0);
-            (sheet_i, h, 40.0, h, white)
-        }
         // W4-d41 — the Dune Splicer's portrait: the single-frame NPC_510
         // sheet (the entry's own; the segments fold onto it). The
         // segments' arms exist for the match's exhaustiveness.
@@ -3095,12 +3089,6 @@ fn portrait_data(
         // sheet's own row height over `Main.npcFrameCount[type]`
         // (`Main.cs:67082`: 546 one frame, 61 six, 69 five, the mummies
         // sixteen, 580 six, 581 nine); the frame width the sheet's own.
-        (NpcKind::PartyBunny, _) => {
-            let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 7.0)
-                .unwrap_or(20.0);
-            (sheet_i, h, 18.0, h, white)
-        }
         // W4-d41 — the tumbler's portrait: the single-frame NPC_546
         // sheet.
         (NpcKind::Tumbleweed, _) => {
@@ -3114,12 +3102,6 @@ fn portrait_data(
                 .map(|s| s.height as f32 / 6.0)
                 .unwrap_or(36.0);
             (sheet_i, h, 36.0, h, white)
-        }
-        (NpcKind::Demon, _) => {
-            let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 5.0)
-                .unwrap_or(48.0);
-            (sheet_i, h, 28.0, h, white)
         }
         (NpcKind::BlueJellyfish, _) => {
             let h = entry_sheet(lookups, entry)
@@ -3156,108 +3138,6 @@ fn portrait_data(
             (sheet_i, h, 38.0, h, white)
         }
         (NpcKind::PossessedArmor, _) => (sheet_i, 40.0, 18.0, 40.0, white),
-        (NpcKind::Drippler, _) => (sheet_i, 30.0, 28.0, 30.0, white),
-        // W4-d34 kinds 1-70: the portrait rests the kind's SetDefaults box /
-        // the sheet's own row height (the generic-anchor convention).
-        (NpcKind::AngryBones, _) => (sheet_i, 48.0, 38.0, 48.0, white),
-        (NpcKind::CursedSkull, _) => {
-            let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 3.0)
-                .unwrap_or(28.0);
-            (sheet_i, h, 26.0, h, white)
-        }
-        (NpcKind::OldMan, _) => (sheet_i, 48.0, 38.0, 48.0, white),
-        (NpcKind::ManEater, _) => {
-            let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 3.0)
-                .unwrap_or(30.0);
-            (sheet_i, h, 30.0, h, white)
-        }
-        // W4-d34: the Bone Serpent's square 22x22 segments (the Devourer
-        // precedent); the CorruptBunny the 7-row hop strip; the Harpy the
-        // 6-row bat strip.
-        (NpcKind::BoneSerpentHead | NpcKind::BoneSerpentBody | NpcKind::BoneSerpentTail, _) =>
-            (sheet_i, 22.0, 22.0, 22.0, white),
-        (NpcKind::CorruptBunny, _) => {
-            let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 7.0)
-                .unwrap_or(20.0);
-            (sheet_i, h, 18.0, h, white)
-        }
-        (NpcKind::Harpy, _) => {
-            let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 6.0)
-                .unwrap_or(34.0);
-            (sheet_i, h, 24.0, h, white)
-        }
-        (NpcKind::Bunny, _) => {
-            let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 7.0)
-                .unwrap_or(20.0);
-            (sheet_i, h, 18.0, h, white)
-        }
-        // W4-d34 (phase 3): the Snatcher the 3-row bite strip; the
-        // CorruptGoldfish the 6-row fish strip; the Vulture the 6-row flap
-        // (row 0 is the perch); the Demon the 5-row flap; the BlueJellyfish
-        // the 7-row pulse strip (the classic rows 0..3).
-        (NpcKind::Snatcher, _) => {
-            let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 3.0)
-                .unwrap_or(30.0);
-            (sheet_i, h, 30.0, h, white)
-        }
-        (NpcKind::CorruptGoldfish, _) => {
-            let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 6.0)
-                .unwrap_or(20.0);
-            (sheet_i, h, 18.0, h, white)
-        }
-        (NpcKind::Vulture, _) => {
-            let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 6.0)
-                .unwrap_or(36.0);
-            (sheet_i, h, 36.0, h, white)
-        }
-        (NpcKind::Demon, _) => {
-            let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 5.0)
-                .unwrap_or(48.0);
-            (sheet_i, h, 28.0, h, white)
-        }
-        (NpcKind::BlueJellyfish, _) => {
-            let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 7.0)
-                .unwrap_or(26.0);
-            (sheet_i, h, 26.0, h, white)
-        }
-        // W4-d34 (phase 4, merge-side): the Crab the 8-row walk strip; the
-        // Dungeon Guardian the single-frame 80x102 head. PinkJellyfish/
-        // Antlion/SpikeBall dropped with the g8-owned dups (367 §1).
-        (NpcKind::Crab, _) => {
-            let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 8.0)
-                .unwrap_or(20.0);
-            (sheet_i, h, 28.0, h, white)
-        }
-        (NpcKind::DungeonGuardian, _) => (sheet_i, 102.0, 80.0, 102.0, white),
-        // W4-d38 crossnote — the wave's 35 portraits ride the sheet's own
-        // row height over `Main.npcFrameCount[type]` (the c4 swimmers' /
-        // d35 sheets-phase shape); the frame width the sheet's own. The
-        // fallbacks rest the SetDefaults boxes the wiring batches pinned
-        // (`npc/data.rs::size`, the C# rows cited there). The 286 row is
-        // INTEGER division (170/3 = 56, the 2 px tail dropped —
-        // `NPC.SetFrameSize`, `NPC.cs:90780-90800`), the 328 row the whole
-        // single-frame sheet (`npcFrameCount[328] = 1`).
-        // b7 — rows 2 (333-336), 7 (337).
-        (NpcKind::SlimeRibbonWhite
-        | NpcKind::SlimeRibbonYellow
-        | NpcKind::SlimeRibbonGreen
-        | NpcKind::SlimeRibbonRed, _) => {
-            let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 2.0)
-                .unwrap_or(18.0);
-            (sheet_i, h, 38.0, h, white)
-        }
         (NpcKind::BunnyXmas, _) => {
             let h = entry_sheet(lookups, entry)
                 .map(|s| s.height as f32 / 7.0)
@@ -3444,10 +3324,6 @@ fn portrait_data(
             let h = entry_sheet(lookups, entry).map(|s| s.height as f32 / 4.0).unwrap_or(18.0);
             (sheet_i, h, 32.0, h, white)
         }
-        (NpcKind::FlyingSnake, _) => {
-            let h = entry_sheet(lookups, entry).map(|s| s.height as f32 / 4.0).unwrap_or(50.0);
-            (sheet_i, h, 34.0, h, white)
-        }
         (NpcKind::Pirate, _) => {
             let h = entry_sheet(lookups, entry).map(|s| s.height as f32 / 26.0).unwrap_or(40.0);
             (sheet_i, h, 18.0, h, white)
@@ -3499,14 +3375,6 @@ fn portrait_data(
         (NpcKind::MushiLadybug, _) => {
             let h = entry_sheet(lookups, entry).map(|s| s.height as f32 / 6.0).unwrap_or(24.0);
             (sheet_i, h, 30.0, h, white)
-        }
-        (NpcKind::FungiBulb, _) => {
-            let h = entry_sheet(lookups, entry).map(|s| s.height as f32 / 4.0).unwrap_or(20.0);
-            (sheet_i, h, 20.0, h, white)
-        }
-        (NpcKind::GiantFungiBulb, _) => {
-            let h = entry_sheet(lookups, entry).map(|s| s.height as f32 / 2.0).unwrap_or(36.0);
-            (sheet_i, h, 36.0, h, white)
         }
         (NpcKind::IchorSticker, _) => {
             let h = entry_sheet(lookups, entry).map(|s| s.height as f32 / 4.0).unwrap_or(56.0);
@@ -3584,16 +3452,6 @@ fn portrait_data(
         // The Shimmerfly (W4-c9's arm, adopted by W4-g62): the portrait
         // rests the kind's `SetDefaults` box (`NPC.cs:17581-17582`), the
         // wave-A shape.
-        // W4-d11 DOC-SWEEP — the BloodSquid's portrait rests the 44x44
-        // `SetDefaults` box (`NPC.cs:16937-16938`) over the 6-frame strip;
-        // folded onto d42's literal row (identical 44.0 while the sheet is
-        // deferred, exact frame height once it is present).
-        (NpcKind::BloodSquid, _) => {
-            let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 6.0)
-                .unwrap_or(44.0);
-            (sheet_i, h, 44.0, h, white)
-        }
         // W4-d42 - the roster's portraits rest the kinds' SetDefaults
         // boxes on their own sheets (the WyvernHead literal-size
         // precedent - the sheets are deferred, the index folds to 0).
