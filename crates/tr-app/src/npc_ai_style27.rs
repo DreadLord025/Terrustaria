@@ -122,12 +122,15 @@
 //!
 //! Faithfulness notes (documented deviations, same conventions as the
 //! sibling style-28/29 rounds):
-//! * `this.active = false` (`:25639`/`:25944`) → the port's hp-0 death
-//!   convention. The edge kill does NOT return in the C# — the dead
-//!   wall keeps running the tick (its writes land on a corpse); kept.
+//! * `this.active = false` (`:25639`) → the port's deactivation request
+//!   `despawn_timer = 0` (the `despawn_expired` cull): the wall leaves the
+//!   roster with `life` intact, so no death/loot. The edge kill does NOT
+//!   return in the C# — the corpse keeps running the tick; kept. The
+//!   abandonment kill (`:25944`, `life = 0`) stays the port's hp-0 death.
 //! * `NetUpdateLowPriority` (`:25641`) sets
 //!   `netUpdatePendingFullSpamCooldown` — the port's `net_update` flag
-//!   stands in (the net-spam cooldown system is unported).
+//!   stands in here; the real cooldown lives on `NpcNetState`
+//!   (`net_npc_sync.rs`) and is not reachable from the sim `Npc`.
 //! * `SoundEngine.PlaySound(4, ...)` (`:25720`/`:25942`) — the roar /
 //!   death cues queue on `wants_sound` (S1-D-3 W-1d, the S1-E-21g
 //!   drain): the int killed overload style 10, one case-4 pitch draw
@@ -227,7 +230,10 @@ pub fn style27_step(npc: &mut Npc, world: &World, ctx: &mut Style27Context) {
     // `:25637-25640` — the world-edge kill. NOTE: no return — the C#
     // deactivates and keeps running the tick.
     if npc.x < 160.0 || npc.x > ((world.width - 10) * 16) as f32 {
-        npc.hp = 0; // `this.active = false` — the port's death convention
+        // `this.active = false` with `life` intact — NOT a death. The port's
+        // deactivation request is `despawn_timer = 0` (the `despawn_expired`
+        // cull, no loot/gore), so the death sweep never runs.
+        npc.encourage_despawn(0);
     }
     // `:25641` — NetUpdateLowPriority (the net-spam flag stand-in).
     npc.net_update = true;

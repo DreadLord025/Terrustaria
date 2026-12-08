@@ -623,7 +623,8 @@ impl App {
     }
 
     /// Host side: a client's module arrives (`NetManager.Read` on the server).
-    /// Text runs the chat command on the host and relays the result, Ping and
+    /// Text runs the chat command on the host and relays the result, Ping is
+    /// added to a listen host's map pool (a dedicated server relays it),
     /// Particles rebroadcast, Ambience is refused like the C#'s
     /// `Deserialize` (`NetAmbienceModule.cs:36-39`), unknown ids are ignored
     /// (`NetManager.cs:55-58`).
@@ -781,18 +782,28 @@ impl App {
                 }
             }
             module_id::PING => {
-                // `NetPingModule.Deserialize` (`NetPingModule.cs:16-33`): the
-                // host re-broadcasts the marker to everyone but the sender.
+                // `NetPingModule.Deserialize` (`NetPingModule.cs:16-25`):
+                // `Main.dedServ` relays the marker to everyone but the sender;
+                // otherwise (`Main.dedServ == false`, a listen host) the
+                // marker is added to the host's own map pool and not relayed.
+                // The port has no dedicated-server binary, so a host with a
+                // local player is the listen case.
                 let Some(p) = Ping::read_from(&mut r) else {
                     return;
                 };
-                server.broadcast_except(
-                    &S2c::NetModule {
-                        module,
-                        body: Ping { x: p.x, y: p.y }.encode(),
-                    },
-                    from,
-                );
+                if self.player.is_some() {
+                    if let Some(m) = self.map.as_mut() {
+                        m.add_ping([p.x, p.y]);
+                    }
+                } else {
+                    server.broadcast_except(
+                        &S2c::NetModule {
+                            module,
+                            body: Ping { x: p.x, y: p.y }.encode(),
+                        },
+                        from,
+                    );
+                }
             }
             module_id::PARTICLES => {
                 let Some(p) = Particles::read_from(&mut r) else {
@@ -932,6 +943,12 @@ impl App {
                 let Some(ty) = sky_entity_type_from_byte(sp.kind) else {
                     return;
                 };
+                // `NetAmbienceModule.Deserialize` (`:27-37`): a Remix world
+                // returns before queueing the spawn, so the packet is dropped
+                // (the scheduler already consumed the seed upstream).
+                if self.world.seeds.contains(tr_core::seeds::SeedFlags::REMIX) {
+                    return;
+                }
                 // The ctx borrows `self.world` immutably while `spawn` needs
                 // `&mut self.ambience` — the struct update syntax is not an
                 // option across fields, so borrow the pieces.

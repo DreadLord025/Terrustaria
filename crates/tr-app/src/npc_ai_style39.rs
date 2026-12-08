@@ -33,7 +33,9 @@
 //! (29214/29427/29540/29555/29558/29572) through the S1-E-1 `DustPool`
 //! (`new_dust`) on that SAME stream, exactly like the C#'s `Main.dust`.
 //! The four gore bodies (`:29564`) stay W4-d55's lane: their ARGUMENT
-//! draws are consumed here in order (the twins' spin hand-off split).
+//! draws and the two `NewGore`-internal draws (`Gore.cs:1327-1328`) are
+//! consumed here in order, so the shared stream stays aligned; the bodies
+//! themselves are not spawned yet.
 //! Every draw is consumed in C# order, cited at its site:
 //! * `:29212` `Next(10) == 0` — the 154 head dust gate; on 0 the
 //!   `NewDust` body draws (type 67 hits no per-type tweak, `Dust.cs:214-252`).
@@ -377,23 +379,26 @@ pub fn style39_step(
         npc.ai[1] = 0.0;
         target_closest(npc, world, players, true, 39, ctx.ticker);
     }
-    // `:29209-29219` — the 154 frost dust. The gate draw IS consumed
+    // `:29209-29219` — the 154 frost dust. The ±netOffset pair WRAPS the
+    // gate (`:29211` add before, `:29218` restore after), so it runs every
+    // tick and cancels exactly in single-player. The gate draw IS consumed
     // (`Main.rand.Next(10) == 0`); W4-e2 (site 29214) the spawn rides the
     // live pool: type 67, speeds (vx·0.5, vy·0.5), alpha 90, scale 1.5;
-    // post-writes noGravity + velocity ×0.2. The ±netOffset pair cancels
-    // exactly (single-player, the module doc).
-    if ty == Style39Type::IceTortoise && rng.next_max(10) == 0 {
-        let (w, h) = npc.size();
-        npc.x += npc.net_offset.x;
+    // post-writes noGravity + velocity ×0.2.
+    if ty == Style39Type::IceTortoise {
+        npc.x += npc.net_offset.x; // `:29211` — before the gate
         npc.y += npc.net_offset.y;
-        let idx = dust.new_dust(
-            rng, dust_ctx, world, Vec2::new(npc.x, npc.y), w as i32, h as i32,
-            67, npc.vx * 0.5, npc.vy * 0.5, 90, Color::default(), 1.5,
-        );
-        let d = dust.slot_mut(idx);
-        d.no_gravity = true; // `:29215`
-        d.velocity *= 0.2; // `:29216`
-        npc.x -= npc.net_offset.x;
+        if rng.next_max(10) == 0 {
+            let (w, h) = npc.size();
+            let idx = dust.new_dust(
+                rng, dust_ctx, world, Vec2::new(npc.x, npc.y), w as i32, h as i32,
+                67, npc.vx * 0.5, npc.vy * 0.5, 90, Color::default(), 1.5,
+            );
+            let d = dust.slot_mut(idx);
+            d.no_gravity = true; // `:29215`
+            d.velocity *= 0.2; // `:29216`
+        }
+        npc.x -= npc.net_offset.x; // `:29218` — after the gate
         npc.y -= npc.net_offset.y;
     }
     if npc.ai[0] == 0.0 {
@@ -761,16 +766,19 @@ pub fn style39_step(
                     d.velocity *= 2.0; // `:29559`
                     d.no_gravity = true; // `:29560`
                 }
-                // `:29562-29568` — the 4 gores: the ARGUMENT draws are
-                // arm-level and consumed here in C# order — per gore:
-                // Next(100) ×2 (the offset), Next(61, 64) (the type),
-                // then Next(-10, 11) ×2 (the velocity nudges). The
-                // NewGore-internal Next(10,31)/Next(-20,21) pair
-                // (Gore.cs:1327-1328) is pool-side, documented above.
+                // `:29562-29568` — the 4 gores: per gore, in C# order:
+                // Next(100) ×2 (the offset), Next(61, 64) (the type), the
+                // NewGore body's Next(10, 31) then Next(-20, 21)
+                // (Gore.cs:1327-1328), then Next(-10, 11) ×2 (the
+                // velocity nudges) — 7 draws. The gore BODIES stay
+                // W4-d55's lane; their internal draws are replayed here as
+                // stubs so the shared stream stays aligned with C#.
                 for _ in 0..4 {
                     let _ox = (50 * rng.next_max(100)) as f32 / 100.0;
                     let _oy = (50 * rng.next_max(100)) as f32 / 100.0;
                     let _gore_type = rng.next_range(61, 64);
+                    let _body_vy = rng.next_range(10, 31); // Gore.cs:1327
+                    let _body_vx = rng.next_range(-20, 21); // Gore.cs:1328
                     let _nvx = rng.next_range(-10, 11) as f32 * 0.05;
                     let _nvy = rng.next_range(-10, 11) as f32 * 0.05;
                 }

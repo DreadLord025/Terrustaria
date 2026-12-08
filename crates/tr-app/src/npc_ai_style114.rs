@@ -272,8 +272,12 @@ pub fn style114_step(npc: &mut Npc, env: &mut Style114Env<'_>) {
             // `:47731-47752` — the rest.
             npc.vx *= 0.94;
             npc.vy *= 0.94;
-            npc.ai[1] += 1.0; // `++this.ai[1]` — the client too
-            if env.net_mode != 1 && npc.ai[1] >= (60 + env.rng.next_max(60)) as f32 {
+            // `:47733` — the `&&` short-circuits, so a client runs neither
+            // `++this.ai[1]` nor `Next(60)`: the rest timer stays frozen.
+            if env.net_mode != 1 && {
+                npc.ai[1] += 1.0; // `++this.ai[1]`
+                npc.ai[1] >= (60 + env.rng.next_max(60)) as f32
+            } {
                 let d = distance(center, anchor);
                 if d > 96.0 {
                     let dir = anchor - center;

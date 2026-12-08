@@ -117,9 +117,10 @@ pub fn good_world_latches_invulnerability(
 /// clamp at 3, and the `ai[0] == 2` tick doubles the move
 /// (`position += velocity` ahead of the generic integration) beside the
 /// 20-dust burst (a documented skip). Returns the new counter and whether
-/// the extra move fires. The damage rows (`:21467-21471` — 112 restores
-/// `defDamage`, 666 rides `GetAttackDamage_CappedAtMaster(32f)`,
-/// `NPC.cs:7041-7045`) wait on the port's difficulty scale.
+/// the extra move fires. The damage rows (`:21467-21471`) are written by the
+/// caller's `damage_override` (112 restores `defDamage`, 666 rides the
+/// classic `GetAttackDamage_CappedAtMaster(32f)` endpoint 32;
+/// `NPC.cs:7041-7045`).
 pub fn vile_spit_counter_tick(ai0: f32) -> (f32, bool) {
     let mut ai0 = ai0 + 1.0;
     if ai0 > 3.0 {
@@ -235,7 +236,13 @@ pub fn solar_flare_steer(
 /// `noTileCollide = false` row means the flare collides — the
 /// integration is the axis-separated tile move (the blocked axes latch
 /// collideX/Y for the next tick's self-strike).
-fn solar_flare_step(npc: &mut Npc, world: &World, player: &Player, rng: &mut UnifiedRandom) {
+fn solar_flare_step(
+    npc: &mut Npc,
+    world: &World,
+    player: &Player,
+    flags: Style9Flags,
+    rng: &mut UnifiedRandom,
+) {
     // `:21382-21385` — the alpha ramp.
     if npc.alpha < 220 {
         npc.alpha = (npc.alpha as u16 + 40).min(255) as u8;
@@ -253,17 +260,33 @@ fn solar_flare_step(npc: &mut Npc, world: &World, player: &Player, rng: &mut Uni
         npc.vy = vy;
     }
     // `:21402-21405` — the collide/proximity self-strike
-    // (`StrikeNPCNoInteraction(9999)` — the port's hp = 0).
+    // (`StrikeNPCNoInteraction(9999)` — the port's hp = 0). The C# does NOT
+    // return here, so the retarget / `EncourageDespawn` / homing steer /
+    // integration still run on this same tick.
     let dist = ((pcx - cx) * (pcx - cx) + (pcy - cy) * (pcy - cy)).sqrt();
     if npc.collide_x || npc.collide_y || dist < 20.0 {
         npc.hp = 0;
-        return;
     }
-    // `:21407-21449` — the shared one-shot retarget (the flare's target
-    // is the spawner's, but the 255 sentinel re-picks).
+    // `:21407-21449` — the shared one-shot retarget + straight-aim velocity
+    // (the flare's target is the spawner's, but the 255 sentinel re-picks and
+    // C# then overwrites `velocity = normalized_delta * num120`, `:21438-21448`).
     if npc.target == 255 {
         let cand = crate::npc_target::session_candidate(player);
         target_closest(npc, world, &[cand], true, 9, 0);
+        // `:21438-21448` — `num120 / dist` FIRST, then the per-axis multiply,
+        // with the `dist <= 0 → 1` guard (`num120` is 6 for 516).
+        let speed = launch_speed(npc.kind.cs_id() as i32, flags) as f32;
+        let (rcx, rcy) = npc.center();
+        let (rpx, rpy) = player.center();
+        let rdx = rpx - rcx;
+        let rdy = rpy - rcy;
+        let mut rdist = (rdx * rdx + rdy * rdy).sqrt();
+        if rdist <= 0.0 {
+            rdist = 1.0;
+        }
+        let scale = speed / rdist;
+        npc.vx = rdx * scale;
+        npc.vy = rdy * scale;
     }
     // `:21496` — the shared despawn encouragement.
     npc.encourage_despawn(100);
@@ -306,9 +329,9 @@ fn solar_flare_step(npc: &mut Npc, world: &World, player: &Player, rng: &mut Uni
 }
 
 /// One fixed step of the aiStyle-9 arm for the ported sphere kinds
-/// (25/30+665/33) — `NPC.cs:21377-21571` minus the unported per-type
-/// branches (516's homing `:21380-21406`/`:21497-21515`, the 112/666
-/// counter/damage `:21465-21495`); W4-d52 wires the dust loop through the
+/// (25/30+665/33) — `NPC.cs:21377-21571` minus the Solar Flare branch (516
+/// dispatches to [`solar_flare_step`] above; the 112/666 counter/damage
+/// `:21465-21495` is ported below); W4-d52 wires the dust loop through the
 /// live pool (the `:21561` light stays the visual lane's cited skip — see
 /// the module header for the exact rand order).
 /// Solar Flare (516, W4-d23). W4-d52 wires the dust loop through the live
@@ -338,7 +361,7 @@ pub fn sphere_family_step(
     // — the integration is the axis-separated tile move, not the
     // spheres' straight-through step.
     if npc.kind == NpcKind::SolarFlare {
-        solar_flare_step(npc, world, player, rng);
+        solar_flare_step(npc, world, player, flags, rng);
         return;
     }
     // The C# arm keys on the VANILLA type (`this.type`, NPCID: BurningSphere
@@ -349,39 +372,6 @@ pub fn sphere_family_step(
     // `cs_id`" note). `to_u16` is the port's INTERNAL protocol space and
     // would mis-route the speed ladder too (MERGER-L7 first-run fix).
     let npc_type = npc.kind.cs_id() as i32;
-    // `:21380-21406` — the Solar Flare's fade-in, one-shot launch and the
-    // collision/proximity death. The launch's three draws (NextDouble /
-    // NextDouble / NextFloat) ride the caller's stream even though the
-    // `target == 255` straight aim below overwrites the velocity on this
-    // first tick (the C#'s own order — verbatim, the witnesses pin it).
-    if npc_type == 516 {
-        // `:21382-21385` — `alpha += 40` while `< 220` (peaks at 240).
-        if npc.alpha < 220 {
-            npc.alpha += 40;
-        }
-        // `:21386-21401` — the one-shot `RotatedByRandom` launch.
-        if npc.ai[0] == 0.0 {
-            npc.ai[0] = 1.0;
-            let (cx, cy) = npc.center();
-            let (pcx, pcy) = player.center();
-            let dx = pcx - cx;
-            let dy = pcy - cy;
-            // `Vector2.Normalize` — a zero delta yields NaN (0/0), which
-            // the helper's `HasNaNs` arm folds to `-UnitY` (`:21391-21394`).
-            let len = (dx * dx + dy * dy).sqrt();
-            let (vx, vy) = solar_flare_launch_velocity((dx / len, dy / len), rng);
-            npc.vx = vx;
-            npc.vy = vy;
-        }
-        // `:21402-21405` — collideX/Y or within 20 px of the player:
-        // `StrikeNPCNoInteraction(9999)` → the hp-0 death fold.
-        let (cx, cy) = npc.center();
-        let (pcx, pcy) = player.center();
-        let dist = ((pcx - cx) * (pcx - cx) + (pcy - cy) * (pcy - cy)).sqrt();
-        if npc.collide_x || npc.collide_y || dist < 20.0 {
-            npc.hp = 0;
-        }
-    }
     // `:21407-21449` — the ONE-SHOT launch: only while `target == 255`
     // (the SetDefaults sentinel). `TargetClosest()` (`:21409`,
     // `NPC.cs:77652-77666`) picks and faces the player first.
@@ -426,14 +416,19 @@ pub fn sphere_family_step(
             npc.dont_take_damage = true;
         }
     }
-    // `:21465-21489` — the Vile Spits' counter: damage restore (112 →
-    // defDamage; 666 → `GetAttackDamage_CappedAtMaster(32f)`, the classic
-    // endpoint 32 — the difficulty scale is unported), the `ai[0]` ++/clamp
-    // and the `ai[0] == 2` double-move (`position += velocity` ahead of the
-    // generic integration) + the wired `PlaySound(4, x, y, 9)` cry. Only
-    // the 20-dust burst stays the documented skip (the module header's
-    // rand order).
+    // `:21465-21489` — the Vile Spits' counter: the damage restore (112 →
+    // `defDamage`; 666 → `GetAttackDamage_CappedAtMaster(32f)`, whose
+    // classic endpoint is `(int)(32f * 1.0f) = 32` — the difficulty scale
+    // is unported, so the classic value is written directly), the `ai[0]`
+    // ++/clamp and the `ai[0] == 2` double-move (`position += velocity`
+    // ahead of the generic integration) + the wired `PlaySound(4, x, y, 9)`
+    // cry. Only the 20-dust burst stays the documented skip (the module
+    // header's rand order).
     if npc_type == 112 || npc_type == 666 {
+        // `:21467-21471` — `damage = defDamage` (the `None` fallback
+        // restores the kind's classic constant), then 666's capped-32
+        // override, re-applied every tick through the override seam.
+        npc.damage_override = if npc_type == 666 { Some(32) } else { None };
         let (counter, extra_move) = vile_spit_counter_tick(npc.ai[0]);
         npc.ai[0] = counter;
         if extra_move {
@@ -456,42 +451,6 @@ pub fn sphere_family_step(
     // `:21496` — `EncourageDespawn(100)` (`NPC.cs:7249-7256`): the port's
     // `encourage_despawn` keeps the -1 sentinel semantics.
     npc.encourage_despawn(100);
-    // `:21497-21515` — the Solar Flare's per-tick homing steer + the early
-    // return (it skips the dust loop and the 0.4 spin below).
-    if npc_type == 516 {
-        let (cx, cy) = npc.center();
-        let (pcx, pcy) = player.center();
-        let dx = pcx - cx;
-        let dy = pcy - cy;
-        let len = (dx * dx + dy * dy).sqrt();
-        let (vel, rot) = solar_flare_steer((npc.vx, npc.vy), (dx / len, dy / len), npc.facing, npc.rotation);
-        npc.vx = vel.0;
-        npc.vy = vel.1;
-        npc.rotation = rot;
-        // The 516 row is noTileCollide FALSE (`NPC.cs:15405`), so the C#
-        // runs `UpdateCollision` — the blocked axes flag into collideX/Y
-        // for the NEXT tick's `:21402` death. The flyer stand-in's shape
-        // (`integrate_flyer_collision`, `NPC.cs:92523-92580`): probe each
-        // axis, flag + stop on a block, integrate the free axis.
-        let (w, h) = npc.size();
-        npc.old_vx = npc.vx;
-        npc.old_vy = npc.vy;
-        let nx = npc.x + npc.vx;
-        npc.collide_x = crate::player::collides_rect(world, nx, npc.y, w, h);
-        if npc.collide_x {
-            npc.vx = 0.0;
-        } else {
-            npc.x = nx;
-        }
-        let ny = npc.y + npc.vy;
-        npc.collide_y = crate::player::collides_rect(world, npc.x, ny, w, h);
-        if npc.collide_y {
-            npc.vy = 0.0;
-        } else {
-            npc.y = ny;
-        }
-        return;
-    }
     // `:21516-21567` — the dust loop. The emissions (and their rand
     // draws, incl. type 33's `Next(5)` at `:21545`) are the documented
     // skip; the loop's only STATE write is the Chaos Ball's `alpha = 255`

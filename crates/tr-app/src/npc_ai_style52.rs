@@ -68,7 +68,8 @@ pub struct HookCtx {
     /// self-skip).
     pub who_am_i: i32,
     /// `NPC.plantBoss` (`NPC.cs` static) — the boss's pool index; < 0 (or
-    /// an absent/inactive slot) = the orphan strike (`:32080-32085`).
+    /// a slot absent from the compacted pool) = the orphan strike
+    /// (`:32080-32085`; a present slot is read live, even at life 0).
     pub plant_boss: i32,
     /// `Main.netMode` — the anchor search runs when `!= 1` (`:32106`), the
     /// client anchor latch when `== 1` (`:32095`); the port is
@@ -178,11 +179,13 @@ pub fn planteras_hook_step(
     // `:32078-32079` — flag58 (the enrage retreat) / flag59 (target dead).
     let mut flag58 = false;
     let mut flag59 = false;
-    // `:32080-32085` — the orphan strike. The port reads an absent/inactive
-    // boss slot as the cleared static (−1): `NPC.plantBoss` is reset when
-    // the boss slot deactivates (`NPC.cs:8393`/`:95175`).
+    // `:32080-32085` — the orphan strike. Only `NPC.plantBoss < 0` orphans in
+    // the C#; a present slot is read LIVE at `:32113`, even at life 0. The
+    // port's compacted pool also orphans an out-of-range `plant_boss` (an
+    // absent slot ≈ the static cleared on deactivation,
+    // `NPC.cs:8393`/`:95175`). hp is never a liveness gate here.
     let boss_slot = usize::try_from(ctx.plant_boss).ok().filter(|&i| i < npcs.len());
-    let Some(bi) = boss_slot.filter(|&i| npcs[i].hp > 0) else {
+    let Some(bi) = boss_slot else {
         ev.orphan_strike = true;
         npcs[me].net_update = true;
         return ev;

@@ -61,9 +61,13 @@
 //!   rows (`:60694-61040`: the ore-slime stat block + hover `flag2`, the
 //!   dart/web/herb/hive/balloon/confetti arms). `flag2` folds to false
 //!   (no stat rows yet) — the direction-0 latch keeps its `!flag2` shape.
-//! * The 75-lantern glow (`:60343-60355`, type 1 `ai[1] == 75`) — the
-//!   remix init can now latch `ai[1] = 75` (`:60565-60568`), but the glow
-//!   body (and its `Next(12)` gate) is the content slice.
+//!
+//! PORTED (W4-04, the B2/F3 slice): the 75-lantern glow (`:60343-60355`,
+//! type 1 `ai[1] == 75`) — the `Next(12)` gate and the 3 `NextFloat` dust
+//! rolls run in-arm before the item init (source order); the light rides
+//! `Npc::wants_ai_light`, the dust request [`SlimeLanternDust`] rides
+//! [`SlimeEffects::lantern_dust`]. The remix init can latch `ai[1] = 75`
+//! (`:60565-60568`).
 //!
 //! PORTED (I6-2): the item-content init (`:60356-60576`) +
 //! `GenerateItemInsideBody` (`:61734-61848`) — see [`init_slime_item`]. The
@@ -143,6 +147,9 @@
 //! (coins; lowTiles && `Next(5) != 0` → copper).
 //!
 //! ## RNG by construction — the PORTED arm's draws (per tick, in order)
+//! (The 75-lantern at `:60347` draws FIRST, before item 1 below, and only
+//! on a type-1 slime with `ai[1] == 75`: `Next(12)`, then on a hit 3
+//! `NextFloat` = edge angle + radius + velocity.)
 //! 1. **81** (`:61072`): `Next(30)` EVERY tick (the dust body is the
 //!    DustRng skip; the gate draw is the arm's).
 //! 2. **147** (`:61101`): `Next(10)` EVERY tick (same skip).
@@ -165,10 +172,10 @@
 //! air steer, `TargetClosest` (`NPC.cs:77652-77781`) — draws NOTHING.
 //! Unported-kind gates censused for their waves:
 //! 535/658/659/204 shooters mirror the 184 shape with
-//! their own jitter ranges (`:61232-61435`); the 75-lantern
-//! (`:60347-60349`): `Next(12)` gate, on a hit `NextVector2CircularEdge`
-//! (1 NextFloat via `NextVector2Unit`, `Utils.cs:1261-1274`) + `NextFloat`
-//! radius + `NextFloat` velocity.
+//! their own jitter ranges (`:61232-61435`). The 75-lantern
+//! (`:60343-60355`, PORTED W4-04): `Next(12)` gate, on a hit
+//! `NextVector2CircularEdge` (1 NextFloat via `NextVector2Unit`,
+//! `Utils.cs:1261-1274`) + `NextFloat` radius + `NextFloat` velocity.
 //! All draws ride the caller's `UnifiedRandom` (the `Main.rand` analogue);
 //! the witnesses mirror the cited draws on a cloned stream and compare
 //! the full state (`UnifiedRandom: PartialEq`).
@@ -233,11 +240,31 @@ pub struct SlimeShot {
     pub knockback: f32,
 }
 
+/// One `Dust.NewDustPerfect(…, 228, …)` request from the type-1 75-lantern
+/// (`NPC.cs:60349`). The `Next(12)` gate and the 3 `NextFloat` rolls
+/// (`NextVector2CircularEdge` angle + radius factor + velocity) are consumed
+/// IN-ARM by [`ai_001_slimes`]; this carries the fully-rolled position and
+/// velocity to the wrapper drain. The drain spawns dust 228 with
+/// `scale = 0.5`, `fadeIn = 1.1`, `noGravity = true`, `noLight = true` and the
+/// `:127` alpha (`:60349-60354`). NOTE: the drain wiring is a follow-up —
+/// `npc.rs` is not owned by this cluster; the glow already rides
+/// `Npc::wants_ai_light` directly from [`ai_001_slimes`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SlimeLanternDust {
+    pub x: f32,
+    pub y: f32,
+    pub vx: f32,
+    pub vy: f32,
+}
+
 /// The side effects the pure arm cannot apply itself.
 #[derive(Default, Debug, PartialEq)]
 pub struct SlimeEffects {
     /// The 184 spike volleys, in fire order.
     pub shots: Vec<SlimeShot>,
+    /// The type-1 75-lantern dust (`:60349`, W4-04 B2/F3): the fully-rolled
+    /// `NewDustPerfect(pos, 228, (0, vy), 127)` request, at most one per tick.
+    pub lantern_dust: Vec<SlimeLanternDust>,
     /// The `ai[0] == -999` freeze writes `frameCounter = 0` (`:61049`);
     /// the port's `Npc::frame_counter` is private to `npc.rs` — the
     /// wiring step resets it there (the `npc_ai_style42.rs` precedent).
@@ -881,15 +908,47 @@ pub fn ai_001_slimes(
     let hi = h as i32;
     let remix = world.seeds.contains(tr_core::seeds::SeedFlags::REMIX);
 
-    // :60343-61040 — the 75-lantern, the item-content init, the paint tint
-    // and the ai[1] > 0 content rows. I6-2 lands the item-content init here
+    // :60343-60355 — the 75-lantern (W4-04 B2/F3). Runs BEFORE the item
+    // init, in source order: the light every tick; the `Next(12)` gate and,
+    // on a hit, the 3 `NextFloat` dust body (`NextVector2CircularEdge` = 1
+    // float via NextVector2Unit, then the radius float, then the velocity).
+    if t == 1 && npc.ai[1] == 75.0 {
+        let num = 0.3f32;
+        let (cx, cy) = (npc.x + w * 0.5, npc.y + h * 0.5);
+        // :60346 — Lighting.AddLight(centre tile, 0.8/0.7/0.1 * num).
+        let (lx, ly) = ((cx / 16.0) as i32, (cy / 16.0) as i32);
+        npc.wants_ai_light
+            .push((lx, ly, [0.8 * num, 0.7 * num, 0.1 * num]));
+        // :60347 — the `Next(12)` gate.
+        if rng.next_max(12) == 0 {
+            // :60349 — `(2π·NextFloat()).ToRotationVector2()` -> (cos, sin).
+            let angle = std::f32::consts::TAU * rng.next_float();
+            let cos_a = (angle as f64).cos() as f32;
+            let sin_a = (angle as f64).sin() as f32;
+            // the radius factor `0.3 + NextFloat()*0.5` (the SECOND draw).
+            let radius = 0.3 + rng.next_float() * 0.5;
+            // the position: `Center + (0, height*0.2) + edge * radius`.
+            let px = cx + cos_a * w * radius;
+            let py = cy + h * 0.2 + sin_a * (h * 0.6) * radius;
+            // the velocity `(0, -NextFloat()*0.3 - 1.5)` (the THIRD draw).
+            let vy = (0.0 - rng.next_float()) * 0.3 - 1.5;
+            fx.lantern_dust.push(SlimeLanternDust {
+                x: px,
+                y: py,
+                vx: 0.0,
+                vy,
+            });
+        }
+    }
+
+    // :60356-60576 — the item-content init. I6-2 lands it here
     // (`:60356-60576` + `GenerateItemInsideBody` `:61734-61848`): the once-
     // at-spawn `ai[1]` seed (positive item id, or -1 "checked, empty").
     init_slime_item(npc, world, ctx, rng);
     // The type-1 paint tint (`:60577-60693`) and the `ai[1] > 0` content rows
     // (`:60694-61040`: the ore-slime stats, the dart/web/herb/hive/balloon/
-    // confetti arms, the 75 glow) remain the content slice — they are
-    // behaviour/stat arms, not the init/drop gate. `flag2` folds to false.
+    // confetti arms) remain the content slice — they are behaviour/stat
+    // arms, not the init/drop gate. `flag2` folds to false.
 
     // :61041-61045 — the type-1 direction-0 latch.
     if t == 1 && npc.facing == 0 {

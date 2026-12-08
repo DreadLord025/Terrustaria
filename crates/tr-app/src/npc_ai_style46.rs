@@ -48,7 +48,9 @@
 //! - `Main.player[target].ZoneLihzhardTemple`/`ZoneJungle` ride the
 //!   player's live zone scan (`player.zones.temple`/`.jungle` — the
 //!   golem body arm's precedent); the flags struct keeps the gate
-//!   complete for the pure witnesses.
+//!   complete for the pure witnesses. While `target == 255` (the
+//!   reserved empty slot the attached head spawns with) the arm uses
+//!   that slot's false flags and (0,0) centre, per `NPC.cs:31136`.
 //! - `this.noTileCollide = true` (`:31140`): the port models it as the
 //!   raw `position += velocity` integration at the tail (the
 //!   `integrate_no_tile_collide` shape); `Npc` has no runtime flag.
@@ -129,8 +131,19 @@ pub fn golem_head_step(
     rng: &mut UnifiedRandom,
 ) {
     let (pcx, pcy) = player.center();
-    // `:31131-31139` — the balance factor.
-    let num675 = balance_factor(flags, pcy, world.world_surface);
+    // `:31131-31139` — the balance factor reads `Main.player[this.target]`.
+    // The attached head spawns with `target = 255`, the reserved EMPTY
+    // player (`NPC.cs:261`/`:5251-5253`/`:19524`), whose zone flags are
+    // both false and whose centre is the (0,0) default: the enrage `*2`
+    // therefore rides EVERY opening tick until the first `TargetClosest`
+    // inside the phase-0 fire block (`:31190`). Feeding it the session
+    // player instead shifts the whole opening (first fireball tick 300 vs
+    // 198). After that first scan `this.target` is the live player.
+    let num675 = if npc.target == 255 {
+        balance_factor(Style46Flags::default(), 0.0, world.world_surface)
+    } else {
+        balance_factor(flags, pcy, world.world_surface)
+    };
     // `:31140` — `noTileCollide = true`: the raw integration at the tail.
     // `:31141-31145` — the body-gone kill: StrikeNPCNoInteraction(9999,
     // 0f, 0) folds to hp = 0, and the C# RETURNS before any velocity or
@@ -370,13 +383,15 @@ pub fn golem_head_step(
     } else {
         npc.ai[0] = 0.0;
     }
-    // The generic `UpdateNPC` direction → spriteDirection mirror (the
-    // other arms' convention); the arm itself never writes direction —
-    // the TargetClosest calls own the facing.
-    npc.sprite_dir = npc.facing;
+    // The arm (`:31129-31346`) never writes `direction`/`spriteDirection`;
+    // the `TargetClosest` calls own `facing`, and `sprite_dir` keeps the
+    // ctor's `-1` (`NPC.cs:6515`), so the head is never horizontally
+    // mirrored (FindFrame case 246 writes only `frame.Y`, `:72931-72961`).
     // `noTileCollide` integration (`NPC.Update`'s position += velocity,
-    // the `integrate_no_tile_collide` shape) + the port's below-world
-    // despawn guard (the golem family's standing convention).
+    // the `integrate_no_tile_collide` shape) + the port-local below-world
+    // kill. No C# counterpart was found (`NPC.cs`/`Main.cs`; audit B4 is
+    // ambiguous about a `Main.UpdateNPCs` site), so it is kept only as the
+    // golem family's standing guard, unreachable for the body-tethered head.
     npc.x += npc.vx;
     npc.y += npc.vy;
     if npc.y > world.height as f32 * TILE_PX + 400.0 {

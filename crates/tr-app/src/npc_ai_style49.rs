@@ -53,9 +53,8 @@
 //!   dry, no-slope path only. The platform fall-through decision
 //!   (`Collision_DecideFallThroughPlatforms`, `:92537`) DOES include the
 //!   aiStyle-49 row (`:92952-92955` — `fall = true`): the cloud drops
-//!   through platforms. The stand-in `collides_rect` walk does not model
-//!   platforms, so the flag has no effect here — the wiring step passes
-//!   `fall = true` into the shared `TileCollision` port.
+//!   through platforms — `nimbus_step` passes it as BOTH `fallThrough`
+//!   and `fall2` (`:92725`) into the shared `TileCollision` port.
 //! * The thunder ambient roll (`NPC.cs:90111-90113`: `Next(700) == 0`
 //!   then `Next(41, 44)`) is `UpdateNPC`'s sound layer — LANDED by W4-f2
 //!   (`ambient_sound::idle_sounds` arm 9, wired pre-machine at `:90422`);
@@ -230,42 +229,44 @@ pub fn angry_nimbus_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut 
     }
 }
 
-/// The generic movement tail the arm rides in `UpdateNPC` — the dry,
-/// no-slope path for type 250: `Collision_MoveNormal`
-/// (`NPC.cs:92723-92726` — plain `Collision.TileCollision`, 250 has no
-/// special arm in `ApplyTileCollision` `:92612-92627`) +
-/// `Collision_MoveWhileDry` (`:92591-92607`: the `Collision.up` 0.01f
-/// nudge, the `collideX`/`collideY` latches off `oldVelocity`, the
-/// `oldPosition` stamp, `position += velocity`). The C#'s `fall` is the
+/// The generic movement tail the arm rides in `UpdateNPC` — the dry path
+/// for type 250: `Collision_MoveNormal` (`NPC.cs:92723-92726` — plain
+/// `Collision.TileCollision`, 250 has no special arm in
+/// `ApplyTileCollision` `:92612-92627`) + `Collision_MoveWhileDry`
+/// (`:92591-92607`: the `Collision.up` 0.01f nudge, the
+/// `collideX`/`collideY` latches off `oldVelocity`, the `oldPosition`
+/// stamp, `position += velocity`). The C#'s `fall` is the
 /// `Collision_DecideFallThroughPlatforms` result — TRUE for aiStyle 49
-/// (`:92952-92955`), so the cloud drops through platforms; the stand-in
-/// walk does not model platforms (the wiring passes the flag into the
-/// shared `TileCollision` port).
+/// (`:92952-92955`) and passed to `TileCollision` as BOTH `fallThrough`
+/// and `fall2` (`:92725`) — so the cloud drops through platforms; the
+/// shared [`crate::collision::tile_collision`] port models that here.
 ///
-/// The port's stand-in `TileCollision` is the axis-separated
-/// `collides_rect` walk (the zombie convention, `npc.rs::update_zombie`):
-/// a blocked axis zeroes that velocity component instead of the C#'s
-/// pixel-snap — the snap lands with the shared Collision port. The
-/// slope/wet/conveyor layers (`:92545-92578`) are unported engine work.
+/// The slope/wet/conveyor layers (`:92545-92578`) are unported engine
+/// work; this is the dry, no-slope path.
 pub fn nimbus_step(npc: &mut Npc, world: &World, player: &Player, rng: &mut UnifiedRandom) {
     angry_nimbus_ai(npc, world, player, rng);
     let (w, h) = npc.size();
-    let old_vx = npc.vx;
-    let old_vy = npc.vy;
-    // `Collision_MoveNormal` — the stand-in tile collision: a blocked
-    // axis zeroes its velocity (no bounce — 250 rides the NORMAL arm,
-    // not the Stardust Cell's 0.8 rebound `:92759-92773`).
-    if crate::player::collides_rect(world, npc.x + npc.vx, npc.y, w, h) {
+    // `:90473-90476` — the shared post-AI X dead-band (double f64
+    // compare): a sub-0.005 vx snaps to an exact stop.
+    if (npc.vx as f64) < 0.005 && (npc.vx as f64) > -0.005 {
         npc.vx = 0.0;
     }
-    if crate::player::collides_rect(world, npc.x, npc.y + npc.vy, w, h) {
-        npc.vy = 0.0;
-    }
-    // `Collision_MoveWhileDry` (`:92593-92596`) — the ceiling nudge:
-    // `Collision.up` means the tile walk found a solid directly above;
-    // the stand-in tests the row above the head. The 0.01f keeps the
-    // cloud pressed to the ceiling instead of stalling at vy 0.
-    if crate::player::collides_rect(world, npc.x, npc.y - 1.0, w, h) {
+    // `:92538` — oldVelocity, captured after the dead-band.
+    let old_vx = npc.vx;
+    let old_vy = npc.vy;
+    // `Collision_MoveNormal` (`:92723-92726`) — the shared
+    // `Collision.TileCollision` port with `fall = true` (aiStyle 49,
+    // `:92952-92955`) passed as BOTH `fallThrough` and `fall2`
+    // (`:92725`): solid-top/platform tiles do not stop the descent, and
+    // `up` is set only when an UPWARD move is blocked.
+    let tc =
+        crate::collision::tile_collision(world, [npc.x, npc.y], [npc.vx, npc.vy], w, h, true, true);
+    npc.vx = tc.vel[0];
+    npc.vy = tc.vel[1];
+    // `Collision_MoveWhileDry` (`:92593-92596`) — the ceiling nudge; the
+    // 0.01f keeps the cloud pressed to the ceiling instead of stalling
+    // at vy 0.
+    if tc.up {
         npc.vy = 0.01;
     }
     // `:92597-92604` — the collide latches compare oldVelocity.

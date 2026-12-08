@@ -197,8 +197,10 @@ pub(crate) fn fighter_core_step(
         // `:57369` — the shared selection (the S1-D-3p candidate seam).
         let cand = crate::npc_target::session_candidate_for(player, npc.kind);
         crate::npc_target::target_closest(npc, world, &[cand], true, 3, 0);
-        // BUG-07's lockstep write (the walker_step_fighter convention).
-        npc.sprite_dir = npc.facing;
+        // `:57369` — no `spriteDirection` write on the chase tick:
+        // `SetTargetTrackingValues` (`:77744-77780`) touches only
+        // direction/directionY/targetRect/netUpdate; the display flip rides
+        // FindFrame's own grounded write (`:68649-68656`).
         // `:57370-57373` — the directionY refresh.
         if npc.direction_y > 0 && player.center().1 <= npc.y + h {
             npc.direction_y = -1;

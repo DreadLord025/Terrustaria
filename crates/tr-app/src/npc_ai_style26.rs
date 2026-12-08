@@ -5,14 +5,22 @@
 //! were run on this branch; the witness tests below are written, not
 //! executed).
 //!
-//! **WIRED (W4-d25 STYLE-26 wiring):** all three kinds land with their
-//! `SetDefaults` rows and ride the axis' 26 arm through
+//! **WIRED (W4-d25 STYLE-26 wiring):** Unicorn 86 and Wolf 155 land
+//! with their `SetDefaults` rows and ride the axis' 26 arm through
 //! `npc.rs::ai_026_gallop_family` (the wet stamp, the session-player
 //! candidate, the gravity/collision tail + `unicorn_stuck_x` latch).
-//! The Tumbleweed's 546-only ctx inputs (the wind/zone stamps + the
-//! same-type sibling scan) ride the sim pre-pass (`world_sim/npcs.rs`,
-//! the `twin_time_lefts` carrier convention); the 86/155 paths never
-//! read them.
+//! The 86/155 paths never read the 546-only ctx inputs.
+//!
+//! **NOT WIRED (audit c0793 F2):** the Tumbleweed 546 does NOT ride this
+//! module — `NpcKind::Tumbleweed` dispatches to
+//! `npc_ai_unicorn::unicorn_step` (`npc.rs`), whose copy is fed
+//! by the `world_sim/npcs.rs` `tumbler_siblings` pre-pass. The 546
+//! branches here (and their witness tests) are therefore unreachable in
+//! production: they are a parity transcription of `NPC.cs`, kept only so
+//! the shared core stays a faithful 1:1. Do not "fix" a 546 behaviour
+//! here expecting it to change the game — and if the dispatch is ever
+//! moved back to this module, delete the `npc_ai_unicorn.rs` copy in the
+//! same change (two transcriptions guarantee drift).
 //!
 //! ## Family census (`SetDefaults` `aiStyle = 26` rows, whole-file grep)
 //!
@@ -43,11 +51,12 @@
 //!   (`npc.rs::update_stardust_spider_small` /
 //!   `update_nebula_beast`, M4-EVENT-9; their deviation notes ride
 //!   those fns). Census-noted, NOT re-ported here.
-//! All three kinds are ported (the Unicorn rows mirror W4-d35 batch C
-//! 6ed8c22f verbatim — protocol 440, the merge keep-one; the Wolf takes
-//! port-local 355; the Tumbleweed keeps its vanilla 546). The fn stays
-//! pure, keyed on the vanilla type (`cs_id`), so the axis arm routes
-//! all three through one call.
+//! All three kinds are transcribed (the Unicorn rows mirror W4-d35 batch
+//! C 6ed8c22f verbatim — protocol 440, the merge keep-one; the Wolf
+//! takes port-local 355; the Tumbleweed keeps its vanilla 546). The fn
+//! stays pure, keyed on the vanilla type (`cs_id`); today only the 86/155
+//! axis arm reaches it (see the NOT WIRED note above), so the 546 arm is
+//! dead until the dispatch moves here.
 //!
 //! ## The machine (the shared core, verbatim)
 //!
@@ -249,7 +258,9 @@ fn sign_f(v: f32) -> i32 {
 }
 
 /// `AI_026_Unicorns` (`NPC.cs:62366-62924`) for Unicorn 86 / Wolf 155
-/// / Tumbleweed 546, one fixed step. RNG-free on these paths; the
+/// / Tumbleweed 546, one fixed step. Only 86/155 are reachable in
+/// production (the 546 arm is exercised by this module's unit witnesses
+/// only — see the NOT WIRED note above). RNG-free on these paths; the
 /// caller owns the walk integration tail (the module writes the
 /// step-up's position.Y lift only, verbatim).
 pub fn ai_style26(ty: i32, npc: &mut Npc, world: &World, ctx: &Ai26Ctx) -> Ai26Effects {
@@ -346,7 +357,13 @@ pub fn ai_style26(ty: i32, npc: &mut Npc, world: &World, ctx: &Ai26Ctx) -> Ai26E
             fx.sounds.push((3, 11, cx, cy));
         }
     }
-    // `:62570-62580` — the 546 desert gate.
+    // `:62570-62580` — the 546 desert gate. The C# re-reads
+    // `Main.player[this.target].ZoneDesert` after `TargetClosest`, so the
+    // inner test sees the NEW target's zone. The port's `TargetCandidate`
+    // carries no zone and there is one session player, so `TargetClosest`
+    // can only re-pick that slot and `ctx.zone_desert` is already the new
+    // target's value (audit c0793 B3: a multi-slot slice would need a
+    // per-candidate zone field).
     if ty == 546 && !ctx.zone_desert {
         let num9 = npc.facing;
         target_closest(npc, world, ctx.players, true, 26, ctx.ticker);
