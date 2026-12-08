@@ -35,11 +35,13 @@ use crate::npc::Npc;
 use crate::ui::{text, tooltip, UiPulse};
 
 /// `Main.cs:42874-42875`: the 1x1 world-pixel mouse rect
-/// (`Main.MouseScreen + Main.screenPosition` under the world zoom).
+/// (`Main.MouseScreen + Main.screenPosition` under the world zoom); the
+/// `Rectangle` is built with `(int)vector.X`/`(int)vector.Y`, so both
+/// coordinates are truncated here.
 pub fn mouse_world_point(mouse: Vec2, camera: Vec2, zoom: f32, screen: Vec2) -> Vec2 {
     Vec2::new(
-        (mouse.x - screen.x * 0.5) / zoom + camera.x,
-        (mouse.y - screen.y * 0.5) / zoom + camera.y,
+        ((mouse.x - screen.x * 0.5) / zoom + camera.x) as i32 as f32,
+        ((mouse.y - screen.y * 0.5) / zoom + camera.y) as i32 as f32,
     )
 }
 
@@ -171,10 +173,12 @@ pub fn hovered_npc(npcs: &[Npc], mouse_world: Vec2) -> Option<usize> {
         }
         let owned = n.offset_clone();
         let r = npc_hover_rect(&owned);
+        // `Rectangle.Intersects` (`:43016`) — the 1x1 mouse rect against
+        // the frame box; the right/bottom edges are exclusive.
         mouse_world.x >= r[0]
-            && mouse_world.x <= r[0] + r[2]
+            && mouse_world.x < r[0] + r[2]
             && mouse_world.y >= r[1]
-            && mouse_world.y <= r[1] + r[3]
+            && mouse_world.y < r[1] + r[3]
     })
 }
 
