@@ -56,13 +56,9 @@ fn check_block_bytes(data_len: usize, width: i32, height: i32, bytes_per_block: 
     let (bx, by) = block_counts(width, height);
     let need = bx as usize * by as usize * bytes_per_block;
     if data_len < need {
-        bail_short(data_len, need);
+        return Err(anyhow!("short DXT data: have {data_len}, need {need}"));
     }
     Ok(())
-}
-
-fn bail_short(have: usize, need: usize) -> ! {
-    panic!("short DXT data: have {have}, need {need}")
 }
 
 // DxtUtil.DecompressDxt1
