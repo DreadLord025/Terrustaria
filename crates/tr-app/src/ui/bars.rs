@@ -198,32 +198,11 @@ fn bar_class(kind: NpcKind) -> BarClass {
         | NpcKind::DD2LanePortal
         | NpcKind::CultistBossClone
         | NpcKind::DungeonGuardian => BarClass::Never,
-        // Every other boss rides `CommonBossBigProgressBar`; its head lookup
-        // is the validity gate (a boss with no head row draws nothing).
-        NpcKind::KingSlime
-        | NpcKind::EyeOfCthulhu
-        | NpcKind::QueenBee
-        | NpcKind::SkeletronHead
-        | NpcKind::WallOfFlesh
-        | NpcKind::TheDestroyer
-        | NpcKind::SkeletronPrime
-        | NpcKind::Plantera
-        | NpcKind::DukeFishron
-        | NpcKind::EmpressOfLight
-        | NpcKind::HallowBoss
-        | NpcKind::QueenSlimeBoss
-        | NpcKind::AncientCultist
-        | NpcKind::MourningWood
-        | NpcKind::Pumpking
-        | NpcKind::Everscream
-        | NpcKind::IceQueen
-        | NpcKind::SantaNK1
-        | NpcKind::DD2DarkMage
-        | NpcKind::DD2DarkMageT3
-        | NpcKind::DD2OgreT2
-        | NpcKind::DD2OgreT3
-        | NpcKind::DD2Betsy => BarClass::Common,
-        _ => BarClass::Never,
+        // Every other NPC rides `CommonBossBigProgressBar` (the C# default,
+        // `BigProgressBarSystem.cs:214-218`); its head lookup is the validity
+        // gate (`CommonBossBigProgressBar.cs:22-29`), so a kind with no head
+        // row draws nothing.
+        _ => BarClass::Common,
     }
 }
 
@@ -242,10 +221,10 @@ pub fn select_boss(
     let deerclops_rect = Rect::inflated(screen_top_left, screen_size, 960.0);
     let mut best: Option<(f32, BossBar)> = None;
     for n in npcs {
-        // The port's liveness convention is `hp > 0` (`Npc::can_be_chased_by`).
-        if n.hp <= 0 {
-            continue;
-        }
+        // `BigProgressBarSystem.cs:188` only tests `nPC.active`; the port's
+        // npc list holds active NPCs (the death retain sweeps the corpses), so
+        // no extra `hp` gate here - the bar may outlive HP 0 by the death
+        // tick, like the C#.
         let (w, h) = n.size();
         if !track.intersects(n.x, n.y, w, h) {
             continue;
@@ -627,11 +606,12 @@ fn draw_fancy_bar_inner(
     if let Some(frame_uv) = uv(srcs[3]) {
         r.push_ui_sprite(vector, [srcs[3][2], srcs[3][3]], frame_uv, TEXT_COLOR);
     }
-    // 6. icon (`:52`/`:114`): the selected `NPC_Head_Boss_N` sheet centred on
-    //    `vector + (4, 20) + (26, 28) / 2` — the C# literal, NOT
-    //    `barIconFrame.Size()/2` (plan Uncertainty 9) — with the runtime
-    //    `Size()` (`Utils.cs:1364-1367`) as the draw origin. A missing sheet
-    //    falls back to the old `ui_boss_head` (King Slime).
+    // 6. icon (`:52`/`:114`): the selected `NPC_Head_Boss_N` sheet centred
+    //    on `vector + (4, 20) + (26, 28) / 2` for the 4-arg path (`:52`, the
+    //    C# literal) and on `vector + (4, 20) + Size() / 2` for the 7-arg
+    //    shield path (`:114`); the runtime `Size()` (`Utils.cs:1364-1367`) is
+    //    the draw origin in both. A missing sheet falls back to the old
+    //    `ui_boss_head` (King Slime).
     let head = (head_index >= 0)
         .then(|| {
             lookups
@@ -644,7 +624,18 @@ fn draw_fancy_bar_inner(
         .or(lookups.ui_boss_head);
     if let Some(head) = head {
         let size = [head.width as f32, head.height as f32];
-        let center = icon_center(screen);
+        // `:52` (4-arg) centres on the `(26, 28) / 2` literal; the 7-arg
+        // shielded overload (`:114`) centres on `barIconFrame.Size() / 2`, so
+        // its draw position is `vector + (4, 20) + Size()/2` and the sheet's
+        // top-left lands at `vector + (4, 20)` for any sheet size.
+        let center = if shield.is_some() {
+            [
+                vector[0] + 4.0 + size[0] / 2.0,
+                vector[1] + 20.0 + size[1] / 2.0,
+            ]
+        } else {
+            icon_center(screen)
+        };
         let top_left = [center[0] - size[0] / 2.0, center[1] - size[1] / 2.0];
         if let Some(icon_uv) = lookups.hud_uv(Some(&head)) {
             r.push_ui_sprite(top_left, size, icon_uv, TEXT_COLOR);
@@ -780,7 +771,9 @@ pub fn frame_origin(screen: Vec2) -> [f32; 2] {
 
 pub fn icon_center(screen: Vec2) -> [f32; 2] {
     let vector = frame_origin(screen);
-    // `vector + (new Vector2(4f, 20f) + new Vector2(26f, 28f) / 2f)` (`:52`).
+    // `vector + (new Vector2(4f, 20f) + new Vector2(26f, 28f) / 2f)` (`:52`) -
+    // the 4-arg path only; the shielded overload centres on the sheet size
+    // instead (`:114`, see `draw_fancy_bar_inner`).
     [
         vector[0] + 4.0 + 26.0 / 2.0,
         vector[1] + 20.0 + 28.0 / 2.0,

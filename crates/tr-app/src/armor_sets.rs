@@ -187,7 +187,7 @@ pub const SETS: &[ArmorSetRow] = &[
         head: 1210,
         body: 1213,
         legs: 1214,
-        primary: PrimaryPart::Head,
+        primary: PrimaryPart::None,
         flags: &[SetFlag::OnHitPetal],
     },
     ArmorSetRow {
@@ -196,7 +196,7 @@ pub const SETS: &[ArmorSetRow] = &[
         head: 1211,
         body: 1213,
         legs: 1214,
-        primary: PrimaryPart::Head,
+        primary: PrimaryPart::None,
         flags: &[SetFlag::OnHitPetal],
     },
     ArmorSetRow {
@@ -205,7 +205,7 @@ pub const SETS: &[ArmorSetRow] = &[
         head: 1212,
         body: 1213,
         legs: 1214,
-        primary: PrimaryPart::Head,
+        primary: PrimaryPart::None,
         flags: &[SetFlag::OnHitPetal],
     },
     // F4-S1 — `:463-465` Benefits.Palladium: the three head variants
@@ -217,7 +217,7 @@ pub const SETS: &[ArmorSetRow] = &[
         head: 1205,
         body: 1208,
         legs: 1209,
-        primary: PrimaryPart::Head,
+        primary: PrimaryPart::None,
         flags: &[SetFlag::OnHitRegen],
     },
     ArmorSetRow {
@@ -226,7 +226,7 @@ pub const SETS: &[ArmorSetRow] = &[
         head: 1206,
         body: 1208,
         legs: 1209,
-        primary: PrimaryPart::Head,
+        primary: PrimaryPart::None,
         flags: &[SetFlag::OnHitRegen],
     },
     ArmorSetRow {
@@ -235,7 +235,7 @@ pub const SETS: &[ArmorSetRow] = &[
         head: 1207,
         body: 1208,
         legs: 1209,
-        primary: PrimaryPart::Head,
+        primary: PrimaryPart::None,
         flags: &[SetFlag::OnHitRegen],
     },
     // F4-S1 — `:469-471` Benefits.Titanium: the three head variants
@@ -247,7 +247,7 @@ pub const SETS: &[ArmorSetRow] = &[
         head: 1215,
         body: 1218,
         legs: 1219,
-        primary: PrimaryPart::Head,
+        primary: PrimaryPart::None,
         flags: &[SetFlag::OnHitTitaniumStorm],
     },
     ArmorSetRow {
@@ -256,7 +256,7 @@ pub const SETS: &[ArmorSetRow] = &[
         head: 1216,
         body: 1218,
         legs: 1219,
-        primary: PrimaryPart::Head,
+        primary: PrimaryPart::None,
         flags: &[SetFlag::OnHitTitaniumStorm],
     },
     ArmorSetRow {
@@ -265,7 +265,7 @@ pub const SETS: &[ArmorSetRow] = &[
         head: 1217,
         body: 1218,
         legs: 1219,
-        primary: PrimaryPart::Head,
+        primary: PrimaryPart::None,
         flags: &[SetFlag::OnHitTitaniumStorm],
     },
     // `:416` — Benefits.Fossil.
