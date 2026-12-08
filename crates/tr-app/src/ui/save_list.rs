@@ -234,7 +234,10 @@ pub fn list_worlds(
             reals.push(world_entry(&path, active_player));
         }
         // `Main.WorldList.Sort(Main.WorldListSortMethod)` (`Main.cs:3984`):
-        // `data1.Name.CompareTo(data2.Name)` (`Main.cs:3999`).
+        // `data1.Name.CompareTo(data2.Name)` (`Main.cs:3999`). `.CompareTo` is
+        // culture-sensitive; the port compares ordinal `str` order — a
+        // deliberate deviation (no locale collation is available here; the
+        // resource-pack and bestiary sorts take the same route).
         reals.sort_by(|a, b| a.name.cmp(&b.name));
     }
     let mut out = Vec::with_capacity(fake_count + reals.len());
@@ -495,20 +498,25 @@ pub fn list_players(
 }
 
 /// `Main.EraseWorld` (`Main.cs:4796-4813`; the mode-9 Yes branch calls it,
-/// `Main.cs:49681-49683`): removes `<path>`, `<path>.trplayer`, `<path>.map`
-/// and the port's `<path>.trfav` favourite stand-in (`persist.rs:19-28`).
-/// Missing files are ignored. Vanilla moves the `.wld` and its `.bak`/`.bak2..9`
-/// files to the recycle bin (`Main.cs:4799-4808`) — the port has neither,
-/// documented deviation. Vanilla's favourites live in the central
-/// `LocalFavoriteData` (so erasing a world does not touch another world's
-/// favourite), but the port's stand-in is a per-file marker: dropping it with
-/// the world prevents a same-named replacement from inheriting the star and
-/// the blocked delete click (K5-13).
+/// `Main.cs:49681-49683`): moves the `.wld` and its `.bak`/`.bak2..9` files to
+/// the recycle bin inside a `try { ... } catch { }` (`Main.cs:4798-4814`) — a
+/// locked file never aborts the remaining moves and the error is swallowed.
+/// Deliberate deviations: the port has no recycle bin, and it additionally
+/// removes `<path>.trplayer`, `<path>.map` and its own `<path>.trfav` favourite
+/// stand-in (`persist.rs:19-28`). Vanilla leaves the `.map`/`.trplayer` alone;
+/// the port's `.trfav` is the per-file replacement for the central
+/// `LocalFavoriteData`, so dropping it with the world prevents a same-named
+/// replacement from inheriting the star and the blocked delete click (K5-13).
+/// Missing files are ignored and every per-file error is swallowed, matching
+/// the source's catch; the `Result` stays for the callers, which still see
+/// `Ok(())` unless they choose differently later.
 pub fn erase_world(path: &Path) -> std::io::Result<()> {
-    delete_if_exists(path)?;
-    delete_if_exists(&persist::player_path(path))?;
-    delete_if_exists(&persist::map_path(path))?;
-    delete_if_exists(&path.with_extension("trfav"))?;
+    // `Main.cs:4798-4814`'s `try { ... } catch { }`: best-effort, no early
+    // abort on a permission/lock error, like the source.
+    let _ = delete_if_exists(path);
+    let _ = delete_if_exists(&persist::player_path(path));
+    let _ = delete_if_exists(&persist::map_path(path));
+    let _ = delete_if_exists(&path.with_extension("trfav"));
     Ok(())
 }
 
@@ -620,7 +628,10 @@ fn delete_if_exists(path: &Path) -> std::io::Result<()> {
 /// x.GetFileName()`. `LastPlayed` is live from the `.plr` tail
 /// (`PlayerFileData.cs:38`), so the recency key sorts between favourite and
 /// name; the filename tie-break is still the insertion order (`F10`, out of
-/// this cluster), so the stable sort keeps that order on a full tie.
+/// this cluster), so the stable sort keeps that order on a full tie. The name
+/// key compares ordinal `str` order where the C# `orderby` uses
+/// culture-sensitive `CompareTo` — a deliberate deviation (no locale collation
+/// is available here).
 pub fn sort_players(players: &mut [PlayerEntry]) {
     players.sort_by(|a, b| {
         b.is_favorite
@@ -641,7 +652,9 @@ pub fn sort_players(players: &mut [PlayerEntry]) {
 /// fallback from `world_entry`), so the chain matches the source exactly.
 /// The filename tie-break compares the path's file name (`FileData.GetFileName`,
 /// `FileData.cs:32-34`); `None` (a fake entry) sorts first, keeping the
-/// prepend order on ties.
+/// prepend order on ties. The `ThenBy(x => x.Name)` key compares ordinal `str`
+/// order where the C# `ThenBy` uses culture-sensitive `CompareTo` — a
+/// deliberate deviation (no locale collation is available here).
 pub fn sort_worlds(worlds: &mut [WorldEntry], active_is_creative: bool) {
     worlds.sort_by(|a, b| {
         joinable_by_creative(active_is_creative, b.difficulty)
