@@ -229,8 +229,10 @@ pub fn group_panel_color(element_index: usize) -> [u8; 4] {
 /// tint documents for `MultiplyRGBA(Color.Black)`).
 pub fn row_color(element_index: usize) -> [u8; 4] {
     let c = group_panel_color(element_index);
+    // `MultiplyRGBA(new Color(111, 111, 111))`: the 3-arg `Color` ctor has
+    // A = 255, so `MultiplyRGBA` preserves the alpha (`Utils.cs:1995-1998`).
     let f = |x: u8| ((x as u32 * 111) / 255) as u8;
-    [f(c[0]), f(c[1]), f(c[2]), f(c[3])]
+    [f(c[0]), f(c[1]), f(c[2]), c[3]]
 }
 
 /// `CreateBindingGroup`'s title key (`:357-375`): group 0 splits gameplay
@@ -427,6 +429,9 @@ pub struct ManageControlsState {
     /// (`UIManageControls.cs:744`/`:780`): `click_screen` records the cue, the
     /// host drains it through [`Self::take_click_cue`].
     pub click_cue: bool,
+    /// The trigger the last accepted bind wrote (`PlayerInput.cs:1646-1652`
+    /// writes only that one row). Consumed by [`Self::sync_action_binds`].
+    pub last_bound: Option<&'static str>,
 }
 
 impl Default for ManageControlsState {
@@ -455,6 +460,7 @@ impl ManageControlsState {
             slider_lock: None,
             back_was_hover: false,
             click_cue: false,
+            last_bound: None,
         }
     }
 
@@ -592,33 +598,39 @@ impl ManageControlsState {
         } else {
             *list = vec![key.to_string()]; // `:1652`
         }
+        self.last_bound = Some(bind);
         self.fix_derped_rebinds();
     }
 
     /// `CheckRebindingProcessKeyboard` writes the live
     /// `PlayerInput.CurrentProfile.KeyStatus` (`PlayerInput.cs:1646-1652`) —
-    /// the table `Processkey` reads immediately. The port keeps that live
-    /// table in `settings.keybinds`/`App.keybinds`, so push the keyboard
-    /// gameplay rows back after every accepted bind. Returns whether a row
-    /// changed (the caller then re-seeds `App.keybinds`).
+    /// the table `Processkey` reads immediately — for the ONE rebound trigger.
+    /// The port keeps that live table in `settings.keybinds`/`App.keybinds`,
+    /// so push only the row [`Self::bind_key`] changed; rewriting every row
+    /// would clobber config binds that legitimately differ from the
+    /// boot-seeded profile (and clears the unseeded `Throw`). Returns whether
+    /// a row changed (the caller then re-seeds `App.keybinds`).
     pub fn sync_action_binds(
         &self,
         out: &mut [String; crate::input_map::BIND_COUNT],
     ) -> bool {
-        let cur = self.registry.current();
-        let mut changed = false;
-        for &(bind, action) in &ACTION_BINDS {
-            let name = cur.input_modes[0]
-                .get(bind)
-                .and_then(|keys| keys.first())
-                .cloned()
-                .unwrap_or_default();
-            if out[action.index()] != name {
-                out[action.index()] = name;
-                changed = true;
-            }
+        let Some(bind) = self.last_bound else {
+            return false;
+        };
+        let Some(&(_, action)) = ACTION_BINDS.iter().find(|(b, _)| *b == bind) else {
+            return false;
+        };
+        let name = self.registry.current().input_modes[0]
+            .get(bind)
+            .and_then(|keys| keys.first())
+            .cloned()
+            .unwrap_or_default();
+        if out[action.index()] != name {
+            out[action.index()] = name;
+            true
+        } else {
+            false
         }
-        changed
     }
 
     /// `PlayerInput.FixDerpedRebinds` (`PlayerInput.cs:1541-1587`): the
@@ -714,6 +726,11 @@ impl ManageControlsState {
             return;
         }
         let Some(bind) = self.slider_lock else { return };
+        // `UIKeybindingSliderItem.cs:87`: the held-pointer write requires
+        // `AllowEditing`; the lock itself is still acquired.
+        if !self.registry.current().allow_editing {
+            return;
+        }
         let Some(row) = content.rows.iter().find(|r| r.bind == bind) else {
             return;
         };
@@ -857,6 +874,11 @@ impl ManageControlsState {
     /// uses the CONSTANT 0.35 deadzone, the other five the profile's
     /// `InterfaceDeadzoneX`. `stick_x` is the caller's gamepad poll.
     pub fn step_deadzone_slider(&mut self, sp: &str, stick_x: f32) -> bool {
+        // `UIKeybindingSliderItem.cs:96`: the gamepad step runs only while
+        // `AllowEditing`.
+        if !self.registry.current().allow_editing {
+            return false;
+        }
         let cur = self.registry.current_mut();
         let deadzone = if sp == "sp4" {
             0.35
@@ -897,6 +919,9 @@ impl ManageControlsState {
     /// `HandleSliderHorizontalInput` form — deadzone = `InterfaceDeadzoneX`,
     /// sensitivity = the 0.5 default.
     pub fn step_radial_hold(&mut self, stick_x: f32) {
+        if !self.registry.current().allow_editing {
+            return;
+        }
         let deadzone = self.registry.current().interface_deadzone_x;
         let f = handle_slider_horizontal_input(
             self.radial_hold_fraction(),
@@ -932,6 +957,9 @@ impl ManageControlsState {
     /// actually moved, the cooldown re-arms to 8 and the CD moves ONE tick
     /// toward the step, clamped 4..12.
     pub fn step_inventory_move(&mut self, stick_x: f32) {
+        if !self.registry.current().allow_editing {
+            return;
+        }
         if self.inv_move_option_cd > 0 {
             self.inv_move_option_cd -= 1;
         }
@@ -1713,6 +1741,15 @@ pub fn draw_screen(
             [g.panel[0], g.panel[1], g.panel[2], g.panel[3]],
             crate::ui::color::tint(row_color(g.index)),
         );
+        // `UIPanel.DrawSelf` also draws the border (`UIPanel.cs:68-77`); the
+        // group panels are plain `new UIPanel()` with the black default.
+        crate::ui::panel::draw_panel(
+            r,
+            lookups,
+            lookups.ui_panel_border,
+            [g.panel[0], g.panel[1], g.panel[2], g.panel[3]],
+            [0.0, 0.0, 0.0, 1.0],
+        );
         let key = group_title_menu_index(g.index, state.active_mode());
         if let Some(menu) = key {
             let text = crate::lang::menu(menu);
@@ -1766,7 +1803,7 @@ pub fn draw_screen(
         l.scrollbar,
         view,
         max_view,
-        state.scroll,
+        scroll,
         true,
         lookups.ui_scrollbar_blue,
         // `UIScrollbar.cs:122`: the handle alpha is 1.0 only while hovered or
@@ -2046,8 +2083,11 @@ pub fn click_screen(
     if crate::ui::in_rect(mouse, l.scrollbar) {
         let view = list_view(l.list).max(1.0);
         let max_view = content.height.max(view);
+        // `UIScrollbar.ViewPosition` self-clamps on every `SetView`
+        // (`UIScrollbar.cs:72-78`); the hit-test must use that value.
+        let scroll = state.scroll.clamp(0.0, scroll_max(&content, l.list));
         let handle =
-            crate::ui::panel::scrollbar_handle_at(l.scrollbar, view, max_view, state.scroll);
+            crate::ui::panel::scrollbar_handle_at(l.scrollbar, view, max_view, scroll);
         if crate::ui::in_rect(mouse, handle) {
             // `UIScrollbar.cs:130-136`: a press ON the handle arms the drag.
             state.scroll_drag = Some((mouse.y - handle[1]).clamp(0.0, handle[3]));
@@ -2104,11 +2144,15 @@ pub fn click_screen(
                     return None;
                 }
                 let value = crate::ui::sliders::value_bar_value(bar, mouse.x);
-                match row.bind {
-                    "sp18" => state.set_radial_hold_fraction(value),
-                    "sp19" => state.set_inventory_move_fraction(value),
-                    sp => {
-                        state.set_deadzone_slider(sp, value);
+                // `UIKeybindingSliderItem.cs:87`: the value write needs
+                // `AllowEditing`; `:83-95` still acquires `rightLock`.
+                if state.registry.current().allow_editing {
+                    match row.bind {
+                        "sp18" => state.set_radial_hold_fraction(value),
+                        "sp19" => state.set_inventory_move_fraction(value),
+                        sp => {
+                            state.set_deadzone_slider(sp, value);
+                        }
                     }
                 }
                 // `:84-95`: the in-bar press grabs `rightLock`, so the value
