@@ -372,13 +372,13 @@ fn can_place_padded(
     true
 }
 
-/// `ChestsInJungleShrines` + the underground gold chests (`:17211+`): the
-/// shrine spots take the chests first, then the cave floors in the cavern
-/// layer scatter the rest (the count `maxTilesX / 40` shape). S1-A-4: the
-/// shrine arm draws the C#'s per-spot sequence — the jungle item
-/// (`GetNextJungleChestItem`, `:10170-10196`), the `Next(2)` x-jitter
-/// (`:17220`) — and both arms stock inline through the hook, exactly
-/// `AddBuriedChest`'s shape.
+/// `ChestsInJungleShrines` (`WorldGen.cs:17211-17244`): only the shrine
+/// spots take chests, through the faithful `AddBuriedChest` floor scan plus
+/// the C# carve-and-retry fallback. The cave/buried chests are the separate
+/// `UndergroundHousesAndBuriedChests` pass (`:16971+`, ported by
+/// `mini_biomes::pass_cave_houses`); this pass places nothing else. S1-A-4:
+/// per spot it draws the jungle item (`GetNextJungleChestItem`,
+/// `:10170-10196`) and the `Next(2)` x-jitter (`:17220`).
 pub(crate) fn pass_chests(
     world: &mut World,
     shrine_spots: &[(i32, i32)],
@@ -392,54 +392,57 @@ pub(crate) fn pass_chests(
         // stream per attempted spot, before the placement.
         let main = get_next_jungle_chest_item(jungle_cycle, rng);
         let jitter = rng.range(0, 2);
-        let cx = *x + jitter;
-        let cy = *y + 1;
         let style = 10; // `chestStyle: 10` (`:17220`) — the jungle chest.
-        if place_chest(world, cx, cy, style) {
-            super::chest_stock::stock_placed_chest(
+        // `:17220`: `AddBuriedChest(JChestX[i] + Next(2), JChestY[i], …)` —
+        // the faithful floor scan, not the raw 2×2 writer.
+        if add_buried_chest(
+            world,
+            *x + jitter,
+            *y,
+            main,
+            false,
+            style,
+            false,
+            true,
+            true,
+            stock.as_deref_mut(),
+            rng,
+        ) {
+            placed += 1;
+        } else {
+            // `:17222-17228`: carve the 3×3 `JChestX-1..+1 × JChestY..+2`
+            // pocket, `:17229-17238` reset the 3×4 slope/half-brick, then
+            // retry from the shrine centre (`:17240`).
+            for px in (*x - 1)..=(*x + 1) {
+                for py in *y..=(*y + 2) {
+                    if let Some(t) = world.tile_mut(px, py) {
+                        t.flags &= !FLAG_ACTIVE;
+                    }
+                }
+            }
+            for px in (*x - 1)..=(*x + 1) {
+                for py in *y..=(*y + 3) {
+                    if let Some(t) = world.tile_mut(px, py) {
+                        t.set_slope(0);
+                        t.flags &= !FLAG_HALF_BRICK;
+                    }
+                }
+            }
+            if add_buried_chest(
                 world,
-                stock.as_deref_mut(),
-                rng,
-                cx,
-                cy,
-                style,
-                TILE_CHEST,
+                *x,
+                *y,
                 main,
                 false,
-            );
-            placed += 1;
-        }
-    }
-    let scattered = (world.width / 40).max(4);
-    for _ in 0..scattered {
-        let x = rng.range(40, world.width - 40);
-        let y = rng.range(world.world_surface as i32 + 30, world.height - 220);
-        // The floor scan: the air above a solid non-chest tile.
-        if !world.tile(x, y).is_some_and(|t| !t.active()) {
-            continue;
-        }
-        let below = world.tile(x, y + 1).is_some_and(|t| {
-            t.active() && crate::tiledata::TILE_SOLID.has(t.kind) && t.kind != TILE_CHEST
-        });
-        if !below {
-            continue;
-        }
-        // `AddBuriedChest(num6, num7, 0, false, -1, false, 0)` (`:17024`) —
-        // the plain gold-chest arm: main item 0, the `num9` default.
-        let style = resolved_chest_style(-1, 0, y, world.world_surface);
-        if place_chest(world, x, y, style) {
-            super::chest_stock::stock_placed_chest(
-                world,
+                style,
+                false,
+                true,
+                true,
                 stock.as_deref_mut(),
                 rng,
-                x,
-                y,
-                style,
-                TILE_CHEST,
-                0,
-                false,
-            );
-            placed += 1;
+            ) {
+                placed += 1;
+            }
         }
     }
     placed
@@ -448,7 +451,7 @@ pub(crate) fn pass_chests(
 /// `DemonAndCrimsonAltars` (`WorldGen.cs:15750-15800`): the count
 /// `tiles × 3.3e-6`, the 3×2 altar 26 placed in the cavern band, skipping
 /// the middle 10 % of the world and the ocean bands; the style rides the
-/// evil flavour (the frame_y `18 · style`).
+/// evil flavour in the X stride (`Place3x2`'s `frameX = 54 · style`).
 pub(crate) fn pass_altars(world: &mut World, crimson: bool, rng: &mut super::Rng) -> u32 {
     let count = ((world.width as f64 * world.height as f64) * 3.3e-6) as i32;
     let mut placed = 0u32;
@@ -458,7 +461,8 @@ pub(crate) fn pass_altars(world: &mut World, crimson: bool, rng: &mut super::Rng
     let x_hi = (world.width - 3 - 280).max(x_lo + 1);
     let keep_mid_band = world.width > 1200;
     for _ in 0..count {
-        for _ in 0..100 {
+        // `:15768`: the C# retries each altar up to 10 000 spots.
+        for _ in 0..10000 {
             let x = rng.range(x_lo, x_hi);
             // `:15759-15762`: the middle 10 % band is excluded.
             let mid0 = (world.width as f64 * 0.45) as i32;
@@ -472,10 +476,20 @@ pub(crate) fn pass_altars(world: &mut World, crimson: bool, rng: &mut super::Rng
                 return placed;
             }
             let y = rng.range(y_lo, y_hi);
-            // `Place3x2` (`WorldGen.cs`): the altar needs a solid floor
-            // under any of its feet and the body may carve the loose cells
-            // (the C# places into the cave walls freely).
-            let floor_ok = (0..3).any(|dx| {
+            // `:15798`: the C# vetoes a spot with another altar within 3
+            // tiles (`IsTileNearby(..., 26, 3)`).
+            if trap_is_tile_nearby(world, x, y, TILE_ALTAR, 3) {
+                continue;
+            }
+            // `Place3x2` (`:52092`): the 3×2 body must be clear of active
+            // tiles — the C# refuses to overwrite the cave wall.
+            let body_clear = (0..3)
+                .all(|dx| (0..2).all(|dy| !world.tile(x + dx, y + dy).is_some_and(|t| t.active())));
+            if !body_clear {
+                continue;
+            }
+            // `:52118`: `SolidTile2` under EACH of the three floor columns.
+            let floor_ok = (0..3).all(|dx| {
                 world
                     .tile(x + dx, y + 2)
                     .is_some_and(|t| t.active() && crate::tiledata::TILE_SOLID.has(t.kind))
@@ -488,8 +502,10 @@ pub(crate) fn pass_altars(world: &mut World, crimson: bool, rng: &mut super::Rng
                 let i = world.index(x + dx, y + dy);
                 let t = &mut world.tiles[i];
                 t.kind = TILE_ALTAR;
-                t.frame_x = (dx * 18) as i16;
-                t.frame_y = (dy * 18 + style * 36) as i16;
+                // `:52154`: the style lives in the X stride (`54 · style`);
+                // `frameY` is the row stride alone (`:52184`).
+                t.frame_x = (dx * 18 + style * 54) as i16;
+                t.frame_y = (dy * 18) as i16;
                 t.flags |= FLAG_ACTIVE;
             }
             placed += 1;
