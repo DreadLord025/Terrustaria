@@ -639,6 +639,27 @@ pub fn card_layout_for(
 /// inner, while `UIImage.DrawSelf` still draws the texture at its own size
 /// from that box's position.
 pub fn overlay_rects(icon: [f32; 4], has_been_played: bool) -> [[f32; 4]; 3] {
+    overlay_rects_impl(icon, has_been_played, icon[0] + icon[2])
+}
+
+/// The live draw's overlay rects: the same trio with the newly-generated badge
+/// anchored on the **card's inner right** — the C# appends it to the card
+/// panel, so `HAlign = 1` resolves against the card's inner width
+/// (`UIWorldListItem.cs:187-200`), not the icon's.
+pub fn overlay_rects_for(
+    card: [f32; 4],
+    icon: [f32; 4],
+    has_been_played: bool,
+) -> [[f32; 4]; 3] {
+    let inner = uistate::inner(card, CARD_PADDING);
+    overlay_rects_impl(icon, has_been_played, inner[0] + inner[2])
+}
+
+fn overlay_rects_impl(
+    icon: [f32; 4],
+    has_been_played: bool,
+    newly_right: f32,
+) -> [[f32; 4]; 3] {
     // The element box: 64x70 clamped to the 60x58 icon inner by the Fill
     // maxima. Resolved with the pre-clamped size so the alignment matches the
     // C# (`x += parentW*HAlign - W*HAlign` on the clamped W/H).
@@ -685,7 +706,7 @@ pub fn overlay_rects(icon: [f32; 4], has_been_played: bool) -> [[f32; 4]; 3] {
         // element box is `right - 24 + Left` (`UIElement.cs:319`); `DrawSelf`
         // then shrinks the 24x28 around its centre (`+24*0.125`, `+28*0.125`).
         [
-            icon[0] + icon[2] - 24.0 - 2.0
+            newly_right - 24.0 - 2.0
                 - if has_been_played { 24.0 } else { 0.0 }
                 + 24.0 * 0.125,
             icon[1] - 6.0 + 28.0 * 0.125,
@@ -695,9 +716,22 @@ pub fn overlay_rects(icon: [f32; 4], has_been_played: bool) -> [[f32; 4]; 3] {
     ]
 }
 
-// --- The created date ------------------------------------------------------------
+/// `UIImage.DrawSelf`'s `ImageScale` shrink (`UIImage.cs:87-98`) is draw-only:
+/// the element box — the hover `_dimensions` (`UIElement.cs:354-357`) — keeps
+/// the texture size (24x28 or 25x28). Recover it from the stored draw rect.
+fn unshrink_draw(r: [f32; 4]) -> [f32; 4] {
+    const SCALE: f32 = 0.75;
+    let w = r[2] / SCALE;
+    let h = r[3] / SCALE;
+    [
+        r[0] - w * (1.0 - SCALE) * 0.5,
+        r[1] - h * (1.0 - SCALE) * 0.5,
+        w,
+        h,
+    ]
+}
 
-/// `WorldFileData.GetWorldName(allowCropping: true)`'s crop width
+// --- The created date ------------------------------------------------------------/// `WorldFileData.GetWorldName(allowCropping: true)`'s crop width
 /// (`WorldFileData.cs:118`): `FontAssets.MouseText.Value.CreateCroppedText(
 /// text, 494f)`.
 pub const WORLD_NAME_CROP_WIDTH: f32 = 494.0;
@@ -1175,7 +1209,7 @@ fn draw_card(
     // The status overlays, children of the icon (`UIWorldListItem.cs:71-93`):
     // `IconCompletion` when the Moon Lord is down, `IconMixedSeed` when
     // `GetIcons().Count >= 2 && !ZenithWorld`.
-    let overlays = overlay_rects(c.icon, entry.has_been_played);
+    let overlays = overlay_rects_for(c.card, c.icon, entry.has_been_played);
     if entry.defeated_moon_lord {
         if let Some(sheet) = lookups.ui_icon_completion {
             push_whole(r, lookups, &sheet, overlays[0], [1.0; 4]);
@@ -1269,15 +1303,21 @@ fn draw_card(
     // The played-status icon, the card's last child (`:171-186`); it carries
     // hover handlers in the source but no click. K5-10: the newly-generated
     // badge shares the same right-hand label (`NewlyGeneratedMouseOver`/
-    // `HasPlayedMouseOver`, `:308-318`).
+    // `HasPlayedMouseOver`, `:308-318`). The C# hovers the UIImage *element*
+    // box (`ContainsPoint` over `_dimensions`, `UIElement.cs:354-357`);
+    // `ImageScale 0.75` only shrinks the sprite draw, so the test uses the
+    // un-shrunk element rect.
     if let Some(rect) = c.played_icon {
         if let Some(sheet) = lookups.ui_icon_played_before {
             push_whole(r, lookups, &sheet, rect, [1.0; 4]);
         }
     }
-    let status_label = if entry.newly_generated && in_rect(mouse, overlays[2]) {
+    let status_label = if entry.newly_generated && in_rect(mouse, unshrink_draw(overlays[2])) {
         Some(status_icon_label_key(true))
-    } else if c.played_icon.is_some_and(|r| in_rect(mouse, r)) {
+    } else if c
+        .played_icon
+        .is_some_and(|r| in_rect(mouse, unshrink_draw(r)))
+    {
         Some(status_icon_label_key(false))
     } else {
         None
