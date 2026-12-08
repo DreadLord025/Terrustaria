@@ -1726,8 +1726,9 @@ pub fn wall_frame_of(world: &World, x: i32, y: i32) -> Option<(u8, u8)> {
 /// framing stream when set (`TileFrame(i, j, resetFrame)` at `:80191` /
 /// `Framing.WallFrame(i, j, resetFrame)` at `:80204`), while the ring re-frames
 /// with the stored variants (the `TileFrame`/`WallFrame` calls at `:80180-80208`
-/// default to `resetFrame: false`). The square stays a radius-clamped superset
-/// of the C# 3×3 ring (the documented deviation in `docs/ANALYSIS.md`).
+/// default to `resetFrame: false`). The square stays a superset of the C#
+/// 3×3 ring; the edit callers pass radius 1-4, while the desert `CleanupArea`
+/// pass passes the whole hive radius (the C# loops the full rectangle).
 pub fn reframe_area(world: &mut World, cx: i32, cy: i32, radius: i32, reset: bool) -> Vec<crate::torch::TorchKill> {
     reframe_area_inner(world, cx, cy, radius, reset, true, true)
 }
@@ -1779,7 +1780,7 @@ fn reframe_area_inner(
     with_tiles: bool,
     with_walls: bool,
 ) -> Vec<crate::torch::TorchKill> {
-    let r = radius.clamp(1, 4);
+    let r = radius.max(1);
     let important = world.frame_important.clone();
     let mut tiles = Vec::new();
     let mut walls = Vec::new();

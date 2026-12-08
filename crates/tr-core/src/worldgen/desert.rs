@@ -67,9 +67,6 @@ const TILE_PILE: u16 = 187;
 const WALL_HARDENED_SAND: u16 = 216;
 /// `TileID.Sets.Clouds` (`TileID.cs:505`) — the surface scan skips these.
 const CLOUD_KINDS: [u16; 6] = [189, 196, 460, 717, 718, 719];
-/// `DesertDescription.RowHasInvalidTiles` rejects a row holding one of these
-/// (mud 59 / jungle grass 60 / ice 161 / snow 147 — `TileID.cs`).
-const INVALID_ROW_KINDS: [u16; 4] = [59, 60, 161, 147];
 /// The `DesertHive` FastRandom modifier (`DesertHive.cs:226`).
 const HIVE_MODIFIER: u64 = 57005;
 
@@ -245,10 +242,16 @@ impl DesertGeom {
         }
         let num6 = (surface.average() + surface.bottom(world_surface) as f64) as i32 / 2;
         let origin_y = num6 + rng.range(40, 60);
+        // `DesertDescription.cs:60-64`: the anniversary hive-top offset.
+        let num7 = if world.seeds.contains(SeedFlags::TENTH_ANNIVERSARY) {
+            (20.0 * num) as i32
+        } else {
+            0
+        };
         Self {
             combined: Rect::new(origin_x, num6, num4, origin_y + num5 - num6),
-            hive: Rect::new(origin_x, origin_y, num4, num5),
-            desert: Rect::new(origin_x, num6, num4, origin_y + num5 / 2 - num6),
+            hive: Rect::new(origin_x, origin_y + num7, num4, num5 - num7),
+            desert: Rect::new(origin_x, num6, num4, origin_y + num5 / 2 - num6 + num7),
             block_columns: columns,
             block_rows: rows,
             surface,
@@ -283,10 +286,17 @@ impl DesertGeom {
         }
         for i in start_x..start_x + width {
             let kind = match world.tile(i, start_y) {
-                Some(t) if t.active() => t.kind,
+                Some(t) => t.kind,
                 _ => continue,
             };
-            if INVALID_ROW_KINDS.contains(&kind) {
+            // `:86-95`: the type is read regardless of `active`; the mud/
+            // jungle-grass pair only rejects when `!notTheBees || remix`.
+            let mud_ok = !world.seeds.contains(SeedFlags::NOT_THE_BEES)
+                || world.seeds.contains(SeedFlags::REMIX);
+            if mud_ok && (kind == 59 || kind == 60) {
+                return true;
+            }
+            if kind == 161 || kind == 147 {
                 return true;
             }
         }
@@ -588,13 +598,14 @@ fn attempt_claim(
 /// where the C# sets `PostPlacementEffect.Smooth` (`:284` core clear, `:315`
 /// sandstone band, `:331` outer band, `:358` speckle hit). The caller runs the
 /// post-carve `Tile.SmoothSlope` walk (`PlaceClusters`, `:212-221`).
-fn place_clusters_area(
+fn place_clusters_area_gen(
     world: &mut World,
     desc: &DesertGeom,
     clusters: &ClusterGroup,
     area: Rect,
     world_surface: f64,
     fast: &mut FastRandom,
+    rng: &mut Rng,
     smooth_map: &mut [bool],
 ) -> (i32, i32, i32, i32) {
     let hive_w = desc.hive.w as f64;
@@ -603,11 +614,23 @@ fn place_clusters_area(
     let cluster_h = clusters.height as f64;
     // `description.BlockScale / 2.0` (`:229`) — (2.0, 1.0).
     let mut bounds = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
+    // The per-cell remix gate (`:286`/`:297`/`:320`/`:340`):
+    // `!remix || !(j > rockLayer + genRand.Next(-1, 2)) || swap`. The draw
+    // happens once per evaluated cell on a remix world (operator
+    // short-circuit), and `swap` is
+    // `surfaceIsDesertSwapDesertAndSnowBiomes` (`:286`).
+    let remix = world.seeds.contains(SeedFlags::REMIX);
+    let swap = world.micro_seeds.contains(MicroSeedFlags::SURFACE_IS_DESERT);
+    let rock_layer = world.rock_layer;
+    let remix_gate = |j: i32, rng: &mut Rng| -> bool {
+        !remix || !((j as f64) > rock_layer + rng.range(-1, 2) as f64) || swap
+    };
     for i in area.left()..area.right() {
         for j in area.top()..area.bottom() {
             if i <= 0 || j <= 0 || i >= world.width - 1 || j >= world.height - 1 {
                 continue;
             }
+            let saved_liquid = world.tile(i, j).map(|t| t.liquid).unwrap_or(0);
             let mut num = 0.0;
             let mut best_index: i32 = -1;
             let mut num3 = 0.0;
@@ -664,22 +687,33 @@ fn place_clusters_area(
                     t.liquid = 0;
                     t.frame_x = 0;
                     t.frame_y = 0;
-                    t.wall = WALL_SANDSTONE;
+                    t.wall = 0; // `Tile.ClearEverything` resets the wall (`Tile.cs:110-121`)
                 }
-                if best_index % 15 == 2 {
-                    write_tile = Some(TILE_DESERT_FOSSIL);
+                if remix_gate(j, rng) {
+                    if let Some(t) = world.tile_mut(i, j) {
+                        t.wall = WALL_SANDSTONE;
+                    }
+                    if best_index % 15 == 2 {
+                        write_tile = Some(TILE_DESERT_FOSSIL);
+                    }
                 }
             } else if num7 > 1.8 {
-                wall = Some(WALL_SANDSTONE);
-                if (j as f64) < world_surface {
-                    if let Some(t) = world.tile_mut(i, j) {
-                        t.liquid = 0;
+                if remix_gate(j, rng) {
+                    wall = Some(WALL_SANDSTONE);
+                }
+                if !swap {
+                    if (j as f64) < world_surface {
+                        if let Some(t) = world.tile_mut(i, j) {
+                            t.liquid = 0;
+                        }
+                    } else if !remix {
+                        if let Some(t) = world.tile_mut(i, j) {
+                            // `tile.lava(lava: true)` (`Tile.cs:345`).
+                            t.liquid = 255;
+                            t.flags &= !(FLAG_LIQUID_HONEY | FLAG_LIQUID_SHIMMER);
+                            t.flags |= FLAG_LIQUID_LAVA;
+                        }
                     }
-                } else if let Some(t) = world.tile_mut(i, j) {
-                    // `tile.lava(lava: true)` (`Tile.cs:345`).
-                    t.liquid = 255;
-                    t.flags &= !(FLAG_LIQUID_HONEY | FLAG_LIQUID_SHIMMER);
-                    t.flags |= FLAG_LIQUID_LAVA;
                 }
                 if !flag || world.tile(i, j).is_some_and(|t| t.active()) {
                     write_tile = Some(TILE_SANDSTONE);
@@ -687,9 +721,13 @@ fn place_clusters_area(
                     smooth = true;
                 }
             } else if num7 > 0.7 || !flag {
-                wall = Some(WALL_HARDENED_SAND);
-                if let Some(t) = world.tile_mut(i, j) {
-                    t.liquid = 0;
+                if remix_gate(j, rng) {
+                    wall = Some(WALL_HARDENED_SAND);
+                    if !swap {
+                        if let Some(t) = world.tile_mut(i, j) {
+                            t.liquid = 0;
+                        }
+                    }
                 }
                 if !flag || world.tile(i, j).is_some_and(|t| t.active()) {
                     write_tile = Some(tile_type);
@@ -700,15 +738,21 @@ fn place_clusters_area(
                 let mut derived = fast.with_modifier(num4, num5);
                 let num8 = (num7 - 0.25) / 0.45;
                 if derived.next_double() < num8 {
-                    wall = Some(WALL_SANDSTONE);
-                    if (j as f64) < world_surface {
-                        if let Some(t) = world.tile_mut(i, j) {
-                            t.liquid = 0;
+                    if remix_gate(j, rng) {
+                        wall = Some(WALL_SANDSTONE);
+                    }
+                    if !swap {
+                        if (j as f64) < world_surface {
+                            if let Some(t) = world.tile_mut(i, j) {
+                                t.liquid = 0;
+                            }
+                        } else if !remix {
+                            if let Some(t) = world.tile_mut(i, j) {
+                                t.liquid = 255;
+                                t.flags &= !(FLAG_LIQUID_HONEY | FLAG_LIQUID_SHIMMER);
+                                t.flags |= FLAG_LIQUID_LAVA;
+                            }
                         }
-                    } else if let Some(t) = world.tile_mut(i, j) {
-                        t.liquid = 255;
-                        t.flags &= !(FLAG_LIQUID_HONEY | FLAG_LIQUID_SHIMMER);
-                        t.flags |= FLAG_LIQUID_LAVA;
                     }
                     if world.tile(i, j).is_some_and(|t| t.active()) {
                         write_tile = Some(tile_type);
@@ -750,6 +794,13 @@ fn place_clusters_area(
             if mx >= 0 && my >= 0 && mx < area.w && my < area.h {
                 smooth_map[(mx * area.h + my) as usize] = smooth;
             }
+            // `:371-378` — restore the cell's pre-carve liquid on a remix or
+            // `surfaceIsDesert` world (the wall/lava writes above changed it).
+            if remix || swap {
+                if let Some(t) = world.tile_mut(i, j) {
+                    t.liquid = saved_liquid;
+                }
+            }
         }
     }
     if bounds.0 == i32::MAX {
@@ -757,6 +808,26 @@ fn place_clusters_area(
     } else {
         bounds
     }
+}
+
+/// Test-only compatibility wrapper for the pre-rng call sites
+/// (`#[cfg(test)]`); the pass RNG is never drawn on the non-remix worlds the
+/// unit fixtures build, so the dummy stream is inert.
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+fn place_clusters_area(
+    world: &mut World,
+    desc: &DesertGeom,
+    clusters: &ClusterGroup,
+    area: Rect,
+    world_surface: f64,
+    fast: &mut FastRandom,
+    smooth_map: &mut [bool],
+) -> (i32, i32, i32, i32) {
+    let mut rng = super::noise::Rng(0);
+    place_clusters_area_gen(
+        world, desc, clusters, area, world_surface, fast, &mut rng, smooth_map,
+    )
 }
 
 /// `AddTileVariance` (`DesertHive.cs:383-469`): the exposed sand hardens and
@@ -938,8 +1009,8 @@ pub(crate) fn full_desert(
             // `PostPlacementEffect[,] array` (`DesertHive.cs:210`) — the
             // hive-inflated grid the carve marks, walked after the carve.
             let mut smooth_map = vec![false; (hive.w * hive.h).max(0) as usize];
-            let (left, top, right, bottom) = place_clusters_area(
-                world, &desc, &clusters, hive, world_surface, &mut fast, &mut smooth_map,
+            let (left, top, right, bottom) = place_clusters_area_gen(
+                world, &desc, &clusters, hive, world_surface, &mut fast, rng, &mut smooth_map,
             );
             // `PlaceClusters`' post-carve walk (`DesertHive.cs:212-221`):
             // x-major over the inflated hive, `Tile.SmoothSlope(i, j,
@@ -975,6 +1046,36 @@ pub(crate) fn full_desert(
             // `AddTileVariance` (`:44` via `DesertHive.Place`).
             add_tile_variance(world, &desc, rng, rock_layer);
             cleanup_area(world, desc.hive);
+            // `WorldGen.cs:12526-12541`: on a remix world (unless
+            // `surfaceIsDesert`), re-sand exposed 396/397/53 runs upward.
+            let swap = world.micro_seeds.contains(MicroSeedFlags::SURFACE_IS_DESERT);
+            if world.seeds.contains(SeedFlags::REMIX) && !swap {
+                for i in 50..world.width - 50 {
+                    let start = world.rock_layer as i32 + rng.range(-1, 2);
+                    for j in start..world.height - 50 {
+                        let Some(t) = world.tile(i, j) else { continue };
+                        if !t.active()
+                            || !matches!(t.kind, TILE_SANDSTONE | TILE_HARDENED_SAND | TILE_SAND)
+                            || super::biome_detail::solid_tile(world, i, j - 1)
+                        {
+                            continue;
+                        }
+                        let limit = j + rng.range(4, 7);
+                        let mut k = j;
+                        while k < limit
+                            && world.tile(i, k + 1).is_some_and(|t| t.active())
+                            && world
+                                .tile(i, k)
+                                .is_some_and(|t| matches!(t.kind, TILE_SANDSTONE | TILE_HARDENED_SAND))
+                        {
+                            if let Some(t) = world.tile_mut(i, k) {
+                                t.kind = TILE_SAND;
+                            }
+                            k += 1;
+                        }
+                    }
+                }
+            }
             placed = true;
             break;
         }
