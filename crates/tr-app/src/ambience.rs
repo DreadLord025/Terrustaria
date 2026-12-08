@@ -533,12 +533,13 @@ impl Ambience {
         }
     }
 
-    /// One 60 Hz tick: `Main.AmbienceServer.Update()` (`Main.cs:17214-17216`)
-    /// then `AmbientSky.Update` (`:1343-1367`) ×`max(1, dayRate)`.
+    /// One 60 Hz tick: `AmbientSky.Update` (`:1343-1367`) ×`max(1, dayRate)`
+    /// then `Main.AmbienceServer.Update()` (`Main.cs:17214-17216`). The
+    /// entities are walked FIRST, so a spawn created this tick gets its first
+    /// update on the following tick, as in `Main.Update`.
     fn step_once(&mut self, ctx: &AmbienceCtx, rng: &mut UnifiedRandom) {
         // The `MoonLord`/`MonolithMoonLord` conflict (`:1350-1353`) has no
         // ported counterpart sky yet — those skies cannot run in M1.
-        self.update_scheduler(ctx, rng);
         for _ in 0..ctx.day_rate.max(1) {
             self.frame_counter += 1;
             let frame_count = self.frame_counter;
@@ -561,6 +562,7 @@ impl Ambience {
             // `:1361-1364`: an empty entity list deactivates the sky — the
             // port's update/draw simply sees no entities.
         }
+        self.update_scheduler(ctx, rng);
     }
 
     /// `AmbienceServer.Update` (`:96-128`). Draw census (re-read 2026-11-14):
@@ -645,10 +647,16 @@ impl Ambience {
             return;
         }
         // The C# walks the queue backwards (`:150-167`).
-        for (ty, _target) in std::mem::take(&mut self.forced_spawns).into_iter().rev() {
-            // The `targetPlayer` routing (`:153-161`) collapses to the local
-            // player in single player; the height gate still applies.
-            if self.height_gate(ty, ctx) && self.player_sees_ambience(ctx) {
+        for (ty, target) in std::mem::take(&mut self.forced_spawns).into_iter().rev() {
+            // `:153-161` + `:170-178`: `targetPlayer == -1` routes through
+            // `FindPlayerThatCanSeeBackgroundAmbience`, which pays one
+            // `Next(num)` draw when a visible player exists; an explicit
+            // target skips both the draw and the visibility test.
+            let visible = target != -1 || self.player_sees_ambience(ctx);
+            if target == -1 && visible {
+                let _ = rng.next_max(1);
+            }
+            if visible && self.height_gate(ty, ctx) {
                 // The unpinned seed is `SerializeSkyEntitySpawn`'s bare
                 // `Main.rand.Next()` (`NetAmbienceModule.cs:13`).
                 let seed = self.pinned_seed.take().unwrap_or_else(|| rng.next());
@@ -716,6 +724,12 @@ impl Ambience {
             // silently ignored, exactly as the original does.
             return;
         }
+        // `NetAmbienceModule.Deserialize` (`:27-37`): a Remix world ignores
+        // the packet before `AmbientSky.Spawn`. The scheduler already consumed
+        // the seed, so only the entity is dropped.
+        if ctx.world.seeds.contains(tr_core::seeds::SeedFlags::REMIX) {
+            return;
+        }
         // The relayed seed: the host stamps every entity it creates and the
         // net tick broadcasts the unsent ones.
         self.spawn_seed = seed;
@@ -766,6 +780,10 @@ impl Ambience {
             e.net_seed = seed;
             e.net_sent = i != 0;
         }
+        // `AmbientSky._entities` is a `SlotVector<SkyEntity>(500)` (`:1320`);
+        // `SlotVector.Add` drops the NEW entity once the 500 slots are taken
+        // (the ctors' RNG draws above still happen, as in the C#).
+        self.entities.truncate(500);
     }
 }
 
@@ -1074,13 +1092,18 @@ fn spawn_airship(random: &mut FastRandom, ctx: &AmbienceCtx) -> SkyEntity {
         3.0,
     );
     e.flip = random.next(2) != 0;
-    // The flip decides the edge (`:1063-1072`), so re-place after the draw.
+    // The flip decides the edge (`:1063-1072`); C# overwrites BOTH axes in
+    // screen space and then maps the pair once (`:1073-1075`). Recover the
+    // screen-space Y the prologue already mapped, then remap both.
+    let screen_y = ctx.player_center.y + (e.position.y - ctx.player_center.y) * (3.0 / e.depth);
     let cam = virtual_camera_position(ctx.player_center);
     e.position.x = if e.flip {
         cam.x + VIRTUAL_CAMERA_SIZE.x + 100.0
     } else {
         cam.x - 100.0
     };
+    e.position.y = screen_y;
+    e.position = set_position_in_world(e.position, e.depth, ctx.player_center);
     e.life_time = random.next_range(40, 71) * 60;
     e
 }
