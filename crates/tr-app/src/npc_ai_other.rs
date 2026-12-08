@@ -341,16 +341,23 @@ fn be_hurt_by_other_npc(
     let (self_cx, _) = npcs[idx].center();
     let (that_cx, _) = npcs[attacker].center();
     let defense = npcs[idx].defense();
-    let num5 = tr_core::damage::strike_npc_damage(num2, defense, false).max(1);
+    // `NPC.StrikeNPC_Inner` (`:81239-81249`) applies the defense line, then
+    // `takenDamageMultiplier`, then the min-1 clamp; `StrikeNPCNoInteraction`
+    // returns that post-multiplier amount (`:81563`), which `:92463` binds to
+    // `num5`. The strike arm below applies the same multiplier (`npc.rs:11998`).
+    let dealt_base = tr_core::damage::strike_npc_damage(num2, defense, false);
+    let num5 = ((dealt_base as f32 * npcs[idx].kind.taken_damage_multiplier()) as i32).max(1);
     // `StrikeNPCNoInteraction(num2, 6, dir)` — the pool arm (carrier
     // mirror, immortal/takenDamageMultiplier gates), no interaction.
-    Npc::strike_projectile(npcs, idx, num5, that_cx, 6.0, false, None, false);
+    Npc::strike_projectile(npcs, idx, dealt_base, that_cx, 6.0, false, None, false);
     npcs[idx].immune[255] = num;
-    // `:92465-92472` — the Dryad's ward reflects a third back.
+    // `:92465-92472` — the Dryad's ward reflects `num5 / 3` back. The integer
+    // division may be 0; the struck NPC's own `StrikeNPC` applies the min-1
+    // clamp (`:81239-81249`), so no explicit floor belongs on this line.
     if npcs[idx].buffs.find_buff_index(165).is_some() {
-        let back = (num5 / 3).max(1);
+        let back = num5 / 3;
         let that_def = npcs[attacker].defense();
-        let back = tr_core::damage::strike_npc_damage(back, that_def, false).max(1);
+        let back = tr_core::damage::strike_npc_damage(back, that_def, false);
         Npc::strike_projectile(npcs, attacker, back, self_cx, 6.0, false, None, false);
         npcs[attacker].immune[255] = num;
     }
