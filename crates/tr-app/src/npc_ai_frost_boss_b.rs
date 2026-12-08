@@ -492,7 +492,7 @@ pub fn everscream_ai(
             num839 = num839 + rng.next_range(-50, 51) as f32
                 - num838.abs() * (rng.next_range(0, 21) as f32 * 0.01);
             // `:32835-32837` — the 12.5f normalisation.
-            let num840 = 12.5 / (num838 * num838 + num839 * num839).sqrt();
+            let num840 = 12.5 / ((num838 * num838 + num839 * num839) as f64).sqrt() as f32;
             num838 *= num840;
             num839 *= num840;
             // `:32838` — the named args evaluate in TEXTUAL order:
@@ -540,7 +540,7 @@ pub fn everscream_ai(
             num847 += rng.next_range(-50, 51) as f32;
             num848 -= rng.next_range(50, 201) as f32;
             // `:32882-32884`.
-            let num849 = num846 / (num847 * num847 + num848 * num848).sqrt();
+            let num849 = num846 / ((num847 * num847 + num848 * num848) as f64).sqrt() as f32;
             num847 *= num849;
             num848 *= num849;
             // `:32885` — the textual-order draws: SpeedX jitter, SpeedY
@@ -597,7 +597,8 @@ pub fn santa_nk1_ai(
     let (pcx, pcy) = target.center();
     let dx = cx - pcx;
     let dy = cy - pcy;
-    let flag64 = target.active && !target.dead && (dx * dx + dy * dy).sqrt() <= 2000.0;
+    let flag64 =
+        target.active && !target.dead && ((dx * dx + dy * dy) as f64).sqrt() as f32 <= 2000.0;
     // `:33693-33704` — the hp bands (four tiers here, unlike 57's two).
     if (s.life as f64) < (s.life_max as f64) * 0.75 {
         num921 = 3.0;
@@ -667,7 +668,7 @@ pub fn santa_nk1_ai(
                 num923 += rng.next_range(-40, 41) as f32;
                 num924 += rng.next_range(-40, 41) as f32;
                 // `:33757-33759` — the 15f normalisation.
-                let num925 = 15.0 / (num923 * num923 + num924 * num924).sqrt();
+                let num925 = 15.0 / ((num923 * num923 + num924 * num924) as f64).sqrt() as f32;
                 num923 *= num925;
                 num924 *= num925;
                 // `:33760` — SpeedX/SpeedY jitters (×0.015); Type 180
@@ -726,7 +727,7 @@ pub fn santa_nk1_ai(
             let oy = cy - 64.0;
             let num930 = rng.next_range(1, 100) as f32 * s.direction as f32;
             let num931 = 1.0f32;
-            let num932 = 1.0 / (num930 * num930 + num931 * num931).sqrt();
+            let num932 = 1.0 / ((num930 * num930 + num931 * num931) as f64).sqrt() as f32;
             shots.push(FrostBossBShot {
                 kind: 352,
                 x: ox,
@@ -758,7 +759,7 @@ pub fn santa_nk1_ai(
                 let mut num936 = pcy - oy;
                 num935 += rng.next_range(-50, 51) as f32;
                 num936 += rng.next_range(-50, 51) as f32;
-                let num937 = 12.5 / (num935 * num935 + num936 * num936).sqrt();
+                let num937 = 12.5 / ((num935 * num935 + num936 * num936) as f64).sqrt() as f32;
                 num935 *= num937;
                 num936 *= num937;
                 let sx = num935 * (1.0 + rng.next_range(-20, 21) as f32 * 0.015);
@@ -796,7 +797,7 @@ pub fn santa_nk1_ai(
                 let oy = cy - 64.0;
                 let mut num939 = rng.next_range(-100, 101) as f32;
                 let mut num940 = -300.0f32;
-                let num941 = 11.0 / (num939 * num939 + num940 * num940).sqrt();
+                let num941 = 11.0 / ((num939 * num939 + num940 * num940) as f64).sqrt() as f32;
                 num939 *= num941;
                 num940 *= num941;
                 let sx = num939 * (1.0 + rng.next_range(-20, 21) as f32 * 0.01);
