@@ -77,14 +77,18 @@ impl Tile {
         self.wall_frame = (col & 0xf) | ((row & 0x7) << 4);
     }
 
+    /// `Tile.active()` (`Tile.cs:589-592`): the raw placed-tile bit. This is
+    /// deliberately NOT `Tile.nactive()` (`Tile.cs:240-246`), which also
+    /// requires the actuator bit clear; callers matching C# `nactive()`
+    /// must write `active() && !inactive()`.
     #[inline]
     pub fn active(&self) -> bool {
         self.flags & FLAG_ACTIVE != 0
     }
 
-    /// `Tile.inActive` (`Tile.cs:606-608`): the framed-off flag — a placed
-    /// tile that renders and behaves as absent (`nactive` is its negation
-    /// of `active`).
+    /// `Tile.inActive` (`Tile.cs:606-609`): the actuator/framed-off bit — a
+    /// placed tile that renders and behaves as absent. C# `nactive()` is
+    /// `active() && !inactive()` (`Tile.cs:240-246`), not `!active()`.
     #[inline]
     pub fn inactive(&self) -> bool {
         self.flags & FLAG_INACTIVE != 0
