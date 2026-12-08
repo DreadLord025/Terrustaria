@@ -15,28 +15,36 @@
 //!
 //! RNG contract (the `UpdateProjectiles` stream, `Main.cs:17775-17777`):
 //! every EXPLICIT `Main.rand` draw at the call sites stays, in the C#'s
-//! order; the `Dust.NewDust` BODIES and their internal rolls go with the
-//! dust layer (ANALYSIS "Dust & gore", the `projectile_ai_misc`
-//! precedent). The `Gore.NewGore` internal kicks DO stay — `Next(10, 31)`
-//! on Y first, then `Next(-20, 21)` on X (`Gore.cs:1327-1328`, the
-//! LEAD-REVIEW G3 standard). Per family:
-//! - 612/953/978 (`flag58`): the four dust loops' `RotatedByRandom`
-//!   `NextDouble` pairs + the `NextDouble` radius draws (`:34505-34535`).
-//!   The 978 (Volcano) is named in `flag58` but its row is aiStyle 189
-//!   (`:9253-9267`), so it never reaches this arm — the branch is kept
-//!   verbatim for source fidelity (census F2).
-//! - 624 (`flag59`): the two dust loops + the three-ring 200-particle
-//!   burst's six `NextDouble` angle/radius draws, the per-particle
-//!   `NextFloat` fadeIn + the `Next(4)` gate (`:34540-34627`).
-//! - 1044 (`flag60`): ZERO draws — the `ParticleOrchestrator` request
+//! order, and every `Dust.NewDust` default block consumes its six draws
+//! (`Dust.cs:170-175`/`:190`, the empty-pool assumption the sibling
+//! `projectile_ai_empress.rs` and `npc_ai_other::new_dust_draws` use);
+//! the dust BODIES and the pool-pressure/ChildSafety gates go with the
+//! dust layer (ANALYSIS "Dust & gore"). The `Gore.NewGore` internal kicks
+//! DO stay - `Next(10, 31)` on Y first, then `Next(-20, 21)` on X
+//! (`Gore.cs:1327-1328`, the LEAD-REVIEW G3 standard). Per family:
+//! - 612/953/978 (`flag58`): the four dust loops' six `NewDust` internals
+//!   each, then the `RotatedByRandom` `NextDouble` pairs + the
+//!   `NextDouble` radius draws (`:34505-34535`). The 978 (Volcano) is
+//!   named in `flag58` but its row is aiStyle 189 (`:9253-9267`), so it
+//!   never reaches this arm - the branch is kept verbatim for source
+//!   fidelity (census F2).
+//! - 624 (`flag59`): the two dust loops (six internals per dust) + the
+//!   three-ring 200-particle burst's six `NextDouble` angle/radius draws,
+//!   the per-particle `NextFloat` fadeIn + the `Next(4)` gate
+//!   (`:34540-34627`).
+//! - 1044 (`flag60`): ZERO draws - the `ParticleOrchestrator` request
 //!   (`:34631-34635`) is the particle layer's documented skip.
-//! - 608 (Kill): the four dust loops + the two gores' position/type/
-//!   velocity draws (`:72183-72224`).
+//! - 608 (Kill): the four dust loops (six internals per dust) + the two
+//!   gores' position/type/velocity draws (`:72183-72224`).
 //!
-//! Skips (ANALYSIS): the dust/gore bodies, `Lighting.AddLight`
+//! Skips (ANALYSIS): the dust/gore bodies (the six `NewDust` default-block
+//! draws above stay; only the slot-scan pressure bands and the
+//! ChildSafety re-type - `Dust.cs:114-152`/`:194-213` - remain with the
+//! pool, they depend on unmodelled `Main.dust` occupancy),
+//! `Lighting.AddLight`
 //! (`:34487`), `SoundEngine.PlaySound` (the cue rides the pool's
 //! `wants_sound` intent), the `GameShaders.Armor` shader writes, the
-//! `hide` flag (draw-only, no port field — census F3) and the
+//! `hide` flag (draw-only, no port field - census F4) and the
 //! `ParticleOrchestrator` request. The tick-1 `Damage()` runs through the
 //! pool's `damage_pve_boxed` seam (the resized box, the 644-burst
 //! precedent); the `Main.myPlayer == owner` gate folds to the
@@ -60,6 +68,24 @@ use crate::projectile::{
 fn rotated_by_random_draws(rng: &mut dyn DropRng, max_radians: f64) -> f32 {
     let angle = rng.next_double() * max_radians - rng.next_double() * max_radians;
     angle as f32
+}
+
+/// `Dust.NewDust`'s six default-block draws (`Dust.cs:170-175`, `:190`)
+/// under the empty-pool assumption: the two box `Next(w-4)`/`Next(h-4)`
+/// (dimensions clamped to 5, `:155-162`), the velocity `Next(-20, 21)`
+/// pair, the frame `Next(3)`, then the scale `Next(-20, 21)`. The visuals
+/// are skipped. The slot-scan pressure bands / early-out (`:114-152`) and
+/// the ChildSafety re-type (`:194-213`) depend on unmodelled `Main.dust`
+/// occupancy and stay with the dust layer.
+fn new_dust_draws(rng: &mut dyn DropRng, width: i32, height: i32) {
+    let w = width.max(5);
+    let h = height.max(5);
+    let _ = rng.next_max(w - 4); // `:170` position.X
+    let _ = rng.next_max(h - 4); // `:171` position.Y
+    let _ = rng.next_range(-20, 21); // `:172` velocity.X
+    let _ = rng.next_range(-20, 21); // `:173` velocity.Y
+    let _ = rng.next_max(3); // `:175` frame.Y
+    let _ = rng.next_range(-20, 21); // `:190` scale
 }
 
 /// `AI()`'s aiStyle-117 arm (`Projectile.cs:34459-34637`) — the shared
@@ -89,7 +115,7 @@ pub(crate) fn ai_explosion(p: &mut Projectile) -> bool {
         return false;
     }
     // `:34472-34479` — the 3-tick frame machine; the wrap sets `hide =
-    // true` (draw-only, no port field — census F3, the skip).
+    // true` (draw-only, no port field - census F4, the skip).
     p.frame_counter += 1;
     if p.frame_counter >= 3 {
         p.frame_counter = 0;
@@ -140,46 +166,59 @@ pub(crate) fn explosion_tick1_draws(p: &Projectile, rng: &mut dyn DropRng) {
     // `:34552`): `base.velocity.ToRotation()`.
     let vel_rot = p.vel.y.atan2(p.vel.x);
     let half_w = p.w * 0.5;
+    // The resized tick-1 box the `Dust.NewDust` calls pass as w/h; the
+    // internals clamp both to 5 for the position jitter (`Dust.cs:155-162`).
+    let box_w = p.w as i32;
+    let box_h = p.h as i32;
     if flag58 {
         // `:34504` — the Item14 cue: the pool's sound intent (the dispatch
         // forwards `wants_sound`; the arm parks it here).
-        // `:34505-34509` — 4× dust-31: one RotatedByRandom pair + one
-        // NextDouble radius each.
+        // `:34505-34509` — 4× dust-31: the NewDust internals, one
+        // RotatedByRandom pair + one NextDouble radius each.
         for _ in 0..4 {
+            new_dust_draws(rng, box_w, box_h);
             let _ = rotated_by_random_draws(rng, std::f64::consts::PI);
             let _ = rng.next_double();
         }
-        // `:34510-34521` — 10× dust-6 pairs: the first (scale 2.7) takes
-        // a RotatedByRandom pair + a NextDouble radius; the second (scale
-        // 1.5) takes the same.
+        // `:34510-34521` — 10× dust-6 pairs: each dust takes the internals
+        // first, then the call-site draws; the first (scale 2.7) takes a
+        // RotatedByRandom pair + a NextDouble radius, the second (scale
+        // 1.5) the same.
         for _ in 0..10 {
+            new_dust_draws(rng, box_w, box_h);
             let _ = rotated_by_random_draws(rng, std::f64::consts::PI);
             let _ = rng.next_double();
+            new_dust_draws(rng, box_w, box_h);
             let _ = rotated_by_random_draws(rng, std::f64::consts::PI);
             let _ = rng.next_double();
         }
         // `:34522-34528` — 5× dust-6 (scale 2.7): the UnitX form rotates
-        // the random spin by the velocity heading — the same two draws.
+        // the random spin by the velocity heading — the internals, then
+        // the same two call-site draws (no radius).
         for _ in 0..5 {
+            new_dust_draws(rng, box_w, box_h);
             let _ = rotated_by_random_draws(rng, std::f64::consts::PI);
             let _ = rotate(Vec2::X, vel_rot); // the heading spin (no draw)
         }
         // `:34529-34535` — 10× dust-31 (scale 1.5): the UnitX form again.
         for _ in 0..10 {
+            new_dust_draws(rng, box_w, box_h);
             let _ = rotated_by_random_draws(rng, std::f64::consts::PI);
         }
     }
     if flag59 {
         // `:34539` — the Item14 cue (the sound intent).
-        // `:34540-34548` — 20× dust-135 (scale 1.5): one RotatedByRandom
-        // pair + one NextDouble radius each.
+        // `:34540-34548` — 20× dust-135 (scale 1.5): the internals, then
+        // one RotatedByRandom pair + one NextDouble radius each.
         for _ in 0..20 {
+            new_dust_draws(rng, box_w, box_h);
             let _ = rotated_by_random_draws(rng, std::f64::consts::PI);
             let _ = rng.next_double();
         }
-        // `:34549-34556` — 15× dust-135 (scale 2.7): the UnitX form, one
-        // RotatedByRandom pair each (no radius draw).
+        // `:34549-34556` — 15× dust-135 (scale 2.7): the UnitX form, the
+        // internals + one RotatedByRandom pair each (no radius draw).
         for _ in 0..15 {
+            new_dust_draws(rng, box_w, box_h);
             let _ = rotated_by_random_draws(rng, std::f64::consts::PI);
         }
         // `:34557-34562` — the three-ring burst's six NextDouble draws:
@@ -192,12 +231,13 @@ pub(crate) fn explosion_tick1_draws(p: &Projectile, rng: &mut dyn DropRng) {
         let num860 = 7.0 + rng.next_double() as f32 * 7.0;
         let num861 = 7.0 + rng.next_double() as f32 * 7.0;
         let _ = (num856, num857, num858, num859, num860, num861, half_w);
-        // `:34572-34627` — the 200-particle ring: each particle's
-        // NewDust velocity is an internal roll (skipped), then the
-        // `NextFloat` fadeIn (`:34615`) + the `Next(4)` gate (`:34616`).
-        // The `num863 <= 200` gate is always true (the loop bound), so
-        // every particle draws both.
+        // `:34572-34627` — the 200-particle ring: each particle's NewDust
+        // is a 6×6 box (`Next(2)` jitter pair) followed by the `NextFloat`
+        // fadeIn (`:34615`) + the `Next(4)` gate (`:34616`). The
+        // `num863 <= 200` gate is always true (the loop bound), so every
+        // particle draws all of it.
         for _ in 0..200 {
+            new_dust_draws(rng, 6, 6);
             let _ = rng.next_float(); // fadeIn (`:34615`)
             let _ = rng.next_range(0, 4); // the 2.5-fadeIn gate (`:34616`)
         }
@@ -245,29 +285,39 @@ pub(crate) fn solar_counter_kill_resize(p: &mut Projectile) -> bool {
 /// `Damage()` `:72181` precedes the cue + dust).
 pub(crate) fn solar_counter_kill_draws(p: &Projectile, rng: &mut dyn DropRng) {
     let vel_rot = p.vel.y.atan2(p.vel.x);
-    // `:72183-72187` — 4× dust-31 (scale 1.5): one RotatedByRandom pair +
-    // one NextDouble radius each.
+    // The 608 box stays the SetDefaults 160×160 (`:6556-6557`); the
+    // `Dust.NewDust` internals use it as w/h (no clamp at 160).
+    let box_w = p.w as i32;
+    let box_h = p.h as i32;
+    // `:72183-72187` — 4× dust-31 (scale 1.5): the internals, then one
+    // RotatedByRandom pair + one NextDouble radius each.
     for _ in 0..4 {
+        new_dust_draws(rng, box_w, box_h);
         let _ = rotated_by_random_draws(rng, std::f64::consts::PI);
         let _ = rng.next_double();
     }
-    // `:72188-72201` — 30× dust-6 pairs: the first (scale 3.7) takes a
-    // RotatedByRandom pair + a NextDouble radius; the second (scale 1.5)
-    // takes the same.
+    // `:72188-72201` — 30× dust-6 pairs: each dust takes the internals
+    // first, then the call-site draws; the first (scale 3.7) takes a
+    // RotatedByRandom pair + a NextDouble radius, the second (scale 1.5)
+    // the same.
     for _ in 0..30 {
+        new_dust_draws(rng, box_w, box_h);
         let _ = rotated_by_random_draws(rng, std::f64::consts::PI);
         let _ = rng.next_double();
+        new_dust_draws(rng, box_w, box_h);
         let _ = rotated_by_random_draws(rng, std::f64::consts::PI);
         let _ = rng.next_double();
     }
-    // `:72202-72209` — 10× dust-6 (scale 2.7): the UnitX form, one
-    // RotatedByRandom pair each.
+    // `:72202-72209` — 10× dust-6 (scale 2.7): the UnitX form, the
+    // internals + one RotatedByRandom pair each.
     for _ in 0..10 {
+        new_dust_draws(rng, box_w, box_h);
         let _ = rotated_by_random_draws(rng, std::f64::consts::PI);
         let _ = rotate(Vec2::X, vel_rot);
     }
     // `:72210-72216` — 10× dust-31 (scale 1.5): the UnitX form again.
     for _ in 0..10 {
+        new_dust_draws(rng, box_w, box_h);
         let _ = rotated_by_random_draws(rng, std::f64::consts::PI);
     }
     // `:72217-72224` — 2× gore: the position pair (`Next(100)` X +
