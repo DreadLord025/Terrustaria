@@ -3,11 +3,15 @@
 //! (`Player.cs:21034-24294`). W4-g17 wiring wave: the dash==1 tail is
 //! LIVE — the `player.rs` dash start queues `pending_dash_gores` and
 //! `world_sim::player`'s drain runs [`dash_launch_gores`] on the
-//! `UpdatePlayers` stream. W4-g17 wiring wave 2: the hair-dye arms are
-//! LIVE — `Player.hair_dye` (the team-dye state) is ported, the use arm
-//! (`Player.cs:42858-42865`) applies it and `world_sim::player`'s tick-tail
-//! drain runs [`hair_dye_dust_arm`] + [`hair_dye_gore_arm`] behind the
-//! `hairDye == TeamDyeShaderIndex` gate (`:24270`). The sandstorm hold
+//! `UpdatePlayers` stream. The hair-dye arms are NOT live: the tick-tail
+//! drain runs `player_dust2::hair_dye_puff`, which consumes every draw of
+//! `UpdateHairDyeDust` (`:24268-24294`, the two `NewGore` kicks included)
+//! but spawns no gore — the live call site hands it no `GorePool`. The twin
+//! bodies here ([`hair_dye_dust_arm`] + [`hair_dye_gore_arm`]) are test-only
+//! and must not run beside `hair_dye_puff` (the stream would double-draw);
+//! wiring the spawn means passing `app.gore` at
+//! `world_sim/player.rs`'s hair-dye drain AND deleting `hair_dye_puff`'s
+//! draw-only gore block. The sandstorm hold
 //! ([`sandstorm_jump_gore`]) is the UNWIRED twin of f42's live drain
 //! (`origin/task/W4-f42-sandstorm-2` `4bf7b2e88`: `pending_sandstorm_jump`
 //! + the `world_sim/player.rs` drain) — keep-one at merge, f42's survives
@@ -60,12 +64,12 @@
 //! * Hair dye: the `netMode != 2 && !gamePaused && !dead && !ghost &&
 //!   !stoned && !frozen && hairDye == TeamDyeShaderIndex` gate
 //!   (`:24270`) is the caller's — the team-dye shader id resolves
-//!   from item 1984 (`ID/ContentSamples.cs:19`). The dust arm's draws
-//!   are consumed here ([`hair_dye_dust_arm`]) so the wiring can run
-//!   both arms on one stream in C# order.
+//!   from item 1984 (`ID/ContentSamples.cs:19`). The pair here is the
+//!   unwired twin of the live `player_dust2::hair_dye_puff`; run it
+//!   only if that module's draw-only gore block is deleted first.
 //!
 //! See docs/ANALYSIS.md "The player gore sites (W4-g17, wave B)".
-#![allow(dead_code)] // the sandstorm arm is f42's keep-one twin; the dash + hair-dye arms are live
+#![allow(dead_code)] // the dash arm is live; sandstorm (f42 keep-one) + hair-dye are unwired twins
 
 use glam::Vec2;
 use tr_core::gore::GorePool;
@@ -233,7 +237,10 @@ pub fn hair_dye_dust_arm(
 /// `Player.UpdateHairDyeDust`'s GORE arm (`Player.cs:24283-24293`,
 /// site 4): the `Next(225)` gate ALWAYS draws; when it hits, type
 /// `Next(276,283)` at `(x + Next(width), y + Next(8))`, the player
-/// velocity, then the six post rolls.
+/// velocity, then the six post rolls. Unwired (test-only): the live
+/// stream belongs to `player_dust2::hair_dye_puff`, whose draw-only gore
+/// block must be deleted before this arm is hooked up, or the gate +
+/// argument draws fire twice.
 pub fn hair_dye_gore_arm(
     state: &HairDyeGoreState,
     gore: &mut GorePool,
