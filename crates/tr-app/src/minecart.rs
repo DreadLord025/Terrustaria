@@ -1185,8 +1185,10 @@ impl Default for DustPlayerSnap {
 /// Post-pass: the `SandStormCount`/`snowDust` env deltas land on the pool
 /// (the head resets ride `update_dust`, `:428-429` — the d54 ONE-EDIT hunk
 /// `84eb739b` landing shape), and the child-spawn sink drains through the
-/// verbatim `NewDust` allocator (the `wants_*` sink precedent; stream-neutral
-/// for the current consumers — 213/268 spawn no children).
+/// verbatim `NewDust` allocator (the `wants_*` sink precedent; NOT
+/// stream-neutral — 160/162/173 are live and spawn children, so their draws
+/// land at end-of-pass; the drain does run each child with its slot's
+/// mid-pass `Dust.dCount` so the `:97` cull matches, see `tick`).
 /// `spawn_ctx` is the child-drain `NewDust` ctx (the App's `spawn_ctx()`);
 /// `light_color` is the `Lighting.GetColor` probe (43's death check,
 /// `:1405`) — the caller passes the bright default until the S1-E-5 sample
