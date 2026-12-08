@@ -264,6 +264,12 @@ pub fn update_life_regen(
         // separate late reset below (`:19178-19181`).
         state.life_regen_time = 0.0;
     }
+    // `:19104-19107` — the Nebula Life booster zeroes any negative regen
+    // right after the DoT/honey softening and BEFORE `lifeRegenTime++`
+    // (`:19112`) and the positive adds (`:19137`/`:19164`/`:19168`).
+    if state.life_regen < 0 && in_.nebula_level_life > 0 {
+        state.life_regen = 0;
+    }
     state.life_regen_time += 1.0; // (`:19112`)
     // `:19113-19116` — the Aegis Crystal's +0.2, between the base +1 and
     // the crimson/soulDrain adds folded into `extra_time` (W4-a6 reconcile,
@@ -275,12 +281,6 @@ pub fn update_life_regen(
     }
     state.life_regen_time += in_.extra_time;
     state.life_regen += in_.extra_regen;
-    // `:19104-19107` — the Nebula Life booster zeroes any negative regen once
-    // the DoT subtracts and the pre-ramp add fold have landed (the C# point is
-    // after the honey softening, before the aura adds and the ramp).
-    if state.life_regen < 0 && in_.nebula_level_life > 0 {
-        state.life_regen = 0;
-    }
     if in_.campfire {
         state.life_regen += 1;
     }
