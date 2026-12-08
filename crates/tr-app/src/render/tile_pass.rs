@@ -933,6 +933,8 @@ mod tests {
             scaled_position: [320.0, 320.0],
             scaled_size: [320.0, 320.0],
             screen_position: [320.0, 320.0],
+            unscaled_position: [320.0, 320.0],
+            water_style_override: -1,
             allow_emit_effects: true,
             sway_enabled: true,
             any_unfinished_sections: false,
@@ -973,7 +975,14 @@ mod tests {
         fn reset_paint_lookup_key(&mut self) {
             self.log.push("paintKey".into());
         }
-        fn draw_tile_liquid_behind(&mut self, x: i32, y: i32) {
+        fn draw_tile_liquid_behind(
+            &mut self,
+            x: i32,
+            y: i32,
+            _solid_layer: bool,
+            _water_style_override: i32,
+            _unscaled_position: [f32; 2],
+        ) {
             self.log.push(format!("liquid {x},{y}"));
         }
         fn classify_and_draw_cell(&mut self, x: i32, y: i32, _b: &mut DrawBlackHelper) {

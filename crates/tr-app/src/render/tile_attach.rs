@@ -217,6 +217,8 @@ impl<'a> ShadowSeams<'a> {
             scaled_position: [min.x, min.y],
             scaled_size: [half.x * 2.0, half.y * 2.0],
             screen_position: [min.x, min.y],
+            unscaled_position: [min.x, min.y],
+            water_style_override: -1,
             allow_emit_effects: true,
             sway_enabled: self.wind.sway_enabled,
             any_unfinished_sections: false,
@@ -264,9 +266,18 @@ impl TilePassSeams for ShadowSeams<'_> {
     fn reset_paint_lookup_key(&mut self) {
         self.log.push("paintKey".into());
     }
-    fn draw_tile_liquid_behind(&mut self, x: i32, y: i32) {
+    fn draw_tile_liquid_behind(
+        &mut self,
+        x: i32,
+        y: i32,
+        _solid_layer: bool,
+        _water_style_override: i32,
+        _unscaled_position: [f32; 2],
+    ) {
         // The fused pass draws the real behind-tile liquid per cell
-        // (`tiles.rs`'s `draw_tile_liquid_behind` arm); count only.
+        // (`tiles.rs`'s `draw_tile_liquid_behind` arm, which already
+        // passes `solid_layer: true`); the shadow counts only. The new
+        // args are accepted but unused here — this is a plan-only seam.
         self.log.push(format!("liquid {x},{y}"));
     }
     fn classify_and_draw_cell(&mut self, x: i32, y: i32, _black: &mut DrawBlackHelper) {
