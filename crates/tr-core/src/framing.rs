@@ -1356,7 +1356,7 @@ pub fn frame_of_variant(world: &World, x: i32, y: i32, variant: usize) -> Option
         if me == 1 {
             // Stone blends with ash everywhere, and with mud below the rock
             // layer (`WorldGen.cs:81957-81964`). B04: compare against the real
-            // `Main.rockLayer` (`world.rock_layer`), not a hard-coded 0.6·height.
+            // `Main.rockLayer` (`world.rock_layer`), not a hard-coded 0.6*height.
             merge(&mut n, num, |v| td::SET_ASH.has(v));
             if y as f64 > world.rock_layer {
                 merge(&mut n, num, |v| td::SET_MUD.has(v));
