@@ -16237,6 +16237,7 @@ impl Player {
             self.sliding,
             self.dash,
             self.dash_delay,
+            self.grappling_active,
         );
     }
 

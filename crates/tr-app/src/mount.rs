@@ -2687,8 +2687,10 @@ impl MountState {
     /// (standing/idle, running, in-air, flying, swimming). Case 5 (dashing)
     /// waits for the dash mounts (M2-MOUNT-4) — the state selector below
     /// never emits it for this table. The per-type extras of
-    /// `:3637-4142` (drill rotation, bee wings, chillet dust) have no rows
-    /// in this table yet.
+    /// `:3637-4142` (drill rotation, bee wings, chillet dust) run in
+    /// [`Self::frame_extras`]; the in-air overrides are ported inline in the
+    /// `FRAME_IN_AIR` arm. `grappling` is `Player.grappling[0] >= 0` (the
+    /// Velociraptor (54) in-air arm reads it, `:4406`).
     pub(crate) fn update_frame(
         &mut self,
         state: i32,
@@ -2699,6 +2701,7 @@ impl MountState {
         sliding: bool,
         dash: i32,
         dash_delay: i32,
+        grappling: bool,
     ) {
         let Some(row) = self.data() else { return };
         // `:3583-3611`: a state change resets the counter — unless the row is
@@ -2861,9 +2864,14 @@ impl MountState {
                 }
             }
             FRAME_IN_AIR => {
-                // `:4347-4373`: one step per in-air delay (the 56/61 speed
-                // and the 62-65/4/52/55 specials are outside this set).
-                self.frame_counter += 1.0;
+                // `:4347-4457`: one step per in-air delay, then the per-type
+                // overrides. The 56/61 pace on `velocity.Length() * 0.5`
+                // clamped to 1..2 (`:4349-4353`).
+                let mut num26 = 1.0;
+                if self.kind == 56 || self.kind == 61 {
+                    num26 = ((vx * vx + vy * vy).sqrt() * 0.5).clamp(1.0, 2.0);
+                }
+                self.frame_counter += num26;
                 if self.frame_counter > row.in_air.delay as f32 {
                     self.frame_counter -= row.in_air.delay as f32;
                     self.frame += 1;
@@ -2872,6 +2880,67 @@ impl MountState {
                     || self.frame >= row.in_air.start + row.in_air.count
                 {
                     self.frame = row.in_air.start;
+                }
+                // `:4365-4381` — the 62-65 `frameCounter` 5/6 pin has no rows
+                // in this table (S1-L-9); the post-switch `dashDelay` pin
+                // (`:4507-4510`) is likewise unreachable for them.
+                if self.kind == 4 {
+                    // `:4382-4392` — the Turtle: rising = 3, falling = 6.
+                    self.frame = if vy < 0.0 { 3 } else { 6 };
+                } else if self.kind == 52 || self.kind == 55 {
+                    // `:4393-4403` — the Wolf/Rat: rising snaps to the first
+                    // in-air frame; the last frame clears the counter.
+                    if vy < 0.0 {
+                        self.frame = row.in_air.start;
+                    }
+                    if self.frame == row.in_air.start + row.in_air.count - 1 {
+                        self.frame_counter = 0.0;
+                    }
+                } else if self.kind == 54 {
+                    // `:4404-4431` — the Velociraptor: hooking re-uses the
+                    // last frame's counter while moving, pins 7 while still;
+                    // without a hook rising clears the last counter and any
+                    // other vertical motion pins 7.
+                    let vel_len = (vx * vx + vy * vy).sqrt();
+                    if grappling {
+                        if vel_len > 0.01 {
+                            if self.frame == row.in_air.start + row.in_air.count - 1 {
+                                self.frame_counter = 0.0;
+                            }
+                        } else {
+                            self.frame = 7;
+                        }
+                    } else if vy < 0.0 {
+                        if self.frame == row.in_air.start + row.in_air.count - 1 {
+                            self.frame_counter = 0.0;
+                        }
+                    } else {
+                        self.frame = 7;
+                    }
+                } else if self.kind == 5 {
+                    // `:4432-4444` — the Bee wings walk the FLYING band on
+                    // `_frameExtraCounter`, which fills slower as fatigue
+                    // builds (`6 - 4 * fatigue/max`).
+                    self.frame_extra_counter += 6.0 - 4.0 * (self.fatigue / self.fatigue_max);
+                    if self.frame_extra_counter > row.flying.delay as f32 {
+                        self.frame_extra += 1;
+                        self.frame_extra_counter -= row.flying.delay as f32;
+                    }
+                    if self.frame_extra < row.flying.start
+                        || self.frame_extra >= row.flying.start + row.flying.count
+                    {
+                        self.frame_extra = row.flying.start;
+                    }
+                } else if self.kind == 23 {
+                    // `:4445-4457` — the WitchBroom: a slow fall pins the
+                    // first frame, a fast one advances a second time.
+                    let num28 = (vx * vx + vy * vy).sqrt();
+                    if num28 < 1.0 {
+                        self.frame = 0;
+                        self.frame_counter = 0.0;
+                    } else if num28 > 5.0 {
+                        self.frame_counter += 1.0;
+                    }
                 }
             }
             FRAME_FLYING => {
@@ -5133,20 +5202,20 @@ mod tests {
         // `Mount.idleFrames_Rat` (`:6665-6669`).
         let mut m = MountState::default();
         m.set_mount(55, false);
-        m.update_frame(FRAME_STANDING, 0.0, 0.0, false, false, false, 0, 0);
+        m.update_frame(FRAME_STANDING, 0.0, 0.0, false, false, false, 0, 0, false);
         assert!(
             m.idle_time_next >= 120 && m.idle_time_next < 420,
             "the rat's idle band (:4196-4197): {}",
             m.idle_time_next
         );
         while m.idle_time < m.idle_time_next {
-            m.update_frame(FRAME_STANDING, 0.0, 0.0, false, false, false, 0, 0);
+            m.update_frame(FRAME_STANDING, 0.0, 0.0, false, false, false, 0, 0, false);
         }
         assert_eq!(m.frame, 0, "the table's first entry (:4205)");
         // 64 ticks later the table index leaves the range and the C# resets
         // to the standing frame (`:4197-4202`).
         for _ in 0..64 {
-            m.update_frame(FRAME_STANDING, 0.0, 0.0, false, false, false, 0, 0);
+            m.update_frame(FRAME_STANDING, 0.0, 0.0, false, false, false, 0, 0, false);
         }
         assert_eq!(m.idle_time, 0, "the out-of-range pick resets the timer");
         assert_eq!(m.frame, m.data().unwrap().standing.start);
