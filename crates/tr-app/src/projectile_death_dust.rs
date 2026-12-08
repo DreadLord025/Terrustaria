@@ -1702,9 +1702,10 @@ fn death_bursts(
             let tau = std::f32::consts::PI * 2.0;
             let size = Vec2::new(s.w as f32, s.h as f32);
             for i in 0..6 {
-                let jitter = next_vector2_square(rng, 0.0, 1.0);
+                // `:71555-71556` — angle, speed, THEN the square jitter.
                 let angle = i as f32 * tau + rng.next_float() * tau * 0.5;
                 let speed = 2.0 + rng.next_float() * 0.5;
+                let jitter = next_vector2_square(rng, 0.0, 1.0);
                 let vel = rotated_by(Vec2::Y, angle) * speed;
                 let pos = s.pos + size * jitter;
                 let idx = dust.new_dust(rng, ctx, world, pos, 4, 4, 4, vel.x, vel.y, 80, Color::new(78, 136, 255, 150), 1.5);
@@ -1717,9 +1718,10 @@ fn death_bursts(
             let tau = std::f32::consts::PI * 2.0;
             let size = Vec2::new(s.w as f32, s.h as f32);
             for i in 0..12 {
-                let jitter = next_vector2_square(rng, 0.0, 1.0);
+                // `:71564-71565` — angle, speed, THEN the square jitter.
                 let angle = i as f32 * tau + rng.next_float() * tau * 0.5;
                 let speed = 3.0 + rng.next_float() * 0.5;
+                let jitter = next_vector2_square(rng, 0.0, 1.0);
                 let vel = rotated_by(Vec2::Y, angle) * speed;
                 let pos = s.pos + size * jitter;
                 let idx = dust.new_dust(rng, ctx, world, pos, 6, 6, 243, vel.x, vel.y, 80, Color::default(), 1.5);
@@ -2615,7 +2617,8 @@ fn death_bursts(
         // alpha 0 scale 1.5 noGravity vel×1, each position = Center +
         // (w/2,0).RotatedBy(τ×NextDouble)×NextDouble (the integer w/2);
         // the gore census count 0-or-2. The 709's owner-gated 1110 pull
-        // (`:73372-73383`) is unported state, no draws.
+        // (`:73372-73388`) is unported, but its `timeLeft = 30 * Next(2, 6)`
+        // draw (`:73386`) is still consumed.
         459 | 709 => {
             let big = s.scale >= 1.0;
             let (n31, n226, ngore) = if big { (7, 30, 2) } else { (3, 10, 0) };
@@ -2642,6 +2645,7 @@ fn death_bursts(
             // the draws; the 709 is UNROWED in g16, its census stays.
             if s.kind == 709 {
                 gore_census(rng, ngore, false, false);
+                let _ = rng.next_range(2, 6); // `:73386` — the 1110's 30 * Next(2,6)
             }
         }
         // `:73431-73441` — the 639 moonlord arrow: Next(5,10)× dust-220
@@ -3796,16 +3800,8 @@ fn death_bursts(
                 let _ = rng.next_range(10, 31);
                 let _ = rng.next_range(-20, 21);
             }
-            if s.damage < 100 {
-                for _ in 0..10 {
-                    dust.new_dust(rng, ctx, world, s.pos, s.w, s.h, 57, s.vel.x * 0.1, s.vel.y * 0.1, 150, Color::default(), 1.2);
-                }
-                for _ in 0..3 {
-                    let _ = rng.next_range(16, 18);
-                    let _ = rng.next_range(10, 31);
-                    let _ = rng.next_range(-20, 21);
-                }
-            }
+            // (The C# `damage < 100` block is unreachable: type 12 already
+            // took the `type == 12 || type == 955` branch, `:75736`.)
         }
         // `:75911-75939` — the 283 VenomBullet: THREE 10-dust-171 loops
         // alpha 100 scale Next(1,10)×0.1 noGravity fadeIn 1.5; loop 1
