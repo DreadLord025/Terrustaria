@@ -1290,46 +1290,49 @@ pub fn draw(
     can_restore: bool,
 ) {
     // `UITextBox.DrawSelf` early-returns while `HideSelf` is set
-    // (`UITextBox.cs:82-85`). The in-game sign/chest callers force
+    // (`UITextBox.cs:82-85`); the in-game sign/chest callers force
     // `ShouldHideText = !PlayerInput.SettingsForUI.ShowGamepadHints`
-    // (`Main.cs:41825`, `NPCChatPanel.cs:180`), so a desktop user editing a
-    // chest gets a blank box (the name is drawn by `ChestUI`); the menu and
-    // gamepad-hints paths keep drawing it. Only the textbox (and its caret)
-    // hides — the `UIText` label is a separate child and stays visible.
-    let hide_textbox = request.context.in_game() && !show_gamepad_hints;
-    if !hide_textbox {
-        // The textbox (`UITextBox.DrawSelf`, `UITextBox.cs:80-108`): a
-        // transparent panel (`:211-212`) so only the text shows, centred, with
-        // the caret.
-        draw_panel_label(
+    // (`Main.cs:41825`, `NPCChatPanel.cs:180`), so in vanilla a desktop user
+    // editing a chest gets a blank box and the live text rides `ChestUI`'s
+    // `DrawName` edit arm (`ChestUI.cs:107-185`). The port does NOT model that
+    // hide: its front-screen keyboard suppresses the whole in-game HUD
+    // (`draw.rs:4182` — the `else if ... front.is_none()` branch is what calls
+    // `ui::draw_hud`), and there is no `ChestRename` panel arm beside the
+    // `SignEdit` one (`draw.rs:4125`), so the chest name line never draws
+    // during the rename. This textbox is the only live-text surface; blanking
+    // it would make the typed name invisible. A faithful hide needs that
+    // `draw.rs` arm, outside this file.
+    // The textbox (`UITextBox.DrawSelf`, `UITextBox.cs:80-108`): a
+    // transparent panel (`:211-212`) so only the text shows, centred, with the
+    // caret.
+    draw_panel_label(
+        r,
+        lookups,
+        l.textbox,
+        UI_PANEL_PADDING,
+        TEXTBOX_SCALE,
+        &state.text,
+        [1.0, 1.0, 1.0, 1.0],
+    );
+    // The caret (`UITextBox.cs:96-108`): `_cursor` is always `Text.Length`
+    // (`:82`), the blink is the per-textbox `_frameCount` (`:99-108`), the
+    // offset `+6 - 8*scale` x and `+2*scale` y from the text position.
+    // `_frameCount++` then `%= 40` (K8-22) — start at 0 when the keyboard
+    // opens, not the global App frame.
+    if tick_caret(&mut state.frame_count) {
+        let inner = uistate::inner(l.textbox, UI_PANEL_PADDING);
+        let text_w = large_text_width(r, lookups, &state.text);
+        let tx = inner[0] + (inner[2] - text_w * TEXTBOX_SCALE) * 0.5;
+        let ty = inner[1] - 10.0 * TEXTBOX_SCALE * TEXTBOX_SCALE;
+        border_string_big(
             r,
             lookups,
-            l.textbox,
-            UI_PANEL_PADDING,
+            tx + text_w * TEXTBOX_SCALE + (6.0 - 8.0 * TEXTBOX_SCALE),
+            ty + 2.0 * TEXTBOX_SCALE,
             TEXTBOX_SCALE,
-            &state.text,
             [1.0, 1.0, 1.0, 1.0],
+            "|",
         );
-        // The caret (`UITextBox.cs:96-108`): `_cursor` is always `Text.Length`
-        // (`:82`), the blink is the per-textbox `_frameCount` (`:99-108`), the
-        // offset `+6 - 8*scale` x and `+2*scale` y from the text position.
-        // `_frameCount++` then `%= 40` (K8-22) — start at 0 when the keyboard
-        // opens, not the global App frame.
-        if tick_caret(&mut state.frame_count) {
-            let inner = uistate::inner(l.textbox, UI_PANEL_PADDING);
-            let text_w = large_text_width(r, lookups, &state.text);
-            let tx = inner[0] + (inner[2] - text_w * TEXTBOX_SCALE) * 0.5;
-            let ty = inner[1] - 10.0 * TEXTBOX_SCALE * TEXTBOX_SCALE;
-            border_string_big(
-                r,
-                lookups,
-                tx + text_w * TEXTBOX_SCALE + (6.0 - 8.0 * TEXTBOX_SCALE),
-                ty + 2.0 * TEXTBOX_SCALE,
-                TEXTBOX_SCALE,
-                [1.0, 1.0, 1.0, 1.0],
-                "|",
-            );
-        }
     }
     // The label (`UIText.DrawSelf`, `UIText.cs:137-166`): `TextOriginX 0.5`
     // centres it, the large font lifts `10*scale`, the ChatManager shadow is
