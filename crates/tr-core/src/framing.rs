@@ -240,9 +240,9 @@ fn transition_frame_of(num: i32, variant: usize, n: &Nb) -> Option<(i16, i16)> {
         } else if up == num && down == -2 && left == num && right == num {
             Some((144 + v18, 90))
         } else if up == num && down == num && left == -2 && right == num {
-            Some((162, 126 + v36))
+            Some((162, 126 + v18))
         } else if up == num && down == num && left == num && right == -2 {
-            Some((144, 126 + v36))
+            Some((144, 126 + v18))
         } else if up == -2 && down == num && left == -2 && right == num {
             Some((36, 90 + v36))
         } else if up == -2 && down == num && left == num && right == -2 {
@@ -252,11 +252,11 @@ fn transition_frame_of(num: i32, variant: usize, n: &Nb) -> Option<(i16, i16)> {
         } else if up == num && down == -2 && left == num && right == -2 {
             Some((54, 108 + v36))
         } else if up == num && down == num && left == -2 && right == -2 {
-            Some((180, 126 + v36))
+            Some((180, 126 + v18))
         } else if up == -2 && down == -2 && left == num && right == num {
             Some((144 + v18, 180))
         } else if up == -2 && down == num && left == -2 && right == -2 {
-            Some((198, 90 + v36))
+            Some((198, 90 + v18))
         } else if up == num && down == -2 && left == -2 && right == -2 {
             Some((198, 144 + v18))
         } else if up == -2 && down == -2 && left == num && right == -2 {
