@@ -34,7 +34,7 @@
 //!   (`:59069-59800`, the `ai3_walk_speed` rows, S1-D-3c) until that block
 //!   ports; this ladder returns `None` for them.
 //! - `Main.remixWorld` (the 181 row `:57609-57612`) and `Main.expertMode`
-//!   (the 489 row `:58372`) are on `World` (`game_mode != 0` and `seeds`'
+//!   (the 489 row `:58372`) are on `World` (`game_mode` 1/2 and `seeds`'
 //!   `REMIX` bit) and reach the arms through `LadderCtx.expert` /
 //!   `.remix`; the `run_ai3_ladder` / `run_ladder` constructors fill them.
 //! - The 430-436/494/495/591 arm's `CanHit` ray (`:58288`) rides the port's
