@@ -358,8 +358,8 @@ impl SkyEntity {
                     // `ChasePlayerTop` (`:1279-1288`).
                     let to_player = ctx.player_center + Vec2::new(0.0, -500.0) - self.position;
                     if to_player.length() >= 100.0 {
-                        self.velocity.x += 0.1 * to_player.x.signum();
-                        self.velocity.y += 0.1 * to_player.y.signum();
+                        self.velocity.x += 0.1 * csharp_sign(to_player.x);
+                        self.velocity.y += 0.1 * csharp_sign(to_player.y);
                         self.velocity = self.velocity.clamp(Vec2::splat(-18.0), Vec2::splat(18.0));
                     }
                 }
@@ -383,8 +383,8 @@ impl SkyEntity {
         } = &mut self.state
         {
             let sign = Vec2::new(
-                (target.x - pos_vs_magnet.x).signum(),
-                (target.y - pos_vs_magnet.y).signum(),
+                csharp_sign(target.x - pos_vs_magnet.x),
+                csharp_sign(target.y - pos_vs_magnet.y),
             );
             *vel_vs_magnet += *accel * sign;
             *pos_vs_magnet += *vel_vs_magnet;
@@ -432,9 +432,9 @@ impl SkyEntity {
             }
             // `:740-743` slime balloons — the wind gate too.
             SkyKind::SlimeBalloons => !ctx.happy_windy_day || rain || !day || eclipse,
-            // `:947-953` bats — raining or day aborts them. The hellbat's
-            // `Update` is `base.Update` only (`:836-838`): no abort.
-            SkyKind::Bats => rain || !day,
+            // `:947-953` bats — raining, day or an eclipse aborts them. The
+            // hellbat's `Update` is `base.Update` only (`:836-838`): no abort.
+            SkyKind::Bats => rain || !day || eclipse,
             // Wyvern (`:1003-1035`), the EOC family (`:1201-1289`) and the
             // meteor (`:1291-1314`) have no abort override — they fly their
             // lifetime out.
@@ -460,7 +460,11 @@ pub(crate) struct Ambience {
     /// `AmbientSky._frameCounter` (`:1322`): the global clock entities measure
     /// their lifetime against.
     frame_counter: i32,
-    /// `AmbienceServer._updatesUntilNextAttempt` (`:26`).
+    /// `AmbienceServer._updatesUntilNextAttempt` (`:26`). `-1` is the
+    /// "constructor draw still owed" sentinel: `AmbienceServer`'s ctor calls
+    /// `ResetSpawnTime()` (`AmbienceServer.cs:57-59`), but the port's `new()`
+    /// takes no RNG, so the first `update` pays that single `Next(600,7200)`
+    /// draw before any entity or scheduler work.
     updates_until_next_attempt: i32,
     /// `AmbienceServer._forcedSpawns` (`:28`): queued
     /// `(SkyEntityType, targetPlayer)` pairs, -1 = any eligible player.
@@ -486,7 +490,7 @@ impl Ambience {
             entities: Vec::new(),
         spawn_seed: 0,
             frame_counter: 0,
-            updates_until_next_attempt: 0,
+            updates_until_next_attempt: -1,
             forced_spawns: Vec::new(),
             accumulator: 0.0,
             pinned_seed: None,
@@ -525,6 +529,14 @@ impl Ambience {
     /// `Main.rand` stand-in (`Main.cs:17214-17216` runs `AmbienceServer.Update`
     /// outside every `SwapRandom` block — `NamedRngs::global()`).
     pub(crate) fn update(&mut self, dt: f32, ctx: &AmbienceCtx, rng: &mut UnifiedRandom) {
+        // The `AmbienceServer` ctor's `ResetSpawnTime()` (`AmbienceServer.cs:57-59`):
+        // the port cannot draw from `new()` (no RNG there), so the owed
+        // constructor draw is paid on the first update, before any entity or
+        // scheduler work — keeping the global-stream draw and the 10-120 s
+        // first-attempt wait.
+        if self.updates_until_next_attempt < 0 {
+            self.reset_spawn_time(ctx, rng);
+        }
         self.accumulator += dt;
         const STEP: f32 = 1.0 / 60.0;
         while self.accumulator >= STEP {
@@ -867,6 +879,19 @@ fn set_position_in_world(position: Vec2, depth: f32, player_center: Vec2) -> Vec
 /// spawns at the camera's right edge and flies left.
 fn wind_flip(wind: f32) -> bool {
     !(wind > 0.0)
+}
+
+/// `Math.Sign(v)`: zero stays zero, unlike `f32::signum` which maps ±0.0 to
+/// ±1.0. Used by the EOC chase (`AmbientSky.cs:1284-1285`) and the shared
+/// magnet integration (`:519`, `:624`, `:730`, `:832`, `:942`).
+fn csharp_sign(v: f32) -> f32 {
+    if v > 0.0 {
+        1.0
+    } else if v < 0.0 {
+        -1.0
+    } else {
+        0.0
+    }
 }
 
 fn base_fading(fade_in: f32, fade_out: f32, brightness: f32, framing_speed: i32) -> SkyEntity {
@@ -2512,7 +2537,16 @@ fn draw_depth_range(
         // `scale: depthScale / Depth` on the source frame; the frame is row
         // `frame` of the 1xN grid (`SourceRectangle`, `:34`).
         let scale = depth_scale / depth;
-        let frame_h = sheet.h / sheet.frames as f32;
+        // `SpriteFrame.GetSourceRectangle` (`SpriteFrame.cs:72-77`): the row
+        // advance is the full `texture.Height / RowCount` stride, but the
+        // drawn height subtracts `PaddingY = 2` unless `RowCount == 1`
+        // (`AmbientSky.cs:34`). The UV fractions below use the full stride.
+        let stride_h = sheet.h / sheet.frames as f32;
+        let frame_h = if sheet.frames != 1 {
+            stride_h - 2.0
+        } else {
+            stride_h
+        };
         let rows = sheet.frames as f32;
         let frame_uv = [
             sheet.uv[0],
