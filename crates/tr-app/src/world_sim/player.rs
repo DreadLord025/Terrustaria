@@ -2006,13 +2006,19 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             // fold seats it after (the `grant_ammo_mastery` precedent — the
             // two are disjoint: the charm writes projectile ai[2]/velocity,
             // the snake-band writes the player's whip counter). The scan
-            // draws nothing — the `UpdatePlayers` stream is untouched.
+            // itself draws nothing, but a landed charm's
+            // `ParticleOrchestrator.Spawn_HarpyCharm` burns 36 (6166) /
+            // 71 (6180, 6181) `Main.rand` values on the `UpdatePlayers`
+            // stream, and its cue plays on `app.audio`
+            // (`Projectile.cs:57819-57823`, `ParticleOrchestrator.cs:512`).
             crate::projectile_harpy_charm::update_harpy_charm(
                 p,
                 &mut app.projectiles,
                 &app.world,
                 &app.npcs,
                 app.local_id as u8,
+                app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                &app.audio,
             );
             // S1-P-i27 — `Player.UpdateMinionTarget` (`Player.cs:56999-57028`):
             // the per-tick minion-target maintenance. The rest target drops

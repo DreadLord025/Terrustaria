@@ -330,13 +330,25 @@ pub(crate) fn charm_tail(p: &mut Projectile, world: &World, npcs: &[Npc], immune
 // =====================================================================
 // Witness tests — WRITTEN, NOT RUN (code-only mode: no cargo/rustc).
 // Every expected value below is hand-derived from the cited C# lines;
-// the RNG-order argument is by construction (the module takes no rng).
+// these witnesses pin state, not the draw stream (the rng/audio seams
+// ride `drive_harpy_charm`'s fixed zero-seed stream + headless `Audio`).
 // =====================================================================
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::npc::SlimeVariant;
     use crate::projectile::{FlailInputs, YoyoInputs, WOODEN_ARROW};
+
+    /// Test shim for the landed 7-arg [`super::update_harpy_charm`]: the two
+    /// new seams (`UpdatePlayers` rng + audio cue) are not observable in
+    /// these witnesses (no assertion pins a draw count or a played cue), so
+    /// a fixed zero-seed stream and a headless `Audio` keep the call sites
+    /// (and every assertion) unchanged. All witnesses drive owner 0.
+    fn drive_harpy_charm(p: &mut Player, pool: &mut ProjectilePool, w: &World, npcs: &[Npc]) {
+        let mut rng = UnifiedRandom::new(0);
+        let audio = Audio::new(None);
+        super::update_harpy_charm(p, pool, w, npcs, 0, &mut rng, &audio);
+    }
 
     fn world() -> World {
         World::new("t".into(), 256, 128)
@@ -395,7 +407,7 @@ mod tests {
         // Farther (900 px) — the nearer mid arrow wins.
         let far = arrow_at(&mut pool, 1900.0, 800.0, 6.0);
         let npcs = vec![slime_at(1900.0, 800.0)];
-        update_harpy_charm(&mut p, &mut pool, &w, &npcs, 0);
+        drive_harpy_charm(&mut p, &mut pool, &w, &npcs);
         assert_eq!(bits(&pool.slots()[near]), 0, "the <400 px arrow stays uncharmed");
         assert_eq!(bits(&pool.slots()[far]), 0, "the farther arrow loses to the nearer");
         let q = &pool.slots()[mid];
@@ -421,7 +433,7 @@ mod tests {
         let mut p = charmer(&w);
         p.acc_seraph_necklace = true;
         let s = arrow_at(&mut pool, 1600.0, 800.0, 6.0);
-        update_harpy_charm(&mut p, &mut pool, &w, &npcs, 0);
+        drive_harpy_charm(&mut p, &mut pool, &w, &npcs);
         assert_eq!(p.acc_harpy_charm_cooldown, 72, "(int)(90 * 0.8) = 72");
         assert_eq!(bits(&pool.slots()[s]) & SERAPH_NECKLACED, SERAPH_NECKLACED);
         // Phoenix: cooldown 90, bit 2 (the phoenix pick wins over seraph).
@@ -430,7 +442,7 @@ mod tests {
         p2.acc_seraph_necklace = true;
         let mut pool2 = ProjectilePool::new();
         let ph = arrow_at(&mut pool2, 1600.0, 800.0, 6.0);
-        update_harpy_charm(&mut p2, &mut pool2, &w, &npcs, 0);
+        drive_harpy_charm(&mut p2, &mut pool2, &w, &npcs);
         assert_eq!(p2.acc_harpy_charm_cooldown, 72, "the seraph cut still applies");
         let b = bits(&pool2.slots()[ph]);
         assert_eq!(b & PHOENIX_QUIVERED, PHOENIX_QUIVERED, "the 6181 pick");
@@ -447,14 +459,14 @@ mod tests {
         let mut pool = ProjectilePool::new();
         let a = arrow_at(&mut pool, 1600.0, 800.0, 6.0);
         let npcs = vec![slime_at(1900.0, 800.0)];
-        update_harpy_charm(&mut p, &mut pool, &w, &npcs, 0);
+        drive_harpy_charm(&mut p, &mut pool, &w, &npcs);
         assert_eq!(p.acc_harpy_charm_cooldown, 1, "the decrement");
         assert_eq!(bits(&pool.slots()[a]), 0, "no charm while cooling");
-        update_harpy_charm(&mut p, &mut pool, &w, &npcs, 0);
+        drive_harpy_charm(&mut p, &mut pool, &w, &npcs);
         assert_eq!(p.acc_harpy_charm_cooldown, 0);
         assert_eq!(bits(&pool.slots()[a]), 0, "the zero tick still decrements to 0 first");
         // The NEXT tick (cooldown already 0) runs the scan.
-        update_harpy_charm(&mut p, &mut pool, &w, &npcs, 0);
+        drive_harpy_charm(&mut p, &mut pool, &w, &npcs);
         assert_eq!(bits(&pool.slots()[a]) & HARPY_CHARMED, HARPY_CHARMED);
         assert_eq!(p.acc_harpy_charm_cooldown, 90, "the re-arm");
     }
