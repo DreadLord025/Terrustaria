@@ -414,8 +414,12 @@ pub fn light_override(
         // `1 + sin(GlobalTimeWrappedHourly / 1.5 * 2π) * 0.15`, RGB scaled
         // with the per-channel truncation, alpha restored.
         481 | 482 | 483 => {
-            let num = 1.0
-                + (global_time / 1.5 * std::f32::consts::TAU).sin() * 0.15;
+            // The C# widens this f32 product to `double` for `Math.Sin` and
+            // narrows the correctly-rounded double sine back to `float`
+            // (`TileDrawing.cs:6678`); `f32::sin` is not guaranteed correctly
+            // rounded, so evaluate in f64 and truncate to match C# exactly.
+            let arg = (global_time / 1.5 * std::f32::consts::TAU) as f64;
+            let num = 1.0 + arg.sin() as f32 * 0.15;
             let a = l[3];
             l = xna_scale_color(l, num);
             l[3] = a;

@@ -85,14 +85,15 @@ pub fn use_style1_body_row(remaining: f32) -> u32 {
     }
 }
 
-/// The UI text pulse behind `Main.mouseTextColor`
-/// (`Main.cs`: `mouseTextColorCounter += 0.017`-ish per tick,
-/// `mouseTextColor = (int)(155.0 + Math.Sin(counter) * 155.0)` clamped — see
-/// `Main.Update`) resampled per frame instead of per tick; UI code uses it for
-/// the breathing alpha of titles and hovered labels. Returns the value in the
-/// C# range `[centre - amplitude, centre + amplitude]`.
+/// A generic sine pulse for UI breathing effects: `centre + amplitude *
+/// sin(omega * time)`, so `omega` is the angular frequency (radians per unit of
+/// `time`) and the value stays in `[centre - amplitude, centre + amplitude]`.
+///
+/// This is not the C# `Main.mouseTextColor` pulse: that one is a triangular
+/// ramp between 190 and 255 driven by `mouseTextColorChange`, with no sine and
+/// no counter (`Main.cs:18216-18224`).
 pub fn sine_pulse(centre: f32, amplitude: f32, omega: f32, time: f32) -> f32 {
-    centre + amplitude * time.sin() * omega
+    centre + amplitude * (time * omega).sin()
 }
 
 #[cfg(test)]

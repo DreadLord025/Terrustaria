@@ -13,11 +13,13 @@
 //! outcome type. `boot_reroll_backgrounds` below calls THAT driver.
 //!
 //! Stream contract: every function draws ONLY from its `rng` argument through
-//! the [`RollRng`] seam, so the SAME code serves both callers —
+//! the [`RollRng`] seam, so the same rolls serve both stream shapes —
 //! * the worldgen tail draws on the per-pass `pass_rng("Randomize…")` slots
 //!   (the port's documented per-pass-stream deviation, `pipeline.rs`), and
-//! * the boot re-roll (`Main.cs:6594-6603`) draws on the bare-`Main.rand`
-//!   stand-in ([`crate::unified_random::UnifiedRandom`]).
+//! * the [`boot_reroll_backgrounds`] helper (the `Main.cs:6594-6603` boot
+//!   sequence) draws on the bare-`Main.rand` stand-in
+//!   ([`crate::unified_random::UnifiedRandom`]) — helper only, no production
+//!   caller yet (`App::new` inlines just the cave leg, A9-5).
 //!
 //! No global state, no side effects: the `World` writes the vanilla does
 //! (`setBG`, `Main.treeX`/…) are the caller's job, kept out so the rolls stay
@@ -260,22 +262,29 @@ pub fn is_background_considered_the_same(old_bg: i32, new_bg: i32) -> bool {
 /// + the two `treeBGSet1[0] == 173` retries + `RandomizeCaveBackgrounds()`
 /// (`Main.cs:6594-6603`), applied to a `World` through the caller's stream.
 ///
-/// **Seam contract (W4-g71 wiring phase):** the C# runs this ONCE per process at
-/// boot, BEFORE any world loads (`Main.Initialize` is the XNA `Game.Initialize`
-/// override, `Main.cs:6447`); `LoadWorldFlags` then overwrites every field it
-/// writes with the file's persisted values (`WorldFile.cs:2050-2067`,
+/// **Wiring status:** this is the faithful full boot sequence of
+/// `Main.cs:6594-6603`, but it has NO production caller. The port's `App::new`
+/// (`tr-app/src/app/mod.rs:7233-7263`) inlines ONLY the cave leg —
+/// `cave_bg::randomize_cave_backgrounds(&mut rng, 0, [0; 4])` on a dedicated
+/// `UnifiedRandom(world_seed)` — and documents that the surface leg is NOT
+/// called (A9-5: the port has already loaded/generated the world before
+/// `App::new`, so `step_world_tail` would overwrite these surface statics
+/// anyway — only the pre-load menu frame differs). The witnesses below exercise
+/// this fn directly; if the menu-world seam is ever wired, it should call this
+/// fn on the bare-`Main.rand` stand-in
+/// ([`crate::unified_random::UnifiedRandom`]).
+///
+/// Why the C# runs it at boot: `Main.Initialize` (`Main.cs:6447`) runs ONCE per
+/// process, before any world load; `LoadWorldFlags` then overwrites every field
+/// it writes with the file's persisted values (`WorldFile.cs:2050-2067`,
 /// `:2211-2233`). So the boot roll drives the **menu** background only — a
-/// loaded world keeps its saved styles. The port's faithful placement is
-/// therefore the menu-world seam, NOT the world-load path: this fn is the
-/// canonical roll-and-apply the menu caller invokes on the bare-`Main.rand`
-/// stand-in ([`crate::unified_random::UnifiedRandom`], the same `RollRng` the
-/// worldgen tail uses through its xorshift `pass_rng` slots). The cave leg
-/// calls the CANONICAL `cave_bg::randomize_cave_backgrounds` driver (the
-/// keep-one, research/92 §2.1-FINAL) on the same stream — `UnifiedRandom`
-/// implements both seams (`RollRng` here, `CaveRoll` there); the previous-
-/// style carry passes the world's current array (the C# boot carries
-/// `Main.caveBackStyle`; a fresh `World::new` starts at zeros, and g72's
-/// `App::new` boot witness pins the width-0 dead-store arm).
+/// loaded world keeps its saved styles. The cave leg calls the CANONICAL
+/// `cave_bg::randomize_cave_backgrounds` driver (the keep-one, research/92
+/// §2.1-FINAL) on the same stream — `UnifiedRandom` implements both seams
+/// (`RollRng` here, `CaveRoll` there); the previous-style carry passes the
+/// world's current array (the C# boot carries `Main.caveBackStyle`; a fresh
+/// `World::new` starts at zeros, and g72's `App::new` boot witness pins the
+/// width-0 dead-store arm).
 ///
 /// The 173 retry (`Main.cs:6595-6602`): `SetForestBGSet(6)` sets `treeSet[0]=173`
 /// (`WorldGen.cs:7691`), so a forest style 6 re-rolls the whole background set,

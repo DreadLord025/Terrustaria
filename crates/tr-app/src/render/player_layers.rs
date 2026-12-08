@@ -1400,8 +1400,13 @@ fn wing_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSprite> {
     match s.wings {
         9 | 29 => color = [250.0 / 255.0, 250.0 / 255.0, 250.0 / 255.0, 100.0 / 255.0],
         10 => color = [250.0 / 255.0, 250.0 / 255.0, 250.0 / 255.0, 175.0 / 255.0],
+        // `:953-957` — alpha `160*stealth`, then the whole colour `*= 0.9` (the
+        // multiply scales alpha too: 160*0.9 = 144 at stealth 1).
         6 => {
-            color = [0.9, 0.9, 0.9, 160.0 / 255.0];
+            color[3] = 160.0 / 255.0 * s.stealth;
+            for c in &mut color {
+                *c *= 0.9;
+            }
         }
         31 => color[3] = 220.0 / 255.0,
         32 => color[3] = 127.0 / 255.0,
@@ -2020,8 +2025,8 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
     // pants+shoes draw (`:1527-1533`), suppressed by the shoe-15 override.
     // `GetLegsDrawOffset` (`Player.cs:4912-4920`) shifts legs 226 by −6 x.
     let legs_offset = legs_draw_offset(s.leg_armor, s.facing);
-    let leg_pos = [part_pos(s, 0.0, [0.0, 0.0], 0.0)[0] + legs_offset[0],
-        part_pos(s, 0.0, [0.0, 0.0], 0.0)[1] + legs_offset[1]];
+    let leg_base = part_pos(s, 0.0, [0.0, 0.0], 0.0);
+    let leg_pos = [leg_base[0] + legs_offset[0], leg_base[1] + legs_offset[1]];
     // `PlayerDrawLayers.cs:1492`: the armor-leg draw is gated on
     // `(!ShouldOverrideLegs_CheckShoes || wearsRobe)`; the port has no robe,
     // so a shoe-15 (Frog Leg) override suppresses it like the skin path below.
@@ -2097,7 +2102,10 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
         } else {
             0.0
         };
-        let shoe_pos = [leg_pos[0], leg_pos[1] + shoe_off];
+        // `DrawPlayer_14_Shoes` (`:1724`) does NOT add `legsOffset` (unlike
+        // `13_Leggings`, `:1498`): the shoe anchor is the bare body position
+        // plus the `GetShoeDrawOffset` lift.
+        let shoe_pos = [leg_base[0], leg_base[1] + shoe_off];
         if s.sitting {
             push_sitting_legs(
                 &mut out,
@@ -2886,15 +2894,18 @@ fn use_item_placement(s: &PlayerCompositeState, dir: f32, w: f32, h: f32) -> ([f
             [pos_x + 10.0 - dir * 2.0, mounted_y - h * 0.5],
             s.item_rotation,
         ),
-        // `:50912-50934` (DrinkLong): the bottle rises with the drink.
+        // `:50912-50934` (DrinkLong): the bottle rises with the drink. The Y
+        // multiplier is 4 only while `num9 >= 0.5`; the tail of the drink uses
+        // x1 (`:50923` vs `:50928`).
         6 => {
             let num9 = ((1.0 - remaining) * 6.0).min(1.0);
             let rot = (1.0 - num9) * dir * 2.0 - 1.4 * dir;
             let mul = if num9 >= 0.5 { 12.0 } else { 16.0 };
+            let y_mul = if num9 >= 0.5 { 4.0 } else { 1.0 };
             (
                 [
                     pos_x + 10.0 + ((w * 0.5 - 9.0 - rot * mul * dir) * dir),
-                    pos_y + 38.0 + rot * dir * 4.0,
+                    pos_y + 38.0 + rot * dir * y_mul,
                 ],
                 rot,
             )
@@ -2955,7 +2966,16 @@ fn use_item_placement(s: &PlayerCompositeState, dir: f32, w: f32, h: f32) -> ([f
         // `:51349-51360` (useStyle 14): the item sits at the body's centre.
         14 => ([center_x + 6.0 * dir, pos_y + 40.0 - 8.0 + headgear], 0.0),
         // `:51361-51375` (useStyle 15): the item sits at the body's centre.
-        15 => ([center_x + 6.0 * dir, pos_y + 30.0 - 2.0 + headgear], 0.0),
+        // The Petalstorm 6154 nudges `(-4*dir, +4)` after the headgear shift
+        // (`:51367-51370`).
+        15 => {
+            let mut loc = [center_x + 6.0 * dir, pos_y + 30.0 - 2.0 + headgear];
+            if s.item_type == 6154 {
+                loc[0] += dir * -4.0;
+                loc[1] += 4.0;
+            }
+            (loc, 0.0)
+        }
         // `:51197-51273` (useStyle 8, the throw): three phases. The wind-up
         // (the first tick, `itemAnimation` at the item's `useAnimation`) pulls
         // the item back over the shoulder; the swing arc carries it forward.

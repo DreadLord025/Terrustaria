@@ -149,8 +149,15 @@ pub fn snail_ai_step(
     let mut ev = SnailEvents::default();
     // `:34350-34360` — the shimmer probe (server/single-player). NOTE the
     // clamp UPPER is `maxTilesX`/`maxTilesY` INCLUSIVE (the vanilla quirk —
-    // not `width - 1`); an edge index reads a null tile and skips. The cast
-    // is `(int)(Center.X / 16f)` (cast AFTER the float divide).
+    // not `width - 1`). The C# then dereferences the array at that value, so
+    // the upper bound is ONE PAST the last valid index (`Main.cs:66984`
+    // `new Tile[Main.maxTilesX, Main.maxTilesY]`) and would throw
+    // `IndexOutOfRangeException` there; an in-range but unpopulated cell is
+    // `null` and is skipped by `tile != null`. `World::tile` returns `None`
+    // for the out-of-range index and the store never holds null tiles, so the
+    // port skips instead of throwing — identical for every reachable index
+    // (`< width`). The cast is `(int)(Center.X / 16f)` (cast AFTER the float
+    // divide).
     if ctx.net_mode != 1 {
         let (cx, cy) = npc.center();
         let num987 = ((cx / 16.0) as i32).clamp(0, world.width);

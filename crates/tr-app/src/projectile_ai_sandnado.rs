@@ -149,8 +149,11 @@ impl Projectile {
         let num958 = 15.0f32;
         let num959 = 15.0f32;
         let center = Vec2::new(self.pos.x + self.w * 0.5, self.pos.y + self.h * 0.5);
-        let point8_x = center.x as i32 / 16;
-        let point8_y = center.y as i32 / 16;
+        // `base.Center.ToTileCoordinates()` (`Projectile.cs:36027`; `Utils.cs:1809`):
+        // `(int)X >> 4` — the arithmetic shift floors negatives (NOT `/ 16`,
+        // which truncates toward zero and maps `(-16,0)` to tile 0 instead of -1).
+        let point8_x = (center.x as i32) >> 4;
+        let point8_y = (center.y as i32) >> 4;
         let (mut top_y, mut bottom_y) =
             expand_vertically(world, point8_x, point8_y, num958 as i32, num959 as i32);
         top_y += 1;
