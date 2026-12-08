@@ -215,9 +215,10 @@ pub(crate) struct DesertGeom {
 
 impl DesertGeom {
     /// `CreateFromPlacement` (`DesertDescription.cs:40-76`): the band's width
-    /// `80 * maxTilesX/4200`, the height `(NextDouble()*0.5 + 1.5) * 170 * n`,
-    /// the block scale (4, 2), the `RowHasInvalidTiles` rejection and the hive
-    /// top `(Average + Bottom)/2 + Next(40,60)`.
+    /// `80 * maxTilesX/4200`, the height `(NextDouble()*0.5 + 1.5) * 170 * n`
+    /// (replaced by the fixed `340 * n` on a remix world, `:46-49`), the block
+    /// scale (4, 2), the `RowHasInvalidTiles` rejection and the hive top
+    /// `(Average + Bottom)/2 + Next(40,60)`.
     pub(crate) fn create_from_placement(
         world: &World,
         origin_x: i32,
@@ -227,7 +228,12 @@ impl DesertGeom {
     ) -> Self {
         let num = world.width as f64 / 4200.0;
         let columns = (80.0 * num) as i32;
-        let rows = ((rng.next_f64() * 0.5 + 1.5) * 170.0 * num) as i32;
+        let mut rows = ((rng.next_f64() * 0.5 + 1.5) * 170.0 * num) as i32;
+        // `DesertDescription.cs:46-49`: the draw above is still consumed, then
+        // a remix world replaces the height with the fixed `340 * n` band.
+        if world.seeds.contains(SeedFlags::REMIX) {
+            rows = (340.0 * num) as i32;
+        }
         // `DefaultBlockScale = (4.0, 2.0)` (`:105`).
         let num4 = (4.0 * columns as f64) as i32;
         let num5 = (2.0 * rows as f64) as i32;
