@@ -54,7 +54,6 @@ use tr_core::fishing::{
     self, AttemptInputs, AttemptRefusal, FishDropRuleList, FishingContext,
 };
 use tr_core::loot::DropRng;
-use tr_core::tile::{FLAG_LIQUID_HONEY, FLAG_LIQUID_LAVA, FLAG_LIQUID_SHIMMER};
 use tr_core::World;
 
 use crate::projectile::{Projectile, BOBBER_KINDS};
@@ -238,10 +237,22 @@ pub(crate) fn bobber_step(
         p.vel.y = (p.vel.y * 9.0 + dy) / 10.0;
         p.rot = p.vel.y.atan2(p.vel.x) + 1.57;
         // `:53730-53733` — the owner hitbox intersect kills (the catch rides
-        // the pool's death hook). The player box is WIDTH x HEIGHT.
-        let px = pcx - crate::player::WIDTH * 0.5;
-        let py = pcy - crate::player::HEIGHT * 0.5;
-        if intersects(p.pos.x, p.pos.y, p.w, p.h, px, py, crate::player::WIDTH, crate::player::HEIGHT) {
+        // the pool's death hook). Both rects are the C# `Hitbox`
+        // (`new Rectangle((int)position.X, (int)position.Y, width, height)`),
+        // so the fractional coordinates are int-truncated before the
+        // strict-edge test (F6).
+        let px = (pcx - crate::player::WIDTH * 0.5) as i32;
+        let py = (pcy - crate::player::HEIGHT * 0.5) as i32;
+        if intersects(
+            p.pos.x as i32,
+            p.pos.y as i32,
+            p.w as i32,
+            p.h as i32,
+            px,
+            py,
+            crate::player::WIDTH as i32,
+            crate::player::HEIGHT as i32,
+        ) {
             p.active = false;
             p.time_left = 0;
             return false;
@@ -268,8 +279,11 @@ pub(crate) fn bobber_step(
                 p.local_ai[2] = 1.0;
                 // `SoundEngine.PlaySound(19, x, y, 2)` (`:53756`) — the
                 // splash family, style 2 (the shimmer cut), at the PLAYER's
-                // position (the C# reads `Main.player[owner].position`).
-                p.wants_splash = Some((2, pcx, pcy));
+                // `position` top-left (the C# reads `Main.player[owner].
+                // position`, int-truncated — not the owner's centre) (F5).
+                let ox = (pcx - crate::player::WIDTH * 0.5) as i32 as f32;
+                let oy = (pcy - crate::player::HEIGHT * 0.5) as i32 as f32;
+                p.wants_splash = Some((2, ox, oy));
             }
         }
         p.rot = 0.0;
@@ -504,64 +518,24 @@ pub(crate) fn kill_hook(p: &mut Projectile, level: i32, rng: &mut dyn DropRng) -
 /// W4-d17: `pub(crate)` — the chum arm (aiStyle 163) probes at its tick head
 /// (the same one-tick-lag stand-in the bobber records, ANALYSIS).
 pub(crate) fn probe_wet(p: &mut Projectile, world: &World) {
-    let (x, y, w, h) = (p.pos.x, p.pos.y, p.w, p.h);
-    let wi = w as i32;
-    let hi = h as i32;
-    let inset_w = 10.min(wi);
-    let inset_h = (hi / 2).min(hi);
-    let px = x + (wi / 2) as f32 - (inset_w / 2) as f32;
-    let py = y + (hi / 2) as f32 - (inset_h / 2) as f32;
-    let max_y = (world.height - 40).max(0);
-    let x0 = (((x / 16.0) as i32) - 1).clamp(0, world.width - 1);
-    let x1 = ((((x + wi as f32) / 16.0) as i32) + 2).clamp(0, world.width - 1);
-    let y0 = (((y / 16.0) as i32) - 1).clamp(0, max_y);
-    let y1 = ((((y + hi as f32) / 16.0) as i32) + 2).clamp(0, max_y);
-    let mut wet = false;
-    let mut honey = false;
-    let mut shimmer = false;
-    let mut lava = false;
-    for tx in x0..x1 {
-        for ty in y0..y1 {
-            let Some(t) = world.tile(tx, ty) else { continue };
-            if t.liquid > 0 {
-                let left = tx as f32 * 16.0;
-                let num5 = (256 - t.liquid as i32) as f32 / 32.0;
-                let top = ty as f32 * 16.0 + num5 * 2.0;
-                let depth = 16.0 - (num5 * 2.0) as i32 as f32;
-                // The inset wet probe (`:1613`).
-                if px + inset_w as f32 > left
-                    && px < left + 16.0
-                    && py + inset_h as f32 > top
-                    && py < top + depth
-                {
-                    wet = true;
-                    if t.flags & FLAG_LIQUID_HONEY != 0 {
-                        honey = true;
-                    }
-                    if t.flags & FLAG_LIQUID_SHIMMER != 0 {
-                        shimmer = true;
-                    }
-                }
-                // The full-box lava probe (`:1676`).
-                if t.flags & FLAG_LIQUID_LAVA != 0
-                    && x + w > left
-                    && x < left + 16.0
-                    && y + h > top
-                    && y < top + depth
-                {
-                    lava = true;
-                }
-            }
-        }
-    }
+    // `WetCollision` returns on the FIRST overlapping cell: the honey/shimmer
+    // out-flags come from that one cell (`:1613-1624`) and a dry sloped tile
+    // with liquid directly above it still counts as wet (`:1626-1646`). The
+    // authoritative port is `player::wet_collision_flags` (F1-19); the copy
+    // that lived here dropped both branches (F1/F2, audit 486).
+    let (wet, honey, shimmer) =
+        crate::player::wet_collision_flags(world, p.pos.x, p.pos.y, p.w, p.h);
     p.wet = wet;
     p.honey_wet = honey;
     p.shimmer_wet = shimmer;
-    p.lava_wet = lava;
+    // `LavaCollision` (`:1653-1684`) is a separate scan over the FULL box
+    // (no inset, unlike `WetCollision`); its lava flag is independent of wet.
+    p.lava_wet = crate::player::lava_collision(world, p.pos.x, p.pos.y, p.w, p.h);
 }
 
-/// `Rectangle.Intersects` — the axis-aligned box overlap.
-fn intersects(ax: f32, ay: f32, aw: f32, ah: f32, bx: f32, by: f32, bw: f32, bh: f32) -> bool {
+/// `Rectangle.Intersects` — the axis-aligned box overlap over the C#
+/// int `Hitbox` rects (strict edges, half-open).
+fn intersects(ax: i32, ay: i32, aw: i32, ah: i32, bx: i32, by: i32, bw: i32, bh: i32) -> bool {
     ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by
 }
 
