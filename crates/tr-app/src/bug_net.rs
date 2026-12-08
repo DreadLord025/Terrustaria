@@ -83,6 +83,11 @@ use crate::app::App;
 use crate::npc::Npc;
 use crate::registry;
 
+/// One 60 Hz tick in seconds — the fixed step the swing/item timers use
+/// (`world_sim::editing::ONE_TICK_SECS` is `pub(super)` there, so this
+/// module carries its own copy for the release tail).
+const ONE_TICK_SECS: f32 = 1.0 / 60.0;
+
 /// The three nets' `Item.SetDefaults` rows (`Item.cs:21305-21315` (1991),
 /// `:29541-29553` (3183), `:39480-39492` (4821)) plus the measured
 /// `Item_<id>.xnb` frame sizes — `Item.GetDrawHitbox` (`Item.cs:49595-49632`)
@@ -656,7 +661,15 @@ pub(crate) fn update_bug_net(app: &mut App) -> bool {
         return true;
     }
     // The integer tick counts the thirds compare (`Player.cs:45141`).
-    let anim = (app.swing * 60.0).round() as i32;
+    // The swing start lands inside this pass, so `app.swing` here still
+    // holds the un-decremented `useAnimation`; the C# reads `itemAnimation`
+    // after `Player.cs:42814`'s decrement, i.e. one tick less. The
+    // `anim > 0` gate is the C# `itemAnimation > 0` catch gate
+    // (`Player.cs:43654`) — it also drops the port's extra final tick.
+    let anim = (app.swing * 60.0).round() as i32 - 1;
+    if anim <= 0 {
+        return true;
+    }
     let max = (app.swing_max * 60.0).round() as i32;
     let scale = crate::prefix::prefixed_stats(held.kind, held.prefix)
         .map_or(row.scale, |s| s.scale);
@@ -843,16 +856,16 @@ pub(crate) fn catch_npc(app: &mut App, i: usize, who: u8) -> bool {
             };
             let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
             // The C# `worldItem.Center = center` (`Item.cs:49736`) anchors
-            // the drop's CENTRE on the truncated player centre; the port's
-            // seam takes the top-left of its 16×16 box (`ItemDrop::SIZE`,
-            // `WorldItem.cs:138`), so the half-size offset lands the centre.
-            let half = crate::item::SIZE * 0.5;
-            crate::world_sim::items::spawn_item_drop_px(
+            // the drop's CENTRE on the truncated player centre; the centre
+            // entry places the port's 16×16 box (`ItemDrop::SIZE`,
+            // `WorldItem.cs:138`) at `centre - SIZE/2` with no +1 bias
+            // (`spawn_item_drop_px` adds the tile-cell bias).
+            crate::world_sim::items::spawn_item_drop_centre(
                 &mut app.items,
                 rng,
                 ci as u16,
                 1,
-                Vec2::new(cx as i32 as f32 - half, cy as i32 as f32 - half),
+                Vec2::new(cx as i32 as f32, cy as i32 as f32),
             );
             // The host's `21 ItemDrop` sync rides the item cadence's
             // state diff (`netglue::net_tick`); the catcher reservation
@@ -968,8 +981,10 @@ pub(crate) fn update_critter_release(app: &mut App, world_pos: Vec2) -> bool {
     // is the port's circular `IsInTileInteractionRange` stand-in (the
     // `update_editing` gate, `editing.rs`'s documented deviation) over
     // the cursor CELL centre; `tileBoost` is 0 for every critter item.
-    let tx = (world_pos.x / TILE_PX).floor() as i32;
-    let ty = (world_pos.y / TILE_PX).floor() as i32;
+    // `(int)Main.MouseWorld.X / 16` (`Player.cs:44066-44068`): truncate
+    // toward zero, then the integer divide truncates again.
+    let tx = (world_pos.x as i32) / (TILE_PX as i32);
+    let ty = (world_pos.y as i32) / (TILE_PX as i32);
     let in_reach = app.player.as_ref().is_some_and(|p| {
         let (pcx, pcy) = p.center();
         let dx = tx as f32 * TILE_PX + 8.0 - pcx;
@@ -1008,7 +1023,10 @@ pub(crate) fn update_critter_release(app: &mut App, world_pos: Vec2) -> bool {
     app.inventory[app.selected].count = app.inventory[app.selected].count.saturating_sub(1);
     if app.inventory[app.selected].count == 0 {
         app.inventory[app.selected].kind = 0;
-        app.item_time = app.item_time.max(app.swing);
+        // `Player.cs:43321-43323`: `itemTime = itemAnimation`, which the C#
+        // has already decremented this tick (`:42814`), so one tick less
+        // than the freshly started `swing`.
+        app.item_time = (app.swing - ONE_TICK_SECS).max(0.0);
     }
     true
 }
@@ -1085,8 +1103,10 @@ pub(crate) fn release_npc(app: &mut App, x: i32, y: i32, ty: i32, style: i32, wh
     };
     // `NewNPC`'s `Bottom = (X, Y)` (`NPC.cs:80770`, `Entity.cs:128-131`):
     // the position is the BOTTOM-centre anchor.
+    // `NewNPC` writes no direction (`NPC.cs:80768-80781`) — the field keeps
+    // the constructed default (0) until the AI settles it.
     let (w, h) = kind.size();
-    let mut npc = Npc::new(kind, x as f32 - w * 0.5, y as f32 - h, 1, 0.0);
+    let mut npc = Npc::new(kind, x as f32 - w * 0.5, y as f32 - h, 0, 0.0);
     npc.slime = slime;
     npc.release_owner = who;
     // `NewNPC`'s `timeLeft = (int)(activeTime * 1.25)` (`NPC.cs:80772`,
@@ -1099,11 +1119,43 @@ pub(crate) fn release_npc(app: &mut App, x: i32, y: i32, ty: i32, style: i32, wh
         // `NPC.cs:80123-80124`: TargetClosest() then ai[3] = 0. The
         // 583/584/585 family's aiStyle is 112 (`NPC.cs:16587`); the
         // ticker is the port's 0 stand-in (the zombie convention).
-        let players = app
-            .player
-            .as_ref()
-            .map(|p| vec![crate::npc_target::session_candidate_for(p, kind)])
-            .unwrap_or_default();
+        // `TargetClosest` scans every `Main.player` slot
+        // (`NPC.cs:77652-77664`): the local player plus each synced peer
+        // (`app.remote_players`), kept slot-indexed so `npc.target` is the
+        // C# slot and absent slots read as the inactive dummy.
+        let max_slot = app
+            .remote_players
+            .keys()
+            .copied()
+            .filter(|id| *id < 255)
+            .max()
+            .unwrap_or(0)
+            .max(app.local_id);
+        let mut players = vec![crate::npc_target::NO_TARGET; max_slot as usize + 1];
+        if let Some(p) = app.player.as_ref() {
+            if let Some(slot) = players.get_mut(app.local_id as usize) {
+                *slot = crate::npc_target::session_candidate_for(p, kind);
+            }
+        }
+        for (&id, p) in &app.remote_players {
+            if id < 255 {
+                if let Some(slot) = players.get_mut(id as usize) {
+                    *slot = crate::npc_target::TargetCandidate {
+                        active: true,
+                        dead: p.dead,
+                        ghost: false,
+                        x: p.x,
+                        y: p.y,
+                        width: crate::player::WIDTH as i32,
+                        height: crate::player::HEIGHT as i32,
+                        aggro: 0,
+                        item_animation: 0,
+                        npc_type_no_aggro: false,
+                        tank_pet: None,
+                    };
+                }
+            }
+        }
         crate::npc_target::target_closest(&mut npc, &app.world, &players, true, 112, 0);
         npc.ai[3] = 0.0;
     }
