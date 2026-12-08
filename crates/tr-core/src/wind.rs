@@ -14,11 +14,13 @@
 //!   `ResetWindCounter`. The shared xorshift64 core (`crate::rng::Xorshift64`)
 //!   replaces both; the *order* of the draws is the original one, so a seed
 //!   fully determines the history.
-//! * This module is the single-player/server branch. Client sync, the menu
-//!   pause and the creative-power freeze fold into [`Wind::frozen`]; the
-//!   Lantern Night early-out has its own [`Wind::lanterns_up`] gate
-//!   (`Main.cs:58856-58859`). When either holds only the current speed still
-//!   eases towards the target, exactly as in `UpdateWeather`.
+//! * This module is the single-player/server branch. The creative-power freeze
+//!   is [`Wind::frozen`], an early-out AFTER the drift — only the target walk
+//!   skips (`Main.cs:58853-58854`); the Lantern Night early-out has its own
+//!   [`Wind::lanterns_up`] gate (`Main.cs:58856-58859`). The C# client sync /
+//!   menu pause returns BEFORE the drift (`Main.cs:58849-58852`) and is *not*
+//!   folded here: no client path exists in the port, and wiring one needs its
+//!   own early return above the easing.
 //! * [`Wind::update_rain`] takes the real 0..1 `Main.maxRaining` intensity
 //!   (`Main.cs:58832`); the world tick feeds it per dayRate iteration.
 //! * `world_surface` defaults to +infinity, which is treated as "not
@@ -74,8 +76,10 @@ pub struct Wind {
     /// Player with `statLifeMax >= 120` exists (`flag`, `Main.cs:58863-58871`).
     /// While false the walk caps `|speed_target|` at 0.35.
     pub any_player_120_life: bool,
-    /// Creative wind freeze, client/menu: skip the target walk
-    /// (`Main.cs:58850-58854`).
+    /// Creative wind freeze: skip the target walk, but keep the drift above it
+    /// (`Main.cs:58853-58854`). This is *not* the C# client/menu early-out
+    /// (`Main.cs:58849-58852`), which returns before the drift — the port has
+    /// no client path, so wiring one needs its own return above the easing.
     pub frozen: bool,
     /// `LanternNight.LanternsUp` (`Main.cs:58856-58859`): the lantern-night
     /// early-out — its own return AFTER the creative-freeze gate, so the
@@ -218,9 +222,11 @@ impl Wind {
             }
         }
 
-        // `if (Main.netMode == 1 || (Main.netMode != 2 && Main.gameMenu)) return;`
-        // `if (!CreativePower...Enabled) { ... }` — the port's client/menu and
-        // creative-freeze fold.
+        // `if (!CreativePowerManager.Instance.GetPower<...>().Enabled) { ... }`
+        // (`Main.cs:58853-58854`): the creative freeze skips the target walk
+        // but not the drift above. The C# client/menu early-out
+        // (`Main.cs:58849-58852`) returns BEFORE the drift and is NOT folded
+        // here — no client path exists in the port (see `Wind::frozen`).
         if self.frozen {
             return;
         }
@@ -585,6 +591,21 @@ pub(crate) fn cs_clamp(value: i32, min: i32, max: i32) -> i32 {
     value
 }
 
+/// `Math.Sign(float)` (`WindGrid.cs:95-96`): 0 for a zero component — both
+/// `+0.0` and `-0.0` — where `f32::signum` sign-bit-tests and yields ±1.
+#[inline]
+fn cs_sign(value: f32) -> i32 {
+    if value > 0.0 {
+        1
+    } else if value < 0.0 {
+        -1
+    } else {
+        // Also the `NaN` arm: `Math.Sign(float)` throws, but the caller's
+        // `HasNaNs` gate has already rejected those velocities.
+        0
+    }
+}
+
 /// `Collision.GetTilesIn` (`Collision.cs:4350-4372`): every tile the pixel
 /// rect overlaps, clamped to `maxTilesX - 1` / `maxTilesY - 40` — the
 /// `Main.tile[i, j] != null` filter is the port's in-bounds check.
@@ -654,8 +675,11 @@ impl Wind {
         {
             return;
         }
-        let direction_x = vx.signum() as i32;
-        let direction_y = vy.signum() as i32;
+        // `int directionX = Math.Sign(player.velocity.X);` and the same for Y
+        // (`WindGrid.cs:95-96`): a zero component maps to 0, so a flat walk
+        // (`vy == 0`) stamps only the horizontal direction.
+        let direction_x = cs_sign(vx);
+        let direction_y = cs_sign(vy);
         for (x, y) in get_tiles_in(world, top_left_px, bottom_right_px) {
             self.wind_grid.set_wind_time(x, y, direction_x, direction_y);
         }
