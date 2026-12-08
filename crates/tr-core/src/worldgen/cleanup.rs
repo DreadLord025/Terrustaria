@@ -667,7 +667,10 @@ fn clear_broken_traps_capped(
             {
                 continue;
             }
-            if !world.wires.any(item.0, item.1) {
+            // `:26872` — `if (tile.wire())`: the RED bit only (`Tile.cs:623-626`),
+            // not any of the four colours. A blue/green/yellow network is never
+            // visited and a red run never walks into a differently-coloured one.
+            if !world.wires.get(item.0, item.1, crate::wiring::WireColor::Red) {
                 continue;
             }
             // `:26874-26875` — record the cell in both lists.
@@ -721,6 +724,7 @@ fn clear_broken_traps_capped(
                             .tile(x + i, y + j)
                             .is_some_and(|t| t.active() && td::SET_BOULDERS.has(t.kind));
                         if boulder {
+                            clear_wire_bits(world, x + i, y + j);
                             if let Some(t) = world.tile_mut(x + i, y + j) {
                                 reset_to_type(t, 1);
                             }
@@ -769,7 +773,8 @@ pub(crate) fn remove_broken_traps(world: &mut World, opts: &GenOptions) {
     let num = 50;
     for i in num..world.width - num {
         for j in 50..world.height - 50 {
-            if world.wires.any(i, j) && !visited.contains(&(i, j)) {
+            // `:22133` — `Main.tile[i, j].wire()`: red only (`Tile.cs:623-626`).
+            if world.wires.get(i, j, crate::wiring::WireColor::Red) && !visited.contains(&(i, j)) {
                 clear_broken_traps(world, (i, j), &mut visited);
             }
         }
@@ -835,6 +840,23 @@ fn solid_not_top(kind: u16) -> bool {
 fn clear_tile(t: &mut Tile) {
     t.set_slope(0);
     t.flags &= !(FLAG_ACTIVE | crate::tile::FLAG_INACTIVE | FLAG_HALF_BRICK);
+}
+
+/// Zero the four wire channels at a cell — the `sTileHeader`/`bTileHeader` wire
+/// bits that `Tile.ResetToType`/`Tile.ClearEverything` zero in the C#
+/// (`Tile.cs:249-259`, `Tile.cs:110-121`: red/blue/green in `sTileHeader`,
+/// yellow in `bTileHeader`). The port keeps those bits in the sparse
+/// [`crate::wiring::WireState`] side table, so the tile reset alone cannot
+/// clear them.
+fn clear_wire_bits(world: &mut World, x: i32, y: i32) {
+    for color in [
+        crate::wiring::WireColor::Red,
+        crate::wiring::WireColor::Blue,
+        crate::wiring::WireColor::Green,
+        crate::wiring::WireColor::Yellow,
+    ] {
+        world.wires.set(x, y, color, false);
+    }
 }
 
 /// `Tile.ClearEverything` (`Tile.cs:110-121`): every header + the wall zero.
@@ -1197,6 +1219,7 @@ fn final_cleanup_sweep(world: &mut World, ws: f64, rock_layer: f64, opts: &GenOp
                     t.flags |= FLAG_ACTIVE;
                     t.kind = 332;
                 }
+                clear_wire_bits(world, i, j + 1);
             }
             // `:22340-22343` — the surface partial-liquid clear (Clouds veto).
             if i > BEACH_DISTANCE
@@ -1355,6 +1378,12 @@ pub(crate) fn final_cleanup(world: &mut World, gv: &mut GenVars, streams: &mut S
     // ShimmerCleanUp compose-hunk at `step_seed_finish`'s tail CONTINUES the
     // scatter's draw sequence (the C# genRand is ONE per-pass instance; a
     // fresh `pass_rng("Final Cleanup")` would replay the scatter's draws).
+    // A1-1: the merge sweep at `:22473-22483` is part of the same FinalCleanup
+    // pass, so it continues the post-scatter stream (the C# cascade rolls draw
+    // from the one `genRand`, `WorldGen.cs:22473-22483`). Snapshot the
+    // continuation before the stash below moves `fc_rng` into `gv` for
+    // `step_seed_finish`.
+    let mut merge_rng = fc_rng.clone();
     gv.final_cleanup_rng = Some(fc_rng);
     // `:22423-22447` — the seed `Finish*` dispatch (FinishNoTraps / anniversary /
     // drunk / NotTheBees+FinishNotTheBees / FinishGetGoodWorld / FinishRemixWorld)
@@ -1385,8 +1414,7 @@ pub(crate) fn final_cleanup(world: &mut World, gv: &mut GenVars, streams: &mut S
         for num22 in 0..world.width {
             if let Some(t) = world.tile(num22, num21).copied() {
                 if t.liquid > 0 {
-                    let mut _gen_rng = crate::UnifiedRandom::new(world.seed as i32);
-                    sys.liquid_check(world, num22, num21, liquid_code(t.liquid_kind()), true, &mut _gen_rng);
+                    sys.liquid_check(world, num22, num21, liquid_code(t.liquid_kind()), true, &mut merge_rng.0);
                 }
             }
         }

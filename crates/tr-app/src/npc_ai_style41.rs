@@ -170,25 +170,30 @@ pub fn style41_step(
     npc.collide_y = false;
     let (w, h) = npc.size();
     let slow = if npc.wet { WATER_SLOWDOWN } else { 1.0 };
-    let nx = npc.x + npc.vx * slow;
-    if !collides_rect(world, nx, npc.y, w, h) {
-        npc.x = nx;
+    // `Collision.TileCollision` probes at the FULL velocity (`NPC.cs:92544`)
+    // and `Collision_MoveWhileWet` then moves by `velocity * Slowdown`
+    // (`:92791-92804`): the probe is un-scaled and only the accepted
+    // displacement is halved; a blocked axis zeroes the velocity and
+    // latches the collide flag (this resolve+move stand-in).
+    let probe_x = npc.x + npc.vx;
+    if !collides_rect(world, probe_x, npc.y, w, h) {
+        npc.x += npc.vx * slow;
     } else {
         npc.vx = 0.0;
         npc.collide_x = true;
     }
-    let ny = npc.y + npc.vy * slow;
-    if !collides_rect(world, npc.x, ny, w, h) {
-        npc.y = ny;
+    let probe_y = npc.y + npc.vy;
+    if !collides_rect(world, npc.x, probe_y, w, h) {
+        npc.y += npc.vy * slow;
         npc.on_ground = false;
     } else if npc.vy > 0.0 {
-        let ty = ((ny + h) / TILE_PX).floor() as i32;
+        let ty = ((probe_y + h) / TILE_PX).floor() as i32;
         npc.y = ty as f32 * TILE_PX - h;
         npc.vy = 0.0;
         npc.on_ground = true;
         npc.collide_y = true;
     } else if npc.vy < 0.0 {
-        let ty = (ny / TILE_PX).floor() as i32;
+        let ty = (probe_y / TILE_PX).floor() as i32;
         npc.y = (ty + 1) as f32 * TILE_PX;
         npc.vy = 0.0;
         npc.collide_y = true;

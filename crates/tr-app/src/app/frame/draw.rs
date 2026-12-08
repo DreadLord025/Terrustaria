@@ -766,11 +766,13 @@ impl App {
                     // undimmed bytes.
                     let sky_dim = tr_core::sky_color::atmo_dim_sky(sky_bytes, atmo);
                     let sky_tint = sky_dim.map(|c| c as f32 / 255.0);
-                    // `Main.DoUpdate_AnimateCursorColors`: mouseTextColor oscillates
-                    // 190..=255, changing by 1 per frame, driving light flicker.
-                    self.mouse_text_color = (self.mouse_text_color as i32
-                        + self.mouse_text_color_dir as i32)
-                        .clamp(190, 255) as u8;
+                    // `Main.DoUpdate_AnimateCursorColors` (`Main.cs:18216-18224`):
+                    // `mouseTextColor += (byte)mouseTextColorChange` — a byte add that
+                    // wraps mod 256, so from the default 0 it warm-fades 0..=255 and
+                    // then oscillates 190..=255 at ±1 per frame, driving light flicker.
+                    self.mouse_text_color = self
+                        .mouse_text_color
+                        .wrapping_add(self.mouse_text_color_dir as u8);
                     if self.mouse_text_color >= 255 {
                         self.mouse_text_color_dir = -1;
                     }

@@ -271,7 +271,8 @@ pub fn lacewing_step(
         let ty = (cy / 16.0) as i32;
         for j in ty..ty + 3 {
             let blocked = world.tile(tx, j).is_some_and(|t| {
-                (t.active() && tr_core::tiledata::TILE_SOLID.has(t.kind)) || t.liquid > 0
+                (t.active() && !t.inactive() && tr_core::tiledata::TILE_SOLID.has(t.kind))
+                    || t.liquid > 0
             });
             if blocked {
                 num2 *= -1.0;
@@ -289,7 +290,9 @@ pub fn lacewing_step(
         for k in ty..ty + 30 {
             if world
                 .tile(tx, k)
-                .is_some_and(|t| t.active() && tr_core::tiledata::TILE_SOLID.has(t.kind))
+                .is_some_and(|t| {
+                    t.active() && !t.inactive() && tr_core::tiledata::TILE_SOLID.has(t.kind)
+                })
             {
                 flag2 = true;
             }

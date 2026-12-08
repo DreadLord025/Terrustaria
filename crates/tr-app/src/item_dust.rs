@@ -41,9 +41,10 @@
 //! * `:1641` — boss-bag `% 12` sparkle (`NewDustPerfect` 279).
 //! * `:1671` — `ShimmerEffect` transform burst (309 ×20, colour Next(6)).
 //!
-//! The `Gore.NewGore` sibling (`:653`, the fallen-star burn's 16/17 gore ×3)
-//! is the gore lane's (W4-d55/f10) — its `Main.rand.Next(16,18)` draws are a
-//! documented skip here, exactly as the rest of the port treats unported gore.
+//! The `Gore.NewGore` siblings (`:651-654`, the fallen-star burn's 16/17 gore
+//! ×3) are the gore-body lane's (W4-d55/f10) — this site is the cross-lane
+//! register entry, so that task restores the three calls (the `Next(16,18)`
+//! argument plus `NewGore`'s two kick draws) in order after the dust loop.
 
 use glam::Vec2;
 use tr_core::particles::{Color, DustPool, SpawnCtx};
@@ -318,8 +319,11 @@ pub(crate) fn fallen_star_burn(s: &mut DustSink, drop: &ItemDrop, day_time: bool
             Color::default(), 1.2,
         );
     }
-    // `:651-654` — the 3 gore siblings are the gore lane's (W4-d55/f10);
-    // their `Next(16,18)` draws are a documented skip here.
+    // `:651-654` — the 3 `Gore.NewGore(position, velocity, Next(16,18))`
+    // siblings are the gore lane's (W4-d55/f10); recorded here as the register
+    // entry so the gore task restores the whole call in order: the
+    // `Next(16,18)` argument plus `NewGore`'s two kick draws per gore
+    // (`Gore.cs:1327-1328`; 16/17 are ChildSafety-safe, so no re-roll).
     true
 }
 
@@ -385,7 +389,11 @@ pub(crate) fn shimmer_effect(s: &mut DustSink, center: Vec2) {
         .iter()
         .position(|st| st.name == "Item176")
         .expect("Item176 in the style table") as u16;
-    s.audio.play_use_sound(idx176, center.x, center.y, 0.0, s.rng);
+    // `:1668` — the C# passes `(int)shimmerPositon.X/Y`; the sound walk
+    // reads integer world pixels (`LegacySoundPlayer.cs:390`), so truncate
+    // first (the `shimmer.rs:385-386` precedent).
+    let (sx, sy) = (center.x as i32 as f32, center.y as i32 as f32);
+    s.audio.play_use_sound(idx176, sx, sy, 0.0, s.rng);
     for _ in 0..20 {
         let idx = s.dust.new_dust(
             s.rng, s.ctx, s.world, center, 1, 1, 309, 0.0, 0.0, 0, Color::default(), 1.0,

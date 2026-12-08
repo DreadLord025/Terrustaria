@@ -3460,8 +3460,11 @@ impl App {
             // (`ConsumeItem(327, reverseOrder: false, includeVoidBag:
             // true)`): the 58-slot scan then the OPEN void bag. A miss
             // refuses the whole open (no decrement, no sound).
-            let vault_open = crate::chest::use_void_bag(self)
-                && self.player.as_ref().is_some_and(|p| p.void_vault_enabled);
+            // The open-bag half is the live `useVoidBag()` scan of the
+            // carried 4131 (`Player.cs:23171-23180`), not the per-tick
+            // `IsVoidVaultEnabled` copy (that one is derived from the
+            // same scan one tick earlier, `Player.cs:24552`).
+            let vault_open = crate::chest::use_void_bag(self);
             let carry: Vec<ItemSlot> = self
                 .inventory
                 .iter()
@@ -3512,7 +3515,9 @@ impl App {
         } else if kind == 4879 {
             // `:1844-1851` — the Shadow Key PRESENCE gate
             // (`HasItemInInventoryOrOpenVoidBag(329)`, `Player.cs:55918-
-            // 55929`): NOT consumed.
+            // 55929`): NOT consumed. As with the Golden Key, the open-bag
+            // half is the live `useVoidBag()` 4131 scan, not the derived
+            // `void_vault_enabled` copy.
             let has_in_inv = self
                 .inventory
                 .iter()
@@ -3520,9 +3525,10 @@ impl App {
                 .chain(self.equip.ammo.iter())
                 .any(|s| s.count > 0 && s.kind == 329);
             let has_in_vault = crate::chest::use_void_bag(self)
-                && self.player.as_ref().is_some_and(|p| {
-                    p.void_vault_enabled && p.banks[3].iter().any(|s| s.count > 0 && s.kind == 329)
-                });
+                && self
+                    .player
+                    .as_ref()
+                    .is_some_and(|p| p.banks[3].iter().any(|s| s.count > 0 && s.kind == 329));
             if !has_in_inv && !has_in_vault {
                 *self.rngs.global() = rng;
                 return;
