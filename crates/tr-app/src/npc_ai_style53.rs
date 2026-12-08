@@ -36,8 +36,9 @@
 //! It does NOT integrate position: the C# arm ends before
 //! `UpdateCollision`; with `noGravity` + `noTileCollide` the generic pass
 //! integrates straight through everything. `TargetClosest()` (`:32276`)
-//! rides `npc_target::target_closest` UNMODIFIED (style 53 — the
-//! `:77761` fighter arm is style-3-only, so no `directionY` write).
+//! rides `npc_target::target_closest` UNMODIFIED: the `:77756-77760`
+//! `directionY` centre compare also runs for style 53; only the
+//! `:77761-77768` fighter override (bottom edges) is style-3-only.
 //!
 //! Documented folds (all cited):
 //! * `Main.netMode != 1` → true (the port is single-player) — the rearm
@@ -131,7 +132,9 @@ pub struct Ai53Ctx<'a> {
     /// it to −1 (`:8391-8394`, `:95175`).
     pub plant_boss: i32,
     /// `Main.npc[NPC.plantBoss]` — the hp-band reads (`:32279-32289`).
-    /// `None` when `plant_boss < 0` (the arm returns before reading it).
+    /// `None` when `plant_boss < 0` (the arm returns before reading it);
+    /// a `None` with `plant_boss >= 0` is treated as the C# inactive
+    /// stock slot (life 0 / lifeMax 0), never a panic.
     pub boss: Option<Ai53NpcView>,
     /// `Main.npc[num790]` (`:32260-32264`, `:32296-32302`) — the anchor:
     /// the boss, or `ai[3] - 1` when `ai[3] > 0` (the expert hook link,
@@ -198,6 +201,10 @@ pub fn ai_053_step(
 /// The whole aiStyle-53 arm, keyed on the vanilla `NPC.type` (the family
 /// has one member; the parameter keeps the shape of the other unwired
 /// family modules so a future clone — none exists in 1.4.5.8 — slots in).
+///
+/// # Panics
+/// Debug builds panic if `ty != PLANTERAS_TENTACLE` (the `debug_assert_eq!`
+/// below); release builds ignore `ty`.
 pub fn ai_053_arm(
     ty: i32,
     npc: &mut Npc,
@@ -228,10 +235,12 @@ pub fn ai_053_arm(
         return fx;
     }
 
-    // `:32260-32264` — the anchor slot: the boss, or the expert hook
-    // (`ai[3]` carries hookSlot + 1, `:32004`). The cast truncates.
-    // (Resolved by the caller into `ctx.anchor`; the C# reads
-    // `Main.npc[num790]` live at `:32296`/`:32301`.)
+    // `:32260-32264` — the anchor slot `num790`: the boss, or the expert
+    // hook (`ai[3]` carries hookSlot + 1, `:32004`; the cast truncates).
+    // The arm cannot index `Main.npc`, so the pool pass resolves the slot
+    // (`world_sim/npcs.rs::update_plantera_minions`, `ai[3] > 0 ?
+    // ai[3] as usize - 1 : plant_boss`) and hands it in as `ctx.anchor`;
+    // the C# reads that same slot live at `:32296`/`:32301`.
 
     // `:32265-32275` — the rearm timer (`Main.netMode != 1` folds to
     // true). The decrement runs EVERY tick; at `<= 0` the triple draw
@@ -255,11 +264,18 @@ pub fn ai_053_arm(
     // comparisons (`(double)life < (double)lifeMax * 0.25`).
     let mut num791 = 0.2f32;
     let mut num792 = 200.0f32;
-    let boss = ctx.boss.expect("plant_boss >= 0 implies a boss view");
-    if (boss.life as f64) < (boss.life_max as f64) * 0.25 {
+    // `:32279-32289` — `Main.npc[NPC.plantBoss]`'s life pair. A missing
+    // view models the C# inactive stock slot (life 0 / lifeMax 0), where
+    // both strict compares are false; the C# array read cannot panic, so
+    // neither does this path.
+    let (boss_life, boss_life_max) = match ctx.boss {
+        Some(boss) => (boss.life, boss.life_max),
+        None => (0, 0),
+    };
+    if (boss_life as f64) < (boss_life_max as f64) * 0.25 {
         num792 += 100.0;
     }
-    if (boss.life as f64) < (boss.life_max as f64) * 0.1 {
+    if (boss_life as f64) < (boss_life_max as f64) * 0.1 {
         num792 += 100.0;
     }
     if ctx.expert_mode {
