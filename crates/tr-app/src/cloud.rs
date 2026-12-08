@@ -274,11 +274,12 @@ impl CloudField {
     /// live `WorldGen.genRand` at install time (the recorded NamedRngs
     /// deviation, same as L1-7).
     pub(crate) fn load_from_world(&mut self, world: &World) {
-        // `0` is also the pre-v23 absent default (a `.trwld` written before
-        // T21-3, or a freshly generated world that has not run the C#
-        // `WorldGen.RandomizeWeather` roll). The C# pre-62 arm calls
-        // `RandomizeWeather` in that case, so keep the ctor's 200 rather than
-        // forcing an empty sky; a v23 file's real 0 is the only loss.
+        // `0` is the pre-v23 absent default (a `.trwld` written before T21-3)
+        // and also what a freshly generated world carries: the generator does
+        // replay `RandomizeWeather`'s `Next(10, 200)` roll (`worldgen/mod.rs`),
+        // but the rolled value is not stamped on `World` yet (c0273), so keep
+        // the ctor's 200 rather than forcing an empty sky; a v23 file's real 0
+        // is the only loss.
         if world.num_clouds > 0 {
             self.num_clouds = world.num_clouds;
             self.num_clouds_temp = world.num_clouds;
