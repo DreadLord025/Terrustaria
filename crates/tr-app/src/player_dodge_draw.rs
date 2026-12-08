@@ -62,14 +62,19 @@
 //! * raise lift: `zero.Y -= 4 * gravDir` (`:2961-2964`);
 //! * the orbit pulse (`:2980-2990`): `num = sin(GlobalTimeWrappedHourly
 //!   · 2π)`, orbit radius `x = 2.5 + 1.5·num`, FOUR ghosts at
-//!   `(x, 0).RotatedBy(k/4 · 2π)`, colour `A = 0` then `*= 0.45 −
-//!   num·0.15`;
-//! * the breathe pulse (`:2997-3001`): `num3 = sin(t·π)`, the whole
-//!   colour (A included) `*= 0.5 + 0.5·num3`;
+//!   `(x, 0).RotatedBy(k/4 · 2π)`, colour `A = 0` then RGB `*= 0.45 −
+//!   num·0.15` (the ghost's alpha stays 0);
+//! * the breathe pulse (`:2997-3003`): `num3 = sin(t·π)`, `f = 0.5 +
+//!   0.5·num3`; the C# sets `A = A·f` (`:2999`) THEN multiplies the whole
+//!   colour by `f` (`:3000`), so alpha ends `A·f²` while RGB gets `·f`
+//!   once. Its `DrawData` is never `Add`ed to the cache (`:3001-3003`),
+//!   so vanilla draws nothing here;
 //! * the parry ghost (`:3004-3018`, gated `shieldRaised &&
 //!   shieldParryTimeLeft > 0`): `num4 = timeLeft/20`, `num5 = 1.5·num4`,
 //!   position pushed AWAY from the player centre by `num5`, scale
-//!   `1 + num5`, colour `*= 1 − num4`.
+//!   `1 + num5`; the C# sets `A = A·(1−num4)` (`:3014`) THEN multiplies
+//!   the whole colour by `1−num4` (`:3015`), so alpha ends
+//!   `A·(1−num4)²` and RGB `·(1−num4)`.
 //!
 //! No draws in any of the three shield arms (pure `sin` of the global
 //! clock); the RNG contract lives only in the shadow ghosts. The shield
@@ -167,12 +172,19 @@ pub fn shield_raise_lift(grav_dir: f32) -> f32 {
     -4.0 * grav_dir
 }
 
-/// `PlayerDrawLayers.cs:2980-3001` — the raised shield's two pulses:
-/// the orbit radius `2.5 + 1.5·sin(t·2π)` with ghost colour factor
-/// `0.45 − sin(t·2π)·0.15` (A zeroed first), and the breathe factor
-/// `0.5 + 0.5·sin(t·π)` on the main copy. Returns
-/// `(orbit_x, orbit_color_factor, breathe_factor)`; the four orbit
+/// `PlayerDrawLayers.cs:2980-3003` — the raised shield's two pulses:
+/// the orbit radius `2.5 + 1.5·sin(t·2π)` with ghost RGB factor
+/// `0.45 − sin(t·2π)·0.15` (the ghost's A is zeroed first, `:2983`),
+/// and the breathe factor `f = 0.5 + 0.5·sin(t·π)`. Returns
+/// `(orbit_x, orbit_rgb_factor, breathe_factor)`; the four orbit
 /// ghosts sit at `(orbit_x, 0).RotatedBy(k/4 · 2π)`, k = 0..4.
+///
+/// The breathe factor only scales RGB: the C# sets `A = A·f` then
+/// multiplies the whole colour by `f` (`:2999-3000`), so a caller
+/// applying it to a `Color` must use `f` for RGB and `f²` for alpha to
+/// match the byte arithmetic. That block's `DrawData` is never `Add`ed
+/// to the cache (`:3001-3003`) — vanilla draws nothing there, and the
+/// live `render/player_layers::shield_layers` skips it as dead code.
 pub fn shield_raise_pulses(global_time: f32) -> (f32, f32, f32) {
     let num = (global_time * std::f32::consts::PI * 2.0).sin();
     let num3 = (global_time * std::f32::consts::PI).sin();
@@ -181,9 +193,15 @@ pub fn shield_raise_pulses(global_time: f32) -> (f32, f32, f32) {
 
 /// `PlayerDrawLayers.cs:3004-3018` — the parry flash ghost, gated
 /// `shieldRaised && shieldParryTimeLeft > 0` (the raise half rides the
-/// caller). Returns `(pos_push, scale, color_factor)`: the copy's
-/// position moves `(pos − playerCentre) · pos_push` further out, its
-/// scale is `1 + pos_push`, its colour `·= color_factor`.
+/// caller). Returns `(pos_push, scale, color_factor)`: `num4 =
+/// timeLeft / 20`, `pos_push = num5 = 1.5·num4`, `scale = 1 + num5`,
+/// `color_factor = 1 − num4`. The copy's position moves
+/// `(pos − playerCentre) · pos_push` further out. `color_factor` is the
+/// RGB multiplier only: the C# sets `A = A·(1−num4)` (`:3014`) then
+/// multiplies the whole colour by `1−num4` (`:3015`), so a caller
+/// applying it to a `Color` must use `color_factor` for RGB and its
+/// square for alpha (the live `render/player_layers::shield_layers`
+/// does exactly that).
 /// `num4 = timeLeft / 20` — the 20-tick parry window
 /// (`TryTogglingShield`, `Player.cs:31741-31764`, W4-f48).
 pub fn shield_parry_ghost(parry_time_left: i32) -> Option<(f32, f32, f32)> {
@@ -212,6 +230,16 @@ pub fn shield_parry_ghost(parry_time_left: i32) -> Option<(f32, f32, f32)> {
 /// machine raises (`hasRaisableShield`, the eleven `shieldSlot` rows
 /// `:13123-13126` + held 4760 — W4-f48-owned); this fn is its draw-side
 /// slot selection.
+///
+/// Dye fallback: the C# pick body (`Player.cs:36762-36777`) also writes
+/// `cShield` inside the same arm — after `shield = shieldSlot`, if
+/// `cShieldFallback != -1` then `cShield = cShieldFallback`
+/// (`:36765-36768` for the `eocDash` twin, `:36773-36776` for the
+/// `shieldRaised` arm). This fn returns only the slot id; a caller
+/// wiring the layer must mirror that two-line write. The live
+/// `render/player_layers::shield_layers` currently has no `cShield`
+/// producer (every shield copy draws plain), so the fallback has no
+/// consumer yet.
 pub fn raised_shield_slot(
     current_shield: i32,
     raise_or_eoc_dash: bool,

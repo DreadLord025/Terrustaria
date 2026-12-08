@@ -911,11 +911,11 @@ pub fn draw(
         // `:2340-2343`, `:2355`): `Inventory_Back18` at the hitbox's TopLeft,
         // tint `ShiftBlueToCyanTheme((16,36,56,180)*0.9f)` × lightColor — the
         // DrawSlot lightColor is `entry.Available ? White : DisabledSlotColor`
-        // (`NewCraftingUI.cs:74`), multiplied per-channel `(a*b)>>8` (XNA
-        // `Color.MultiplyRGBA`). `Main.inventoryScale = 3465/4095`
+        // (`NewCraftingUI.cs:74`), multiplied per-channel `(a*b)/255`
+        // (`Utils.MultiplyRGBA`, `Utils.cs:1995-1998`). `Main.inventoryScale = 3465/4095`
         // (`UIDynamicItemCollection.cs:40`) makes the 52 px sheet exactly
         // 44 px — the cell fills its hitbox, no stretch.
-        let back_tint = color::tint(crate::render::special_tiles::xna_multiply_rgba(
+        let back_tint = color::tint(color::multiply_rgba(
             color::shift_blue_to_cyan(color::mul([16, 36, 56, 180], 0.9)),
             d.tint,
         ));
@@ -1207,7 +1207,7 @@ fn draw_detail_area(
         super::crafting_grid::DISABLED_SLOT_COLOR
     };
     let light = color::tint(light_rgba);
-    let craft_back = color::tint(crate::render::special_tiles::xna_multiply_rgba(
+    let craft_back = color::tint(color::multiply_rgba(
         color::shift_blue_to_cyan(color::mul([16, 36, 56, 180], 0.9)),
         light_rgba,
     ));
@@ -1295,7 +1295,7 @@ fn draw_detail_area(
         // Context 43 overwrites `color2` with the same cyan Back18 tint as 42
         // (`ItemSlot.cs:2264-2277`) and then applies `* lightColor`
         // (`:2340-2343`). `Main.inventoryBack`'s 191-gray is NOT used here.
-        let mat_back = color::tint(crate::render::special_tiles::xna_multiply_rgba(
+        let mat_back = color::tint(color::multiply_rgba(
             color::shift_blue_to_cyan(color::mul([16, 36, 56, 180], 0.9)),
             mat_light_rgba,
         ));
@@ -1841,8 +1841,10 @@ fn push_sheet_rect(
 
 /// `UISearchBar.TrimDisplayIfOverElementDimensions(0)` (`UISearchBar.cs:83`,
 /// body `:91-114`): drop the last character until the measured text fits the
-/// text field's right edge. The port's text origin is 12 px into the box
-/// (`UITextPanel.cs:92-134`), so the usable width is `box.width - 12`. The
+/// text field's right edge. The C# compares against `_text.MinWidth`, which
+/// includes the panel's 12 px padding on BOTH sides (`UITextPanel.cs:132-134`,
+/// `UIPanel.cs:10,32`), so the effective bound is `box.width - 24`. The port's
+/// text origin is 12 px into the box (`UITextPanel.cs:92-134`). The
 /// stored/filtering contents stay UNtrimmed — `SetContents` passes the original
 /// `contents` to `OnContentsChanged` (`:86`), which is what `BySearch` reads.
 /// W6-UI-CRAFT: shared with the Journey duplication search bar.
@@ -1993,11 +1995,13 @@ pub fn draw_search_bar(
         );
     } else {
         // `UISearchBar.cs:83`'s `TrimDisplayIfOverElementDimensions(0)` — a
-        // ≤50-char query must not overflow the 24 px field. The filtering
-        // string is the original `contents`, not this trimmed copy.
+        // ≤50-char query must not reach the box's right edge. The C# trims while
+        // `box.x + textWidth + 24 > box.right` (12 px padding on both sides), so
+        // the effective width is `box.width - 24`. The filtering string is the
+        // original `contents`, not this trimmed copy.
         let shown = trim_search_display(
             contents,
-            (layout.search_box[2] - 12.0).max(0.0),
+            (layout.search_box[2] - 24.0).max(0.0),
             r,
             lookups,
             0.8,

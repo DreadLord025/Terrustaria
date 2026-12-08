@@ -42,6 +42,8 @@ pub fn life_heart_center(
 ///
 /// Mirrors line 178: `775 + UI_ScreenAnchorX` for x (origin `Mana.Width()/2`) and
 /// `30 + Mana.Height()/2 + (Mana.Height() - Mana.Height()*num3)/2 + 28*(i-1)` for y.
+/// The `Height()/2` term is INTEGER division in the C# (`(float)(30 + Height() / 2)`),
+/// so it is truncated before the float maths; the rest stays in f32.
 pub fn mana_star_center(
     i: usize,
     screen_w: f32,
@@ -52,7 +54,9 @@ pub fn mana_star_center(
     let _ = mana_w;
     [
         775.0 + (screen_w - 800.0),
-        30.0 + mana_h / 2.0 + (mana_h - mana_h * scale) / 2.0 + 28.0 * (i as f32 - 1.0),
+        30.0 + (mana_h as i32 / 2) as f32
+            + (mana_h - mana_h * scale) / 2.0
+            + 28.0 * (i as f32 - 1.0),
     ]
 }
 
@@ -73,9 +77,10 @@ pub fn mana_star_count(mana_max: i32) -> usize {
 }
 
 /// x of the "Mana" label (line 137-142): `800 - num + UI_ScreenAnchorX`, where `num`
-/// is 50 unless `MeasureString("Mana").X >= 45` (then `num = width + 5`).
+/// is 50 unless `MeasureString("Mana").X >= 45` (then `num = (int)width + 5` — the
+/// measured advance is truncated before the `+ 5`, `ClassicPlayerResourcesDisplaySet.cs:140`).
 pub fn mana_label_x(label_w: f32, screen_w: f32) -> f32 {
-    screen_w - (if label_w >= 45.0 { label_w + 5.0 } else { 50.0 })
+    screen_w - (if label_w >= 45.0 { label_w.trunc() + 5.0 } else { 50.0 })
 }
 
 /// `Player.statMana` / `Player.statManaMax` (`Player.cs:1930-1932`); the classic
@@ -694,8 +699,8 @@ fn mouse_text_color(rare: i32) -> [f32; 4] {
 /// `MouseText_DrawBuffTooltip` (`Main.cs:21345-21489`) + the `MouseTextInner`
 /// plain-text tail (`:20218-20319`), via the shared block printer. The C# draws
 /// the tooltip string below the name (`:20221` before the name at `:20319`),
-/// both at `Main.mouseTextColor`, and appends the banner names in the green
-/// `(80, 255, 120)` tint (`:21478`).
+/// both at `Main.mouseTextColor`; the banner names then follow in the green
+/// `(80, 255, 120)` tint (`:21478`) through [`draw_banner_columns`].
 pub(crate) fn draw_buff_hover(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -711,10 +716,64 @@ pub(crate) fn draw_buff_hover(
     if !tooltip.is_empty() {
         lines.push((tooltip.to_string(), [1.0, 1.0, 1.0, 1.0]));
     }
-    for npc in banner_names {
-        lines.push((npc, [80.0 / 255.0, 255.0 / 255.0, 120.0 / 255.0, 1.0]));
-    }
     crate::ui::tooltip::draw_mouse_text_block(r, lookups, mouse, &lines, screen, pulse);
+    if banner_names.is_empty() {
+        return;
+    }
+    draw_banner_columns(r, lookups, mouse, &lines, screen, pulse, &banner_names);
+}
+
+/// The banner half of `MouseText_DrawBuffTooltip` (`Main.cs:21360-21388`, drawn by
+/// the `:21438-21488` loop): the owned banner names are a `num5`-row column grid,
+/// `num = 220` px between columns (`:21348`), each row 20 px and the first row
+/// `+10` below the tooltip text. The port used to append them as plain stacked
+/// lines, so a banner collection longer than one screen height overflowed.
+///
+/// `num5 = (int)(screenHeight - Y - 24 - 72) / 20`, floored at 1 (`:21355-21359`);
+/// a column that would leave the screen ends the list (`:21380-21384`). The
+/// ellipsis entry the C# draws there is not reproduced (no matching row).
+fn draw_banner_columns(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    mouse: Vec2,
+    lines: &[(String, [f32; 4])],
+    screen: Vec2,
+    pulse: UiPulse,
+    banner_names: &[String],
+) {
+    // The origin `draw_mouse_text_block` computed for the same `lines`.
+    let lh = super::text::line_height(lookups);
+    let mut w = 0.0f32;
+    for (text, _) in lines {
+        w = w.max(hud_text_width(r, lookups, text, 1.0));
+    }
+    let (tx, ty) = crate::ui::tooltip::mouse_text_layout(
+        mouse,
+        w,
+        lh * lines.len() as f32,
+        screen,
+        pulse.thick_mouse,
+        pulse.holding_item,
+    );
+    let rows_per_column = (((screen.y - ty - 96.0) as i32) / 20).max(1) as usize;
+    let t = pulse.text;
+    // `(byte)(80f*num17), 255*num17, (byte)(120f*num17)` (`:21477-21478`).
+    let color = [80.0 / 255.0 * t, t, 120.0 / 255.0 * t, t];
+    for (n, banner) in banner_names.iter().enumerate() {
+        // The C# `num13`/`num16` are 1-based; `num16 = (num13 - 1) / num5`.
+        let num6 = n + 1;
+        let col = (num6 - 1) / rows_per_column;
+        let x = tx + 220.0 * col as f32;
+        if x - 244.0 > screen.x {
+            break;
+        }
+        let y = ty + lh + num6 as f32 * 20.0 + 10.0
+            - rows_per_column as f32 * 20.0 * col as f32;
+        for dir in [(-2.0f32, 0.0f32), (2.0, 0.0), (0.0, -2.0), (0.0, 2.0)] {
+            hud_text(r, lookups, x + dir.0, y + dir.1, 1.0, [0.0, 0.0, 0.0, t], banner);
+        }
+        hud_text(r, lookups, x, y, 1.0, color, banner);
+    }
 }
 
 /// `Main.DrawBuffIcon`'s icon-text selection (`Main.cs:43316-43324`): the

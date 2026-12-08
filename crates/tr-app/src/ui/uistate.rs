@@ -65,18 +65,25 @@ pub fn menu_ui_scale(screen_h: f32) -> f32 {
 
 /// `PlayerInput.SetZoom_UI`'s pointer half (`PlayerInput.cs:2544-2552`):
 /// `Main.mouseX/Y = (int)(original * (1 / UIScale))`. The legacy menu hit
-/// tests run against its logical boxes, so the physical winit pointer divides
-/// by [`menu_ui_scale`] before [`crate::menu::Menu::update_hover`].
+/// tests run against its logical boxes, so the physical winit pointer is
+/// scaled by the reciprocal of [`menu_ui_scale`] and truncated toward zero
+/// (the C# `(int)` cast) before [`crate::menu::Menu::update_hover`].
 pub fn menu_pointer(pos: glam::Vec2, screen_h: f32) -> glam::Vec2 {
-    pos / menu_ui_scale(screen_h)
+    let inv = 1.0 / menu_ui_scale(screen_h);
+    // `Main.mouseX/Y = (int)(_originalMouse * scale)` (`PlayerInput.cs:2548-2549`).
+    glam::Vec2::new((pos.x * inv).trunc(), (pos.y * inv).trunc())
 }
 
 /// The front-end grid (`Main.screenWidth/Height` after
-/// `PlayerInput.SetZoom_UI`, `PlayerInput.cs:2544-2552`): the real backbuffer
-/// divided by [`menu_ui_scale`]. Returns `(logical_w, logical_h, scale)`.
+/// `PlayerInput.SetZoom_UI`, `PlayerInput.cs:2550-2551`): the real backbuffer
+/// scaled by `1 / menu_ui_scale` and truncated to whole logical pixels (the C#
+/// `(int)` cast). Returns `(logical_w, logical_h, scale)`; `scale` stays
+/// fractional — it is `Main.UIScale`, not a pixel size.
 pub fn front_grid(real_w: f32, real_h: f32) -> (f32, f32, f32) {
     let scale = menu_ui_scale(real_h);
-    (real_w / scale, real_h / scale, scale)
+    let inv = 1.0 / scale;
+    // `Main.screenWidth/Height = (int)(_originalScreen * scale)` (`:2550-2551`).
+    ((real_w * inv).trunc(), (real_h * inv).trunc(), scale)
 }
 
 /// The resolved box of one element — `UIElement.GetDimensionsBasedOnParentDimensions`
@@ -323,6 +330,10 @@ pub const CREATION_SEPARATOR_COLOR: [u8; 4] = [81, 83, 149, 229];
 /// asymmetric call stays faithful (don't "fix" the source, P4 Uncertainty-9
 /// precedent). The box is clamped to at least `left+right` x `top+bottom`
 /// first (`Utils.cs:2582-2587`).
+///
+/// `DrawSplicedPanel` takes `int x, y, w, h` (`Utils.cs:2581`), so the
+/// caller's float box is truncated toward zero (the C# `(int)` cast) before
+/// the nine pieces are computed.
 pub fn spliced_rects(
     rect: [f32; 4],
     left: f32,
@@ -333,6 +344,11 @@ pub fn spliced_rects(
     sheet_h: f32,
 ) -> ([[f32; 4]; 9], [[f32; 4]; 9]) {
     let [x, y, w0, h0] = rect;
+    // `int x, y, w, h` (`Utils.cs:2581`): truncate the caller's float box.
+    let x = x.trunc();
+    let y = y.trunc();
+    let w0 = w0.trunc();
+    let h0 = h0.trunc();
     // `if (w < leftEnd + rightEnd) w = leftEnd + rightEnd;` (`Utils.cs:2582-2584`).
     let w = w0.max(left + right);
     // `if (h < topEnd + bottomEnd) h = topEnd + bottomEnd;` (`Utils.cs:2585-2587`).
@@ -565,22 +581,21 @@ pub fn draw_text_panel(
     // `DrawText` (`:161-169`): `TextColor` defaults to White (`:18`).
     let white = [1.0, 1.0, 1.0, 1.0];
     if style.large {
-        // `Utils.DrawBorderStringBig` (`Utils.cs:2527-2534`): the 8-way black
-        // border, then the colour on top.
+        // `Utils.DrawBorderStringBig` (`Utils.cs:2527-2534`): nine black passes
+        // at `i, j ∈ {-1, 0, 1}` (the centre (0,0) included), then the colour
+        // on top.
         for dy in -1i32..=1 {
             for dx in -1i32..=1 {
-                if dx != 0 || dy != 0 {
-                    panel_text(
-                        r,
-                        lookups,
-                        true,
-                        tx + dx as f32,
-                        ty + dy as f32,
-                        style.text_scale,
-                        [0.0, 0.0, 0.0, 1.0],
-                        text,
-                    );
-                }
+                panel_text(
+                    r,
+                    lookups,
+                    true,
+                    tx + dx as f32,
+                    ty + dy as f32,
+                    style.text_scale,
+                    [0.0, 0.0, 0.0, 1.0],
+                    text,
+                );
             }
         }
         panel_text(r, lookups, true, tx, ty, style.text_scale, white, text);
