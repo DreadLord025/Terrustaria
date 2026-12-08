@@ -11,23 +11,20 @@
 //!
 //! The two anchors the C# reads from `Main`/`GenVars` come off the port's
 //! own world state instead, and the two bodies carry the C#'s own guards,
-//! so that the seeded behaviour is complete at the call sites. Two
-//! deviations from the vanilla reads, both deliberate and pinned here:
+//! so that the seeded behaviour is complete at the call sites. Two notes:
 //!
-//! - **The anchor rows.** `Main.worldSurface` / the `rockLayer` input of
-//!   `GenVars.waterLine` are the terrain pass' values; the port's
-//!   `World.world_surface` / `World.rock_layer` are only copied from the
-//!   terrain's `Layers` at the world tail (`pipeline.rs:2243-22444`), so
-//!   during these two passes they still hold the `World::new` defaults
-//!   (`height * 0.25` / `height * 0.45`). The bodies therefore sit the
-//!   vanilla bands a little off their anchor on a live pipeline world: the
-//!   draw order and every band arithmetic are exact, and a classic world is
-//!   unaffected either way.
-//! - **`GenVars.waterLine` is unreachable.** The LavaLayer seam passes no
-//!   `GenVars`, so [`lava_layer_caverer`] re-derives the line with the
-//!   port's own formula off the same `pass_rng("Terrain")` stream
-//!   (`pipeline.rs:1331-1337`), whose first draw is exactly the water-line
-//!   offset.
+//! - **The anchor rows are live.** The terrain fill step publishes
+//!   `Main.worldSurface`/`Main.rockLayer` as `World.world_surface` /
+//!   `World.rock_layer` (`pipeline.rs:2443-2445`, the C#
+//!   `TerrainPass.cs:208-210`), and `gv.layers()` carries the same values, so
+//!   both passes read the real layer anchors (this module's older claim that
+//!   they still held the `World::new` defaults was fixed in a later wave).
+//! - **`GenVars.waterLine` is re-derived exactly.** The LavaLayer seam reads
+//!   no `GenVars` line, so [`lava_layer_caverer`] re-draws it from the same
+//!   seed-keyed `pass_rng()` stream the terrain step used
+//!   (`pipeline.rs:2418-2434`: `(rockLayer + maxTilesY) / 2 +
+//!   Next(-100, 20)`) — the identical value, no extra draw on the live
+//!   stream (the pass then opens its own fresh stream for the corridor).
 
 use crate::seeds::SeedFlags;
 use crate::tile::{FLAG_ACTIVE, LiquidKind, Tile};
@@ -119,8 +116,10 @@ pub(crate) fn wavy_caves(
         count /= 3;
     }
     // `WorldGen.genRand.Next((int)Main.worldSurface + 100, Main
-    // .UnderworldLayer - 100)` (`:12288`, `:12297`) — `UnderworldLayer` is
-    // `maxTilesY - 200` (`Main.cs:2790`).
+    // .UnderworldLayer - 100)` (`:12288`, `:12297`) — `Main.worldSurface` is
+    // published onto `World.world_surface` by the terrain fill step
+    // (`pipeline.rs:2443-2445`); `UnderworldLayer` is `maxTilesY - 200`
+    // (`Main.cs:2790`).
     let (low, high) = ((world.world_surface as i32) + 100, world.height - 200 - 100);
     // `num3` / `num4` (`:12282-12283`): the previous caverer's y — zero, so
     // the first is only re-rolled when it lands within 80 of row 0 — and
@@ -257,9 +256,10 @@ pub(crate) fn lava_layer_caverer(world: &mut World, streams: &mut Streams, opts:
     }
     let mut rng = streams.pass_rng();
     // The port's re-derivation of `GenVars.waterLine` (`TerrainPass.cs:211-236`
-    // via `pipeline.rs:1331-1337`): a fresh `pass_rng("Terrain")` stream whose
-    // first draw is the offset — the same stream the terrain step drew it
-    // from. See the module doc for the `rock_layer` anchor deviation.
+    // via `pipeline.rs:2418-2434`): a fresh seed-keyed `pass_rng()` stream
+    // whose first draw is the offset — the identical value the terrain step
+    // stored (`world.rock_layer` is published there too), no draw on the
+    // live stream. See the module doc.
     let water_line = {
         let mut trng = streams.pass_rng();
         ((world.rock_layer + world.height as f64) as i32) / 2 + trng.range(-100, 20)
