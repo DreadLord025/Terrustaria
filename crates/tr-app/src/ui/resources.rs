@@ -111,11 +111,15 @@ pub fn draw(
     // `ClassicPlayerResourcesDisplaySet.DrawLife`/`DrawMana` both early-return
     // on `localPlayer.ghost` (`:39-42`, `:131-133`); the breath/lava meters
     // keep their own per-meter ghost gates (`Main.cs:43440`/`:43476`). K10-16.
+    // `ClassicPlayerResourcesDisplaySet.Draw` runs `DrawLife(); DrawMana();`
+    // (`ClassicPlayerResourcesDisplaySet.cs:26-31`); the breath bubbles are a
+    // separate pass drawn AFTER the resource set (`Main.cs:43179-43184`). Sprite
+    // emission order is the port's z-order, so mana must precede breath. B534-2.
     draw_life(r, lookups, screen, p, pulse);
+    draw_mana(r, lookups, screen, p, pulse);
     draw_breath(
         r, lookups, screen, p, camera, zoom, inventory_open, options_open, fancy_ui,
     );
-    draw_mana(r, lookups, screen, p, pulse);
 }
 
 /// `ClassicPlayerResourcesDisplaySet.cs:44-48`: `num2 = (statLifeMax - 400) /
@@ -229,7 +233,10 @@ fn draw_life(
         let size = [heart_w * num5, heart_h * num5];
         let pos = [center[0] - size[0] / 2.0, center[1] - size[1] / 2.0];
         let t = num4 as f32 / 255.0;
-        // `a = (int)(num4 * 0.9)` (line 109).
+        // `int a = (int)((double)num4 * 0.9)` (line 109): the C# truncates the
+        // scaled grey to a byte. Keep that exact byte instead of the float
+        // `t * 0.9` (the renderer rounds, so full 255 would store 230, not 229).
+        let a = (num4 as f64 * 0.9) as i32;
         // `if (num2 > 0) { num2--; Draw(Heart2) } else Draw(Heart)`
         // (`:112-119`): the first `num2` hearts are the gold Life-Fruit
         // hearts, the remainder the red base hearts.
@@ -239,7 +246,7 @@ fn draw_life(
         } else {
             heart_uv
         };
-        r.push_ui_sprite(pos, size, uv, [t, t, t, t * 0.9]);
+        r.push_ui_sprite(pos, size, uv, [t, t, t, a as f32 / 255.0]);
     }
 }
 
@@ -435,7 +442,9 @@ fn draw_mana(
         let size = [mana_w * num3, mana_h * num3];
         let pos = [center[0] - size[0] / 2.0, center[1] - size[1] / 2.0];
         let t = num2 as f32 / 255.0;
-        r.push_ui_sprite(pos, size, mana_uv, [t, t, t, t * 0.9]);
+        // `new Color(num2, num2, num2, (int)((double)num2 * 0.9))` (`:178`).
+        let a = (num2 as f64 * 0.9) as i32;
+        r.push_ui_sprite(pos, size, mana_uv, [t, t, t, a as f32 / 255.0]);
     }
 }
 
