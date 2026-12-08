@@ -528,12 +528,14 @@ impl Menu {
             credits_scroll: 0.0,
             persist: true,
             time: 0.0,
-            logo_scale: 0.1,
+            // `Main.cs:2243-2251`: the instance defaults are scale 1.0,
+            // rotation direction -1, both speeds 1 (no grow-in).
+            logo_scale: 1.0,
             logo_dir: 1.0,
-            logo_speed: 0.0,
+            logo_speed: 1.0,
             logo_rot: 0.0,
-            rot_dir: 1.0,
-            rot_speed: 0.0,
+            rot_dir: -1.0,
+            rot_speed: 1.0,
         };
         // `TR_PAGE=settings|general|interface|video|multiplayer` or the numeric
         // `menuMode` names: open a screen directly so the layout can be
@@ -718,6 +720,20 @@ impl Menu {
                 self.focus_keyboard = true;
             }
         }
+        // `focusMenu = -1` is re-derived from the pointer every `DrawMenu`
+        // (`Main.cs:51100`): with no selectable row under the mouse the latch
+        // must not keep the last row focused (arrow keys re-arm it).
+        if self.hover.is_none() {
+            self.focus_keyboard = false;
+        }
+    }
+
+    /// The C# `array2[]` rows that keep the dim `menuItemScale` alpha (they are
+    /// not the forced-255 `array[]` titles): the disabled Accept rows of the
+    /// IP/port screens (`Main.cs:50815-50817`, `:50904-50923`). Every other
+    /// `Item::heading` row is a C# `array[]` row.
+    fn is_array2_row(page: Page, index: usize) -> bool {
+        matches!((page, index), (Page::JoinIp, 9) | (Page::JoinPort, 2))
     }
 
     /// W4-g23 — drains the chrome-pass cue queue ([`Self::pending_ticks`]):
@@ -806,11 +822,8 @@ impl Menu {
         // (`this.textBlinkerCount++` … `>= 20` — `Main.cs:50869-50881` for 13,
         // `:50924-50936` for 131, `:48678-48690` for 30, `:48554-48566` for
         // 31) and 13 wipes a leading space off the IP text
-        // (`:50818-50823`).
-        if matches!(self.page, Page::JoinIp | Page::JoinPort | Page::HostPassword | Page::JoinPassword)
-        {
-            self.input_frame();
-        }
+        // (`:50818-50823`). The C# builds the row label FIRST and advances
+        // afterwards, so the tick runs below, after `items()`.
 
         // `TextureAssets.Logo` at (screenWidth / 2, 100), centre origin. The
         // vanilla credits roll has no logo (the sky event replaces the front
@@ -820,7 +833,15 @@ impl Menu {
             if let Some((uv, w, h)) = lookups.logo {
                 let scale = self.logo_scale;
                 let (dw, dh) = (w * scale, h * scale);
-                let pos = [(screen.x - dw) * 0.5, 100.0 - dh * 0.5];
+                // `Main.cs:48389` passes the texture centre as the origin, so
+                // the rotation is in place. The shader rotates about the pushed
+                // top-left, so pull `pos` back by the rotated half-size.
+                let (ox, oy) = (dw * 0.5, dh * 0.5);
+                let (sn, cs) = self.logo_rot.sin_cos();
+                let pos = [
+                    screen.x * 0.5 - (ox * cs - oy * sn),
+                    100.0 - (ox * sn + oy * cs),
+                ];
                 r.push_ui_sprite_rot(pos, [dw, dh], uv, [1.0; 4], self.logo_rot);
             }
         }
@@ -834,6 +855,12 @@ impl Menu {
         }
 
         let items = self.items();
+        // After the label is built, one drawn frame advances the blinker and
+        // wipes a leading-space IP (`Main.cs:50818-50823`, `:50869-50881`).
+        if matches!(self.page, Page::JoinIp | Page::JoinPort | Page::HostPassword | Page::JoinPassword)
+        {
+            self.input_frame();
+        }
         let layout = self.page.layout();
         let Some(font) = lookups.death_font.as_ref() else {
             return;
@@ -904,8 +931,13 @@ impl Menu {
                 ]
             });
 
-            // `num101 = 255 * (menuItemScale * 2 - 1)`.
-            let alpha = (255.0 * (self.item_scale[i] * 2.0 - 1.0)).clamp(0.0, 255.0);
+            // `num101 = 255 * (menuItemScale * 2 - 1)`, except the C# `array[]`
+            // rows (titles and text inputs) which force 255 (`Main.cs:51694-51697`).
+            let alpha = if item.header && !Self::is_array2_row(self.page, i) {
+                255.0
+            } else {
+                (255.0 * (self.item_scale[i] * 2.0 - 1.0)).clamp(0.0, 255.0)
+            };
             let dim = (255.0 - alpha) / 255.0;
             let mut main = [1.0f32, 1.0, 1.0];
             if Some(i) == focus {
