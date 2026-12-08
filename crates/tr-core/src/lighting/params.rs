@@ -33,16 +33,18 @@ impl LightMode {
         }
     }
 
-    /// `F2` in the app uses this: `Lighting.NextLightMode` bumps the mode and
-    /// resets the undefined value `4` to `White` (`Lighting.cs:165-173`), so
-    /// after `Trippy` the cycle returns to `White`, not `Color` (`Color` is
-    /// only reachable at boot/settings).
+    /// `F2` in the app uses this: `Lighting.NextLightMode` does `Mode++` and
+    /// maps the resulting undefined value `4` back to `White`
+    /// (`Lighting.cs:165-173`). The C# enum is `White=0, Retro=1, Trippy=2,
+    /// Color=3` (`Graphics/Light/LightMode.cs:3-9`), so the cycle is
+    /// `White -> Retro -> Trippy -> Color -> White`: `Trippy` bumps to `Color`,
+    /// and only `Color`'s successor (`4`) wraps back to `White`.
     pub fn next(self) -> Self {
         match self {
             LightMode::Color => LightMode::White,
             LightMode::White => LightMode::Retro,
             LightMode::Retro => LightMode::Trippy,
-            LightMode::Trippy => LightMode::White,
+            LightMode::Trippy => LightMode::Color,
         }
     }
 }
