@@ -210,6 +210,15 @@ pub fn critter_ai(npc: &mut Npc, world: &World, _player: &Player, rng: &mut Unif
         if npc.local_ai[3] > 0.0 {
             npc.local_ai[3] -= 1.0;
         }
+        // `:53641-53648` — flag10 (the GoldFrog; 361/687 unported) WET in
+        // the idle arm queues the walk immediately: 200 + Next(500,700).
+        if npc.kind == NpcKind::GoldFrog && npc.wet {
+            npc.ai[0] = 1.0;
+            npc.ai[1] = 200.0 + rng.next_range(500, 700) as f32;
+            npc.ai[2] = 0.0;
+            npc.local_ai[3] = 0.0;
+            npc.net_update = true;
+        } else {
         // `:53697-53700` - flag8 (the GoldMouse) halves the idle X first
         // (W4-c9 merge).
         if npc.kind == NpcKind::GoldMouse {
@@ -245,6 +254,18 @@ pub fn critter_ai(npc: &mut Npc, world: &World, _player: &Player, rng: &mut Unif
                 npc.ai[1] = 60.0 + rng.next_max(120) as f32;
                 npc.net_update = true;
             }
+        }
+        }
+        // `:53764-53787` — the home-window idle flip, OUTSIDE the dry/wet
+        // chain. `Next(80)` is drawn EVERY idle tick (the roll gates only the
+        // effect; `localAI[3] == 0` gates the flip, not the draw). The port's
+        // critters carry no home tile, so `num6` is always in the ±25 window
+        // and the else-if runs.
+        let roll = rng.next_max(80);
+        if roll == 0 && npc.local_ai[3] == 0.0 {
+            npc.local_ai[3] = 200.0;
+            npc.facing *= -1;
+            npc.net_update = true;
         }
     } else if npc.ai[0] == 1.0 {
         // `:53815` - the walk countdown (W4-c9 merge: the C#'s own order -
@@ -288,25 +309,43 @@ pub fn critter_ai(npc: &mut Npc, world: &World, _player: &Player, rng: &mut Unif
             }
         } else if npc.vx > -cap && npc.facing == -1 {
             npc.vx -= accel;
-            if npc.vx < -cap {
-                npc.vx = -cap;
+            // `:53945-53948` — the C#'s clamp is `if (velocity.X > num21)`,
+            // the positive-side typo, so it never fires in this decrement
+            // path; the over-cap `×0.8` brake above catches the overshoot.
+            if npc.vx > cap {
+                npc.vx = cap;
             }
         }
         npc.sprite_dir = npc.facing;
-        // `:54083-54093` — the ledge hop: moving into a solid ahead cell
-        // (with headroom) hops -6f. The TownCritter boost ×1.2 while rising
-        // (`:54191-54194`, the Mouse excluded).
-        if npc.vy == 0.0 && npc.vx != 0.0 && wall_ahead(world, npc, w, h) {
-            npc.vy = -6.0;
-            npc.net_update = true;
+        // `:54083-54093` — the probe hop (tileSafely5/4/3 → -6f/-5f/-4.4f,
+        // five tiers in the source; the flag turn arms are folded). The
+        // TownCritter ×1.2 boost (`:54191-54194`, the Mouse excluded) runs
+        // only on the TAKEOFF tick, inside the grounded gate — not on every
+        // rising tick.
+        if npc.vy == 0.0 && npc.vx != 0.0 {
+            if let Some(takeoff) = hop_velocity(world, npc, w, h) {
+                npc.vy = takeoff;
+                if hop_boost {
+                    npc.vy *= 1.2;
+                }
+                npc.net_update = true;
+            }
         }
-        if npc.vy < 0.0 && hop_boost {
-            npc.vy *= 1.2;
-        }
-        // `:54226-54242` - the stuck-flip: parked 30 ticks, flip + re-walk.
-        if npc.vx == 0.0 && npc.vy == 0.0 {
+        // `:54226-54242` — the stuck-flip: `oldPosition == position &&
+        // oldVelocity == velocity + gravity && !flag17 && localAI[2]++ >= 30`.
+        // `flag17` folds to `critter_danger != 0`. The counter has NO reset in
+        // the C# (it advances only on frozen ticks and is cleared only when
+        // the flip fires); the compare is post-increment, so the flip lands on
+        // the 31st frozen tick.
+        let frozen = npc.old_x == npc.x
+            && npc.old_y == npc.y
+            && npc.old_vx == npc.vx
+            && npc.old_vy == npc.vy + GRAVITY
+            && npc.critter_danger == 0;
+        if frozen {
+            let reached = npc.local_ai[2] >= 30.0;
             npc.local_ai[2] += 1.0;
-            if npc.local_ai[2] >= 30.0 {
+            if reached {
                 npc.local_ai[2] = 0.0;
                 npc.ai[0] = 1.0;
                 npc.ai[1] = 200.0 + rng.next_max(300) as f32;
@@ -316,8 +355,6 @@ pub fn critter_ai(npc: &mut Npc, world: &World, _player: &Player, rng: &mut Unif
                 npc.vx *= -1.0;
                 npc.net_update = true;
             }
-        } else {
-            npc.local_ai[2] = 0.0;
         }
         // W4-c9 merge: the old :54257 tail countdown dropped - the
         // faithful :53815-53831 countdown + exit moved to the block head
@@ -364,6 +401,13 @@ pub fn critter_ai(npc: &mut Npc, world: &World, _player: &Player, rng: &mut Unif
     // The generic gravity + tile-collision integration (`NPC.UpdateNPC`'s
     // tail, `:90465-90493` — the critters have no noTileCollide/noGravity).
     npc.vy = (npc.vy + GRAVITY).min(MAX_FALL);
+    // `:92538`/`:92605` — the pre-move oldVelocity/oldPosition stamps the
+    // next tick's stuck-flip test reads (the critter path owns its own
+    // integration, so it must latch them here).
+    npc.old_vx = npc.vx;
+    npc.old_vy = npc.vy;
+    npc.old_x = npc.x;
+    npc.old_y = npc.y;
     let nx = npc.x + npc.vx;
     if !crate::player::collides_rect(world, nx, npc.y, w, h) {
         npc.x = nx;
@@ -400,17 +444,81 @@ fn ledge_ahead(world: &World, npc: &Npc, w: f32, h: f32) -> bool {
     true
 }
 
-/// The wall probe (the `:54087` hop gate): a solid cell ahead at the body
-/// row with headroom above → the hop.
-fn wall_ahead(world: &World, npc: &Npc, w: f32, h: f32) -> bool {
-    let col = ((npc.x + w * 0.5 + 15.0 * npc.facing as f32) / 16.0) as i32;
+/// `Collision.SolidTiles` (`Collision.cs:3455-3488`): any `nactive` solid,
+/// non-solid-top tile in the inclusive rect. Out-of-world → true; a missing
+/// cell → false (the C#'s null quirk).
+fn solid_tiles(world: &World, x0: i32, x1: i32, y0: i32, y1: i32) -> bool {
+    let (x0, x1) = (x0.min(x1), x0.max(x1));
+    let (y0, y1) = (y0.min(y1), y0.max(y1));
+    if x0 < 0 || x1 >= world.width || y0 < 0 || y1 >= world.height - 40 {
+        return true;
+    }
+    for x in x0..=x1 {
+        for y in y0..=y1 {
+            match world.tile(x, y) {
+                None => return false,
+                Some(t)
+                    if t.active()
+                        && !t.inactive()
+                        && tr_core::tiledata::TILE_SOLID.has(t.kind)
+                        && !tr_core::tiledata::TILE_SOLID_TOP.has(t.kind) =>
+                {
+                    return true
+                }
+                _ => {}
+            }
+        }
+    }
+    false
+}
+
+/// The `:54083-54162` probe-hop ladder: `tileSafely5` (two rows above the
+/// feet, plus `tileSafely4` for a short body, `:54042`/`:54087`) → -6f,
+/// `tileSafely4` → -5f, the sunken `tileSafely3` → -4.4f. Each tier also
+/// requires the `SolidTilesVersatile`/`SolidTiles` clearance pair. The
+/// `flag8` turn, the `flag15`/`avoidFalling3` and the `flag17`/`flag25`
+/// turn arms (`:54094-54161`) name flags the port folds; the takeoff tiers
+/// are the reachable movement. Returns the takeoff velocity.
+fn hop_velocity(world: &World, npc: &Npc, w: f32, h: f32) -> Option<f32> {
+    let dir = npc.facing;
+    let col = ((npc.x + w * 0.5 + 15.0 * dir as f32) / 16.0) as i32;
     let row = ((npc.y + h - 16.0) / 16.0) as i32;
     let solid = |c: i32, r: i32| {
-        world
-            .tile(c, r)
-            .is_some_and(|t| t.active() && tr_core::tiledata::TILE_SOLID.has(t.kind))
+        world.tile(c, r).is_some_and(|t| {
+            t.active()
+                && !t.inactive()
+                && tr_core::tiledata::TILE_SOLID.has(t.kind)
+                && !tr_core::tiledata::TILE_SOLID_TOP.has(t.kind)
+        })
     };
-    solid(col, row) && !solid(col, row - 2)
+    // `:54042` — flag26: a short body (height/16 < 3) also needs tileSafely4.
+    let short_body = (h as i32) / 16 < 3;
+    if solid(col, row - 2) && (!short_body || solid(col, row - 1)) {
+        // `:54089` — the clearance pair.
+        if !solid_tiles(world, col - dir * 2, col - dir, row - 5, row - 1)
+            && !solid_tiles(world, col, col, row - 5, row - 3)
+        {
+            return Some(-6.0);
+        }
+    } else if solid(col, row - 1) {
+        // `:54113-54119` — the one-shorter wall: -5f.
+        if !solid_tiles(world, col - dir * 2, col - dir, row - 4, row - 1)
+            && !solid_tiles(world, col, col, row - 4, row - 2)
+        {
+            return Some(-5.0);
+        }
+    } else if npc.y + h - row as f32 * 16.0 > 20.0
+        && solid(col, row)
+        && !world
+            .tile(col, row)
+            .is_some_and(|t| matches!(t.slope(), 1 | 2))
+    {
+        // `:54130-54136` — the sunken-floor hop: -4.4f.
+        if !solid_tiles(world, col - dir * 2, col, row - 3, row - 1) {
+            return Some(-4.4);
+        }
+    }
+    None
 }
 
 #[cfg(test)]
