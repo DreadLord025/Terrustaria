@@ -168,8 +168,11 @@ pub fn update_lunar_apocalypse(app: &mut App) {
 /// approaches...") broadcasts in `ChatColors.World` (50, 255, 130).
 ///
 /// `WorldGen.GetRidOfCultists` (`WorldGen.cs:86763-86776`): once the
-/// countdown arms, the ritual's 437/438/379 cultists are deactivated (no
-/// death loot, no kill credit). The net packet 103 is unmodelled.
+/// countdown arms, the ritual's 437/438/379 cultists are deactivated. The
+/// C#'s `active = false` is a silent removal — it fires no `checkDead`, so
+/// no death loot, kill credit or death cue — and the port's equivalent is
+/// the same-tick pool drop (not `hp = 0`, which enters the death pass).
+/// The StartImpendingDoom net packet 103 is unmodelled.
 pub fn start_impending_doom(app: &mut App, countdown: i32) {
     app.world.lunar_apocalypse_is_up = false;
     app.world.moon_lord_countdown = countdown;
@@ -179,18 +182,20 @@ pub fn start_impending_doom(app: &mut App, countdown: i32) {
         &crate::lang::misc(52),
         crate::chat::COLOR_WORLD,
     );
-    // `:86767` — `active = false` for type 437/438/379 only. The port's
-    // liveness is `hp > 0` (its `active = false` death convention), so zero
-    // the hp and keep the slots: C# leaves the rows inactive instead of
-    // compacting the pool.
-    for n in app.npcs.iter_mut() {
-        if matches!(
+    // `:86770` — `active = false` for type 437/438/379 only. This must be
+    // the silent deactivate, not `hp = 0`: a zeroed `hp` is picked up by the
+    // death pass (`npcs.rs`'s `hp <= 0` retain) and runs `spawn_no_cycle`,
+    // kill credit, loot and the death cue + pitch draw — none of which the
+    // C# fires here. The port's silent `active = false` equivalent is the
+    // documented `encourage_despawn(0)` mapping (npc.rs) / the same-tick
+    // pool drop (the destroyer-family precedent, `npcs.rs`'s `:49971-49977`
+    // retain): compacting the row leaves no death path to run.
+    app.npcs.retain(|n| {
+        !matches!(
             n.kind,
             NpcKind::CultistTablet | NpcKind::CultistDevote | NpcKind::CultistArcherBlue
-        ) {
-            n.hp = 0;
-        }
-    }
+        )
+    });
 }
 
 /// `Main.UpdateTime`'s Moon-Lord block (`Main.cs:64971-64994`): the
