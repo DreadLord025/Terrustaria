@@ -5065,14 +5065,13 @@ fn fire_non_ammo_shot(
         // (`:42566-42574` - the plain prefixed scale, the meleeScaleGlove
         // skip is recorded). The C# `return`s each arm.
         let facing = app.player.as_ref().map_or(0.0, |p| p.facing as f32);
-        // `ai1 = this.itemAnimationMax`: the port's press-tick shot fires
-        // BEFORE the use-start swing re-arm (the Zenith ordinal precedent),
-        // so the max reads the PREFIXED useAnimation - the value
-        // `ApplyItemAnimation` is about to arm (the i12 melee-speed fold
-        // rides the swing, not this payload; the C# reads the live field).
-        let anim_max = crate::prefix::prefixed_stats(held.kind, held.prefix)
-            .map(|s| s.use_animation)
-            .unwrap_or(def.use_animation as i32) as f32;
+        // `ai1 = this.itemAnimationMax`: the melee branch of
+        // `ApplyItemAnimation` (`:4463-4497`) scales the prefixed
+        // useAnimation by the held-kind meleeSpeed (`SetItemAnimation`,
+        // `:4453-4461`) — the same helper the terra-chain sibling above
+        // uses.
+        let use_anim = held_fx.map_or(def.use_animation as i32, |s| s.use_animation);
+        let anim_max = ticks_of(scaled_anim_secs(use_anim, melee_speed_held)) as f32;
         let scale = crate::player::adjusted_item_scale(
             held_fx.map_or(def.scale, |s| s.scale),
         );
@@ -5095,9 +5094,9 @@ fn fire_non_ammo_shot(
             // `flag11 = chlorophyteBladeCounter <= 0`: x1.5 damage (the
             // float multiply truncates), x1.25 knockback, velocity
             // `(dir, 0)`; otherwise `(dir, 1)` at the plain stats. The
-            // empowered use adds `itemAnimation * 3` to the counter -
-            // the shot fires at `itemAnimation == itemAnimationMax`
-            // (the use-start tick), so the add reads the prefixed max.
+            // empowered use adds `itemAnimation * 3` to the counter — the
+            // shot fires one tick after `StartActualUse`, so the live value
+            // is `itemAnimationMax - 1` (`Player.cs:42808-42814`).
             let empowered = chloro_counter <= 0;
             let (dmg, kb, vy) = if empowered {
                 ((raw * 1.5) as i32, fx_kb * 1.25, 0.0)
@@ -5106,7 +5105,7 @@ fn fire_non_ammo_shot(
             };
             if empowered {
                 if let Some(pl) = app.player.as_mut() {
-                    pl.chlorophyte_blade_counter += anim_max as i32 * 3;
+                    pl.chlorophyte_blade_counter += (anim_max as i32 - 1) * 3;
                 }
             }
             let (cw, ch) = crate::projectile::proj_data(proj)
@@ -5733,7 +5732,7 @@ fn fire_non_ammo_shot(
             * 0.7;
         for _ in 0..10 {
             let probe = spawn + shot.rotate(Vec2::from_angle(angle)) * 100.0;
-            if crate::projectile::can_hit_line(
+            if crate::projectile::can_hit(
                 &app.world, spawn.x, spawn.y, 0.0, 0.0, probe.x, probe.y, 0.0, 0.0,
             ) {
                 break;
@@ -5905,6 +5904,15 @@ fn fire_non_ammo_shot(
             + loot_rng.next_range(0, 201) as f32 * side
             + (mouse_x - p.x);
         let star_spawn = Vec2::new(star_x, pcy - 600.0);
+        // `:47277-47307` — the aim is `mouseWorld - starSpawn`, so the star
+        // falls from 600 px up instead of flying horizontally at the cursor.
+        // The zero-length arm falls back to `(facing, 0)` at the shoot speed.
+        let star_dir = (world_pos - star_spawn).normalize_or_zero();
+        let star_shot = if star_dir == Vec2::ZERO {
+            Vec2::new(p.facing as f32 * shot_speed, 0.0)
+        } else {
+            star_dir * shot_speed
+        };
         // `:47265` — the use-time ×1.5 (the int truncation).
         // The star's hit-time ×0.75 (`Projectile.cs:14502-14504`)
         // is out of the use-path scope (census).
@@ -5924,7 +5932,7 @@ fn fire_non_ammo_shot(
             vec += step * 16.0;
         }
         let slot = app.projectiles.spawn_with_data_ai(
-            proj, star_spawn.x, star_spawn.y, shot.x, shot.y,
+            proj, star_spawn.x, star_spawn.y, star_shot.x, star_shot.y,
             star_damage, 0.0, 0.0, vec.y,
         );
         if let Some(slot) = slot {
