@@ -78,6 +78,17 @@ pub(crate) struct Layout {
 /// The screen's layout for `desc_h` px of wrapped description. The root's
 /// `MinWidth 300` (`:46`) rides `resolve`'s `min_w`.
 pub(crate) fn layout(screen: Vec2, desc_h: f32) -> Layout {
+    // The renderer-free twin keeps the 4 px fallback height: the divider is
+    // not a click target, so the hit tables in `app/flow.rs` do not need the
+    // sheet height. The draw path (`resolved_layout`) passes the real
+    // `asset.Height()` instead.
+    layout_with_divider(screen, desc_h, 4.0)
+}
+
+/// `layout` with the divider's real height (`asset.Height()`, `:95`) and a
+/// 4 px fallback while the sheet is absent — the same expression as the
+/// selection screen (`resource_packs.rs`).
+fn layout_with_divider(screen: Vec2, desc_h: f32, divider_h: f32) -> Layout {
     // `:43-50` — Width (0, 0.8), MaxWidth 500, MinWidth 300, Top 230,
     // Height (-230, 1), HAlign 0.5.
     let root = uistate::resolve(
@@ -101,12 +112,13 @@ pub(crate) fn layout(screen: Vec2, desc_h: f32) -> Layout {
     // `:91-100` — the divider at Top 52. `SetPadding(6f)` does NOT inset the
     // draw: `UIImage.DrawSelf` uses `GetDimensions()`, not the padded inner
     // rect (`UIImage.cs:70-85`), so the sheet spans the full panel-inner
-    // width at y = inner.Y + 52.
+    // width at y = inner.Y + 52. Its height is the sheet's own height
+    // (`asset.Height()`, `:95`), not a fixed 4 px.
     let divider = [
         panel_inner[0],
         panel_inner[1] + 52.0,
         panel_inner[2],
-        4.0,
+        divider_h,
     ];
     // `:101-109` — _container: HAlign 0.5, VAlign 1, Width (0, 1),
     // Height (-74, 1).
@@ -176,13 +188,16 @@ pub(crate) fn resolved_layout(
     screen: Vec2,
     pack: &ResourcePack,
 ) -> Layout {
-    let detached = layout(screen, 0.0);
+    // `asset.Height()` (`:95`) — the sheet's real height, 4 px fallback while
+    // it is absent (the selection screen reads it the same way).
+    let divider_h = lookups.ui_divider.map_or(4.0, |s| s.height as f32);
+    let detached = layout_with_divider(screen, 0.0, divider_h);
     let desc_h = description_height(r, lookups, pack, detached.list[2]);
-    let l = layout(screen, desc_h);
+    let l = layout_with_divider(screen, desc_h, divider_h);
     if l.attached {
         // The attached list is 25 narrower — the wrap may grow a line.
         let desc_h2 = description_height(r, lookups, pack, l.list[2]);
-        return layout(screen, desc_h2);
+        return layout_with_divider(screen, desc_h2, divider_h);
     }
     l
 }
