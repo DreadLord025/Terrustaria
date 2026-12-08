@@ -63,24 +63,33 @@ fn next_vector2_square(rng: &mut dyn DropRng, min: f32, max: f32) -> Vec2 {
 }
 
 /// Site 41 — `AI_026`'s 860 idle gore loop (`Projectile.cs:62889-62893`):
-/// the caller gates on `frame == 3 && localAI[0] == 820`; the count is
-/// `3 + Next(3)`, each gore type 1218 at `(position.X, Center.Y - 10)`,
-/// velocity ZERO; post `velocity = (Next(1,10)*0.3*-spriteDirection,
-/// -(2 + Next(4)*0.3))` — the two rolls AFTER the kicks.
+/// the caller gates on `frame == 3 && localAI[0] == 820`; the loop bound is
+/// `3 + Next(3)` in the `for` CONDITION, so one `Next(3)` is drawn per test
+/// (`iterations + 1` draws), each gore type 1218 at
+/// `(position.X, Center.Y - 10)`, velocity ZERO; post
+/// `velocity = (Next(1,10)*0.3*-spriteDirection, -(2 + Next(4)*0.3))` —
+/// the two rolls AFTER the kicks.
 pub fn ai026_860_idle_gores(
     p: &Projectile,
     gore: &mut GorePool,
     rng: &mut dyn DropRng,
     world: &World,
 ) {
-    let count = 3 + rng.next_max(3);
     let pos = Vec2::new(p.pos.x, center(p).y - 10.0);
-    for _ in 0..count {
+    // `for (int num185 = 0; num185 < 3 + Main.rand.Next(3); num185++)`
+    // (`Projectile.cs:62889`) — the draw happens on EVERY condition test,
+    // including the terminating one (audit F1).
+    let mut num185: i32 = 0;
+    loop {
+        if num185 >= 3 + rng.next_max(3) {
+            break;
+        }
         let idx = gore.new_gore(&mut crate::projectile::DynGoreRng(rng), world, pos, Vec2::ZERO, 1218, 1.0);
         let g = gore.slot_mut(idx);
         let vx = rng.next_range(1, 10) as f32 * 0.3 * -p.sprite_direction as f32;
         let vy = -(2.0 + rng.next_max(4) as f32 * 0.3);
         g.velocity = Vec2::new(vx, vy);
+        num185 += 1;
     }
 }
 
