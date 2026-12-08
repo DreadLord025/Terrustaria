@@ -1284,9 +1284,10 @@ impl WorldMap {
 
     /// `Main.cs:61818-61821`: the per-frame `mapTime` countdown. The legacy
     /// engine's export (`LegacyLighting.cs:349-373`) reads the counter and
-    /// re-arms it from `mapTimeMax`; the modern `ExportToMiniMap` path keeps
-    /// its own countdown inside [`Self::update`]. The frame calls this once
-    /// per update while a legacy mode is active (S1-E-19 wave B).
+    /// re-arms it from `mapTimeMax`; the modern `ExportToMiniMap` path uses
+    /// the 4-state `ProcessArea` cycle ([`Self::update`]) instead and never
+    /// reads `mapTime`. The frame calls this once per update while a legacy
+    /// mode is active (S1-E-19 wave B).
     pub fn tick_map_time(&mut self) {
         if self.map_time > 0 {
             self.map_time -= 1;
@@ -1295,7 +1296,8 @@ impl WorldMap {
 
     /// `WorldGen.SectionTileFrame`'s head (`WorldGen.cs:80345`):
     /// `Main.mapTime = Main.mapTimeMax + 10` — the re-frame burst delays the
-    /// next minimap export by the quality budget plus 10 frames.
+    /// next legacy minimap export by the quality budget plus 10 frames (the
+    /// modern engine ignores `mapTime`).
     pub fn arm_map_time_burst(&mut self) {
         self.map_time = self.map_time_max + 10;
     }
