@@ -158,9 +158,9 @@ fn normalize_xna(x: f32, y: f32) -> (f32, f32) {
 /// The `HitEffect(0, 9999.0)` type-519 arm (`NPC.cs:83008-83022`),
 /// verbatim: the `oldPos` trail at indices 0/3/6/9, 5 dusts per site
 /// (`SelectRandom(6, 259, 158)` — one `Next(3)` BEFORE the `NewDust`
-/// internals — at the trail point, box-sized, speed `(0, -2.5)` for
-/// `hitDirection = 0`, alpha 200, velocity ×2.4, `scale +=
-/// NextFloat()`). `hit_direction` is the C# parameter (the dissolve
+/// internals — at the `(int)`-truncated trail point, box-sized, speed
+/// `(0, -2.5)` for `hitDirection = 0`, alpha 200, velocity ×2.4, `scale
+/// += NextFloat()`). `hit_direction` is the C# parameter (the dissolve
 /// passes 0).
 pub fn goop_hit_effect(
     npc: &Npc,
@@ -172,7 +172,11 @@ pub fn goop_hit_effect(
     // `:83011` — `for (num123 = 0; num123 < oldPos.Length; num123 += 3)`.
     let mut i = 0;
     while i < old_pos.len() {
+        // `:83013-83014` — `hitbox2.X = (int)oldPos[num123].X` /
+        // `.Y = (int)...`: the box origin is the TRUNCATED oldPos
+        // (`Rectangle.TopLeft()`), not the stored float.
         let site = old_pos[i];
+        let site = Vec2::new(site.x as i32 as f32, site.y as i32 as f32);
         for _ in 0..5 {
             // `:83017` — the SelectRandom argument draw precedes NewDust.
             let dust_type = [6, 259, 158][env.rng.next_max(3) as usize];
