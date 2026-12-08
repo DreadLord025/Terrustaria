@@ -334,7 +334,7 @@ pub fn run_status_buff_chain(
     let mut out = Vec::new();
     let mut j = 0usize;
     while j < MAX_BUFFS {
-        if slots.buff_type[j] <= 0 || slots.buff_time[j] <= 0 {
+        if slots.buff_type[j] <= 0 || slots.buff_time[j] < 0 {
             j += 1; // `:9867-9870`
             continue;
         }

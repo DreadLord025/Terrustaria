@@ -52,9 +52,9 @@ pub struct PotionEffectContext {
 /// `UpdateEquips` write them; `ResetEffects` clears, `Player.cs:25618-25620`).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SetBonusFlags {
-    /// `beetleDefense` — the Beetle Scale Mail set (`Player.cs:16501`).
+    /// `beetleDefense` — the Beetle Shell set (`Player.cs:16501`).
     pub beetle_defense: bool,
-    /// `beetleOffense` — the Beetle Shell set (`Player.cs:16532`).
+    /// `beetleOffense` — the Beetle Scale Mail set (`Player.cs:16532`).
     pub beetle_offense: bool,
     /// `setSolar` — the Solar Flare set (`Player.cs:16369`).
     pub set_solar: bool,
@@ -164,7 +164,7 @@ pub fn update_potion_set_buff_arms(
     let mut j = 0usize;
     while j < MAX_BUFFS {
         let buff = slots.buff_type[j];
-        if buff <= 0 || slots.buff_time[j] <= 0 {
+        if buff <= 0 || slots.buff_time[j] < 0 {
             j += 1; // `:9867-9870`
             continue;
         }
@@ -237,10 +237,16 @@ fn beetle_endurance_arm(
     slots.buff_time[j] = 5; // `:10344`
     let num8 = 1 + slots.buff_type[j] - 95; // `:10345`
     let mut rescan = false;
+    // The C# arm's local `j` carries the downgrade's `j--`, so the set-flag-off
+    // gate deletes at the ALREADY-decremented index (`:10369-10370`), not the
+    // original slot. Track that adjusted index locally (the double-delete quirk
+    // matches `buff_effects_orbs.rs::orb_unset_tail`).
+    let mut jj = j as i32;
     if e.beetle_orbs > 0 && e.beetle_orbs != num8 {
         // `:10346-10364`
         if e.beetle_orbs > num8 {
-            slots.del_buff(j); // `:10350-10351`
+            slots.del_buff(jj as usize); // `:10350-10351`
+            jj -= 1;
             rescan = true;
         } else {
             del_lower_tiers(slots, 95, 95 + num8 - 1); // `:10355-10362`
@@ -249,7 +255,9 @@ fn beetle_endurance_arm(
     e.beetle_orbs = num8; // `:10365`
     if !sets.beetle_defense {
         e.beetle_orbs = 0; // `:10368`
-        slots.del_buff(j); // `:10369-10370`
+        if jj >= 0 {
+            slots.del_buff(jj as usize); // `:10369-10370`
+        }
         rescan = true;
     } else {
         e.beetle_buff = true; // `:10374`
@@ -268,10 +276,14 @@ fn solar_shield_arm(
     slots.buff_time[j] = 5; // `:10379`
     let num9 = 1 + slots.buff_type[j] - 170; // `:10380`
     let mut rescan = false;
+    // Same quirk as Endurance: the gate deletes at the downgrade's `j--` index
+    // (`:10404-10405`), matching `buff_effects_orbs.rs::orb_unset_tail`.
+    let mut jj = j as i32;
     if e.solar_shields > 0 && e.solar_shields != num9 {
         // `:10381-10399`
         if e.solar_shields > num9 {
-            slots.del_buff(j); // `:10385-10386`
+            slots.del_buff(jj as usize); // `:10385-10386`
+            jj -= 1;
             rescan = true;
         } else {
             del_lower_tiers(slots, 170, 170 + num9 - 1); // `:10390-10397`
@@ -280,7 +292,9 @@ fn solar_shield_arm(
     e.solar_shields = num9; // `:10400`
     if !sets.set_solar {
         e.solar_shields = 0; // `:10403`
-        slots.del_buff(j); // `:10404-10405`
+        if jj >= 0 {
+            slots.del_buff(jj as usize); // `:10404-10405`
+        }
         rescan = true;
     }
     rescan
@@ -298,10 +312,14 @@ fn beetle_might_arm(
 ) -> bool {
     let num10 = 1 + slots.buff_type[j] - 98; // `:10410`
     let mut rescan = false;
+    // Same quirk as Endurance: the gate deletes at the downgrade's `j--` index
+    // (`:10436-10437`), matching `buff_effects_orbs.rs::orb_unset_tail`.
+    let mut jj = j as i32;
     if e.beetle_orbs > 0 && e.beetle_orbs != num10 {
         // `:10411-10429`
         if e.beetle_orbs > num10 {
-            slots.del_buff(j); // `:10415-10416`
+            slots.del_buff(jj as usize); // `:10415-10416`
+            jj -= 1;
             rescan = true;
         } else {
             del_lower_tiers(slots, 98, 98 + num10 - 1); // `:10420-10427`
@@ -312,7 +330,9 @@ fn beetle_might_arm(
     e.melee_speed += 0.1f32 * e.beetle_orbs as f32; // `:10432`
     if !sets.beetle_offense {
         e.beetle_orbs = 0; // `:10435`
-        slots.del_buff(j); // `:10436-10437`
+        if jj >= 0 {
+            slots.del_buff(jj as usize); // `:10436-10437`
+        }
         rescan = true;
     } else {
         e.beetle_buff = true; // `:10441`
