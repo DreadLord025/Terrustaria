@@ -19,15 +19,15 @@ fn solid(t: &Tile) -> bool {
     if (t.kind as usize) >= td::TILE_COUNT {
         return false;
     }
-    // `WorldGen.cs:15715`: `tileSolid[192] = false` at the end of the Living
-    // Trees pass — leaf blocks are walk-through for the whole session.
-    (td::TILE_SOLID.has(t.kind) && t.kind != 192)
-        || (td::TILE_SOLID_TOP.has(t.kind) && t.frame_y == 0)
+    // Runtime table: `Main.cs:10258` sets `tileSolid[192] = true` and the last
+    // worldgen writer, `Piles` (`WorldGen.cs:19447`, registered after the
+    // `SmoothWorld` clear at `:16607`), keeps it true — leaves are solid.
+    td::TILE_SOLID.has(t.kind) || (td::TILE_SOLID_TOP.has(t.kind) && t.frame_y == 0)
 }
 
 fn solid_kind(kind: u16) -> bool {
-    // `WorldGen.cs:15715`: leaf blocks (192) go non-solid after generation.
-    (kind as usize) < td::TILE_COUNT && td::TILE_SOLID.has(kind) && kind != 192
+    // `Main.tileSolid` at runtime — leaf 192 is solid (`WorldGen.cs:19447`).
+    (kind as usize) < td::TILE_COUNT && td::TILE_SOLID.has(kind)
 }
 
 /// The support-test tile gate of `StepUp`/`StepDown`
@@ -453,7 +453,7 @@ pub fn slope_collision_opts(
 /// the pass only fires while the body falls at EXACTLY the tick's
 /// gravity — a settled walker's `vy == 0` skips it. The support scan
 /// (`:1707-1757`) reads `nactive() && (tileSolid || tileSolidTop)` (the
-/// RUNTIME table — 192 cleared, `WorldGen.cs:15714`; the solidTop half
+/// RUNTIME table — leaf 192 solid, `WorldGen.cs:19447`; the solidTop half
 /// carries NO frameY gate here, unlike `solid()`), the half-brick +8,
 /// the `(i*16, j*16-17, 16, 16)` probe rect (XNA `Intersects` — strict,
 /// touching edges do NOT count) and the `num5 <= num` ceiling with the
@@ -498,8 +498,7 @@ pub fn walk_down_slope(
             if !t.active() || t.inactive() {
                 continue;
             }
-            let solid = (td::TILE_SOLID.has(t.kind) && t.kind != 192)
-                || td::TILE_SOLID_TOP.has(t.kind);
+            let solid = td::TILE_SOLID.has(t.kind) || td::TILE_SOLID_TOP.has(t.kind);
             if !solid {
                 continue;
             }
@@ -582,7 +581,9 @@ pub fn step_up(
         0
     };
     let vx = pos[0] + vel[0];
-    let num2 = ((vx + width * 0.5 + (width * 0.5 + 1.0) * num as f32) / TILE_PX) as i32;
+    // `:3639` — `width / 2` is integer division (the odd-width body probe).
+    let half_width = (width as i32 / 2) as f32;
+    let num2 = ((vx + half_width + (half_width + 1.0) * num as f32) / TILE_PX) as i32;
     let num3 = ((pos[1] + height - 1.0) / TILE_PX) as i32;
     let num4 = height as i32 / 16 + if height as i32 % 16 != 0 { 1 } else { 0 };
     // `:3646` — `WorldGen.InWorld(num2, num3, 1)`.
@@ -617,21 +618,22 @@ pub fn step_up(
     };
     let flag3 = !support_solid(tile_a)
         || td::TILE_SOLID_TOP.has(tile_a.kind)
-        || (tile_a.slope() == 1 && pos[0] + width * 0.5 > num2 as f32 * TILE_PX)
-        || (tile_a.slope() == 2 && pos[0] + width * 0.5 < num2 as f32 * TILE_PX + TILE_PX)
+        || (tile_a.slope() == 1 && pos[0] + half_width > num2 as f32 * TILE_PX)
+        || (tile_a.slope() == 2 && pos[0] + half_width < num2 as f32 * TILE_PX + TILE_PX)
         || (tile_a.half_brick()
             && (!support_solid(tile_a2) || td::TILE_SOLID_TOP.has(tile_a2.kind)));
     let tile_b = world.tile(num2, num3).unwrap();
     let tile_b2 = world.tile(num2, num3 - 1).unwrap();
     let holds = holds_matching
         && ((td::TILE_SOLID_TOP.has(tile_b.kind) && tile_b.frame_y == 0)
-            || td::SET_PLATFORMS.has(tile_b.kind))
+            || td::SET_PLATFORMS.has(tile_b.kind)
+            || tile_b.kind == 380)
         && !support_solid(tile_b2);
     let mut flag4 = (tile_b.active()
         && tile_b.flags & tr_core::tile::FLAG_INACTIVE == 0
         && (!top_slope(&tile_b)
-            || (tile_b.slope() == 1 && pos[0] + width * 0.5 < num2 as f32 * TILE_PX)
-            || (tile_b.slope() == 2 && pos[0] + width * 0.5 > num2 as f32 * TILE_PX + TILE_PX))
+            || (tile_b.slope() == 1 && pos[0] + half_width < num2 as f32 * TILE_PX)
+            || (tile_b.slope() == 2 && pos[0] + half_width > num2 as f32 * TILE_PX + TILE_PX))
         && (!top_slope(&tile_b) || pos[1] + height > num3 as f32 * TILE_PX)
         && ((solid_kind(tile_b.kind) && !td::TILE_SOLID_TOP.has(tile_b.kind)) || holds))
         || (tile_b2.half_brick()
@@ -1067,7 +1069,7 @@ pub fn drown_collision(
 /// `Collision.IsWorldPointSolid` (`Collision.cs:1434-1491`) — the single-point
 /// solid probe the aiStyle-92 cloud wall-bounce reads (`Projectile.cs:32708`,
 /// `treatPlatformsAsNonSolid: true`). The tile gate is the `Main.tileSolid`
-/// read (the port's [`solid_kind`], the 192 leaf-block exception included);
+/// read (the port's [`solid_kind`]);
 /// the platform arm refuses `TileID.Sets.Platforms` + the planter box 380.
 /// The point then tests against the tile's `blockType()` shape: full block,
 /// half brick (the bottom 8 px) or one of the four slope triangles.
@@ -1080,8 +1082,7 @@ pub fn drown_collision(
 /// research/26g-clouds-keep-one.md; d10's module-private twin kept the
 /// literal dead `if`, this shared copy keeps the behaviour). The tile
 /// solidity read is [`solid_kind`] — the LIVE `Main.tileSolid` state
-/// (`WorldGen.cs:15715` clears 192 after generation; d10's raw-set read
-/// wrongly counted leaf blocks solid).
+/// (`WorldGen.cs:19447` leaves leaf 192 solid, matching the generated table).
 pub fn is_world_point_solid(
     world: &World,
     x: f32,
@@ -1320,7 +1321,7 @@ pub fn switch_tiles(
 /// (`waterLineHeight -= liquid / 16`, the C#'s integer division).
 pub fn get_water_line(world: &World, x: i32, y: i32) -> Option<f32> {
     // `WorldGen.InWorld(X, Y, 10)` (`:1501`).
-    if x < 0 || y < 0 || x >= world.width || y >= world.height {
+    if !in_world_fluff(world, x, y, 10) {
         return None;
     }
     let liquid_at = |row: i32| -> u8 {
@@ -1516,8 +1517,9 @@ pub fn build_tile_contacts(
     let num = value.clamp(0, world.width - 1);
     let value2 = value2.clamp(0, world.width - 1);
     let bottom = scan_bottom(world);
-    let value3 = value3.clamp(0, (bottom - 1).max(0));
-    let value4 = value4.clamp(0, (bottom - 1).max(0));
+    // `:2146-2147`: both rows clamp to `maxTilesY - 40` (no extra `-1`).
+    let value3 = value3.clamp(0, bottom);
+    let value4 = value4.clamp(0, bottom);
     for i in num..value2 {
         for j in value3..value4 {
             // `:2153-2157`: null / inactive / actuated are skipped.
@@ -2392,8 +2394,12 @@ pub fn no_slope_collision(
             let Some(t) = world.tile(i, j) else {
                 continue;
             };
-            // `:2059`: the solid gate — no slope test at all.
-            if !solid(&t) {
+            // `:2059`: the solid gate — no slope test and NO `inActive()` term
+            // (an actuated block still stops the blazing wheel).
+            let flag = (t.kind as usize) < td::TILE_COUNT
+                && (td::TILE_SOLID.has(t.kind)
+                    || (td::TILE_SOLID_TOP.has(t.kind) && t.frame_y == 0));
+            if !t.active() || !flag {
                 continue;
             }
             let rx = i as f32 * TILE_PX;
@@ -2651,7 +2657,7 @@ fn hit_tiles_scan(
             // `:3044`/`:3091`: active, not actuated, solid or a platform top.
             if !t.active()
                 || t.flags & tr_core::tile::FLAG_INACTIVE != 0
-                || !((td::TILE_SOLID.has(t.kind) && t.kind != 192)
+                || !(td::TILE_SOLID.has(t.kind)
                     || (td::TILE_SOLID_TOP.has(t.kind) && t.frame_y == 0))
             {
                 continue;
