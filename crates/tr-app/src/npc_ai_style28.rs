@@ -11,12 +11,15 @@
 //!
 //! The only type on this style is `NPCID.WallofFleshEye` (114,
 //! `ID/NPCID.cs:10905`); its `SetDefaults` row (`NPC.cs:10361-10377`):
-//! 100×100, aiStyle 28, damage 50, defense 0, lifeMax 8000,
+//! 100×100 raw, aiStyle 28, damage 50, defense 0, lifeMax 8000,
 //! `SoundID.NPCHit8`/`NPCDeath10`, noGravity, noTileCollide, behindTiles,
-//! knockBackResist 0, scale 1.2, value 80000. The port's static tables
-//! already carry it (`npc/data.rs`: `ai_style() == 28`, size (100, 100)).
-//! There are no per-type branches inside the arm — the whole block below
-//! is the family.
+//! knockBackResist 0, scale 1.2, value 80000. `SetDefaults` then multiplies
+//! the raw width/height by the scale (`:17810-17811`), so the live hitbox is
+//! 120×120; the port's static table stores that baked size
+//! (`npc/data.rs`: `ai_style() == 28`, size (120, 120)). The arm's
+//! `- height/2` therefore subtracts 60, matching the C#'s post-scale
+//! `base.height` of 120 (`:26070`). There are no per-type branches inside
+//! the arm — the whole block below is the family.
 //!
 //! RNG by construction: the C# arm (`NPC.cs:26053-26208`) draws NO
 //! `Main.rand` — every `Next` in the WoF fight lives in the wall's own
@@ -161,16 +164,17 @@ pub fn style28_step(npc: &mut Npc, world: &World, ctx: &Style28Context, players:
     let npc_mid_x = npc.x + (w as i32 / 2) as f32;
     let p_aim_x = p.x + (p.width / 2) as f32;
     if npc.facing > 0 {
-        // `:26100-26110`.
+        // `:26100-26110` — the atan2 is C#'s double `Math.Atan2` narrowed to
+        // f32 (`:26104`); the sibling style-29 arm uses the same seam.
         if p_aim_x > npc_mid_x {
-            npc.rotation = (0.0 - num378).atan2(0.0 - num377) + 3.14;
+            npc.rotation = (0.0 - num378 as f64).atan2(0.0 - num377 as f64) as f32 + 3.14;
         } else {
             npc.rotation = 0.0;
             flag42 = false;
         }
     } else if p_aim_x < npc_mid_x {
         // `:26112-26115` — the `else` covers direction <= 0.
-        npc.rotation = num378.atan2(num377) + 3.14;
+        npc.rotation = (num378 as f64).atan2(num377 as f64) as f32 + 3.14;
     } else {
         // `:26116-26120`.
         npc.rotation = 0.0;
