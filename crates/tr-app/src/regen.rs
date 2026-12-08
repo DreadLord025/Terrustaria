@@ -264,12 +264,6 @@ pub fn update_life_regen(
         // separate late reset below (`:19178-19181`).
         state.life_regen_time = 0.0;
     }
-    // `:19104-19107` — the Nebula Life booster zeroes any negative regen
-    // right after the DoT/honey softening and BEFORE `lifeRegenTime++`
-    // (`:19112`) and the positive adds (`:19137`/`:19164`/`:19168`).
-    if state.life_regen < 0 && in_.nebula_level_life > 0 {
-        state.life_regen = 0;
-    }
     state.life_regen_time += 1.0; // (`:19112`)
     // `:19113-19116` — the Aegis Crystal's +0.2, between the base +1 and
     // the crimson/soulDrain adds folded into `extra_time` (W4-a6 reconcile,
@@ -281,6 +275,18 @@ pub fn update_life_regen(
     }
     state.life_regen_time += in_.extra_time;
     state.life_regen += in_.extra_regen;
+    // `:19104-19107` — the Nebula Life booster zeroes any negative regen.
+    // In the C# the check runs inside `UpdateLifeRegen` after `ResetEffects`
+    // has already folded the accessory rows (`GrantArmorBenefits`) and the
+    // Nebula buff's `lifeRegen += 6 * level` (`:10451`) into `lifeRegen`, so
+    // `18 - 20` nets to 0 here (not `0 + 18`). `extra_regen` carries that
+    // accessory+buff fold, so the zero must sit AFTER it. Only the C#'s later
+    // rows (honey `:19137`, soulDrain `:19164`, heartyMeal `:19168`) and the
+    // campfire/heart auras come after the check; the port folds honey into
+    // `extra_regen`, so it lands just ahead of this zero.
+    if state.life_regen < 0 && in_.nebula_level_life > 0 {
+        state.life_regen = 0;
+    }
     if in_.campfire {
         state.life_regen += 1;
     }
