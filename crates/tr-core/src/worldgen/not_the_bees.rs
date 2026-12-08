@@ -652,12 +652,14 @@ fn evil_radius(world: &mut World, m: i32, n: i32, radius: i32, crimson: bool) {
                 if active_at(world, x, y - 1) && (above == TILE_JUNGLE_PLANTS || above == TILE_JUNGLE_PLANTS2) {
                     deactivate(world, x, y - 1);
                     place_single(world, x, y - 1, plant);
-                } else if !crimson && (above == TILE_PLANT_DETRITUS || above == TILE_IMMATURE_HERBS) {
-                    // `:25487-25490` — the corrupt arm's else-if (the crimson
-                    // arm nests it inside the active branch instead).
+                } else if crimson && (above == TILE_PLANT_DETRITUS || above == TILE_IMMATURE_HERBS) {
+                    // `:25507-25515` — the CRIMSON arm nests this else-if
+                    // inside the `active && type == 60` block.
                     kill_tile_legacy(world, x, y - 1, true);
                 }
-            } else if crimson {
+            } else if !crimson {
+                // `:25487-25490` — the CORRUPT arm's else-if hangs off the
+                // 60 test itself (every non-60 cell in the radius).
                 let above = kind_at(world, x, y - 1);
                 if above == TILE_PLANT_DETRITUS || above == TILE_IMMATURE_HERBS {
                     kill_tile_legacy(world, x, y - 1, true);
@@ -909,9 +911,13 @@ pub(crate) fn spread_wall2(world: &mut World, x: i32, y: i32, wall_type: u16) {
 fn dst_surface_seeds(world: &mut World, rng: &mut Rng, flags: SeedFlags) {
     let ftw = flags.contains(SeedFlags::FOR_THE_WORTHY);
     let width = world.width;
+    let surface = world.world_surface;
     for x in 50..width - 50 {
-        let row_band = world.world_surface as i32 + rng.range(0, 3);
-        for y in 50..row_band {
+        // `:25636` — the bound is a `for`-condition draw: `Next(3)` is rolled
+        // once per row (and once more for the failing test), not once per
+        // column. The `while` keeps that stream order.
+        let mut y = 50;
+        while (y as f64) < surface + rng.range(0, 3) as f64 {
             let mut veto = rng.range(0, 3) == 0;
             if ftw {
                 veto = !veto;
@@ -962,6 +968,7 @@ fn dst_surface_seeds(world: &mut World, rng: &mut Rng, flags: SeedFlags) {
             if open && seed.0 > -1 && seed.1 > -1 {
                 spread_wall2(world, seed.0, seed.1, WALL_SPIDER);
             }
+            y += 1;
         }
     }
 }
@@ -1038,10 +1045,11 @@ fn surface_strip(world: &mut World, rng: &mut Rng, tree_rng: &mut UnifiedRandom,
 }
 
 /// `WorldGen.OverGrownDungeon` (`WorldGen.cs:23971-24035`): per-column, a
-/// random dungeon-wall anchor grows jungle grass over the enclosed bricks,
-/// with a tree/jungle-plant above and a 1-in-3 vine cascade below. The port's
-/// dungeon side is fixed Right, so the Left anchor draw is overwritten (both
-/// draws run, the C# order). Runs after the `tileSolid[379]` restore.
+/// random dungeon-wall anchor grows jungle grass over the NON-enclosed dungeon
+/// bricks (an open cell above), with a tree/jungle-plant above and a 1-in-3
+/// vine cascade below. The port's dungeon side is fixed Right, so the Left
+/// anchor draw is overwritten (both draws run, the C# order). Runs after the
+/// `tileSolid[379]` restore.
 fn over_grown_dungeon(world: &mut World, rng: &mut Rng, tree_rng: &mut UnifiedRandom) {
     let (width, height) = (world.width, world.height);
     for _ in 0..width {
@@ -1059,15 +1067,18 @@ fn over_grown_dungeon(world: &mut World, rng: &mut Rng, tree_rng: &mut UnifiedRa
                     continue;
                 }
                 let flag = !active_at(world, j - 1, k - 1) || !active_at(world, j, k - 1) || !active_at(world, j + 1, k - 1);
-                // `:23996` — the enclosed-brick test (dualDungeons reads
-                // false, so the second disjunct never fires).
+                // `:23996` — `if (A || B) continue;`: A is the enclosed-brick
+                // test below, B is `(flag || !SolidTile3(j, k-1)) &&
+                // dualDungeons.Enabled` (the port's dualDungeons reads false,
+                // so B never fires). Vanilla therefore converts only the
+                // NON-enclosed dungeon bricks (an open cell above).
                 let enclosed = !flag
                     && active_at(world, j - 1, k)
                     && active_at(world, j + 1, k)
                     && active_at(world, j - 1, k + 1)
                     && active_at(world, j, k + 1)
                     && active_at(world, j + 1, k - 1);
-                if !enclosed {
+                if enclosed {
                     continue;
                 }
                 set_kind(world, j, k, TILE_JUNGLE_GRASS);
