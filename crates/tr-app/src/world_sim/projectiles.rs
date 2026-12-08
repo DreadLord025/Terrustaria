@@ -1423,8 +1423,19 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // `AI_103`'s mark spawn (`Projectile.cs:33467-33475`): the stardust
     // tower's mark resolves into the NPC vec here (the pool can't grow it).
     for (kind, x, y, vx, vy) in app.projectiles.drain_mark_spawns() {
-        let k = crate::npc::NpcKind::from_u16(kind).unwrap_or(crate::npc::NpcKind::Slime);
-        let mut n = crate::npc::Npc::new(k, x, y, 1, 0.0);
+        // The payload is a vanilla NPCID type (402/405/407/427): resolve it in
+        // the NET-id space first (the ritual drain's convention), and DROP an
+        // unknown kind instead of substituting a Slime.
+        let Some((k, slime)) = crate::npc::kind_from_net_id(kind as i32)
+            .or_else(|| crate::npc::NpcKind::from_u16(kind).map(|k| (k, crate::npc::SlimeVariant::Blue)))
+        else {
+            continue;
+        };
+        // `NPC.NewNPC`'s `Bottom = (X, Y)` (`NPC.cs:80770`): the mark passes
+        // `Center.X, Bottom.Y`, so the top-left is `(x - w/2, y - h)`.
+        let (w, h) = k.size();
+        let mut n = crate::npc::Npc::new(k, x - w * 0.5, y - h, 1, 0.0);
+        n.slime = slime;
         n.hp = n.max_hp;
         n.vx = vx;
         n.vy = vy;
@@ -1527,11 +1538,15 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // B2 review P1 — the 580 wand's 1-in-4 fork (`Projectile.cs:32251-32258`):
     // the child carries the parent's ai1 (its private wander seed).
     for (owner, damage, kb, x, y, vx, vy, ai0, ai1) in app.projectiles.drain_vortex_bolt_forks() {
+        // `:32256` + `:10876-10877`: the queue stores the C# centre minus the
+        // velocity, so the spawn site subtracts the child's half extents.
+        let d = crate::projectile::proj_data(crate::projectile::VORTEX_RITUAL_BOLT);
+        let (hw, hh) = d.map_or((0.0, 0.0), |d| (d.w * 0.5, d.h * 0.5));
         app.projectiles.spawn_with_data_ai_owned(
             crate::projectile::VORTEX_RITUAL_BOLT,
             owner,
-            x,
-            y,
+            x - hw,
+            y - hh,
             vx,
             vy,
             damage,
@@ -1882,20 +1897,20 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     }
     // W4-d20 — the aiStyle-192 jumino's completion gift (`AI_192_JuminoAnimation`
     // `Projectile.cs:41632-41637`): `Item.NewItem(EntitySource_Gift, Center +
-    // (0, 12), 5276)` then `velocity = (0, 0)`. The C# `NewItem` draws the
-    // velocity triplet on `Main.rand` (the `UpdateProjectiles` swap,
-    // `Main.cs:17775`) BEFORE the explicit zeroing overrides it; prefix 0
-    // rolls nothing (`Item.Prefix(0)`, `Item.cs:49730`). The port keeps the
-    // three draws for stream fidelity, then zeroes the velocity (the death
-    // drop's explicit-velocity precedent, `death.rs`). The drop centres on
-    // the gift point (`WorldItem.Center = center`, `Item.cs:49736`).
+    // (0, 12), 5276)` then `velocity = (0, 0)`. `Item.NewItem`'s default
+    // velocity draws TWO bounded ints on `Main.rand` (the `UpdateProjectiles`
+    // swap, `Main.cs:17775`) before the explicit zeroing overrides them; prefix
+    // 0 rolls nothing (`Item.Prefix(0)`, `Item.cs:49730`). The port keeps those
+    // two draws, then zeroes the velocity (the death drop's convention). The
+    // drop centres on the gift point (`WorldItem.Center = center`,
+    // `Item.cs:49736`).
     for (owner, item, x, y) in app.projectiles.drain_gift_items() {
         if owner != app.local_id as u8 {
             continue;
         }
-        let _ = app.rngs.stream(crate::app::RngKey::UpdateProjectiles).next_float();
-        let _ = app.rngs.stream(crate::app::RngKey::UpdateProjectiles).next_float();
-        let _ = app.rngs.stream(crate::app::RngKey::UpdateProjectiles).next_float();
+        let rng = app.rngs.stream(crate::app::RngKey::UpdateProjectiles);
+        let _ = rng.next_range(-30, 31);
+        let _ = rng.next_range(-40, -15);
         app.items.push(crate::item::ItemDrop::new(
             item,
             1,
@@ -2214,6 +2229,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             app.wire_tool_mode,
             crate::app::RngKey::UpdateProjectiles,
         );
+    }
     // W4-e4 — the orchestra request drain (`ParticleOrchestrator.
     // RequestParticleSpawn` → `SpawnParticlesDirect`,
     // `ParticleOrchestrator.cs:52-59`/`:162`): the damage/death/tag arms
@@ -2247,7 +2263,6 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
         }
         app.world.frame_rng = gen_rng;
     }
-}
 }
 
 /// W4-d6 residual 7 — the 298-orb chain end-to-end (written, NOT run —
