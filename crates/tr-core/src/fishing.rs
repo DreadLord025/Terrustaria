@@ -483,7 +483,7 @@ pub fn try_build_fishing_attempt(
     zones.in_honey = in_honey;
     zones.can_fish_in_lava = inputs.can_fish_in_lava;
     zones.quest_fish = quest_fish;
-    zones.rock_layer = world.rock_layer as i32;
+    zones.rock_layer = world.rock_layer;
     zones.world_width = world.width;
     prepare_fishing_context(zones, rng);
     Ok(FishingAttempt {
@@ -563,9 +563,12 @@ pub struct DropLevels {
 }
 
 pub fn roll_drop_levels(level: i32, crate_potion: bool, rng: &mut dyn DropRng) -> DropLevels {
-    // `:21514-21518`: the five windows. The C# divides by the raw level
-    // (a 0 level would throw there; the attempt builder gates it at
-    // `:20633`), the port clamps the divisor at 1 for safety.
+    // `:21514-21518`: the five windows. The C# divides by the raw level and
+    // would throw `DivideByZeroException` at 0. The attempt builder's zero
+    // gate (`:20633`) only checks the PRE-scaling `FinalFishingLevel`; the
+    // quality scale (`:20664-20667`) and the negative-luck scale
+    // (`:20673-20678`) run afterwards and can still truncate it to 0, so the
+    // port clamps the divisor at 1 as a deliberate safety deviation.
     let l = level.max(1);
     let mut nums = [150 / l, 150 * 2 / l, 150 * 7 / l, 150 * 15 / l, 150 * 30 / l];
     // `:21524-21543`: ALL five windows clamp (the old port clamped only
@@ -1497,7 +1500,10 @@ pub struct FishingContext {
     pub remix_world: bool,
     pub not_the_bees_world: bool,
     pub blood_moon: bool,
-    pub rock_layer: i32,
+    /// `Main.rockLayer` — kept as f64: the C# compares the int tile row
+    /// against the fractional boundary (`AFishDropRulePopulator.cs:147`,
+    /// `Projectile.cs:20897`), so truncating it flips the equality edge.
+    pub rock_layer: f64,
     pub combat_book_was_used: bool,
     pub world_width: i32,
     // `PrepareFishingContext`'s rolled biome lanes.
@@ -1531,7 +1537,7 @@ impl FishCondition {
             FishCondition::HeightAbove1 => c.height_level > 1,
             FishCondition::HeightAboveAnd1 => c.height_level >= 1,
             FishCondition::HeightAbove2 => c.height_level > 2,
-            FishCondition::UnderRockLayer => c.y >= c.rock_layer,
+            FishCondition::UnderRockLayer => (c.y as f64) >= c.rock_layer,
             FishCondition::HardMode => c.hard_mode,
             FishCondition::EarlyMode => !c.hard_mode,
             FishCondition::DidNotUseCombatBook => !c.combat_book_was_used,
@@ -1955,7 +1961,7 @@ pub fn prepare_fishing_context(c: &mut FishingContext, rng: &mut dyn DropRng) {
     // `:20897` — the remix ocean's 1-in-3 roll under the rock layer.
     let remix_ocean = c.remix_world
         && c.height_level == 1
-        && c.y >= c.rock_layer
+        && (c.y as f64) >= c.rock_layer
         && rng.next_range(0, 3) == 0;
     // `:20905` — the infected desert's coin.
     let infected_desert = desert && rng.next_range(0, 2) == 0;
@@ -2010,8 +2016,10 @@ pub fn roll_enemy_spawns(
 }
 
 /// The catch's lava fallback (`Projectile.cs:20774-20797`): the lava-capable
-/// count across `IsLavaBait`, `CanFishInLava` and `accLavaFishing` — `>= 3`
-/// adds 480 ticks to `localAI[1]`, `>= 2` adds 240.
+/// count across `IsLavaBait[bait]`, `CanFishInLava[pole]` and
+/// `accLavaFishing` — `>= 3` adds 480 ticks to `localAI[1]`, `>= 2` adds 240.
+/// The middle argument is the POLE-ONLY set membership (`ItemID.cs:1305`:
+/// 2422 only), not the pole/bait/accessory OR.
 pub fn lava_fallback_ticks(
     is_lava_bait: bool,
     can_fish_in_lava: bool,
@@ -2093,6 +2101,11 @@ pub fn set_fishing_check_results(
         rng,
     );
     // `:20742` — the item roll (the AnyEnemies stopper reads the enemy).
+    // C# runs the rule walk on `FishingContext.Random`, a separate
+    // TickCount-seeded `UnifiedRandom` (`FishingContext.cs:8`,
+    // `UnifiedRandom.cs:18-20`), so its rule draws never advance
+    // `Main.rand`; the port feeds the caller's stream (`DropRng`) instead —
+    // a declared deviation, so post-bite caller draws are shifted.
     let mut ctx = zones.clone();
     ctx.rolled_enemy_spawn = rolled_enemy;
     let rolled_item = rules.try_get_item_drop(&ctx, rng).unwrap_or(0);
@@ -2120,7 +2133,14 @@ pub fn set_fishing_check_results(
     }
     // `:20774-20797` — the lava fallback (no bite, in lava).
     if !flag && attempt.in_lava {
-        out.local_ai1 += lava_fallback_ticks(is_lava_bait, attempt.can_fish_in_lava, acc_lava_fishing);
+        // `:20781` — the middle source is the POLE-ONLY
+        // `ItemID.Sets.CanFishInLava[PoleItemType]` (`ItemID.cs:1305`:
+        // 2422 only), NOT `attempt.can_fish_in_lava` — that field is the
+        // pole/bait/accessory OR (`:20637`) the condition and achievement
+        // read, so passing it here double-counted bait/accessory.
+        let pole_can_fish_in_lava = pole_item == 2422;
+        out.local_ai1 +=
+            lava_fallback_ticks(is_lava_bait, pole_can_fish_in_lava, acc_lava_fishing);
     }
     // W4-c36 — `:20798-20801`: the lava-fishing achievement condition.
     out.lava_fishing_achievement = attempt.can_fish_in_lava && attempt.in_lava;
