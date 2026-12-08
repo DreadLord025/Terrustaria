@@ -42,7 +42,7 @@ pub fn crc32(value: &str) -> i32 {
         table
     };
     let mut num = 0xFFFF_FFFFu32;
-    for c in value.chars() {
+    for c in value.encode_utf16() {
         num = (num >> 8) ^ TABLE[((num ^ (c as u32 & 0xFF)) & 0xFF) as usize];
     }
     !num as i32
