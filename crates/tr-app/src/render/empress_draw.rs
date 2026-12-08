@@ -541,6 +541,8 @@ pub(crate) fn lacewing_afterimage(
     // `new Color(127 - alpha, .., .., 0)` (`:23434`): the int argument is
     // truncated to a byte by the XNA ctor, so alpha > 127 wraps to a bright
     // grey instead of flooring at 0 (the `gore.rs` `byte` convention).
+    // `(127 - alpha) as u8` is that same modulo-256 subtraction (e.g. alpha
+    // 200 -> 183), not `saturating_sub` (-> 0).
     let base_ch = (127 - alpha as i32) as u8;
     let base = [base_ch, base_ch, base_ch, 0];
     let hue = hsl_bytes((global_time_wrapped_hourly + j as f32 / 6.0) % 1.0, 1.0, 0.5);
