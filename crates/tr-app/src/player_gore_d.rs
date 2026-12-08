@@ -140,9 +140,13 @@ impl ItemUseGoreState {
         Vec2::new(self.rect_x, self.rect_y)
     }
     fn center(&self) -> Vec2 {
+        // `Rectangle.Center` = `X + Width / 2` with C# INTEGER division
+        // (`Player.cs:44813`), and `Player.cs:45026` spells the same
+        // `Left + Width / 2` — halve before the float cast so odd rect
+        // sizes match (0.5 px offset otherwise).
         Vec2::new(
-            self.rect_x + self.rect_w as f32 / 2.0,
-            self.rect_y + self.rect_h as f32 / 2.0,
+            self.rect_x + (self.rect_w / 2) as f32,
+            self.rect_y + (self.rect_h / 2) as f32,
         )
     }
 }
