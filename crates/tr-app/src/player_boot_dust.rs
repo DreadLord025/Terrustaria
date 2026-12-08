@@ -221,9 +221,11 @@ pub(crate) fn drain_walk_effects(app: &mut App, b: WalkEffectDust) {
         d.velocity *= 2.0;
     }
     // `:36023-36027`: the Vortex (27) stealth glow — no draws, the centre
-    // light feeds `entity_lights` (the Chillet convention). The port folds
-    // wings/wingsLogic, so the equality gate is the id alone.
-    if b.wings == 27 {
+    // light feeds `entity_lights` (the Chillet convention). The gate needs
+    // the VISIBLE wing (`wings`) to equal the gameplay wing (`wingsLogic`):
+    // a hidden wing accessory on the ground/mount, or a vanity-only wing,
+    // emits nothing.
+    if b.wings == 27 && b.wings_logic == b.wings {
         let num4 = 0.4 * b.stealth;
         app.entity_lights
             .add((b.cx / 16.0) as i32, (b.cy / 16.0) as i32, [num4, num4 * 0.9, num4 * 0.2]);
@@ -595,6 +597,7 @@ mod tests {
             rocket_frame: false,
             misc_counter: 0,
             wings: 0,
+            wings_logic: 0,
             stealth: 0.0,
         }
     }
@@ -713,6 +716,7 @@ mod tests {
         let mut app = rig(0x5EED);
         let mut b = walk(0, 0, 0);
         b.wings = 27;
+        b.wings_logic = 27;
         b.stealth = 0.5;
         drain_walk_effects(&mut app, b);
         assert_eq!(live(&app).len(), 0);
