@@ -109,6 +109,13 @@ pub(crate) fn scan_scene_full(
     // (`SceneMetrics.cs:154-176` via `WorldGen.Skyblock.lowTiles`;
     // g67 `f8c4b659` fold, research/134 R5).
     metrics.skyblock_low_tiles = world.skyblock_low_tiles;
+    // The `Main.remixWorld` / `Main.infectedSeed` statics (`WorldGen.cs:11121`,
+    // `:559-562`): the `AggregateTileCounts` id-set branch + sunflower scale
+    // and the remix atmospherics arm read them off the world's seed flags.
+    metrics.remix_world = world.seeds.contains(tr_core::seeds::SeedFlags::REMIX);
+    metrics.infected_seed = world
+        .micro_seeds
+        .contains(tr_core::seeds::MicroSeedFlags::WORLD_IS_INFECTED);
     scan_tiles(world, &mut metrics);
     // `SceneMetrics.cs:338-341`: the visual-area pass runs only when the
     // settings carry the rect (`Main.cs:62540` always does).
