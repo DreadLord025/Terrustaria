@@ -187,10 +187,8 @@ pub fn draw_page_icons(
 ///
 /// All three are unconditional on `!PlayerInput.IgnoreMouseInterface`.
 ///
-/// `mouse_item` is `(kind, count)`; the `dye > 0` half of tab 2's gate needs
-/// `Item.dye`, which `ItemDef` does not carry yet (see [`select_equip_page`]),
-/// so a held dye is treated as a plain held stack — the tab is refused instead
-/// of highlighted.
+/// `mouse_item` is `(kind, count)`; the `dye > 0` half of tab 2's gate is the
+/// caller's `has_dye` (the held stack's `Item.dye > 0`).
 pub fn page_tab_hit(
     screen: Vec2,
     y_pos: f32,
@@ -250,18 +248,33 @@ pub fn page_tab_click(tab: i32, selected: i32) -> Option<i32> {
 /// forces, or `-1` for "no opinion" — in which case `Main.cs:42864-42866` falls
 /// back to `Main.EquipPageSelected`.
 ///
-/// Ported arms: air (`:4625` → `-1`) and armour / accessory (`:4647-4650` → 0).
-/// The remaining arms need item data `ItemDef` does not carry yet: `Item.shoot`
-/// against `Main.projHook` (`:4627`), `Item.mountType` (`:4631`), the
-/// `Main.vanityPet` / `Main.lightPet` buff sets (`:4635-4642`) and `Item.dye`
-/// for the `EquipPageSelected == 1` arm (`:4643-4646`). All of them resolve to
-/// page 2 or 0; until the generator emits those fields the misc page is reached
-/// by its tab alone.
-pub fn select_equip_page(kind: u16, count: u32, _selected: i32) -> i32 {
+/// Arm order, first match wins (`ItemSlot.cs:4625-4650`): air (`:4625` → `-1`),
+/// `Main.projHook[item.shoot]` (`:4627` → 2), `mountType != -1` (`:4631` → 2),
+/// `vanityPet` (`:4635` → 2), `lightPet` (`:4639` → 2), `dye > 0` with
+/// `EquipPageSelected == 1` (`:4643` → 0), then armour / accessory
+/// (`:4647-4650` → 0).
+pub fn select_equip_page(kind: u16, count: u32, selected: i32) -> i32 {
     if count == 0 || kind == 0 {
         return -1; // `item.IsAir` (`:4625`)
     }
     let d = &crate::itemdata::ITEMS[kind as usize];
+    if let Some(shoot) = d.projectile {
+        if crate::projectile_id::is_hook_projectile(shoot as i32) {
+            return 2; // `Main.projHook[item.shoot]` (`:4627`)
+        }
+    }
+    if d.mount_type != -1 {
+        return 2; // `item.mountType` (`:4631`)
+    }
+    if d.buff_type > 0 && crate::buffs::is_vanity_pet(d.buff_type) {
+        return 2; // `Main.vanityPet[item.buffType]` (`:4635`)
+    }
+    if d.buff_type > 0 && crate::buffs::is_light_pet(d.buff_type) {
+        return 2; // `Main.lightPet[item.buffType]` (`:4639`)
+    }
+    if d.dye > 0 && selected == 1 {
+        return 0; // `item.dye > 0 && Main.EquipPageSelected == 1` (`:4643`)
+    }
     if d.head_slot != -1 || d.body_slot != -1 || d.leg_slot != -1 || d.accessory {
         return 0; // `:4647-4650`
     }
