@@ -22,11 +22,12 @@
 //!   gates and X picks as `DrawBasicTile`'s side-fill (`:1524`/`:1534` —
 //!   shared decision: `special_tiles::platform_side_fill`), keeping the
 //!   glow rect's Y/size (`:1375-1383`/`:1389-1397`). The neighbour
-//!   `invisibleBlock()` reads ride `FillNeighbor::from_tile`'s documented
-//!   `false` stand-in (the coating bit is not on the port's `Tile` yet —
-//!   ANALYSIS "S1-G-1e special tiles"). The gate's trailing `tile`
-//!   clauses read the BELOW cell — the C# `Tile tile = Main.tile[tileX,
-//!   tileY + 1]` local shadows the drawn cell (`:1369`, as `:1519`).
+//!   `invisibleBlock()` reads use `FillNeighbor::from_world`, i.e. the real
+//!   Echo-coating bit (`World::invisible_block`), matching both sides of
+//!   the C# gate (`:1373`/`:1387`, same as `DrawBasicTile`'s arm). The
+//!   gate's trailing `tile` clauses read the BELOW cell — the C# `Tile
+//!   tile = Main.tile[tileX, tileY + 1]` local shadows the drawn cell
+//!   (`:1369`, as `:1519`).
 //!
 //! Sheet binding: `mask > 0` → `Images/Glow_{mask}`
 //! (`AssetInitializer.cs:352-354`); `mask == 0` is the tile-sheet sentinel
@@ -51,12 +52,12 @@ use tr_render::{Atlas, SpriteRenderer};
 
 /// One neighbour snapshot for the platform side-fill gates
 /// (`Main.tile[x, y+1]` etc., `TileDrawing.cs:1369-1371`); an out-of-world
-/// cell reads as the empty default tile.
+/// cell reads as the empty default tile. The Echo-coating bit is the real
+/// `Tile.invisibleBlock()` (`World::invisible_block`) — the C# gate reads it
+/// at `:1373`/`:1387` — so this goes through [`FillNeighbor::from_world`],
+/// not `from_tile`'s `false` stand-in.
 fn neighbor(world: &World, x: i32, y: i32) -> FillNeighbor {
-    world
-        .tile(x, y)
-        .map(FillNeighbor::from_tile)
-        .unwrap_or_default()
+    FillNeighbor::from_world(world, x, y)
 }
 
 /// The 412 cross-fade rows/weights (`TileDrawing.cs:1347-1349`):
