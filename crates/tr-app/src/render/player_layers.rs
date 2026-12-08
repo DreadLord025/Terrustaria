@@ -2022,7 +2022,13 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
     let legs_offset = legs_draw_offset(s.leg_armor, s.facing);
     let leg_pos = [part_pos(s, 0.0, [0.0, 0.0], 0.0)[0] + legs_offset[0],
         part_pos(s, 0.0, [0.0, 0.0], 0.0)[1] + legs_offset[1]];
-    if s.leg_armor > 0 && s.leg_armor != 169 {
+    // `PlayerDrawLayers.cs:1492`: the armor-leg draw is gated on
+    // `(!ShouldOverrideLegs_CheckShoes || wearsRobe)`; the port has no robe,
+    // so a shoe-15 (Frog Leg) override suppresses it like the skin path below.
+    if s.leg_armor > 0
+        && s.leg_armor != 169
+        && !crate::id_tables::shoe_overrides_legs(s.shoe_acc)
+    {
         let legs_tex = a.armor_legs.get(s.leg_armor as usize).copied().flatten();
         let legs_tint = tint(s.light_legs, ARMOR_WHITE);
         if s.sitting {
@@ -2734,13 +2740,14 @@ fn hold_item_placement(s: &PlayerCompositeState, dir: f32, w: f32, h: f32) -> ([
                     s.item_type,
                     282 | 286 | 3112 | 4776 | 5643
                 ) {
-                    // `:50403-50407`.
+                    // `:50403-50407`: the `Y += 4f` there is dead - `:50414`
+                    // overwrites Y unconditionally after this block. Only the
+                    // X nudge survives.
                     x -= 2.0 * dir;
-                    y += 4.0;
                 } else if s.item_type == 3002 {
-                    // `:50408-50412`.
+                    // `:50408-50412`: the `Y += 2f` is overwritten at `:50414`
+                    // too; only the X nudge survives.
                     x -= 4.0 * dir;
-                    y += 2.0;
                 } else if s.item_type == 856 {
                     // unreachable (handled above) — kept for the table shape.
                 } else if item_fishing_pole(s.item_type) != 0 {
@@ -2854,6 +2861,13 @@ fn use_item_placement(s: &PlayerCompositeState, dir: f32, w: f32, h: f32) -> ([f
                 0.0,
             )
         }
+        // `:51093-51098` (Shoot): the Spirit Flame 3779 is pinned upright at
+        // `Center + (6*dir, 0)` on `MountedCenter.Y + 6` with rotation 0 -
+        // ahead of the staff/generic arms (it is not `Item.staff`).
+        5 if s.item_type == 3779 => ([center_x + 6.0 * dir, mounted_center[1] + 6.0], 0.0),
+        // `:51099-51106` (Shoot): the Mystic Coil Snake 4262 mirrors that at
+        // `Center - (6*dir, 0)` on `MountedCenter.Y - 6`, rotation 0.
+        5 if s.item_type == 4262 => ([center_x - 6.0 * dir, mounted_center[1] - 6.0], 0.0),
         // `:51091-51141` (Shoot): the generic arm — the item hangs off the
         // body's centre, turned by the aim (`Player.itemRotation`).
         // `:51123-51131` (Shoot): the staff arm anchors at `MountedCenter`
@@ -3653,6 +3667,14 @@ pub(crate) fn get_item_light(
 }
 
 pub(crate) fn held_item_layers(s: &PlayerCompositeState) -> Vec<LayerSprite> {
+    // `PlayerDrawLayers.cs:3045` + `Mount.cs:5137-5145`: mounts 55/56/61
+    // (`MountID.Sets.DontHoldItems`) set `IsAllowedToHoldItems = false`, so
+    // neither the swing nor the rest arm draws the held item - not even the
+    // residual mount-item use animation. Mount 52 (the wolf) is NOT in the
+    // set and keeps its item (its `hide_mode` whitelist is for that case).
+    if s.mount.is_some_and(|m| crate::mount::dont_hold_items(m.id)) {
+        return Vec::new();
+    }
     // Guards of the original (`:3045`, `:3077-3092`), flattened to guard
     // clauses: `flag` = the swing (`itemAnimation > 0 && useStyle != 0`),
     // `flag2` = the rest hold (`holdStyle != 0 && !pulley`, then
@@ -4561,7 +4583,9 @@ fn carpet_layer(s: &PlayerCompositeState, a: &PlayerAssets) -> Option<LayerSprit
         pos: [px - origin[0], py - origin[1]],
         size: [tex.w, tex.h / 6.0],
         uv: flip_uv(strip_uv(&tex, s.carpet_frame, 6), s.facing < 0.0),
-        color: tint(s.light, ARMOR_WHITE),
+        // `PlayerDrawLayers.cs:226,232`: `colorArmorLegs` (the 0.75-height
+        // light sample), not the body's `colorArmorBody`.
+        color: tint(s.light_legs, ARMOR_WHITE),
         rotation: s.body_rotation,
         dye: 0,
     })
@@ -5536,11 +5560,12 @@ pub(crate) fn assemble_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec
     // `:257` 38_EyebrellaCloud (the fractal post-pass follows after assembly).
     out.extend(eyebrella_layers(s, a));
     // `PlayerDrawSet.cs:1684-1693`: the ride adjustments hide the player over
-    // mounts 52/55/56/61 (all) and 54 (all but the helmet). The held item
-    // keeps its own light tint and the mount keeps `colorMount`, so neither is
-    // filtered. For 54 the head/eyes are not drawn at all: `21_Head_TheFace`
-    // takes the `mountHandlesHeadDraw` arm, which only emits the eyelid and
-    // face accessories (`PlayerDrawLayers.cs:2508-2526`), and `hideHair`
+    // mounts 52/55/56/61 (all) and 54 (all but the helmet). The mount keeps
+    // `colorMount`, so it is not filtered; the held item is already suppressed
+    // for 55/56/61 in `held_item_layers` (`DontHoldItems`), so only mount 52's
+    // item survives this whitelist. For 54 the head/eyes are not drawn at all:
+    // `21_Head_TheFace` takes the `mountHandlesHeadDraw` arm, which only emits
+    // the eyelid and face accessories (`PlayerDrawLayers.cs:2508-2526`), and `hideHair`
     // clears the hair frame; only `colorArmorHead` (the helmet) survives.
     match mount_hide_mode(s) {
         1 => out.retain(|l| matches!(l.part, PlayerPart::Mount | PlayerPart::HeldItem)),
