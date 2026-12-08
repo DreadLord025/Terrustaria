@@ -121,12 +121,14 @@ impl SelectionState {
             sel = self.hotbar;
         }
         // `:540-543` -> `OverrideSelection` (`:464-484`): the override
-        // re-arms `overridden` with the pre-override slot (only the first
-        // time), and landing back on it clears the override.
+        // re-arms `overridden` with the CURRENT selection (post-buffer /
+        // post-air-fallback `sel` — the C# reads `this.selected` at this
+        // point), only the first time; landing back on it clears the
+        // override.
         if let Some(item) = override_slot {
             if item != sel {
                 if self.overridden == -1 {
-                    self.overridden = old as i32;
+                    self.overridden = sel as i32;
                 }
                 if item as i32 == self.overridden {
                     self.overridden = -1;
