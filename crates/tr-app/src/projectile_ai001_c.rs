@@ -371,9 +371,9 @@ fn poison_dart(p: &mut Projectile, world: &World, npcs: &[Npc], num_updates: i32
     // increment runs BEFORE this block in the C# (so it rides even when
     // the NaN kill below fires); the cloud adds its own second increment.
     p.ai[0] += 1.0;
-    // `:56962-56966` — `position.HasNaNs()` (XNA: NaN or infinity on
-    // either component) kills.
-    if p.pos.x.is_nan() || p.pos.y.is_nan() || p.pos.x.is_infinite() || p.pos.y.is_infinite() {
+    // `:56962-56966` — `position.HasNaNs()` (XNA: `IsNaN(X) || IsNaN(Y)`
+    // only — infinity is NOT a NaN, so an overflowed dart survives, B484-3).
+    if p.pos.x.is_nan() || p.pos.y.is_nan() {
         kill(p);
         return;
     }

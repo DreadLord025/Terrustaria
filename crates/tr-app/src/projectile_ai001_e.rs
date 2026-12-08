@@ -270,8 +270,10 @@ fn move_only(p: &mut Projectile, world: &World) {
             p.active = false;
             p.time_left = 0;
         } else {
-            p.pos.x = nx;
-            p.pos.y = ny;
+            // S1-P-i57 / B484-6 — the `ai_style1_flight` swap rides here
+            // too, as slices A/B/C/D do: `:20441`'s `wet ? wetVelocity :
+            // velocity` via `wet_velocity` (the `:17612-17655` wet drag).
+            p.pos += crate::projectile_wet::wet_velocity(p, world);
         }
     } else {
         p.pos += p.vel;
