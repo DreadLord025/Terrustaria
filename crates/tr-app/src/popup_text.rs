@@ -368,19 +368,19 @@ pub fn update(
 }
 
 /// `PopupText.UpdateItemText` (`PopupText.cs:752-764`): tick every active
-/// slot in index order, then refresh `numActive`.
+/// slot in index order, counting each active slot *before* it is updated, then
+/// store that pre-update count as `numActive`. A slot that deactivates inside
+/// `update` (shrink-out, `:717-729`) is therefore still counted for this tick,
+/// matching `int num = 0; ... num++; Update(i);` then `numActive = num`.
 pub fn update_all(pool: &mut Pool, target_scale: f32, env: Env, sizes: &[[f32; 2]; MAX_POPUPS]) {
+    let mut num_active = 0usize;
     for i in 0..MAX_POPUPS {
         if pool.texts.get(i).is_some_and(|t| t.active) {
+            num_active += 1;
             update(pool, i, target_scale, env, sizes);
         }
     }
-    pool.num_active = pool
-        .texts
-        .iter()
-        .take(MAX_POPUPS)
-        .filter(|t| t.active)
-        .count();
+    pool.num_active = num_active;
 }
 
 /// The best-tier popup tint (`DrawItemTextPopups`, `PopupText.cs:820-824`):

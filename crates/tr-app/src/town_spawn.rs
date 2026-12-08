@@ -41,9 +41,10 @@
 //! * `SpawnTownNPC`: ZERO draws of its own. `NewNPC`'s naming
 //!   (`GiveTownUniqueDataToNPCsThatNeedIt`, `NPC.cs:80839-80856`) draws on
 //!   `WorldGen.genRand` (== the active swapped `Main.rand`) + the profile
-//!   variation on `Main.rand` — the W4-f38 naming lane owns that seam
-//!   (`npc_names::give_town_unique_data`, pushed UNWIRED); the port keeps
-//!   `given_name` empty here exactly like the landed arrival paths.
+//!   variation on `Main.rand` — the W4-f43b tail helper owns that seam for
+//!   the walker arrival (`town_arrival_pets::spawn_town_tail_unique_data`);
+//!   the f38 `npc_names::give_town_unique_data` stays for the starter-Guide /
+//!   rescue / travelling-merchant seams.
 //!   `NewNPC`'s `getGoodWorld` `Next(3)` gate (`NPC.cs:80752`) is
 //!   constants-off (no zenith-seed `NewNPC` path ported).
 //! * `TrySpawningTownNPC`: ONE `Next(4)` draw, and only when the picked
@@ -493,8 +494,8 @@ fn homeless_surface_scan(
 /// `NPC.NewNPC(source, X, Y, type, 1)`'s town placement
 /// (`NPC.cs:80749-80771`): `Bottom = (X, Y)` — the port's top-left is
 /// `(X - width/2, Y - height)`. The naming seam
-/// (`GiveTownUniqueDataToNPCsThatNeedIt`) is the W4-f38 lane's; the port
-/// keeps `given_name` empty like the landed arrival paths. The
+/// (`GiveTownUniqueDataToNPCsThatNeedIt`) is applied by the caller
+/// (`spawn_town_npc`); this helper keeps `given_name` empty. The
 /// `BlockedTooManyNPCs` slot cap has no port analogue (the live list is a
 /// Vec, not the fixed 200-slot array) — the push always succeeds.
 fn new_town_npc(kind: NpcKind, bottom_x: i32, bottom_y: i32) -> Npc {
@@ -739,11 +740,6 @@ pub(crate) fn spawn_town_npc(
                 &mut n,
                 shimmered,
                 naming.rngs.stream(crate::app::RngKey::UpdateTime),
-            );
-            crate::npc_names::give_town_unique_data(
-                &mut n,
-                naming.rngs.stream(crate::app::RngKey::SpawnNpc),
-                &mut world.frame_rng,
             );
         }
         // `:5575`: `GetFullNetName` (I8-4 moved the arrival here; the walker

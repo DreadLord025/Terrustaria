@@ -10,13 +10,53 @@
 //! persistent id IS the ItemID const name (`ContentSamples.
 //! ItemPersistentIdsByNetIds`, the generated `ItemName` table's key) —
 //! the port's `itemdata::NAMES` row, the same string the sacrifice caps
-//! table keys on.
+//! table keys on once the `CreativeResearchItemPersistentIdOverride`
+//! alias remap (`ContentSamples.cs:904-916`) has run.
 
 use crate::creative_sacrifices::SACRIFICES;
 
+/// `ContentSamples.CreativeResearchItemPersistentIdOverride`
+/// (`ContentSamples.cs:904-916`, `FillResearchItemOverrides`; filled after
+/// the persistent-id maps, `:897`, so the table is live): the 16 alias
+/// sacrifice ids mapped to the item whose research they credit. Every
+/// research entry point remaps first — `GetSacrificeCount`
+/// (`ItemsSacrificedUnlocksTracker.cs:41-44`), `TryGetSacrificeNumbers`
+/// (`:79-82`), `RegisterItemSacrifice` (`:118-121`) and `Load` (`:184-187`)
+/// — so sacrificing a VoidLens (4131) researches a ClosedVoidBag (5325).
+/// Sorted by alias id for the binary search.
+const RESEARCH_ID_OVERRIDES: [(u16, u16); 16] = [
+    (2611, 5526),
+    (4131, 5325),
+    (5329, 5324),
+    (5330, 5324),
+    (5358, 5437),
+    (5359, 5437),
+    (5360, 5437),
+    (5361, 5437),
+    (5391, 4346),
+    (5453, 4767),
+    (5454, 5309),
+    (5455, 5323),
+    (6169, 6168),
+    (6193, 6168),
+    (6194, 6168),
+    (6195, 6190),
+];
+
+/// The `CreativeResearchItemPersistentIdOverride` remap: the alias id in,
+/// the credited item id out (`itemId = value` at the four C# sites above).
+fn remap_research_id(item_id: u16) -> u16 {
+    match RESEARCH_ID_OVERRIDES.binary_search_by_key(&item_id, |&(alias, _)| alias) {
+        Ok(idx) => RESEARCH_ID_OVERRIDES[idx].1,
+        Err(_) => item_id,
+    }
+}
+
 /// `TryGetSacrificeCountCapToUnlockInfiniteItems` (`:95-102`): the item
-/// id's needed count via the ItemID const name.
+/// id's needed count via the ItemID const name, after the
+/// `CreativeResearchItemPersistentIdOverride` remap (`:79-82`).
 pub fn sacrifice_cap(item_id: u16) -> Option<u32> {
+    let item_id = remap_research_id(item_id);
     let name = crate::itemdata::NAMES.get(item_id as usize)?;
     let idx = SACRIFICES.binary_search_by(|(n, _)| (*n).cmp(name)).ok()?;
     Some(SACRIFICES[idx].1)
@@ -26,6 +66,14 @@ pub fn sacrifice_cap(item_id: u16) -> Option<u32> {
 #[derive(Clone, Debug, Default)]
 pub struct ResearchTracker {
     counts: Vec<(u16, u32)>,
+    /// `_sacrificeCountByItemPersistentId` (`ItemsSacrificedUnlocksTracker
+    /// .cs:13`): the raw `(persistentId, count)` rows the `.plr` carries.
+    /// The C# `Save` writes this dictionary in full (`:157-169`), including
+    /// the 0 / negative rows and the names without a net id that `Load`
+    /// (`:171-196`) and `SetSacrificeCountDirectly` (`:146-155`) can store.
+    /// `counts` is the derived u32 cache (`_sacrificesCountByItemIdCache`,
+    /// floored at 0); this vec keeps the file rows verbatim.
+    rows: Vec<(String, i32)>,
     /// `_newlyUnlocked` (`ItemsSacrificedUnlocksTracker.cs:19`): the kinds
     /// whose research just completed, until the duplication grid's hover
     /// clears them (`UICreativeItemGrid.cs:28`). The teammate-credit half
@@ -41,12 +89,27 @@ pub struct ResearchTracker {
 }
 
 impl ResearchTracker {
+    /// `_sacrificeCountByItemPersistentId[name] = value` — the dictionary
+    /// write is last-wins (`RegisterItemSacrifice` `:132`,
+    /// `SetSacrificeCountDirectly` `:149`, `Load` `:194`).
+    fn write_row(&mut self, name: &str, count: i32) {
+        for (row_name, row_count) in self.rows.iter_mut() {
+            if row_name.as_str() == name {
+                *row_count = count;
+                return;
+            }
+        }
+        self.rows.push((name.to_string(), count));
+    }
+
     /// `ItemsSacrificedUnlocksTracker.RegisterItemSacrifice`
     /// (`ItemsSacrificedUnlocksTracker.cs:116-144`): the count clamps at the
     /// catalog cap (`Math.Min(value3 + amount, amountNeeded)`, `:131`), a
     /// capless kind or an already-full row registers nothing (`:122-130`),
-    /// and reaching the cap marks the kind newly-unlocked (`:135-137`).
+    /// and reaching the cap marks the kind newly-unlocked (`:135-137`). The
+    /// alias remap (`:118-121`) runs before the catalog/persistent lookups.
     pub fn register_sacrifice(&mut self, item_id: u16, stack: u32) {
+        let item_id = remap_research_id(item_id); // `:118-121`
         let Some(cap) = sacrifice_cap(item_id) else {
             return; // `:122-125` — no catalog row, no registration
         };
@@ -66,6 +129,9 @@ impl ResearchTracker {
         if !found {
             self.counts.push((item_id, total));
         }
+        if let Some(name) = crate::itemdata::NAMES.get(item_id as usize) {
+            self.write_row(name, total as i32); // `:132`
+        }
         self.last_edit_id = self.last_edit_id.wrapping_add(1); // `MarkContentsDirty` (`:134`)
         if total >= cap && !self.newly.contains(&item_id) {
             self.newly.push(item_id); // `:135-137`
@@ -83,6 +149,9 @@ impl ResearchTracker {
         self.newly.retain(|&id| id != item_id);
     }
 
+    /// `_sacrificesCountByItemIdCache`'s raw read, keyed by the credited net
+    /// id — `GetSacrificeCount` (`:39-47`) remaps first, so every caller here
+    /// remaps at its own entry point.
     pub fn sacrificed(&self, item_id: u16) -> u32 {
         for (eid, count) in &self.counts {
             if *eid == item_id {
@@ -92,12 +161,13 @@ impl ResearchTracker {
         0
     }
 
-    /// The full research: the sacrificed total reaches the cap (the
-    /// items without a cap row stay unresearchable, like the vanilla's
-    /// missing dictionary entry).
+    /// The full research: the sacrificed total reaches the cap (`:92-99`,
+    /// `TryGetSacrificeNumbers` then the compare; the items without a cap row
+    /// stay unresearchable). The alias remap rides `sacrifice_numbers`
+    /// (`:79-82`).
     pub fn is_fully_researched(&self, item_id: u16) -> bool {
-        match sacrifice_cap(item_id) {
-            Some(cap) => self.sacrificed(item_id) >= cap,
+        match self.sacrifice_numbers(item_id) {
+            Some((have, cap)) => have >= cap,
             None => false,
         }
     }
@@ -114,6 +184,7 @@ impl ResearchTracker {
 
     pub fn reset(&mut self) {
         self.counts.clear();
+        self.rows.clear(); // `_sacrificeCountByItemPersistentId.Clear()` (`:211`)
         self.newly.clear(); // `Reset` (`:208-216`)
         self.last_edit_id = self.last_edit_id.wrapping_add(1); // `MarkContentsDirty` (`:215`)
     }
@@ -129,8 +200,8 @@ impl ResearchTracker {
     /// every catalog-capped kind counts toward `allItems` (the capless kinds
     /// answer `TryGetSacrificeNumbers` false), the ones at the cap toward the
     /// fully set. The port walks its `NAMES` id space (the same `ItemID.Count`
-    /// 6196 rows); the `CreativeResearchItemPersistentIdOverride` alias remap
-    /// is the documented unported table (the names map 1:1).
+    /// 6196 rows); the alias remap (`:79-82`) is applied per id, so an alias
+    /// id is counted against the credited item's cap exactly like the C#.
     pub fn count_fully_researched(&self) -> (u32, u32) {
         let mut full = 0u32;
         let mut all = 0u32;
@@ -149,53 +220,59 @@ impl ResearchTracker {
     /// 157-169`): the `(persistentId, count)` pairs the `.plr`
     /// `creativeTracker` block carries (`Player.cs:54911`). The persistent
     /// id is the ItemID const name (`ContentSamples.ItemPersistentIdsByNetIds`
-    /// — the port's `itemdata::NAMES` row); only the positive counts ride
-    /// (the C#'s `_sacrificeCountByItemPersistentId` holds every registered
-    /// row, and `RegisterItemSacrifice` never writes a 0). The W4-f44 seam
+    /// — the port's `itemdata::NAMES` row). The C# writes
+    /// `_sacrificeCountByItemPersistentId` in full, so the 0 / negative rows
+    /// and the names no longer in the catalog ride too. The W4-f44 seam
     /// (`player_file::PlayerFileWrite.research`) owns the byte write: the
     /// literal `false` flag + the i32 count + the (string, i32) pairs.
     pub fn save_pairs(&self) -> Vec<(String, i32)> {
-        self.counts
-            .iter()
-            .filter(|(_, count)| *count > 0)
-            .filter_map(|(id, count)| {
-                let name = crate::itemdata::NAMES.get(*id as usize)?;
-                Some(((*name).to_string(), *count as i32))
-            })
-            .collect()
+        self.rows.clone()
     }
 
     /// `ItemsSacrificedUnlocksTracker.Load` (`:171-196`): the
     /// `(persistentId, count)` pairs land on the net-id cache through the
     /// persistent-id → net-id map (`ContentSamples.ItemNetIdsByPersistentIds`
     /// — the port's `NAMES` reverse lookup). An unknown id keeps its string
-    /// row in the C# (the `_sacrificeCountByItemPersistentId` dictionary)
-    /// but never reaches the cache; the port's tracker is the cache, so an
-    /// unknown name is dropped (the count has no item to attach to — the
-    /// documented deviation, ANALYSIS). The `CreativeResearchItemPersistent
-    /// IdOverride` remap (`:184-187`) is a generated alias table the port
-    /// does not carry — the names map 1:1.
+    /// row in the C# (the `_sacrificeCountByItemPersistentId` dictionary,
+    /// `:194`) and rides the next `Save`; the tracker's cache never sees it
+    /// (the count has no item to attach to — the documented deviation,
+    /// ANALYSIS). The `CreativeResearchItemPersistentIdOverride` remap
+    /// (`:184-187`) is applied to the resolved net id and the row is re-keyed
+    /// to the credited item's persistent id (`:189-192`).
     pub fn load_pairs(&mut self, pairs: &[(String, i32)]) {
         for (name, count) in pairs {
             // The net-id reverse lookup: the NAMES row whose string matches.
             let Some(id) = crate::itemdata::NAMES
                 .iter()
                 .position(|n| *n == name.as_str())
+                .map(|id| remap_research_id(id as u16)) // `:184-187`
             else {
-                continue; // the unknown-id drop (the C# keeps the string row)
+                // The unknown-id row stays in the persistent dictionary
+                // (`:194`); the cache never sees it.
+                self.write_row(name, *count);
+                continue;
             };
-            let count = (*count).max(0) as u32;
+            // The cache write is the raw C# int (`:188`); the port's u32
+            // cache floors it at 0 (the documented deviation).
+            let cached = (*count).max(0) as u32;
             let mut found = false;
             for (eid, c) in self.counts.iter_mut() {
-                if *eid == id as u16 {
-                    *c = count;
+                if *eid == id {
+                    *c = cached;
                     found = true;
                     break;
                 }
             }
             if !found {
-                self.counts.push((id as u16, count));
+                self.counts.push((id, cached));
             }
+            // The persistent row is re-keyed to the credited item's name
+            // (`:189-192`) and kept verbatim (`:194`).
+            let row_name = crate::itemdata::NAMES
+                .get(id as usize)
+                .copied()
+                .unwrap_or(name.as_str());
+            self.write_row(row_name, *count);
         }
     }
 
@@ -204,8 +281,10 @@ impl ResearchTracker {
     /// catalog carries the item, `None` for the capless kinds (the UI prints
     /// "X" for them, `UICreativeInfiniteItemsDisplay.cs:426-429`). The c24
     /// Journey-UI port's accessor — the tooltip's research rows read it
-    /// (`Main.cs:21318-21326`, the W4-f28 contract).
+    /// (`Main.cs:21318-21326`, the W4-f28 contract). The alias remap
+    /// (`:79-82`) runs before both lookups.
     pub fn sacrifice_numbers(&self, item_id: u16) -> Option<(u32, u32)> {
+        let item_id = remap_research_id(item_id); // `:79-82`
         let cap = sacrifice_cap(item_id)?;
         Some((self.sacrificed(item_id), cap))
     }

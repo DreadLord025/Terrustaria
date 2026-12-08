@@ -232,11 +232,12 @@ pub fn refresh_global_substitutions(app: &crate::app::App) {
         }
     }
 
-    // World / event flags (`Lang.cs:124-135`). The three event-boss downed
-    // flags (`NPC.downedFishron`, `NPC.downedHalloweenKing`,
-    // `NPC.downedChristmasIceQueen`) are written as constants by the world
-    // file glue (`wld/sections/flags.rs:138,142,144`) — no live field exists,
-    // so the producer answers their persisted value, `false`.
+    // World / event flags (`Lang.cs:124-135`). Every event-boss downed flag
+    // (`NPC.downedFishron` `Lang.cs:130`, `NPC.downedHalloweenKing` `:133`,
+    // `NPC.downedChristmasIceQueen` `:134`) reads its live world field, which
+    // the `.wld` flags section persists (`wld/sections/flags.rs:162,164`,
+    // load side `:606,608`) and the boss-kill code sets
+    // (`world_sim/npcs.rs:14575,14596`).
     values.push(("WorldName", Substitution::Text(app.world.name.clone())));
     values.push(("Day", Substitution::Bool(app.world.day_time)));
     values.push(("BloodMoon", Substitution::Bool(app.world.blood_moon)));
@@ -246,8 +247,8 @@ pub fn refresh_global_substitutions(app: &crate::app::App) {
     values.push(("DukeFishronDefeated", Substitution::Bool(app.world.downed_fishron)));
     values.push(("FrostLegionDefeated", Substitution::Bool(app.world.downed_frost)));
     values.push(("MartiansDefeated", Substitution::Bool(app.world.downed_martians)));
-    values.push(("PumpkingDefeated", Substitution::Bool(false)));
-    values.push(("IceQueenDefeated", Substitution::Bool(false)));
+    values.push(("PumpkingDefeated", Substitution::Bool(app.world.downed_halloween_king)));
+    values.push(("IceQueenDefeated", Substitution::Bool(app.world.downed_christmas_ice_queen)));
     values.push(("HardMode", Substitution::Bool(app.world.hard_mode)));
 
     // Player / interaction (`Lang.cs:136-144`).

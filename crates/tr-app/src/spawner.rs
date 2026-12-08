@@ -3626,6 +3626,10 @@ fn spawn_dungeon_band(ctx: &SpawnContext, rng: &mut UnifiedRandom, x: i32, y: i3
             );
             n.hp = n.max_hp;
             n.ai[3] = 3.0; // the closed book (`:2751`'s ai3 arg)
+            // `:2764`: the unconditional `num43 = Next(5)` runs before the
+            // `if (flag13) return;` (`:2765-2767`), so the 694 hit must still
+            // consume it to keep the RNG stream in parity.
+            let _ = rng.next_max(5);
             return Some(n);
         }
     } else if rng.next_max(10) == 0 {
