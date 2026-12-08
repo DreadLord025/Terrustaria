@@ -185,7 +185,9 @@ pub fn spawn(
     ) as f32;
     t.color = color; // `:90`
     t.text = text; // `:91`
-    t.velocity = [0.0, -7.0]; // `:92`
+    // `:92` assigns only the Y component: a recycled pool slot keeps the
+    // previous occupant's (already decayed) X drift.
+    t.velocity[1] = -7.0;
     if grav_dir == -1.0 {
         // `:93-97` — the flipped-gravity mirror.
         t.velocity[1] *= -1.0;
@@ -340,8 +342,9 @@ pub fn bar_rect(hitbox: Rect, ratio: f32) -> Rect {
 /// `render::entities::npc_shows_health_bar`).
 pub fn health_bar_rect(hitbox: Rect, life: i32, life_max: i32) -> Option<Rect> {
     // `if (Health <= 0) return;` (`Main.cs:21911-21914`) and
-    // `life != lifeMax` (`Main.cs:45835`).
-    if life <= 0 || life_max <= 0 || life >= life_max {
+    // `life != lifeMax` (`Main.cs:45835`): an NPC healed above its max still
+    // draws a full bar (`:21915-21919` clamps the ratio to 1).
+    if life <= 0 || life_max <= 0 || life == life_max {
         return None;
     }
     Some(bar_rect(hitbox, life as f32 / life_max as f32))
@@ -408,8 +411,10 @@ use tr_render::SpriteRenderer;
 /// (`:62381-62382`), drawn with `FontAssets.CombatText[crit ? 1 : 0]`
 /// (`:62348-62352`). The port draws in screen space (as the C# does after
 /// `position - Main.screenPosition`) and maps the world position through the
-/// render camera; the C# rotation (`:62389`) has no glyph-rotation primitive
-/// in this renderer and stays unapplied.
+/// render camera; the C# `ZoomMatrix` (`:62340`) therefore also scales the
+/// glyph and the four `±targetScale` offsets by `zoom`. The C# rotation
+/// (`:62389`) has no glyph-rotation primitive in this renderer and stays
+/// unapplied.
 pub fn draw(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -457,17 +462,20 @@ pub fn draw(
             (t.position[1] - camera.y) * zoom + screen.y * 0.5,
         ];
         // `for (int num20 = 0; num20 < 5; num20++)` (`Main.cs:62362`): four
-        // ±targetScale offsets (left/right/up/down) then the fill pass.
+        // ±targetScale offsets (left/right/up/down) then the fill pass. They
+        // are world px inside the C# `ZoomMatrix` (`:62340`), so a
+        // screen-space draw scales them by `zoom`.
         for pass in 0..5 {
             let (dx, dy) = match pass {
-                0 => (-target, 0.0),
-                1 => (target, 0.0),
-                2 => (0.0, -target),
-                3 => (0.0, target),
+                0 => (-target * zoom, 0.0),
+                1 => (target * zoom, 0.0),
+                2 => (0.0, -target * zoom),
+                3 => (0.0, target * zoom),
                 _ => (0.0, 0.0),
             };
             let color = if pass == 4 { fill } else { shadow };
-            push_font_text(r, font, base[0] + dx, base[1] + dy, t.scale, color, &t.text);
+            // `DrawString(..., scale, ...)` (`:62393`) inside `ZoomMatrix`.
+            push_font_text(r, font, base[0] + dx, base[1] + dy, t.scale * zoom, color, &t.text);
         }
     }
 }
