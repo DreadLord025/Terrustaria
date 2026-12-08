@@ -1333,7 +1333,9 @@ fn stock_chest(
     // (the extra's gate implies one in the C#) keep the legacy append.
     if !extra_rows.is_empty() {
         let at = if main_rows > 0 { main_rows } else { rows.len() };
-        rows.splice(at..at, extra_rows);
+        for (offset, row) in extra_rows.into_iter().enumerate() {
+            rows.insert(at + offset, row);
+        }
     }
     // The `:37384-37470` / `:37471-37532` tails (the style rows and the
     // flag13 tablet pair) live in `stock_band` — it is the single port of
