@@ -549,11 +549,76 @@ pub fn object_drop(tile: u16, style: i32) -> Option<u16> {
         207 => fountain_item(style),
         // `GetItemDrop_Sinks` (`:41427-41553`).
         172 => st::get_item_drop_sinks(style),
+        // `GetItemDrop_Beds(style)` (`WorldGen.cs:39905`).
+        79 => st::item_drop_beds(style),
+        // `GetItemDrop_Bathtubs(style)` (`WorldGen.cs:42280-42444`).
+        90 => item_drop_bathtubs(style),
         // `GetItemDrop_Toilet` (`:42773-42884`).
         497 => st::get_item_drop_toilets(style),
         _ => return tile_drop(tile, 0),
     };
     (item != 0).then_some(item)
+}
+
+/// `WorldGen.GetItemDrop_Bathtubs` (`WorldGen.cs:42280-42444`), verbatim:
+/// default 336; 1-10 → `2072 + style - 1`, 11-15 → `2124 + style - 11`,
+/// then the per-style tail (16..64). Out-of-range keeps 336.
+fn item_drop_bathtubs(style: i32) -> u16 {
+    match style {
+        1..=10 => (2072 + style - 1) as u16,
+        11..=15 => (2124 + style - 11) as u16,
+        0 => 336,
+        16 => 2232,
+        17 => 2519,
+        18 => 2537,
+        19 => 2552,
+        20 => 2567,
+        21 => 2658,
+        22 => 2659,
+        23 => 2660,
+        24 => 2661,
+        25 => 2662,
+        26 => 2663,
+        27 => 2810,
+        28 => 3159,
+        29 => 3161,
+        30 => 3160,
+        31 => 3895,
+        32 => 3931,
+        33 => 3958,
+        34 => 4145,
+        35 => 4166,
+        36 => 4187,
+        37 => 4208,
+        38 => 4298,
+        39 => 4566,
+        40 => 5148,
+        41 => 5169,
+        42 => 5190,
+        43 => 5548,
+        44 => 5601,
+        45 => 5689,
+        46 => 5712,
+        47 => 5739,
+        48 => 5756,
+        49 => 5777,
+        50 => 5798,
+        51 => 5819,
+        52 => 5840,
+        53 => 5858,
+        54 => 5879,
+        55 => 5898,
+        56 => 5932,
+        57 => 5955,
+        58 => 5975,
+        59 => 5998,
+        60 => 6021,
+        61 => 6044,
+        62 => 6067,
+        63 => 6090,
+        64 => 6111,
+        _ => 336,
+    }
 }
 
 /// Item that places `tile`, if the registry has one.
