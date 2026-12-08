@@ -119,7 +119,8 @@ pub struct DungeonStyleData {
     pub table_items: &'static [i32],
     pub workbench_items: &'static [i32],
     pub candle_items: &'static [i32],
-    /// `VaseOrStatueItemTypes` (`:67`) — null in every in-scope style.
+    /// `VaseOrStatueItemTypes` (`:67`) — null in the biome statics; the
+    /// current style carries an explicit empty slice (`new int[0]`, `:120`).
     pub vase_or_statue_items: Option<&'static [i32]>,
     pub bookcase_items: &'static [i32],
     pub chair_items: &'static [i32],
@@ -131,7 +132,9 @@ pub struct DungeonStyleData {
     pub lamp_items: &'static [i32],
     pub candelabra_items: &'static [i32],
     pub clock_items: &'static [i32],
-    /// `BannerItemTypes` (`:89`) — null = the `bannerStyles` fallback.
+    /// `BannerItemTypes` (`:89`) — null means *skip the cell*
+    /// (`DungeonGlobalBanners.cs:76-79`); empty (or `Style == 0`) takes the
+    /// `bannerStyles` fallback (`:80-99`).
     pub banner_items: Option<&'static [i32]>,
     pub edge_dither: bool,
     pub biome_room_type: DungeonRoomType,
@@ -475,7 +478,7 @@ pub fn current_dungeon_style(color: DungeonColor) -> DungeonStyleData {
         table_items: &[],
         workbench_items: &[],
         candle_items: &[],
-        vase_or_statue_items: None,
+        vase_or_statue_items: Some(&[]),
         bookcase_items: &[],
         chair_items: &[],
         bed_items: &[],
