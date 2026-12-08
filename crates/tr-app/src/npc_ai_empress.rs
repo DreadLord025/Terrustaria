@@ -1101,9 +1101,13 @@ pub fn empress_ai_step(
             let muzzle = v_add(s.center(), (0.0, -100.0)); // vector9
             let aim = v_add(target_center, anchor_high);
             if v_dist(s.center(), aim) > num3 {
-                // `:46502` — the 0.3-speed / 0.7-accel variant.
-                let desired =
-                    v_scale(safe_normalize(v_sub(aim, s.center()), (0.0, 0.0)), num2 * 0.3);
+                // `:46502` — the 0.3-speed / 0.7-accel variant. The C#
+                // multiplies LEFT-associated (`(vec * num2) * 0.3f`), which
+                // rounds differently from folding `num2 * 0.3` first.
+                let desired = v_scale(
+                    v_scale(safe_normalize(v_sub(aim, s.center()), (0.0, 0.0)), num2),
+                    0.3,
+                );
                 simple_fly_movement(&mut s.vx, &mut s.vy, desired.0, desired.1, num * 0.7);
             }
             if (s.ai1 as i32) % 60 == 0 && s.ai1 < 180.0 {
@@ -1153,8 +1157,11 @@ pub fn empress_ai_step(
             num68 -= num17 as f32;
             let aim = v_add(target_center, anchor_up);
             if v_dist(s.center(), aim) > num3 {
-                let desired =
-                    v_scale(safe_normalize(v_sub(aim, s.center()), (0.0, 0.0)), num2 * 0.4);
+                // `:46548` — also LEFT-associated (`(vec * num2) * 0.4f`).
+                let desired = v_scale(
+                    v_scale(safe_normalize(v_sub(aim, s.center()), (0.0, 0.0)), num2),
+                    0.4,
+                );
                 simple_fly_movement(&mut s.vx, &mut s.vy, desired.0, desired.1, num);
             }
             if (s.ai1 as i32) as f32 % num69 == 0.0 && s.ai1 < num70 {
@@ -1246,12 +1253,16 @@ pub fn empress_ai_step(
                         if flag2 {
                             // `:46610-46614` — the expert lead-aim. The
                             // lead is LEFT-associated f32: `(Velocity *
-                            // 20f) * num78` (`:46612`).
+                            // 20f) * num78` (`:46612`). `origin.DirectionTo`
+                            // is `Vector2.Normalize`, which is UNGUARDED
+                            // (zero → NaN), so an exact overlap makes the
+                            // lerp NaN and the closing
+                            // `SafeNormalize(Vector2.UnitY)` resolves to
+                            // `(0,1)` — not the raw wall direction.
                             let lead = v_scale(v_scale(target_vel, 20.0), num78);
-                            let to_target = normalize(v_sub(
-                                v_add((env.target_cx, env.target_cy), lead),
-                                origin,
-                            ));
+                            let delta = v_sub(v_add((env.target_cx, env.target_cy), lead), origin);
+                            let delta_len = v_len(delta);
+                            let to_target = (delta.0 / delta_len, delta.1 / delta_len);
                             v2 = safe_normalize(v_lerp(dir, to_target, 0.75), (0.0, 1.0));
                         }
                         out.requests.push(EmpressRequest::Projectile {
