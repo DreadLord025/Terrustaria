@@ -1017,7 +1017,7 @@ pub(crate) fn ai_dd2_victory(_p: &mut Projectile) {
 /// always carries stars (`make_stars` seeds 200-400), so the census
 /// folds the found-star branch. `Star.Fall`'s secret-seed gate
 /// (`WorldGen.cs:429` — `anySecretSeedIsActive`) suppresses BOTH draws
-/// on a secret-seed world (the `starGame` half has no port state, folds
+/// on a micro-secret-seed world (the `starGame` half has no port state, folds
 /// false). The one-shot gate keeps the C#'s `Main.netMode != 2` form as
 /// single-player true.
 pub(crate) fn ai_star_spawner(
