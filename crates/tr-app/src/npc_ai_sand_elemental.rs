@@ -124,7 +124,7 @@ pub struct SandElementalDefaults {
     /// `(SoundType, Style)` — `SoundID.NPCDeath39` (`ID/SoundID.cs:1353`).
     pub death_sound: (i32, i32),
     pub knock_back_resist: f32,
-    /// `Item.buyPrice(0, 1, 50)` = 10150 copper (`Item.cs`'s buyPrice).
+    /// `Item.buyPrice(0, 1, 50)` = 15000 copper (`Item.cs`'s buyPrice).
     pub value: f32,
     pub rarity: i32,
 }
@@ -140,7 +140,7 @@ pub const SAND_ELEMENTAL: SandElementalDefaults = SandElementalDefaults {
     hit_sound: (3, 23),
     death_sound: (4, 39),
     knock_back_resist: 0.05,
-    value: 10150.0,
+    value: 15000.0,
     rarity: 2,
 };
 
@@ -241,10 +241,12 @@ fn probe_blocks(world: &World, x: i32, y: i32) -> bool {
 }
 
 /// `Utils.RandomVector2(random, min, max)` (`Utils.cs:2431-2434`): TWO
-/// NextDouble, X then Y, `(max - min) * double + min` cast to f32.
+/// NextDouble, X then Y, `(max - min) * (float)NextDouble() + min` — the
+/// whole expression is f32 in the C# (`(float)random.NextDouble()`), so
+/// the cast happens to the sample, not to the sum.
 fn random_vector2(rng: &mut UnifiedRandom, min: f32, max: f32) -> (f32, f32) {
-    let x = ((max - min) as f64 * rng.next_double() + min as f64) as f32;
-    let y = ((max - min) as f64 * rng.next_double() + min as f64) as f32;
+    let x = (max - min) * (rng.next_double() as f32) + min;
+    let y = (max - min) * (rng.next_double() as f32) + min;
     (x, y)
 }
 
@@ -465,7 +467,13 @@ pub(crate) fn sand_elemental_step(
             let num1396 = (npc.ai[0] - 54.0) / 30.0;
             if num1396 < 0.95 && num1396 >= 0.0 {
                 let down = Vec2::new(0.0, 1500.0);
-                for &(tx, ty) in sandnado_centers {
+                // `:40270-40277`: the C# rebuilds `list2` from the LIVE
+                // projectile pool AFTER the volley, so the 658s spawned
+                // this very tick are already in the trail list. Append
+                // this tick's requests to the caller's pool snapshot.
+                let new_centers: Vec<(f32, f32)> =
+                    out.sandnados.iter().map(|s| (s.x, s.y)).collect();
+                for &(tx, ty) in sandnado_centers.iter().chain(new_centers.iter()) {
                     let tornado = Vec2::new(tx, ty);
                     let p0 = vector217 + down;
                     let p1 = vector217;
@@ -576,7 +584,7 @@ pub(crate) fn sand_elemental_step(
     let num1401 = ((npc.x + (w as i32 / 2) as f32) / 16.0) as i32 + npc.facing * 2;
     let num1402 = ((npc.y + h) / 16.0) as i32;
     let num1403 = ((npc.y + h) as i32) / 16;
-    let num1404 = ((npc.x + w * 0.5) as i32) / 16;
+    let num1404 = ((npc.x + w) as i32) / 16;
     // `:40380-40384`: the arm-tick damp + early return.
     if flag115 {
         npc.vx *= num1389;
