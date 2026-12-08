@@ -2092,7 +2092,8 @@ pub fn tick_hover(
                 hover = i as i32;
                 // A bar row's label hover arms `notBar` while no grab is held
                 // (`:409-412`): the label must not drag the bar.
-                if matches!(row.act, RowAct::Bar(_) | RowAct::ColorBar(_)) && state.right_lock == -1 {
+                if matches!(row.act, RowAct::Bar(_) | RowAct::ColorBar(_)) && state.right_lock == -1
+                {
                     state.not_bar = true;
                 }
             }
