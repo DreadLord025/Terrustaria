@@ -282,24 +282,8 @@ pub(crate) fn pass_waterfalls(world: &mut World, rng: &mut Rng) {
 // - `ShimmerRemoveWater` (`:34823`) keys on `GenVars.shimmerPosition`; the port
 //   carries no shimmer until the Shimmer pass lands, so it is `None`-guarded.
 // - `NotTheBees` (`:25107`) is the notTheBees seed's whole-world honey
-//   conversion — flag-gated, g41's `not_the_bees.rs` host owns it (the
-//   `step_seed_finish` seam); this pass's gate is a no-op stand-in.
-
-/// `WorldGen.NotTheBees` (`WorldGen.cs:25107-25360`) — the notTheBees seed's
-/// whole-world honey conversion. Flag-gated: a classic world never calls it.
-/// KEEP-ONE: g41's `not_the_bees.rs` host (the `step_seed_finish` seam) owns the
-/// conversion body; this gate is the documented no-op stand-in (the classic
-/// pipeline is untouched, the affected-seed witness rides a==b).
-pub(crate) fn not_the_bees(world: &mut World, opts: &super::GenOptions) {
-    if !opts.flags.contains(crate::seeds::SeedFlags::NOT_THE_BEES) {
-        return;
-    }
-    if opts.flags.contains(crate::seeds::SeedFlags::SKYBLOCK) {
-        return;
-    }
-    // The conversion body (`:25118-25359`) is seed-only; g41's host owns it.
-    let _ = world;
-}
+//   conversion — flag-gated, g41's `not_the_bees.rs` host owns the body; this
+//   pass invokes it before `QuickWater(3)` (`:21259-21264`).
 
 /// `Settle Liquids Again` (`GenPassNameID.SettleLiquidsPart2AndNotTheBees`,
 /// `WorldGen.cs:21246-21309`) — W4-d106 R2, re-based onto the f25 settle core.
@@ -308,9 +292,7 @@ pub(crate) fn not_the_bees(world: &mut World, opts: &super::GenOptions) {
 /// campsites, the mahogany trees) drain to rest. `Skyblock.denyAllGeneration`
 /// skips it; the FTW arm sets `tileSolid[56] = true` (obsidian solid for the
 /// settle — the port's stock table already holds it solid, a documented no-op).
-/// The pass draws no RNG of its own (the settle engine is deterministic over the
-/// tile state). The body mirrors `settle_liquids::settle_liquids` minus the
-/// ocean-retype sweep (the `:21246` pass has none).
+/// The notTheBees conversion runs inside the body before `QuickWater(3)`.
 pub(crate) fn settle_liquids_again(
     world: &mut World,
     gv: &super::pipeline::GenVars,
@@ -321,8 +303,10 @@ pub(crate) fn settle_liquids_again(
         return;
     }
     // `:21250-21253` — the FTW obsidian-solid window (no-op on the stock table).
-    // `:21259-21262` — the notTheBees conversion (flag-gated, g41's host).
-    not_the_bees(world, opts);
+    // `:21259-21262` — `NotTheBees()` runs BEFORE `QuickWater(3)`; both ride
+    // the pass stream (`WorldGen.genRand`), so the settle sees honey.
+    let mut gen_rng = Rng::from_seed(world.seed);
+    super::not_the_bees::not_the_bees(world, gv, &mut gen_rng, opts);
     let remix = opts.flags.contains(crate::seeds::SeedFlags::REMIX);
     // The per-pass instance - the C# statics' stand-in (the f25 core).
     let mut sys = LiquidSystem::new(world);
@@ -335,17 +319,16 @@ pub(crate) fn settle_liquids_again(
     sys.set_gen_shimmer_position(gv.shimmer_position);
     sys.set_gen_dungeon_context(Some(super::settle_liquids::dungeon_context(world)));
     sys.world_gen_tiles_ignore_water(true);
-    // `Liquid.QuickWater(3)` (`:21264`) - the shared f25 sweep.
-    let mut gen_rng = crate::UnifiedRandom::new(world.seed as i32);
-    sys.quick_water(world, &mut gen_rng, 3, -1);
+    // `Liquid.QuickWater(3)` (`:21264`) - the shared f25 sweep, continuing
+    // the pass stream the conversion advanced.
+    sys.quick_water(world, &mut gen_rng.0, 3, -1);
     // `WorldGen.LiquidInteractionsCleanup` (`:21264`, inside QuickWater).
     super::settle_liquids::liquid_interactions_cleanup(world);
     // `:21265-21303` - `WaterCheck` + the ten-round quick-settle loop (the
     // union engine owns the budget, `ClearPendingLiquid` and the tail reset).
-    sys.gen_settle_loop(world, &mut gen_rng);
+    sys.gen_settle_loop(world, &mut gen_rng.0);
     sys.world_gen_tiles_ignore_water(false);
 }
-
 
 #[cfg(test)]
 mod tests {

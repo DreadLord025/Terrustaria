@@ -9,12 +9,16 @@
 //! from the spawn, the open-sky scan) then the 5-phase ore stamp.
 
 use crate::tile::FLAG_ACTIVE;
-use crate::tiledata::TILE_SOLID;
+use crate::tiledata::{SET_BASIC_CHEST, SET_CLOUDS, SET_PLATFORMS, TILE_SOLID};
 use crate::unified_random::UnifiedRandom;
 use crate::world::World;
 
 /// `TileID.Meteorite` (`TileID.cs`'s 37).
 pub const METEORITE: u16 = 37;
+
+/// `Main.tileDungeon` (`Main.cs:7992-7997`): the dungeon-brick set the site
+/// veto refuses (`meteor`'s `:6404`).
+const TILE_DUNGEON: [u16; 6] = [41, 43, 44, 677, 678, 679];
 
 /// `Main.cs:65230`'s night roll: `Main.rand.Next(50) == 0 && NPC.downedBoss2` —
 /// the `Next(50)` draw happens every `UpdateTime_StartNight` (it is the
@@ -55,6 +59,38 @@ fn solid_no_plat(w: &World, x: i32, y: i32) -> bool {
         .is_some_and(|t| t.active() && TILE_SOLID.has(t.kind))
 }
 
+/// The landing-row test (`:6313`): active, `tileSolid`, and not a platform.
+fn landing_solid(w: &World, x: i32, y: i32) -> bool {
+    w.tile(x, y)
+        .is_some_and(|t| t.active() && TILE_SOLID.has(t.kind) && !SET_PLATFORMS.has(t.kind))
+}
+
+/// `WorldGen.InWorld(x, y, 2)` (`:6308`/`:6323`): the two-tile border margin.
+fn in_world_margin_2(w: &World, x: i32, y: i32) -> bool {
+    x >= 2 && y >= 2 && x < w.width - 2 && y < w.height - 2
+}
+
+/// `dropMeteor`'s surface-ore cap (`:6274-6289`): refuse while the active
+/// meteorite count above the surface exceeds `400 * maxTilesX / 4200`.
+fn surface_ore_exceeds_cap(w: &World) -> bool {
+    let cap = (400.0 * (w.width as f64 / 4200.0)) as i32;
+    let surface = w.world_surface.ceil() as i32;
+    let mut count = 0;
+    for x in 5..(w.width - 5) {
+        for y in 5..surface {
+            if w.tile(x, y)
+                .is_some_and(|t| t.active() && t.kind == METEORITE)
+            {
+                count += 1;
+                if count > cap {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
 /// `WorldGen.meteor(int i, int j)` (`:6367-6549`): the validity gates
 /// (the 50-border + the 70x70 important-tile box — the player/NPC rect
 /// gates fold to the caller's distance check) then the 5-phase stamp.
@@ -67,13 +103,19 @@ pub fn meteor(world: &mut World, i: i32, j: i32, rng: &mut UnifiedRandom) -> boo
         return false;
     }
     // Gate 3 (`:6398-6420`): the 70x70 box must hold no "important"
-    // tiles (the port folds the vanilla set to the altar 26 and the
-    // trap/statue kinds).
+    // tiles — any `BasicChest` (21/467) or `Main.tileDungeon` brick
+    // (41/43/44/677/678/679) under the impact vetoes the site, and so do
+    // the altar 26 and the trap/statue kinds.
     for x in (i - 35)..(i + 35) {
         for y in (j - 35)..(j + 35) {
             if let Some(t) = world.tile(x, y) {
-                if t.active() && matches!(t.kind, 26 | 226 | 470 | 475 | 488 | 597) {
-                    return false;
+                if t.active() {
+                    if SET_BASIC_CHEST.has(t.kind) || TILE_DUNGEON.contains(&t.kind) {
+                        return false;
+                    }
+                    if matches!(t.kind, 26 | 226 | 470 | 475 | 488 | 597) {
+                        return false;
+                    }
                 }
             }
         }
@@ -81,8 +123,8 @@ pub fn meteor(world: &mut World, i: i32, j: i32, rng: &mut UnifiedRandom) -> boo
     // Phase 1 (`:6421-6445`): the ore body — the jagged top edge first (a
     // draw for EVERY cell, band cells skipped untouched), then the 0.9
     // radius; a non-solid cell is deactivated before the type-37 write
-    // (vanilla leaves an inactive type-37 in the air), and paint/slope are
-    // cleared.
+    // (vanilla leaves an inactive type-37 in the air), and paint/coating/
+    // slope are cleared.
     let num = rng.next_range(17, 23);
     for x in (i - num)..(i + num) {
         for y in (j - num)..(j + num) {
@@ -97,10 +139,15 @@ pub fn meteor(world: &mut World, i: i32, j: i32, rng: &mut UnifiedRandom) -> boo
                     if !solid {
                         t.flags &= !FLAG_ACTIVE;
                     }
-                    t.set_paint(0);
+                    // `paintTile(0)`/`paintCoatTile(0)` refuse an inactive
+                    // tile (`:44110-44132`/`:44134-44180`).
+                    if t.active() {
+                        t.set_paint(0);
+                    }
                     t.set_slope(0);
                     t.kind = METEORITE;
                 }
+                crate::edit::paint_coat_tile_opt(world, x, y, 0);
             }
         }
     }
@@ -200,60 +247,83 @@ pub fn meteor(world: &mut World, i: i32, j: i32, rng: &mut UnifiedRandom) -> boo
     true
 }
 
-/// `WorldGen.dropMeteor()` (`:6246-6365`): the site pick. The ore-cap
-/// pre-scan (`:6272-6290`'s 400 x maxTilesX/4200) and the player/NPC
-/// rect gates fold — the port runs the pick on the loaded world.
-/// The C# X pick is `Main.rand.Next(150, maxTilesX - 150)` (`:6301`/`:6303`);
-/// the port's `150 + Next(0, max(1, width - 300))` keeps that shape with the
-/// small-world guard the splitmix fixture worlds need.
-pub fn drop_meteor(world: &World, spawn_x: i32, rng: &mut UnifiedRandom) -> Option<(i32, i32)> {
+/// `WorldGen.dropMeteor()` (`:6246-6365`): the site pick and the stamp.
+/// The port calls this only from the runtime `resolve` (not during
+/// generation, with an active local player), so the C# `flag` stays false
+/// and the `netMode` / `isThereAWorldSurface` / player-scan arms fold to
+/// the surface guard. The ore-cap pre-scan (`:6272-6290`), the X pick
+/// (`:6301-6305`, `Next(150, maxTilesX - 150)` plus the spawn-band
+/// `while`), the 30x30 count (`:6317-6353`, `SolidTile` with the
+/// cloud/202 `-100`) and the `meteor` retry loop are 1:1.
+pub fn drop_meteor(world: &mut World, spawn_x: i32, rng: &mut UnifiedRandom) -> bool {
+    // `isThereAWorldSurface` (`Main.cs:2788`) and the degenerate small-world
+    // guard: below 358 columns a centred spawn's +-8% band covers every
+    // candidate, so the C# `while` re-pick could never terminate (the splitmix
+    // fixture worlds stay at 60/400; vanilla's floor is 4200).
+    if world.world_surface <= 50.0 || world.width < 358 {
+        return false;
+    }
+    // `:6274-6289` — the 400 x maxTilesX/4200 surface-ore cap.
+    if surface_ore_exceeds_cap(world) {
+        return false;
+    }
     let num5 = (world.world_surface * 0.3) as i32;
     let mut num3 = OPEN_SKY_START;
     let mut attempts = 0;
     let max_attempts = world.width * 5;
-    while num3 >= OPEN_SKY_FLOOR && attempts < max_attempts {
-        attempts += 1;
-        // The X pick: away from the spawn's +-8% (`:6300-6305`).
-        let band = (world.width as f64 * 0.08) as i32;
-        let mut x = 150 + rng.next_range(0, (world.width - 300).max(1));
-        if (x - spawn_x).abs() < band {
-            x = 150 + rng.next_range(0, (world.width - 300).max(1));
+    let band = world.width as f64 * 0.08;
+    loop {
+        // `:6301-6305` — the X pick, redrawn while inside the spawn +-8%.
+        let mut x = rng.next_range(150, world.width - 150);
+        while (x as f64) > spawn_x as f64 - band && (x as f64) < spawn_x as f64 + band {
+            x = rng.next_range(150, world.width - 150);
         }
-        // The row scan from num5 down (`:6306-6353`): the first active
-        // solid row, then the 30x30 count.
-        let mut landed = None;
+        // `:6306-6353` — the row scan: the first solid non-platform row,
+        // then the 30x30 `SolidTile` count (clouds/202 subtract 100).
         for l in num5..world.height {
-            if !solid_no_plat(world, x, l) {
+            if !in_world_margin_2(world, x, l) {
                 continue;
             }
-            let mut num8 = 0;
-            for m in -15..=15 {
-                for n in -15..=15 {
-                    if !world.in_bounds(x + m, l + n) {
+            if !landing_solid(world, x, l) {
+                continue;
+            }
+            let mut num8 = 0i32;
+            for m in (x - 15)..(x + 15) {
+                for n in (l - 15)..(l + 15) {
+                    if !in_world_margin_2(world, m, n) {
                         continue;
                     }
-                    let t = world.tile(x + m, l + n);
-                    if t.is_some_and(|t| t.active() && TILE_SOLID.has(t.kind)) {
+                    if crate::edit::solid_tile(world, m, n) {
                         num8 += 1;
-                    } else if t.is_some_and(|t| t.liquid > 0) {
+                        if world
+                            .tile(m, n)
+                            .is_some_and(|t| SET_CLOUDS.has(t.kind) || t.kind == 202)
+                        {
+                            num8 -= 100;
+                        }
+                    } else if world.tile(m, n).is_some_and(|t| t.liquid > 0) {
                         num8 -= 1;
                     }
                 }
             }
             if num8 as f64 >= num3 {
-                landed = Some((x, l));
+                if meteor(world, x, l, rng) {
+                    return true;
+                }
+                // `:6345-6347` — a refused stamp breaks to a new X.
+                break;
             }
+            num3 -= 0.5;
             break;
         }
-        if let Some((lx, ly)) = landed {
-            // The vanilla stamps the live world directly; the port's
-            // `drop_meteor` takes `&World` so the caller re-runs the
-            // stamp on success (see `resolve`).
-            return Some((lx, ly));
+        attempts += 1;
+        if num3 < OPEN_SKY_FLOOR {
+            return false;
         }
-        num3 -= 0.5;
+        if attempts >= max_attempts {
+            return false;
+        }
     }
-    None
 }
 
 fn clone_tiles(world: &World) -> World {
@@ -284,13 +354,10 @@ pub fn resolve(world: &mut World, time: f64, rng: &mut UnifiedRandom) -> bool {
     world.spawn_meteor = false;
     // The vanilla also broadcasts "A meteorite has landed!"
     // (`Lang.gen[59]`) — the chat-announce pass folds it.
-    if let Some((x, y)) = drop_meteor(world, 0, rng) {
-        if meteor(world, x, y, rng) {
-            return true;
-        }
-    }
-    // `:65497`: `!dropMeteor() && Main.rand.Next(3) == 0` -> the shower.
-    if rng.next_max(3) == 0 {
+    let spawn_x = world.spawn_x;
+    // `:65497`: `!dropMeteor() && Main.rand.Next(3) == 0` -> the shower
+    // (short-circuit: the `Next(3)` draw only runs on a failed pick).
+    if !drop_meteor(world, spawn_x, rng) && rng.next_max(3) == 0 {
         start_meteor_shower(world, rng);
     }
     true
