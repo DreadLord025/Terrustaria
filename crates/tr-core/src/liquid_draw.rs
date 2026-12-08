@@ -590,20 +590,44 @@ pub fn wave_mask(draws: &[LiquidDraw], width: usize, height: usize) -> Vec<WaveM
 /// `LiquidRenderer.HasFullWater` (`LiquidRenderer.cs:799-813`) over the
 /// prepared records: a cell covered by a visible NON-surface liquid record
 /// is "full water" (the background-coverage probe `Main.DrawBlack`'s
-/// `:58008` run-break reads). Out-of-area cells return `true` — the C#'s
-/// out-of-cache arm. NOTE: the `Main.DrawBlack` pass itself early-returns
-/// under `TileDrawingBase.DrawOwnBlacks` (static ctor `TileDrawingBase.cs:54`
-/// sets it true; the only writer is the dev `TimeLogger.ABTestFlag`,
-/// `TimeLogger.cs:443-453/:712`) — the port's merged wall+black path in
-/// `render/tiles.rs` IS that default path, so this query has no runtime
-/// consumer yet; it is ported for the surface's completeness.
-pub fn has_full_water(draws: &[LiquidDraw], x: i32, y: i32, x0: i32, y0: i32, x1: i32, y1: i32) -> bool {
-    if x < x0 || x > x1 || y < y0 || y > y1 {
-        return true;
-    }
-    match draws.iter().find(|d| d.x == x && d.y == y) {
-        Some(d) => d.visible && !d.is_surface,
-        None => true,
+/// `:58008` run-break reads). NOTE: the `Main.DrawBlack` pass itself
+/// early-returns under `TileDrawingBase.DrawOwnBlacks` (static ctor
+/// `TileDrawingBase.cs:54` sets it true; the only writer is the dev
+/// `TimeLogger.ABTestFlag`, `TimeLogger.cs:443-453/:712`) — the port's merged
+/// wall+black path in `render/tiles.rs` IS that default path, so this query
+/// has no runtime consumer yet; it is ported for the surface's completeness.
+///
+/// The C# reads the FLAT `_drawCache` index `(x-drawArea.X) * drawArea.Height
+/// + (y-drawArea.Y)` (`:803`), not a 2-D area test: a one-row/column band
+/// outside the draw area therefore still lands inside the array and answers
+/// from a different in-area record (or the unwritten sentinel at
+/// `drawArea.Width*drawArea.Height`, which is invisible → `false`). Only an
+/// index outside `_drawCache.Length` returns `true`; the array is allocated
+/// at least `drawArea.Width*drawArea.Height + 1` and only grows (`:167`), so
+/// the port models it at the current area's size (no stale larger-frame
+/// tail). `draws` is `build()`'s column-major output for the exact area, i.e.
+/// the `_drawCache[0..Width*Height]` window.
+pub fn has_full_water(
+    draws: &[LiquidDraw],
+    x: i32,
+    y: i32,
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+) -> bool {
+    let width = i64::from(x1) - i64::from(x0) + 1;
+    let height = i64::from(y1) - i64::from(y0) + 1;
+    // C#'s `int` arithmetic is unchecked; widen so extreme coords cannot
+    // panic a debug build (the live indices stay far below either bound).
+    let num = (i64::from(x) - i64::from(x0)) * height + (i64::from(y) - i64::from(y0));
+    let len = width * height + 1;
+    if num >= 0 && num < len {
+        // `_drawCache[num].IsVisible` → `!IsSurfaceLiquid`; the sentinel
+        // index `Width*Height` (`:167`) is unwritten, i.e. invisible.
+        matches!(draws.get(num as usize), Some(d) if d.visible && !d.is_surface)
+    } else {
+        true
     }
 }
 
