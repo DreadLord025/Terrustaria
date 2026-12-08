@@ -102,14 +102,10 @@ const HELD_LIGHT_ALLOWED: bool = true;
 /// (8) becomes the biome torch while `UsingBiomeTorches`
 /// (`:3950-3959` — `unlockedBiomeTorches && builderAccStatus[11] == 0`;
 /// the port reads `p.using_biome_torches()`, the builder toggle wired by
-/// the `DrawTorchBiomeSwapIcon` click, W4-g21 batch 5 host 73). The arm
-/// order is the C#'s verbatim;
-/// `ZoneShimmer` (`:40297`) and `ZoneUndergroundDesert` (`:40337`) read
-/// fields the port's `Zones` does not carry and are skipped in place (the
-/// remaining arms keep their order). `ZoneLihzhardTemple` (`:40305`) rides
-/// the caller passes `p.using_biome_torches()`, W4-f33 — the builder
-/// toggle click is unported so the slot stays 0/on, ANALYSIS deviation).
-/// The arm order is the C#'s verbatim — ALL twelve arms now live (W4-f33:
+/// the `DrawTorchBiomeSwapIcon` click, W4-g21 batch 5 host 73). The caller
+/// passes `p.using_biome_torches()` (W4-f33 — the builder toggle click is
+/// unported so the slot stays 0/on, ANALYSIS deviation). The arm order is
+/// the C#'s verbatim — ALL twelve arms now live (W4-f33:
 /// `ZoneShimmer` `:40297` and `ZoneUndergroundDesert` `:40337` were skipped
 /// while the `Zones` snapshot dropped the flags; the snapshot carries them
 /// now, `scene.rs::zones`). `ZoneLihzhardTemple` (`:40305`) rides
