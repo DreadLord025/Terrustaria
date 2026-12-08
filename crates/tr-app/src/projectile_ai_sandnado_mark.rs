@@ -6,17 +6,28 @@
 //! mark spins up, fades in, spawns the hostile sandnado (657) at tick 60,
 //! fades out and dies at tick 120.
 //!
-//! **RNG census (by construction).** Every explicit `Main.rand` draw stays
-//! on the stream in the C#'s order; the `Dust.NewDust` INTERNAL rolls belong
-//! to the dust pool and are SKIPPED (the S1-D-4b-7 precedent); the dust
-//! bodies are skipped (no dust layer). Per tick:
+//! **RNG census (by construction).** Every explicit `Main.rand` draw this
+//! arm makes stays on the stream in the C#'s order. The two `Dust.NewDust`
+//! INTERNAL draw groups are NOT consumed: the arm has no dust-pool seam, so
+//! they cannot be spent and the stream DIVERGES from C# at each plume/orbit
+//! dust (the F5 delta); the bodies are not spawned. Per tick:
 //! * the spawn plume (`localAI[1] < 30`, `:36094-36117`): one dust —
 //!   `NextFloat` (`:36100`, the lerp amount), `NextFloat` (`:36101`, the X
-//!   lerp), then — only when `vector163.X > -1.2` — `NextFloat` (`:36113`,
-//!   velocity X), then `NextFloat` (`:36115`, velocity Y).
+//!   lerp); C# then spends the 269 `NewDust` internals (`:36106`), NOT
+//!   spent here; then — only when `vector163.X > -1.2` — `NextFloat`
+//!   (`:36113`, velocity X), then `NextFloat` (`:36115`, velocity Y).
 //! * the two orbit-dust loops (`:36152-36177`): 2 iterations each, a
-//!   `Next(10) == 0` gate per iteration (the dust body draws nothing).
+//!   `Next(10) == 0` gate per iteration; on a taken gate C# spends the 267
+//!   `NewDust` internals (`:36157` / `:36170`), NOT spent here.
 //! The tick-60 sandnado spawn (`:36184-36192`) draws NOTHING.
+//!
+//! Wiring the real bodies needs the aiStyle-128 dispatch to pass the pool
+//! (the aiStyle-127 arm's `ai_sandnado_dust` seam): the staged emitters are
+//! `projectile_dust::style128_sandnado_plume_658` and
+//! `projectile_dust::style128_sandnado_orbits_658`. That dispatch
+//! (`projectile.rs`, outside this cluster) does not pass `dust`/`dust_ctx`
+//! yet, so their internals stay unspent — a tracked deviation; the old
+//! "no dust layer" rationale is false (the live pool exists).
 //!
 //! Deviations (the standing pool precedents, ANALYSIS): the
 //! `SoundID.Item60` cue (`:36092`) rides `wants_sound`; the
@@ -88,7 +99,8 @@ impl Projectile {
                 );
                 vector163.x *= math_helper_lerp(2.2, 0.6, amount4);
                 vector163.x *= -1.0;
-                // The dust body is skipped; the conditional draws stay.
+                // The 269 `NewDust` internals (`:36106`) cannot be spent
+                // without the pool; the conditional draws stay.
                 if vector163.x > -1.2 {
                     let _ = rng.next_float(); // `:36113` velocity X
                 }
@@ -130,13 +142,15 @@ impl Projectile {
         // `:36152-36164` — the first orbit-dust loop (rotation-applied).
         for _ in 0..2 {
             if rng.next_range(0, 10) == 0 {
-                // The 267 dust body is skipped (no explicit draw).
+                // 267 body skipped; its `NewDust` internals (`:36157`) are
+                // unspent (no pool seam here).
             }
         }
         // `:36165-36177` — the second orbit-dust loop (no rotation).
         for _ in 0..2 {
             if rng.next_range(0, 10) == 0 {
-                // The 267 dust body is skipped (no explicit draw).
+                // 267 body skipped; its `NewDust` internals (`:36170`) are
+                // unspent (no pool seam here).
             }
         }
         // `:36178-36181` — the scale ramp outside the hold window.
