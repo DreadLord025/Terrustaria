@@ -179,13 +179,18 @@ pub fn start_impending_doom(app: &mut App, countdown: i32) {
         &crate::lang::misc(52),
         crate::chat::COLOR_WORLD,
     );
-    // `:86767` — `active = false` for type 437/438/379 only.
-    app.npcs.retain(|n| {
-        !matches!(
+    // `:86767` — `active = false` for type 437/438/379 only. The port's
+    // liveness is `hp > 0` (its `active = false` death convention), so zero
+    // the hp and keep the slots: C# leaves the rows inactive instead of
+    // compacting the pool.
+    for n in app.npcs.iter_mut() {
+        if matches!(
             n.kind,
             NpcKind::CultistTablet | NpcKind::CultistDevote | NpcKind::CultistArcherBlue
-        )
-    });
+        ) {
+            n.hp = 0;
+        }
+    }
 }
 
 /// `Main.UpdateTime`'s Moon-Lord block (`Main.cs:64971-64994`): the
@@ -233,6 +238,19 @@ pub fn update_moon_lord_countdown(app: &mut App) {
     // desynced the stream from tick one. Both stay unset: the AI's own
     // latch arms the phase in the C#'s order.
     app.npcs.push(core);
+    // `:80561` — the `NewNPC` case-398 arm broadcasts `Announcement.HasAwoken`
+    // over `Enemies.MoonLord` in `ChatColors.BossOrEvent` (this is separate
+    // from `SpawnBoss`'s switch, where 398 is silent). The boss must not
+    // appear silently.
+    let awoken = crate::lang::text_args(
+        "Announcement.HasAwoken",
+        &[crate::lang::text("Enemies.MoonLord")],
+    );
+    crate::chat::broadcast_death_text(
+        &mut app.chat,
+        &awoken,
+        crate::chat::COLOR_BOSS_OR_EVENT,
+    );
 }
 
 /// `NPC.AnyoneNearCultists` (`NPC.cs:80290-80313`): the 2500×1500
@@ -250,9 +268,11 @@ pub fn anyone_near_cultists(app: &App) -> bool {
         return false;
     };
     let (ccx, ccy) = c.center();
-    // `Utils.CenteredRectangle(Center, (2500, 1500))`: the half-extents are
-    // 1250 × 750 around the cultist's centre.
-    (px - ccx).abs() < 1250.0 && (py - ccy).abs() < 750.0
+    // `Utils.CenteredRectangle(Center, (2500, 1500))` (`:80297`) against the
+    // player's equally sized `r` re-centred on `player.Center` (`:80298-80306`):
+    // two 2500 × 1500 centred rects intersect iff the centres are within
+    // 2500 × 1500 — the full extents, not the 1250 × 750 half-extents.
+    (px - ccx).abs() < 2500.0 && (py - ccy).abs() < 1500.0
 }
 
 /// `WorldGen.cs:86663-86665`'s slot test: the tower's 20-tile vertical and
