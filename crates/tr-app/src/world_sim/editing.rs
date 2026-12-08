@@ -1027,7 +1027,9 @@ fn pick_tile_hit(app: &mut App, tx: i32, ty: i32, pick_power: i32) -> bool {
             .try_clearing_and_pruning(tx, ty, tr_core::hit_tile::TILE, |x, y| {
                 app.world.tile(x, y).is_some_and(|t| t.active())
             }, |x, y| app.world.tile(x, y).map_or(0, |t| t.wall));
+        app.achievements.is_mining = true;
         break_tile(app, tx, ty);
+        app.achievements.is_mining = false;
         // `:53822-53825` — the tail prune runs AFTER both branches (the
         // break tick prunes twice: ClearMiningCacheAt's own prune + this).
         if damage != 0 {
@@ -1135,7 +1137,9 @@ pub(crate) fn drain_digtoise_digs(app: &mut App) {
                         |x, y| app.world.tile(x, y).is_some_and(|t| t.active()),
                         |x, y| app.world.tile(x, y).map_or(0, |t| t.wall),
                     );
+                    app.achievements.is_mining = true;
                     break_tile(app, tx, ty);
+                    app.achievements.is_mining = false;
                 } else if clamped != 0 {
                     app.hit_tile.prune(
                         |x, y| app.world.tile(x, y).is_some_and(|t| t.active()),
@@ -1624,7 +1628,9 @@ fn hammer_tile_hit(
         // kill cascade's `check_orb` handles the orb 31 / heart 695/696
         // drops and the EoW/BoC summons).
         let was_altar = kind == 26;
+        app.achievements.is_mining = true;
         break_tile(app, tx, ty);
+        app.achievements.is_mining = false;
         if was_altar && !app.world.tile(tx, ty).is_some_and(|t| t.active()) {
             let altars = app.world.altars_smashed;
             let ore = {
@@ -2107,7 +2113,9 @@ fn axe_tile_hit(app: &mut App, tx: i32, ty: i32, kind: u16, axe_power: i32, held
         // `:45745` — `WorldGen.KillTile(x, y)`: the whole-tree fall rides
         // the kill cascade (`tr_core::edit::kill_tile` → `CheckTree` /
         // `CheckPalmTree` / `CheckCactus` / the case-72 support check).
+        app.achievements.is_mining = true;
         break_tile(app, tx, ty);
+        app.achievements.is_mining = false;
         // `:45750-45753` — the Staff of Regrowth's twin, the Acorn Axe
         // (5295), replants an acorn sapling into the felled base cell.
         if replant_base {
@@ -9527,7 +9535,7 @@ fn break_tile_inner(app: &mut App, tx: i32, ty: i32, no_item: bool) {
     // `AchievementsHelper.NotifyTileDestroyed` + the CustomInt "Pick" counter
     // (BULLDOZER) — after the clear in C# (`:63881-63884`), so a survived TE
     // break (the cell still stands) fires neither.
-    if !kill.survived {
+    if !kill.survived && app.achievements.is_mining {
         if let Some(kind) = kind {
             let _ = app
                 .achievements

@@ -335,6 +335,11 @@ pub struct AchievementManager {
     /// (`:389-392`). A static in the C#, an instance field here (one manager
     /// per App, the same lifetime).
     last_research_version: i32,
+    /// `AchievementsHelper._isMining` (`AchievementsHelper.cs:15`): set only
+    /// around the local player's pick/hammer/axe/drill item-checks, so
+    /// `NotifyTileDestroyed` counts a tool break and not a bomb/cascade/net
+    /// tile change (`:51`).
+    pub is_mining: bool,
     /// `AchievementsHelper`'s MechaMayhem statics (`AchievementsHelper.cs:19-25`)
     /// — the MECHA_MAYHEM (progression 21) run state, see [`MechaMayhem`].
     pub mecha_mayhem: MechaMayhem,
@@ -353,6 +358,7 @@ impl AchievementManager {
                 .collect(),
             save_path: None,
             completed_events: Vec::new(),
+            is_mining: false,
             last_research_version: 0,
             mecha_mayhem: MechaMayhem::default(),
         }
@@ -926,7 +932,15 @@ pub fn load(path: &Path, manager: &mut AchievementManager) {
     let Ok(s) = std::fs::read_to_string(path) else {
         return;
     };
-    let mut lines = s.lines().skip(1); // the version head
+    // `AchievementManager.Load`'s `catch { FileUtilities.Delete(path) }`
+    // (`AchievementManager.cs:111-122`): an unreadable/foreign version head is
+    // removed so the next `save` rebuilds it, instead of silently ignoring a
+    // stale file forever.
+    let mut lines = s.lines();
+    if lines.next() != Some("1") {
+        let _ = std::fs::remove_file(path);
+        return;
+    }
     let mut rows = Vec::new();
     while let Some(head) = lines.next() {
         let mut parts = head.split_whitespace();
