@@ -686,11 +686,17 @@ pub(crate) fn moon_lord_tentacle_feed(
 /// Sites 18/19's draw-call feed — the type-550 Tavernkeep `ai[0] == 18` arm
 /// of `DrawNPCExtras` (`Main.cs:27353-27397`, `!beforeDraw` only). The C#
 /// runs it once per drawn NPC in the over-tiles pass; the port walks the
-/// live NPC list in slot order. `localAI[3]` is the edge latch the emitter
-/// reads and writes — it lives on the NPC (`npc.local_ai[3]`), so the feed
-/// takes `&mut [Npc]`. The talked-to player is `Main.player[(int)ai[2]]`
-/// (`:27365-27368`); the port has one session player (slot 0), so a non-zero
-/// index finds no player and the emitter leaves the latch untouched.
+/// live NPC list in slot order and applies the same `DrawNPC` gate: an NPC
+/// only draws (and so only reaches `DrawNPCExtras`) when its rect intersects
+/// the screen padded by 800 px (`:22328,22444-22448`) and type 550 is not in
+/// `MustAlwaysDraw` (`NPCID.cs:10484`). The rect is built from the
+/// `SpawnCtx` screen box (the same `screenPosition`/`screenWidth` the
+/// `NewDust` cull reads; at zoom != 1 it inherits the documented spawn-ctx
+/// seam). `localAI[3]` is the edge latch the emitter reads and writes — it
+/// lives on the NPC (`npc.local_ai[3]`), so the feed takes `&mut [Npc]`. The
+/// talked-to player is `Main.player[(int)ai[2]]` (`:27365-27368`); the port
+/// has one session player (slot 0), so a non-zero index finds no player and
+/// the emitter leaves the latch untouched.
 pub(crate) fn tavernkeep_ale_feed(
     npcs: &mut [Npc],
     player: Option<&crate::player::Player>,
@@ -699,10 +705,27 @@ pub(crate) fn tavernkeep_ale_feed(
     ctx: &SpawnCtx,
     world: &World,
 ) {
+    // `:22328,22444-22448` — `DrawNPC`'s cull: `screenPosition - 800` with
+    // `screenWidth/Height + 1600`, in whole pixels (the C#'s `(int)` cast).
+    let cull_x = ctx.screen_position.x as i32 - 800;
+    let cull_y = ctx.screen_position.y as i32 - 800;
+    let cull_right = cull_x + ctx.screen_size.x as i32 + 1600;
+    let cull_bottom = cull_y + ctx.screen_size.y as i32 + 1600;
     for n in npcs.iter_mut() {
         // `:27353` — the kind + state gate; `:27355-27358` — `!beforeDraw`
         // (this feed IS the after-draw pass, so the gate is satisfied).
         if n.kind != NpcKind::DD2Bartender || n.hp <= 0 || n.ai[0] != 18.0 {
+            continue;
+        }
+        // XNA `Rectangle.Intersects` is strict on all four edges; `npc.position`
+        // is the rect's top-left (the port's `x`/`y`).
+        let (nw, nh) = n.size();
+        let (nx, ny) = (n.x as i32, n.y as i32);
+        if !(nx + nw as i32 > cull_x
+            && nx < cull_right
+            && ny + nh as i32 > cull_y
+            && ny < cull_bottom)
+        {
             continue;
         }
         let (ncx, ncy) = n.center();
@@ -849,7 +872,7 @@ pub(crate) fn retro_liquid_dust_feed(
     brightness: f32,
     camera: Vec2,
     screen: Vec2,
-    zoom: f32,
+    _zoom: f32,
     bg: bool,
     allow_misc: bool,
     drew_lava: &mut bool,
@@ -857,16 +880,20 @@ pub(crate) fn retro_liquid_dust_feed(
     pool: &mut DustPool,
     ctx: &SpawnCtx,
 ) {
-    // `:57573-57592` — the screen tile range. The port renders the unpadded
-    // viewport (offScreenRange cancels out of the draw positions, the bg.rs
-    // precedent), so the range is the view's world-px extent / 16 with the
-    // C#'s -1/+2 (x) and -1/+5 (y) margins, clamped to the 5-tile world edge.
-    let half = screen * 0.5 / zoom;
-    let top_left = camera - half;
-    let mut num7 = (top_left.x / 16.0 - 1.0) as i32;
-    let mut num8 = ((top_left.x + screen.x / zoom) / 16.0) as i32 + 2;
-    let mut num9 = (top_left.y / 16.0 - 1.0) as i32;
-    let mut num10 = ((top_left.y + screen.y / zoom) / 16.0) as i32 + 5;
+    // `:57560,57573-57576` — the C# water-pass tile range. `vector` is
+    // `(offScreenRange, offScreenRange)` (192, `:58175`), so the window is the
+    // **unscaled** `Main.screenWidth`/`Height` box rooted at
+    // `Main.screenPosition = camera - UnscaledSize/2` (`:62569`, which the
+    // `zoom` does not enter), padded by 192 px on all four sides. The sprite
+    // draw is not needed here, but the dust gates must walk this padded window:
+    // its tile count sets how many `Next(20000/700/350)` rolls the bare
+    // `Main.rand` stream spends.
+    const OFF_SCREEN_RANGE: f32 = 192.0;
+    let top_left = camera - screen * 0.5;
+    let mut num7 = ((top_left.x - OFF_SCREEN_RANGE) / 16.0 - 1.0) as i32;
+    let mut num8 = ((top_left.x + screen.x + OFF_SCREEN_RANGE) / 16.0) as i32 + 2;
+    let mut num9 = ((top_left.y - OFF_SCREEN_RANGE) / 16.0 - 1.0) as i32;
+    let mut num10 = ((top_left.y + screen.y + OFF_SCREEN_RANGE) / 16.0) as i32 + 5;
     num7 = num7.max(5);
     num8 = num8.min(world.width - 5);
     num9 = num9.max(5);
