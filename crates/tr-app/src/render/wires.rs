@@ -264,14 +264,25 @@ pub(crate) fn draw_wires(
 ) {
     let half = screen * 0.5 / zoom;
     let min = camera - half;
-    let max = camera + half;
-    // `TileDrawing.GetScreenDrawArea` (`TileDrawing.cs:6554-6557`): the C#
-    // `(int)` truncation, `-1` on the first index and `+2` X / `+5` Y on the
-    // last — the extra rows are where the 423 sensors (82x162 rect) reach in.
-    let x0 = ((min.x / TILE_PX - 1.0) as i32).clamp(0, world.width - 1);
-    let x1 = ((max.x / TILE_PX) as i32 + 2).clamp(0, world.width - 1);
-    let y0 = ((min.y / TILE_PX - 1.0) as i32).clamp(0, world.height - 1);
-    let y1 = ((max.y / TILE_PX) as i32 + 5).clamp(0, world.height - 1);
+    // `Main.cs:58246-58249` — `TileDrawing.GetScreenDrawArea(useOffscreenRange:
+    // false, …)` (`TileDrawing.cs:6549-6573`): the `(int)` truncation, `-1` on
+    // the first index and `+2` X / `+5` Y on the last (the extra rows are where
+    // the 423 sensors (82x162 rect) reach in), then the four 4-tile world-edge
+    // clamps. The walk itself is half-open (`i < lastTileY`, `j < lastTileX`).
+    let area = crate::render::tile_pass::get_screen_draw_area(
+        false,
+        [min.x, min.y],
+        [screen.x / zoom, screen.y / zoom],
+        0,
+        world.width,
+        world.height,
+        false,
+        false,
+    );
+    let x0 = area.first_tile_x;
+    let x1 = area.last_tile_x;
+    let y0 = area.first_tile_y;
+    let y1 = area.last_tile_y;
 
     // `Main.cs:58224-58229`: `flag = !HideWires` gates the wire colours;
     // `num` halves the actuator plate while the rod is held.
@@ -291,8 +302,8 @@ pub(crate) fn draw_wires(
     // `this.DrawWiresSpecialTiles` (`Main.cs:58223`/`:58660-58672`): the
     // 423 sensors collected during the walk, drawn after the whole loop.
     let mut special_tiles: Vec<(i32, i32)> = Vec::new();
-    for ty in y0..=y1 {
-        for tx in x0..=x1 {
+    for ty in y0..y1 {
+        for tx in x0..x1 {
             let Some(t) = world.tile(tx, ty) else {
                 continue;
             };
