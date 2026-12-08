@@ -8,12 +8,16 @@
 //! `tr_core::gore::GorePool::update_leaf`) ticks it in the `gores` phase
 //! like every other gore. The old private `LeafGore`/`tick_leaves` pair
 //! (a 400-cap Vec with its own fall/rest approximation) is retired.
-//! RNG: the gate draws ride the caller's `TileDrawing._rand` stream
-//! (`FastRandom`, pinned per frame like the sparkle draws); the
-//! `Main.rand` draws (`EmitTreeLeaves`' hallowed `Next(0, 28)` at
-//! `TileDrawing.cs:7884` and every `NewGore` internal roll) ride a
-//! `GoreRng` the caller injects — two streams, kept separate (the
-//! W4-d60 census precedent).
+//! RNG: the C# `TileDrawing` owns ONE `UnifiedRandom _rand` (`TileDrawing.cs:104`,
+//! `:191`) that both the leaf/mushroom-light gates (`:7830`, `:8124`) and the
+//! liquid-drip gate (`:7609`) step. The port still SPLITS that stream: the
+//! leaf/light gates take the caller's per-frame `FastRandom` (`render/tiles.rs`'s
+//! `leaf_rng`), the drip gate takes the App's persistent `UnifiedRandom`
+//! stand-in (`app/mod.rs:1234`, `frame/draw.rs:2868`). Known deviation (B1):
+//! unifying them needs callers outside this module. Separately, the `Main.rand`
+//! draws (`EmitTreeLeaves`' hallowed `Next(0, 28)` at `TileDrawing.cs:7884` and
+//! every `NewGore` internal roll) ride the injected `UnifiedRandom main_rand` —
+//! two streams, kept separate (the W4-d60 census precedent).
 use crate::assets;
 use glam::Vec2;
 use tr_core::gore::GorePool;
@@ -26,14 +30,15 @@ use tr_render::SpriteRenderer;
 
 /// `WorldGen.SolidTile(Tile)` (`WorldGen.cs:69957-69974`): the STRICT test —
 /// a null tile counts solid; otherwise active, not framed off, solid, not a
-/// solid-top, not a half brick, not sloped. The 192 living-wood exemption is
-/// the post-worldgen `tileSolid[192] = false` (`WorldGen.cs:16607`), the
-/// `tr_core::gore::solid_tile` convention (kept local: that one is private).
+/// solid-top, not a half brick, not sloped. `Main.tileSolid[192]` is `true` at
+/// runtime (`Main.cs:10258`); the `tileSolid[192] = false` in the SmoothWorld
+/// pass (`WorldGen.cs:16607`) is a worldgen-time temporary the later Piles
+/// pass restores (`WorldGen.cs:19447`), so the living-leaf block is solid here
+/// (the generated `TILE_SOLID` already has bit 192 set).
 fn solid_tile(tile: Option<&tr_core::tile::Tile>) -> bool {
     let Some(t) = tile else { return true };
     t.active()
         && !t.inactive()
-        && t.kind != 192
         && td::TILE_SOLID.has(t.kind)
         && !td::TILE_SOLID_TOP.has(t.kind)
         && !t.half_brick()
@@ -247,12 +252,12 @@ pub(crate) fn emit_liquid_drops(
 /// emission cadence is per-DRAW like the C#, never per-G6-rebuild, and the
 /// `WorldFrameKey` stays untouched.
 ///
-/// The C# walks `GetScreenDrawArea`'s rect per `Draw` call
-/// (`TileDrawing.cs:503-505`: rows `firstTileY..lastTileY+4` exclusive,
+/// The C# walks `GetScreenDrawArea`'s padded `Draw` rect per call
+/// (`TileDrawing.cs:503-506`: rows `firstTileY..lastTileY+4` exclusive,
 /// cols `firstTileX-2..lastTileX+2` exclusive, area clamps 4 / max−4 at
-/// `:6558-6573`). The port's stand-in rect is the `draw_tiles` view rect
-/// (camera ± screen/2/zoom, ±1 tile) — the same convention the wind-grid
-/// `EnsureWindGridSize` port uses; the deviation is recorded in ANALYSIS.
+/// `:6558-6573`). The port builds that same rect with the tile pass's own
+/// [`crate::render::tile_pass::get_screen_draw_area`] +
+/// [`crate::render::tile_pass::draw_loop_bounds`].
 /// Row-major (y outer, x inner) like the C# loop, so the shared `_rand`
 /// gate draws fire in the C#'s order.
 ///
@@ -263,10 +268,12 @@ pub(crate) fn emit_liquid_drops(
 /// IS that pass's drip arm. `tile.active()` is the `:517` gate (the
 /// actuated/inactive bit does NOT gate the C# emission — only `active()`).
 ///
-/// RNG: `rand` is the App's PERSISTENT `TileDrawing._rand` stand-in
-/// (`TileDrawing.cs:104/:191` — one stream for the renderer's lifetime;
-/// the per-frame `FastRandom` pin in `draw_tiles` remains the leaf arm's
-/// documented determinism stand-in until the d60 wiring reconciles it).
+/// RNG: `rand` is the App's PERSISTENT `UnifiedRandom` stand-in for
+/// `TileDrawing._rand` (`TileDrawing.cs:104/:191`). C# steps that one stream
+/// for the leaf/light gates and these drip gates alike; the port splits the
+/// leaf/light arm onto a per-frame `FastRandom` (`render/tiles.rs`'s
+/// `leaf_rng`) — the recorded B1 deviation (this scan is the `_rand`
+/// consumer that keeps the persistent stream).
 /// `main_rand` is the bare global `Main.rand` — the emission runs outside
 /// every `SwapRandom` block (`Main.cs:17811-17812`).
 #[allow(clippy::too_many_arguments)]
@@ -283,8 +290,10 @@ pub(crate) fn emit_liquid_drops_area(
     main_rand: &mut UnifiedRandom,
     gore: &mut GorePool,
 ) {
-    // J7-11: the same `GetScreenDrawArea` rect the tile/wall passes use
-    // (`TileDrawing.cs:6549-6573`): X `-1..+2`, Y `-1..+5`, clamps 4..max-4.
+    // J7-11/B2: the `Draw` loop's padded rect (`TileDrawing.cs:503-506`) on the
+    // `GetScreenDrawArea` area (`:6549-6573`): X `first-2..last+2`, Y
+    // `first..last+4`, exclusive — the same `draw_loop_bounds` the tile pass
+    // walks (`render/tiles.rs:717`).
     let area = crate::render::tile_pass::get_screen_draw_area(
         true,
         [camera.x, camera.y],
@@ -295,10 +304,7 @@ pub(crate) fn emit_liquid_drops_area(
         false,
         false,
     );
-    let x0 = area.first_tile_x;
-    let x1 = area.last_tile_x;
-    let y0 = area.first_tile_y;
-    let y1 = area.last_tile_y;
+    let (x0, x1, y0, y1) = crate::render::tile_pass::draw_loop_bounds(&area);
     for ty in y0..y1 {
         for tx in x0..x1 {
             let Some(t) = world.tile(tx, ty) else {
@@ -675,7 +681,8 @@ fn emit_tree_leaves(
     };
     // J7-5: `GetTreeLeaf(tilePosX, ...)` → `WorldGen.cs:29473 x % 3` uses the
     // MARKER column, not the trunk column the leaf spawn shifts by.
-    let (_, pass_style) = tree_leaf_pass_style(marker.kind, marker.frame_y, ground, tile_x);
+    let (_, pass_style) =
+        tree_leaf_pass_style(world, marker.kind, marker.frame_x, marker.frame_y, ground, tile_x);
     // `TileDrawing.cs:7793-7814`: mushroom/boreal/ash trees and unknown styles
     // never shed ambient leaves; hallowed trees (917-925, 1113-1121) shed half
     // as often.
@@ -868,46 +875,23 @@ fn branch_placement(part: tree::TreePart, px: f32, py: f32, cycle: f32) -> ([f32
     (pos, rot)
 }
 
-fn tree_leaf_pass_style(top_kind: u16, frame_y: i16, ground: u16, x: i32) -> (i32, i32) {
-    let mut tree_frame = match frame_y {
-        220 => 1,
-        242 => 2,
-        _ => 0,
-    };
-    // `WorldGen.cs:29410-29434`: the top-tile type overrides (vanity/gem/ash).
-    match top_kind {
-        596 => return (tree_frame, 1248),
-        616 => return (tree_frame, 1257),
-        634 => return (tree_frame, 1278),
-        583..=589 => return (tree_frame, 1249 + (top_kind - 583) as i32),
-        _ => {}
-    }
-    let base = match ground {
-        2 | 477 => 910,
-        60 => 914,
-        70 => 912,
-        23 | 112 => 915,
-        199 | 234 => 916,
-        53 => 911,
-        116 => 919,
-        147 => 913,
-        633 => 1278,
-        109 | 492 => {
-            // `WorldGen.cs:29467-29592`: the hallowed tables. `WorldGen
-            // .hallowBG` is a generator property our worlds do not have; the
-            // port's worlds never generate hallowed ground, so this arm is
-            // data-complete but unreachable today.
-            match x.rem_euclid(3) {
-                1 => tree_frame += 3,
-                2 => tree_frame += 6,
-                _ => {}
-            }
-            let styles = [2, 1, 7, 4, 5, 6, 3, 8, 0];
-            return (tree_frame, 917 + styles[tree_frame.clamp(0, 8) as usize]);
-        }
-        _ => return (tree_frame, -1),
-    };
-    (tree_frame, base)
+/// `WorldGen.GetTreeLeaf` (`WorldGen.cs:29384-29598`): the leaf-gore style of
+/// the tree marker over its ground tile. Delegates to the canonical port
+/// [`tr_core::tree::tree_leaf`] so BOTH hallow arms stay in one place — the
+/// style-3/19 table (`917 + …`, `:29471-29511`) and the `GetHollowTreeFoliageStyle
+/// == 20` table (`1113 + …, :29512-29591`). `x` is the MARKER column (the C#
+/// `i % 3` / `i % 6`); `frame_x` feeds the marker gate there.
+fn tree_leaf_pass_style(
+    world: &World,
+    top_kind: u16,
+    frame_x: i16,
+    frame_y: i16,
+    ground: u16,
+    x: i32,
+) -> (i32, i32) {
+    let (frame, pass_style, _height_add) =
+        tree::tree_leaf(world, x, top_kind, frame_x, frame_y, ground);
+    (frame, pass_style)
 }
 
 #[cfg(test)]
