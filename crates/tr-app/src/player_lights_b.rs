@@ -73,10 +73,12 @@
 //!   `WingFrame`'s `flag = wingsLogic != wings` (`:29470`) folds false and the
 //!   wing-28 `!flag` gate is always open; the merman `wings = 0` clear
 //!   (`:25581`) is an unported swim-visual sibling.
-//! * `noMelee`/`noUseGraphic` have no `ItemDef` fields — the phase-blade gate
-//!   reduces to the 18-kind list (all 18 are `noMelee = noUseGraphic = false`,
-//!   verified per-case in `Item.cs`) and the Chillet swing gate reads the
-//!   `melee` class flag. The swing lights read the useStyle-1 hitbox
+//! * The generated `ItemDef` carries `no_melee`/`no_use_graphic`
+//!   (`item::no_melee`/`item::no_use_graphic`, the G3-1/G3-9 columns): the
+//!   phase-blade gate reduces to the 18-kind list (all 18 are
+//!   `noUseGraphic = false`, verified per-case in `Item.cs`) and the Chillet
+//!   swing gate reads all three flags (`melee && !noMelee && !noUseGraphic`).
+//!   The swing lights read the useStyle-1 hitbox
 //!   (`melee_swing.rs`); the useStyle-3 spear rect is that module's documented
 //!   out-of-scope branch. The swing `itemLocation`'s `mountOffset` IS carried
 //!   (`HeightOffsetHitboxCenter` = `mount.PlayerOffsetHitbox`, `:42846` →
@@ -447,15 +449,15 @@ pub(crate) fn chillet_swing_light(
         return None;
     }
     let def = crate::registry::get(kind)?;
-    // `sItem.melee && !noMelee && !noUseGraphic` — the port reads the melee
-    // class flag (noMelee/noUseGraphic have no ItemDef fields, module docs).
-    // C# has NO useStyle predicate (`:45028`): ANY held melee item lights
+    // `sItem.melee && !noMelee && !noUseGraphic` (`:45028`) — all three are
+    // generated `ItemDef` columns (`item::no_melee`/`item::no_use_graphic`,
+    // G3-1/G3-9). C# has NO useStyle predicate: ANY held melee item lights
     // while mounted. The rect below stays the useStyle-1 `melee_hitbox` for
     // every style — the true useStyle-3/5 spear/thrust `itemRectangle.Center`
     // needs the unported use-style rect (`melee_swing.rs` out-of-scope branch),
     // so non-style-1 weapons light at the broadsword-arc centre (approximation,
     // the light was previously omitted entirely).
-    if !def.melee {
+    if !def.melee || crate::item::no_melee(kind) || crate::item::no_use_graphic(kind) {
         return None;
     }
     let loc = swing_placement(p, kind, frame_w, frame_h)?;
