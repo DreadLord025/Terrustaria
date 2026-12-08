@@ -15784,13 +15784,28 @@ impl Projectile {
         self.pos += self.vel;
     }
 
+    /// Test-facing entry for the aiStyle-67 arm: the pool feeds the visual
+    /// clock and the 831 gem count through `ai_freaking_pirates_inner`; the
+    /// pool-only tests tick at the `0.0` / `(0, 0)` defaults (the
+    /// `set_time_for_visuals` / `set_tiger_gem_counts` docs).
+    #[cfg(test)]
+    fn ai_freaking_pirates(
+        &mut self,
+        world: &World,
+        player: Option<&mut crate::player::Player>,
+        npcs: &[Npc],
+        rng: &mut dyn tr_core::loot::DropRng,
+    ) {
+        self.ai_freaking_pirates_inner(world, player, npcs, rng, 0.0, (0, 0));
+    }
+
     /// `AI_067_FreakingPirates` (`Projectile.cs:49121-51201`) вЂ” the aiStyle-67
     /// skeleton, ported for the Pirate Staff trio (393/394/395, the `flag`
-    /// branch) and the Vampire Frog (758, `flag2`). The other 12 types stay
-    /// deferred (the dispatch gates them): the Storm Tigers 833-835 (`flag3`,
-    /// the `AI_067_TigerSpecialAttack` chain `:49034-49119`), the Flinx 951
-    /// (`flag5`), the Mushroom Boi 1022 (`flag6`, the 1044 spore + the
-    /// `GetChaseResults` leap), the Cob Whip 1036 (`flag7`), the Cattiva pair
+    /// branch), the Vampire Frog (758, `flag2`), the Storm Tigers 833-835
+    /// (`flag3`, the `AI_067_TigerSpecialAttack` chain `:49034-49119`) and the
+    /// Cob Whip 1036 (`flag7`). The other 10 types stay deferred (the dispatch
+    /// gates them): the Flinx 951 (`flag5`), the Mushroom Boi 1022 (`flag6`,
+    /// the 1044 spore + the `GetChaseResults` leap), the Cattiva pair
     /// 1093/1112 (`flag8`, the `TryAssigningHelp` smart-cursor mining), the
     /// Clay Pot 1118 (`flag9`) and the five pets 500/653/1018/1056/1090.
     ///
@@ -15803,15 +15818,18 @@ impl Projectile {
     /// (`Next(580,583)` or two `Next(11,14)`), the frog idle frame's
     /// `Next(50)` (only when the counter reaches 28, the `&&` short-circuit
     /// of `:51037`) and the pirate idle burst's per-tick `Next(900,1200)`
-    /// comparison + its `Next(580,583)` gore roll on reset.
-    fn ai_freaking_pirates(
+    /// comparison + its `Next(580,583)` gore roll on reset, and the tiger
+    /// special attack's per-pick `Next(list.Count)` draws (the helper doc).
+    fn ai_freaking_pirates_inner(
         &mut self,
         world: &World,
         mut player: Option<&mut crate::player::Player>,
         npcs: &[Npc],
         rng: &mut dyn tr_core::loot::DropRng,
+        time_for_visuals: f32,
+        gem_counts: (i32, i32),
     ) {
-        // `:49124-49133` вЂ” the family flags; only `flag`/`flag2` are ported.
+        // `:49124-49133` вЂ” the family flags; flag/flag2/flag3 and the 1036 arm are ported.
         let flag = matches!(self.kind, ONE_EYED_PIRATE | SOULSCOURGE_PIRATE | PIRATE_CAPTAIN);
         let flag2 = self.kind == VAMPIRE_FROG;
         let num = 0.4f32;
@@ -15892,6 +15910,29 @@ impl Projectile {
                 // `Dust.NewDust(..., 269)` body + the velocity nudge: the
                 // dust layer's (skipped), the gate draw is kept.
             }
+            // `:49294-49314` - the owner-local special-attack timer (the
+            // `Main.myPlayer == owner` gate folds to the local player channel):
+            // an empty scan arms the 10-tick retry, a fired chain the kind's
+            // cooldown (834 -> 300, 835 -> 240, 833 -> 360).
+            if self.local_ai[0] <= 0.0 {
+                let num6 = match self.kind {
+                    STORM_TIGER_2 => 300,
+                    STORM_TIGER_3 => 240,
+                    _ => 360,
+                };
+                if self.damage != 0 {
+                    let fired = self.tiger_special_attack(
+                        world,
+                        npcs,
+                        player.as_deref(),
+                        gem_counts,
+                        rng,
+                    );
+                    self.local_ai[0] = if fired { num6 as f32 } else { 10.0 };
+                }
+            } else {
+                self.local_ai[0] -= 1.0;
+            }
         }
         // `:49388-49404` — the state-4 pounce cooldown: velocity pin, the
         // 833 frame 9 / 834-835 frame 11, the `ai[1]` countdown and the early
@@ -15928,8 +15969,16 @@ impl Projectile {
         let mut num9 = 0;
         let mut num10 = 15;
         let mut attack_target = -1i32;
-        let flag14 = true;
+        let mut flag14 = true;
         let flag15 = self.ai[0] == 5.0;
+        // `:49568-49574` - the Cob Whip spider's bite length, friendly damage
+        // and the disabled proximity bite.
+        if self.kind == COB_WHIP_SPIDER {
+            num10 = 5;
+            num9 = 0;
+            flag14 = false;
+            self.friendly = true;
+        }
         // `:49585-49590` вЂ” the frog attacks friendly, 20-tick bites, 60-tick
         // cooldown.
         if flag2 {
@@ -15937,17 +15986,96 @@ impl Projectile {
             num10 = 20;
             num9 = 60;
         }
+        // `:49591-49596` - the Tigers attack friendly with the owner's
+        // gem-boosted damage and never bite on proximity.
+        if flag3 {
+            flag14 = false;
+            self.friendly = true;
+            self.original_damage = p.highest_storm_tiger_gem_original_damage;
+        }
         // `:49607-49632` вЂ” the target search window.
         let mut flag16 = self.ai[0] == 0.0;
+        if flag3 && flag15 {
+            flag16 = true;
+        }
         if flag {
             flag16 = self.ai[0] == 0.0 || self.ai[0] == 5.0;
         }
         if flag16 & flag13 {
             // `:49631` вЂ” `skipIfCannotHitWithOwnBody: true`, the custom
             // elimination check is the always-true stub (`:49029-49032`),
-            // `respectOwnerTarget: true`.
-            attack_target =
-                self.minion_find_target_in_range(world, npcs, player.as_deref(), num2, true, true);
+            // `respectOwnerTarget: true` is false for the Cob Whip spider.
+            let respect_owner_target = self.kind != COB_WHIP_SPIDER;
+            attack_target = self.minion_find_target_in_range(
+                world,
+                npcs,
+                player.as_deref(),
+                num2,
+                true,
+                respect_owner_target,
+            );
+        }
+        // `:49641-49708` - the Tigers' state-5 pounce: latch onto the target,
+        // climb toward its top (the 15-row air scan) and hop, then return.
+        if flag3 && flag15 {
+            if attack_target >= 0 {
+                let n = &npcs[attack_target as usize];
+                if !self.is_in_range_of_me_or_my_owner(world, n, num2, player.as_deref()) {
+                    self.ai[0] = 0.0;
+                    self.ai[1] = 0.0;
+                    return;
+                }
+                let num5 = 15;
+                let point_x = (n.x / TILE_PX) as i32;
+                let point_y = (n.y / TILE_PX) as i32;
+                let mut num11 = 0;
+                while num11 < num5 {
+                    let tile = world.tile(point_x, point_y + num11);
+                    if tile.is_none() || tile.is_some_and(|t| t.active()) {
+                        break;
+                    }
+                    num11 += 1;
+                }
+                if num11 < num5 / 2 {
+                    self.ai[0] = 0.0;
+                    self.ai[1] = 0.0;
+                    return;
+                }
+                let hb = tr_core::whip::Rect::new(
+                    self.pos.x as i32,
+                    self.pos.y as i32,
+                    self.w as i32,
+                    self.h as i32,
+                );
+                let (nw, nh) = n.size();
+                let nhb = tr_core::whip::Rect::new(n.x as i32, n.y as i32, nw as i32, nh as i32);
+                if hb.intersects(nhb) && self.vel.y >= 0.0 {
+                    self.vel.y = -8.0;
+                    self.vel.x = (self.direction * 10) as f32;
+                }
+                // `:49683` - the cosine bob (`num14`/`num15` are both 40).
+                let mut num16 =
+                    ((time_for_visuals as f64 / 40.0) * 6.2831854820251465).cos() as f32;
+                if num16 > 0.0 {
+                    num16 *= -1.0;
+                }
+                let top = Vec2::new(n.x, n.y + num16 * 40.0);
+                let my_center = self.pos + Vec2::new(self.w * 0.5, self.h * 0.5);
+                let mut vector5 = top - my_center;
+                if vector5.length() > 20.0 {
+                    vector5 = safe_normalize(vector5) * 20.0;
+                }
+                self.vel = move_towards(self.vel, vector5, 4.0);
+                self.frame = 8;
+                if flag4 {
+                    self.frame = 10;
+                }
+                self.rot += 0.6 * self.sprite_direction as f32;
+            } else {
+                self.ai[0] = 0.0;
+                self.ai[1] = 0.0;
+            }
+            return;
         }
         // `:49742-49953` вЂ” state 1: fly back to the owner.
         if self.ai[0] == 1.0 {
@@ -16203,6 +16331,39 @@ impl Projectile {
                     self.ai[1] = num10 as f32;
                     self.direction = if vector6.x - my_center.x > 0.0 { 1 } else { -1 };
                 }
+                // `:50232-50259` - the Tigers' pursuit bounce: hop at a target
+                // whose top column is buried, else a vertical contact bounce.
+                if flag3 {
+                    let num5 = 15;
+                    let point_x = (n.x / TILE_PX) as i32;
+                    let point_y = (n.y / TILE_PX) as i32;
+                    let mut num38 = 0;
+                    while num38 < num5 {
+                        let tile2 = world.tile(point_x, point_y + num38);
+                        if tile2.is_none() || tile2.is_some_and(|t| t.active()) {
+                            break;
+                        }
+                        num38 += 1;
+                    }
+                    if num38 >= num5 {
+                        self.ai[0] = 5.0;
+                        self.ai[1] = 0.0;
+                        self.net_update = true;
+                        return;
+                    }
+                    let hb = tr_core::whip::Rect::new(
+                        self.pos.x as i32,
+                        self.pos.y as i32,
+                        self.w as i32,
+                        self.h as i32,
+                    );
+                    let (nw, nh) = n.size();
+                    let nhb = tr_core::whip::Rect::new(n.x as i32, n.y as i32, nw as i32, nh as i32);
+                    if hb.intersects(nhb) && self.vel.y >= 0.0 {
+                        self.vel.y = -4.0;
+                        self.vel.x = (self.direction * 10) as f32;
+                    }
+                }
             }
             // `:50261-50269` вЂ” the frog stands off 20 px behind its aim.
             if flag2 {
@@ -16211,7 +16372,7 @@ impl Projectile {
             }
         }
         // `:50271-50300` вЂ” idle and far from the owner: fly back.
-        if self.ai[0] == 0.0 && attack_target < 0 {
+        if self.ai[0] == 0.0 && attack_target < 0 && self.kind != COB_WHIP_SPIDER {
             let my_center = self.pos + Vec2::new(self.w * 0.5, self.h * 0.5);
             let vector7 = player_center - my_center;
             let mut flag18 = false;
@@ -16342,6 +16503,9 @@ impl Projectile {
                 if flag {
                     flag21 = false;
                 }
+                if self.kind == COB_WHIP_SPIDER {
+                    flag21 = false;
+                }
                 if flag2 && attack_target == -1 {
                     flag21 = false;
                 }
@@ -16365,6 +16529,10 @@ impl Projectile {
                         flag19 = true;
                     }
                 }
+            }
+            // `:50601-50604` - the Cob Whip spider jumps whenever it moves.
+            if self.kind == COB_WHIP_SPIDER && self.vel.x != 0.0 {
+                flag19 = true;
             }
             // `:50605` вЂ” the step-up.
             let mut pos = [self.pos.x, self.pos.y];
@@ -16495,6 +16663,30 @@ impl Projectile {
                 }
             }
             self.sprite_direction = self.direction;
+            // `:50768-50798` - the Cob Whip spider's walk frames: mirrored
+            // facing, rotation 0, a 4-tick 0..projFrames walk, frame 1 airborne.
+            if self.kind == COB_WHIP_SPIDER {
+                self.sprite_direction = -self.direction;
+                self.rot = 0.0;
+                if self.vel.y == 0.0 {
+                    if self.vel.x == 0.0 {
+                        self.frame_counter = 0;
+                        self.frame = 0;
+                    } else {
+                        self.frame_counter += 1;
+                        if self.frame_counter > 4 {
+                            self.frame_counter = 0;
+                            self.frame += 1;
+                        }
+                        if self.frame >= proj_frames(self.kind) as i32 {
+                            self.frame = 0;
+                        }
+                    }
+                } else {
+                    self.frame_counter = 0;
+                    self.frame = 1;
+                }
+            }
             // `:50897-50932` вЂ” the pirates' walk frames 0-3 / fall frame 14.
             if flag {
                 self.rot = 0.0;
@@ -32089,10 +32281,12 @@ impl ProjectilePool {
     }
 
     /// `Player.GetBannerBuffEffect(int bannerType, out effect)`
-    /// (`Player.cs:20483-20492`) over the pool's banner snapshot: the classic
+    /// (`Player.cs:20483-20492`) over the pool's banner snapshot: the
     /// `(DamageDealt, DamageReceived)` pair when the banner stands, `None`
-    /// otherwise. The classic `BannerEffect(1f)` sample is the port's
-    /// 1.5/0.75 pair (`tr_core::bestiary`).
+    /// otherwise. The ten DD2 banners carry `BannerEffect.Reduced` (0.2) —
+    /// `1.1/0.9167` at the Classic sample — and every other banner the
+    /// default `BannerEffect(1f)` `1.5/0.75`
+    /// (`ItemID.cs:23-31,1301-1302`, `tr_core::bestiary::banner_effect_classic`).
     fn banner_buff_for(&self, banner: i32) -> Option<(f32, f32)> {
         if banner <= 0 {
             return None;
@@ -32101,12 +32295,7 @@ impl ProjectilePool {
             .get(banner as usize)
             .copied()
             .filter(|b| *b)
-            .map(|_| {
-                (
-                    tr_core::bestiary::BANNER_DAMAGE_DEALT,
-                    tr_core::bestiary::BANNER_DAMAGE_RECEIVED,
-                )
-            })
+            .map(|_| tr_core::bestiary::banner_effect_classic(banner))
     }
 
     /// `AI_156_GetIdlePosition` (`Projectile.cs:51913-51937`): the bat's
@@ -39039,6 +39228,12 @@ impl ProjectilePool {
                         // pair / Clay Pot 1118 stay gated (the smart-cursor
                         // miners' intention-guesser is unported).
                         67 => {
+                            // The pool context the Tigers' special-attack timer
+                            // and state-5 cosine need (the `set_tiger_gem_counts`
+                            // / `set_time_for_visuals` docs); copied ahead of the
+                            // slot borrow.
+                            let time_for_visuals = self.time_for_visuals;
+                            let gem_counts = self.tiger_gem_counts;
                             if matches!(
                                 self.slots[i].kind,
                                 ONE_EYED_PIRATE | SOULSCOURGE_PIRATE | PIRATE_CAPTAIN
@@ -39046,11 +39241,13 @@ impl ProjectilePool {
                                     | STORM_TIGER_1 | STORM_TIGER_2 | STORM_TIGER_3
                                     | COB_WHIP_SPIDER
                             ) {
-                                self.slots[i].ai_freaking_pirates(
+                                self.slots[i].ai_freaking_pirates_inner(
                                     world,
                                     player.as_deref_mut(),
                                     &npcs[..],
                                     rng,
+                                    time_for_visuals,
+                                    gem_counts,
                                 );
                                 // `HandleMovement`'s pirate half — the
                                 // manual fall-through collision + integrate
