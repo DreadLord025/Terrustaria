@@ -1101,7 +1101,9 @@ fn temple_bounds(world: &World, rooms: &[TempleRoom]) -> Bounds {
         bottom: 20,
     };
     for room in rooms {
-        if room.rect.w == 0 || room.rect.h == 0 {
+        // `WorldGen.cs:33794`: the C# only unions a room whose origin AND
+        // extent are all nonzero (`X != 0 && Y != 0 && Width != 0 && Height != 0`).
+        if room.rect.x == 0 || room.rect.y == 0 || room.rect.w == 0 || room.rect.h == 0 {
             continue;
         }
         b.left = b.left.min(room.rect.x);
@@ -1162,11 +1164,17 @@ pub(crate) fn place_temple_door(world: &mut World, x: i32, y: i32, style: i32, r
     };
     // `:59852-59858`: the up branch — j-1/j-2 clear, j-3 solid.
     if clear(world, x, y - 1) && clear(world, x, y - 2) && tile_solid_at(world, x, y - 3) {
-        return place_door(world, x, y - 1, style, rng);
+        let placed = place_door(world, x, y - 1, style, rng);
+        // `:59872`: `PlaceTile` re-frames the doorway after `PlaceDoor`.
+        crate::edit::square_tile_frame_gen_legacy(world, x, y);
+        return placed;
     }
     // `:59886-59890`: the down branch — j+1/j+2 clear, j+3 solid.
     if clear(world, x, y + 1) && clear(world, x, y + 2) && tile_solid_at(world, x, y + 3) {
-        return place_door(world, x, y + 1, style, rng);
+        let placed = place_door(world, x, y + 1, style, rng);
+        // `:59881`: `PlaceTile` re-frames the doorway after `PlaceDoor`.
+        crate::edit::square_tile_frame_gen_legacy(world, x, y);
+        return placed;
     }
     false
 }
@@ -1179,10 +1187,13 @@ fn place_door(world: &mut World, x: i32, y: i32, style: i32, rng: &mut super::Rn
     let num2 = style % 36;
     let num3 = 54 * num;
     let num4 = 54 * num2;
-    let anchored = world
-        .tile(x, y - 2)
-        .is_some_and(|t| t.active() && td::TILE_SOLID.has(t.kind))
-        && solid_tile2_at(world, x, y + 2);
+    // `WorldGen.cs:31781`: the top gate is `nactive()` (active && !inActive)
+    // and the floor is `SolidTile` (excludes `tileSolidTop`, unlike `SolidTile2`).
+    let anchored = world.tile(x, y - 2).is_some_and(|t| {
+        t.active()
+            && (t.flags & crate::tile::FLAG_INACTIVE) == 0
+            && td::TILE_SOLID.has(t.kind)
+    }) && solid_tile_at(world, x, y + 2);
     if !anchored {
         return false;
     }
@@ -1406,7 +1417,11 @@ fn place_altar(world: &mut World, x: i32, y: i32) -> bool {
     }
     for (dx, frame_x) in [(0, 0), (1, 18), (2, 36)] {
         for (dy, frame_y) in [(0, 0), (1, 18)] {
-            brick_tile_at(world, x - 1 + dx, y - 1 + dy, frame_x, frame_y);
+            // `WorldGen.cs:59473-59476`: the `PlaceTile` pre-Clear ran on the
+            // single anchor cell `(x, y)` (bottom-middle of the 3×2), not the
+            // other five body cells `Place3x2` writes (`:52171-52194`).
+            let clear = dx == 1 && dy == 1;
+            brick_tile_at(world, x - 1 + dx, y - 1 + dy, frame_x, frame_y, clear);
         }
     }
     // `PlaceTile`'s active tail (`WorldGen.cs:60255-60262`): the 226-style
@@ -1419,22 +1434,32 @@ fn place_altar(world: &mut World, x: i32, y: i32) -> bool {
 /// (`WorldGen.cs:52171-52194`) — inactive cells only, the wall and liquid
 /// are kept; the PlaceTile pre-Clear (`:59473-59476`) resets the paint and
 /// slope/half-brick on the empty cell before the write.
-fn brick_tile_at(world: &mut World, x: i32, y: i32, frame_x: i16, frame_y: i16) {
+fn brick_tile_at(world: &mut World, x: i32, y: i32, frame_x: i16, frame_y: i16, clear: bool) {
     if !in_world(world, x, y, 0) {
         return;
     }
     let i = world.index(x, y);
     if !world.tiles[i].active() {
-        let t = &mut world.tiles[i];
-        t.kind = TILE_ALTAR;
-        t.flags |= FLAG_ACTIVE;
-        t.frame_x = frame_x;
-        t.frame_y = frame_y;
-        t.set_paint(0);
-        t.flags &= !crate::tile::FLAG_FULLBRIGHT;
-        t.set_slope(0);
-        t.flags &= !crate::tile::FLAG_HALF_BRICK;
-        world.set_invisible_block(x, y, false);
+        {
+            let t = &mut world.tiles[i];
+            t.kind = TILE_ALTAR;
+            t.flags |= FLAG_ACTIVE;
+            t.frame_x = frame_x;
+            t.frame_y = frame_y;
+            if clear {
+                // The `PlaceTile` pre-Clear (`:59473-59476`) only ran on the
+                // anchor cell; the other five body cells keep their stored
+                // paint/slope/half-brick (`Place3x2` writes only
+                // active/type/frameX/frameY, `:52171-52194`).
+                t.set_paint(0);
+                t.flags &= !crate::tile::FLAG_FULLBRIGHT;
+                t.set_slope(0);
+                t.flags &= !crate::tile::FLAG_HALF_BRICK;
+            }
+        }
+        if clear {
+            world.set_invisible_block(x, y, false);
+        }
     }
 }
 
@@ -1627,7 +1652,7 @@ fn temple_spikes(world: &mut World, rooms: &[TempleRoom], b: Bounds, rng: &mut s
                             {
                                 continue;
                             }
-                            spike_cell(world, num103, num104);
+                            spike_type_cell(world, num103, num104);
                             flag6 = true;
                             if flip == 0 {
                                 spike_cell(world, num103, num104 - 1);
@@ -1705,7 +1730,7 @@ fn temple_spikes(world: &mut World, rooms: &[TempleRoom], b: Bounds, rng: &mut s
                             {
                                 continue;
                             }
-                            spike_cell(world, num110, num111);
+                            spike_type_cell(world, num110, num111);
                             flag6 = true;
                             if flip == 0 {
                                 spike_cell(world, num110 - 1, num111);
@@ -1744,14 +1769,19 @@ fn temple_spikes(world: &mut World, rooms: &[TempleRoom], b: Bounds, rng: &mut s
     let _ = b;
 }
 
-/// The spike write — `type = 232` on the floor tile plus the alternating
-/// neighbour (`WorldGen.cs:34116-34137` / `:34187-34208`): the floor cell
-/// keeps its stored frames (the C# writes only `type`), the neighbour gets
-/// `active(true)` alongside. The drunk-world second row is W4-d108's scope.
-/// The spike write — `type = 232; active(true)` on the floor tile plus the
-/// alternating neighbour (`WorldGen.cs:34116-34142` / `:34187-34213`); the
-/// drunk-world second row/column lands with the `drunk` gate at the four
-/// call sites (W4-d108 / M5-SEED).
+/// The primary spike write (`WorldGen.cs:34116` / `:34187`): `type = 232`
+/// only — the floor cell is already active (`SolidTile` gates the loop), so
+/// the C# leaves its activity untouched.
+fn spike_type_cell(world: &mut World, x: i32, y: i32) {
+    if !in_world(world, x, y, 0) {
+        return;
+    }
+    world.tiles[world.index(x, y)].kind = 232;
+}
+
+/// The alternating neighbour spike write (`WorldGen.cs:34120-34136` /
+/// `:34191-34207`): `type = 232` plus `active(true)`. The drunk-world second
+/// row/column lands with the `drunk` gate at the call sites (W4-d108 / M5-SEED).
 fn spike_cell(world: &mut World, x: i32, y: i32) {
     if !in_world(world, x, y, 0) {
         return;
