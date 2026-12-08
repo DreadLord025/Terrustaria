@@ -4223,8 +4223,8 @@ impl App {
     }
 
     /// `Main.CanPauseGame` (`Main.cs:17315-17327`) — the in-game pause gate's
-    /// condition. netMode is always 0 in the port (single-player), so the C#'s
-    /// `if (netMode == 0)` wrapper is dropped and the body runs as written:
+    /// condition. The C# wraps the body in `if (netMode == 0)`; a Host/Client
+    /// returns false here (the world keeps updating).
     ///
     /// - unconditional arms: the in-game options window (`ingameOptionsWindow`)
     ///   and the `InGameUI` overlay states — the achievements menu ports to
@@ -4240,6 +4240,11 @@ impl App {
     ///
     /// Nothing here draws or rolls RNG: the pause removes phases, adds none.
     pub(crate) fn can_pause_game(&self) -> bool {
+        // `Main.cs:17315-17317` — the whole body is inside `if (netMode == 0)`;
+        // a Host/Client never returns true (its world keeps updating).
+        if !matches!(self.net, NetRole::Off) {
+            return false;
+        }
         // `flag |= ingameOptionsWindow | (InGameUI.IsVisible && (…ManageControlsMenu || …AchievementsMenu))`
         // (`Main.cs:17320`). The bestiary is an `InGameUI` state too
         // (`IngameFancyUI.OpenUIState(Main.BestiaryUI)` →
