@@ -401,11 +401,14 @@ pub fn draw(
                 // The projectile pool carries no per-kind width table (the
                 // draw reads the sheet frame); the 16 px hitbox stand-in is
                 // the port's recorded convention (`projectile.rs:10318`).
+                // The facing is `Projectile.direction` (`EmoteBubble.cs:248-249`
+                // reads `anchor.entity.direction`), not a velocity sign: 0
+                // keeps the 0.75*w shift at zero and still flips (`0 != -1`).
                 2 => projectiles
                     .slots()
                     .get(b.anchor_index as usize)
                     .filter(|p| p.active)
-                    .map(|p| (p.pos.x, p.pos.y, 16.0, if p.vel.x >= 0.0 { 1 } else { -1 })),
+                    .map(|p| (p.pos.x, p.pos.y, 16.0, p.direction)),
                 _ => None,
             };
             let Some((ex, ey, ew, ef)) = resolved else {
