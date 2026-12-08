@@ -625,22 +625,68 @@ impl AchievementManager {
 
     /// `AchievementsHelper.HandleSpecialEvent(player, eventID)`
     /// (`AchievementsHelper.cs:282-380`) — the `whoAmI != Main.myPlayer`
-    /// head folds (the port's single player). The ported arms: 9
-    /// (VEHICULAR_MANSLAUGHTER "Hit", the minecart-on-NPC kill — its
-    /// damage site is not ported yet, see the I10-6 note), 24 (the 5043
-    /// favor use, `:367-369` — GAIN_TORCH_GODS_FAVOR's "Use", W4-f33) and
-    /// 27 (PURIFY_ENTIRE_WORLD "Do", the Dryad purity report — `Main.cs:
-    /// 40274-40277`; the report itself is unported). An unknown id is a
-    /// no-op like the C# switch's missing default. The `Main.netMode`
-    /// fan-outs (`:1-2`'s TOPPED_OFF double-check reads statLifeMax/
-    /// statManaMax) arrive with their own systems.
+    /// head folds (the port's single player). Every arm of the C# switch
+    /// (`:288-379`) is ported here except ids 1/2 (STAR_POWER / GET_A_LIFE):
+    /// those need the player's `statLifeMax`/`statManaMax` for the TOPPED_OFF
+    /// double-check and live in [`Self::handle_special_event_life_mana`]
+    /// (`:290-303`). An unknown id is a no-op like the C# switch's missing
+    /// default; the Life Crystal's id 0 has no C# arm either. Several arms
+    /// (6, 9, 17, 20-22 …) still have no production caller — their trigger
+    /// sites are separate systems (I10-6 note), but the arm table itself is
+    /// complete.
     pub fn handle_special_event(&mut self, event_id: i32) -> Option<&'static str> {
         match event_id {
-            // `AchievementsHelper.cs:325-327` (case 9).
+            // `AchievementsHelper.cs:304-306` (case 3).
+            3 => self.complete_condition("NOT_THE_BEES", "Use"),
+            // `:307-309` (case 4).
+            4 => self.complete_condition("WATCH_YOUR_STEP", "Hit"),
+            // `:310-312` (case 6) — the 9-minion summon; the minion hook that
+            // calls this id is not ported yet (I10-6).
+            6 => self.complete_condition("YOU_AND_WHAT_ARMY", "Spawn"),
+            // `:313-315` (case 5).
+            5 => self.complete_condition("RAINBOWS_AND_UNICORNS", "Use"),
+            // `:316-318` (case 7).
+            7 => self.complete_condition("THROWING_LINES", "Use"),
+            // `:319-321` (case 17).
+            17 => self.complete_condition("FLY_A_KITE_ON_A_WINDY_DAY", "Use"),
+            // `:322-324` (case 8).
+            8 => self.complete_condition("LUCKY_BREAK", "Hit"),
+            // `:325-327` (case 9).
             9 => self.complete_condition("VEHICULAR_MANSLAUGHTER", "Hit"),
-            // `AchievementsHelper.cs:376-377` (case 27).
-            27 => self.complete_condition("PURIFY_ENTIRE_WORLD", "Do"),
+            // `:328-330` (case 10).
+            10 => self.complete_condition("ROCK_BOTTOM", "Reach"),
+            // `:331-333` (case 11).
+            11 => self.complete_condition("INTO_ORBIT", "Reach"),
+            // `:334-336` (case 12).
+            12 => self.complete_condition("WHERES_MY_HONEY", "Reach"),
+            // `:337-339` (case 13).
+            13 => self.complete_condition("JEEPERS_CREEPERS", "Reach"),
+            // `:340-342` (case 14).
+            14 => self.complete_condition("ITS_GETTING_HOT_IN_HERE", "Reach"),
+            // `:343-345` (case 15).
+            15 => self.complete_condition("FUNKYTOWN", "Reach"),
+            // `:346-348` (case 16).
+            16 => self.complete_condition("I_AM_LOOT", "Peek"),
+            // `:349-351` (case 18).
+            18 => self.complete_condition("FOUND_GRAVEYARD", "Reach"),
+            // `:352-354` (case 19).
+            19 => self.complete_condition("GO_LAVA_FISHING", "Do"),
+            // `:355-357` (case 20).
+            20 => self.complete_condition("TALK_TO_NPC_AT_MAX_HAPPINESS", "Do"),
+            // `:358-360` (case 21).
+            21 => self.complete_condition("PET_THE_PET", "Do"),
+            // `:361-363` (case 22).
+            22 => self.complete_condition("FIND_A_FAIRY", "Do"),
+            // `:364-366` (case 23).
+            23 => self.complete_condition("DIE_TO_DEAD_MANS_CHEST", "Do"),
+            // `:367-369` (case 24).
             24 => self.complete_condition("GAIN_TORCH_GODS_FAVOR", "Use"),
+            // `:370-372` (case 25).
+            25 => self.complete_condition("DRINK_BOTTLED_WATER_WHILE_DROWNING", "Use"),
+            // `:373-375` (case 26).
+            26 => self.complete_condition("PLAY_ON_A_SPECIAL_SEED", "Do"),
+            // `:376-378` (case 27).
+            27 => self.complete_condition("PURIFY_ENTIRE_WORLD", "Do"),
             _ => None,
         }
     }
