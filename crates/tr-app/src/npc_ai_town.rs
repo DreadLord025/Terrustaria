@@ -516,6 +516,54 @@ pub struct TownKindStats {
     pub def_defense: i32,
 }
 
+/// `Main.Difficulty` (`Main.cs:2702-2728`) sampled through
+/// `GameDifficultyData.TownNPCDamageMultiplier`
+/// (`DataStructures/GameDifficultyData.cs:88`; the `LinearCurve.Sample`
+/// walk at `:35-55`): Journey (0.5) -> 2, Classic (1) -> 1, Expert (2) ->
+/// 1.5, Legendary (4) -> 2, interpolated linearly. `World::game_mode` is
+/// `Main.GameMode` (0 Classic / 1 Expert / 2 Master / 3 Journey);
+/// `Main.Difficulty` special-cases only modes 1 and 2, so a Journey world
+/// reads Classic here (the Journey difficulty slider is unported), and
+/// `Main.getGoodWorld` (`WorldGen.cs:11118` — the For-the-Worthy seed,
+/// `SeedFlags::FOR_THE_WORTHY`) adds 1 to the level.
+fn town_npc_damage_multiplier(world: &World) -> f32 {
+    let mut difficulty = 1.0_f32; // GameDifficultyLevel.Classic (`GameDifficultyLevel.cs:18`)
+    if world.game_mode == 1 {
+        difficulty = 2.0; // GameDifficultyLevel.Expert (`:19`)
+    } else if world.game_mode == 2 {
+        difficulty = 3.0; // GameDifficultyLevel.Master (`:20`)
+    }
+    if world
+        .seeds
+        .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
+    {
+        difficulty += 1.0; // `Main.getGoodWorld` (`Main.cs:2721-2724`)
+    }
+    // `TownNPCDamageMultiplier.Sample(difficulty)` — the C# `LinearCurve`
+    // (input, output) keys in ascending order (`GameDifficultyData.cs:35-55`).
+    const KEYS: [(f32, f32); 4] = [
+        (0.5, 2.0), // Journey
+        (1.0, 1.0), // Classic
+        (2.0, 1.5), // Expert
+        (4.0, 2.0), // Legendary
+    ];
+    let mut key = KEYS[0];
+    let mut key2 = key;
+    for k in KEYS {
+        key2 = k;
+        if difficulty <= key2.0 {
+            break;
+        }
+        key = key2;
+    }
+    let span = key2.0 - key.0;
+    let rise = key2.1 - key.1;
+    if span == 0.0 {
+        return key.1;
+    }
+    (difficulty - key.0) * rise / span + key.1
+}
+
 /// `GameDifficultyData.TownNPCDamageMultiplier`
 /// (`DataStructures/GameDifficultyData.cs:88`): Journey 2 / Classic 1 /
 /// Expert 1.5 / Legendary 2. `GetAttackDamage_ForTownNPC`
@@ -781,8 +829,9 @@ impl TownEnvFlags {
     /// live feeder and the per-NPC `town_storming`/`town_party_up` stamps
     /// override them), the live `Main.dungeonX/Y` (`World.dungeon_x/y`,
     /// the Old Man's home, `NPC.cs:53351`), the host net path and the
-    /// Classic damage multiplier. `expert_mode` is the session player's
-    /// buff mirror (`Main.expertMode`'s standing-in, the b3 feeder's
+    /// difficulty-sampled town-NPC damage multiplier (`Main.Difficulty`
+    /// through `TownNPCDamageMultiplier`). `expert_mode` is the session
+    /// player's buff mirror (`Main.expertMode`'s standing-in, the b3 feeder's
     /// `player.buffs.expert_mode` read).
     ///
     /// FEEDER-CANONICAL (W4-g90 retire, the b3 receipt — research/135
@@ -829,7 +878,7 @@ impl TownEnvFlags {
             only_shimmer_ocean: false,
             // `Main.xMas` (`Main.cs:609`): the resolved season flag.
             x_mas: world.xmas,
-            town_damage_multiplier: 1.0,
+            town_damage_multiplier: town_npc_damage_multiplier(world),
             downed_slime_king: world.downed_slime_king,
             downed_boss1: world.downed_eoc,
             downed_deerclops: world.downed_deerclops,
@@ -2303,7 +2352,7 @@ pub fn town_shimmer_step(
             .contains(tr_core::seeds::MicroSeedFlags::WORLD_IS_INFECTED),
         only_shimmer_ocean: false,
         x_mas: false,
-        town_damage_multiplier: 1.0,
+        town_damage_multiplier: town_npc_damage_multiplier(world),
         downed_slime_king: world.downed_slime_king,
         downed_boss1: world.downed_eoc,
         downed_deerclops: world.downed_deerclops,
