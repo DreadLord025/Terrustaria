@@ -236,7 +236,10 @@ pub fn find_frame_kind_extra10(vanilla_type: i16) -> Option<FindFrameExtra10Kind
 pub struct FrameState {
     /// `frame.Y / num` — the sheet row.
     pub row: u32,
-    /// `NPC.frameCounter`.
+    /// `NPC.frameCounter` — the C# field is a `double` (`NPC.cs:6485`);
+    /// the port stores the repo-wide f32 `Npc.frame_counter` (the
+    /// existing `npc.rs` convention), so a fractional accumulator can
+    /// cross a band one tick either side of the C# double sum.
     pub counter: f32,
     /// `NPC.spriteDirection` (±1).
     pub sprite_dir: i32,
@@ -583,11 +586,15 @@ pub fn find_frame_extra10(kind: FindFrameExtra10Kind, s: &mut FrameState, i: &Fr
         // `(int)((ai[0]-99-15)/7 + 10)` 10-12 climb, else row 1;
         // the counter is NEVER touched in the attack. WALK (else,
         // `:69759-69771`): the `frameCounter + (double)(|velocity|
-        // * 0.1f) + 1.0` accumulator (`:69761` — the C# promotes
-        // the f32 Length product to double for the add; the port
-        // keeps the f32 counter, the wave-B precedent — at these
-        // magnitudes the >= 8 cadence compares identically), the
-        // >= 8 step over rows 0..3 with the >= 4 wrap
+        // * 0.1f) + 1.0` accumulator (`:69761`). `velocity.Length()`
+        // is XNA's `(float)Math.Sqrt(X*X + Y*Y)` — the dot product in
+        // float, the sqrt in double, the f32 cast — then the C# adds
+        // the f32 product to its `double` counter (`NPC.cs:6485`).
+        // The port keeps the repo-wide f32 `Npc` counter (the wave-B
+        // `npc.rs` convention), so a boundary tick can differ from
+        // the C# double sum by one tick; the sqrt itself is the exact
+        // XNA form, not `hypot`.
+        // Then the >= 8 step over rows 0..3 with the >= 4 wrap
         // (`:69762-69770`). No sprite/rotation write.
         FindFrameExtra10Kind::SandElemental => {
             if i.ai0 > 0.0 {
@@ -606,7 +613,11 @@ pub fn find_frame_extra10(kind: FindFrameExtra10Kind, s: &mut FrameState, i: &Fr
                 }
             } else {
                 // `:69761-69770`.
-                s.counter += i.vx.hypot(i.vy) * 0.1 + 1.0;
+                // `:69761` — `velocity.Length()` is XNA's
+                // `(float)Math.Sqrt(X*X + Y*Y)` (the float dot, the
+                // double sqrt, the f32 cast), then `* 0.1f`.
+                let length = f64::from(i.vx * i.vx + i.vy * i.vy).sqrt() as f32;
+                s.counter += length * 0.1 + 1.0;
                 if s.counter >= 8.0 {
                     s.row += 1;
                     s.counter = 0.0;

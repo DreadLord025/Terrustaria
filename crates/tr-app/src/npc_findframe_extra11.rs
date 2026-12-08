@@ -208,8 +208,10 @@ pub struct FrameState {
     /// `frame.Y / num` — the sheet row.
     pub row: u32,
     /// `NPC.frameCounter` (the C# field is a `double`, `NPC.cs:6485`;
-    /// the port's f32 is the existing `npc.rs` convention — the
-    /// integer accumulators here are exact in both).
+    /// the port's f32 is the existing `npc.rs` convention). The
+    /// `++counter` arms are exact in both, but the `|vx|`
+    /// accumulators (550/552-557/561-563) can cross a band one tick
+    /// either side of the C# double sum.
     pub counter: f32,
     /// `NPC.spriteDirection` (±1).
     pub sprite_dir: i32,
