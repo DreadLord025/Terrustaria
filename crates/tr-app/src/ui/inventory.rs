@@ -1463,14 +1463,15 @@ pub fn draw(
         // The port latches the same flag in `ingame_options::refresh_button`
         // from `hud_screen_size`/`main_m_h`/the row count; the inventory draw
         // does not receive it, so re-derive it here from this frame's identical
-        // `screen`/`m_h`/`extra` inputs (the inventory path is never the dead
-        // or options-open branch, and `PushEquipmentAreaUp` is unmodelled =
-        // `false`, matching the frame pass).
+        // `screen`/`m_h`/`extra`/`dead` inputs. Opening the options window
+        // closes the inventory (`IngameOptions::open` clears `inventory_open`),
+        // and `PushEquipmentAreaUp` is unmodelled = `false`; both match the
+        // frame pass, so this mirrors it exactly.
         let mut last_row = (BASE_ACCESSORY_SLOTS + extra.count() - 1) as usize;
         let (_pos, settings_pushed_to_side) = super::ingame_options::settings_button_pos(
             screen,
             m_h,
-            false,
+            player.is_some_and(|p| p.dead),
             false,
             extra.count(),
             false,
