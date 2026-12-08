@@ -43,14 +43,13 @@
 //! RNG contract (the `UpdateProjectiles` stream): the alpha-0 burst's
 //! per-dust `Next(2,4)`/`Next(-10,11)`×2 + `Dust.NewDust`'s six draws
 //! (`Dust.cs:170-190`: `Next(width-4)`, `Next(height-4)`, `Next(-20,21)`×2,
-//! `Next(3)`, `Next(-20,21)`) + `Next(8)` (`:32296-32317`), and the
-//! `ai[0] >= 60` per-tick dust's `Next(1,3)`/`Next(-10,11)`×2 + the same
-//! six `NewDust` draws + `Next(2)` (`:32327-32343`). Dust-only, consumed in
-//! order. The spawn itself draws nothing.
+//! `Next(3)`, `Next(-20,21)`) + the type-228 family draw (`:216`,
+//! `Next(-10,6)`) + `Next(8)` (`:32296-32317`), and the `ai[0] >= 60`
+//! per-tick dust's `Next(1,3)`/`Next(-10,11)`×2 + the same six `NewDust`
+//! draws + the same family draw + `Next(2)` (`:32327-32343`). Dust-only,
+//! consumed in order. The spawn itself draws nothing.
 //!
 //! Code-only round (W4-d9): the witness tests below are WRITTEN NOT RUN.
-
-#![allow(dead_code)] // wiring deferred (W4-d9, code-only mode)
 
 use std::f32::consts::PI;
 
@@ -109,13 +108,15 @@ pub(crate) fn ai_cultist_ritual(
             // `Dust.NewDust(..., width 14, height 14, 228, ...)`
             // (`Dust.cs:170-190`): the six body draws — position
             // `Next(14-4)`×2, velocity `Next(-20,21)`×2, frame `Next(3)`,
-            // scale `Next(-20,21)`.
+            // scale `Next(-20,21)` — then the type-228 family velocity draw
+            // (`:214-219`: `Next(-10,6)`). Seven in total.
             let _ = rng.next_range(0, 10); // position X
             let _ = rng.next_range(0, 10); // position Y
             let _ = rng.next_range(-20, 21); // velocity X
             let _ = rng.next_range(-20, 21); // velocity Y
             let _ = rng.next_range(0, 3); // frame Y
             let _ = rng.next_range(-20, 21); // scale
+            let _ = rng.next_range(-10, 6); // the 228 family velocity Y (:216)
             let _ = rng.next_range(0, 8); // the variant gate
         }
     }
@@ -126,13 +127,15 @@ pub(crate) fn ai_cultist_ritual(
         let _ = rng.next_range(-10, 11); // the direction X
         let _ = rng.next_range(-10, 11); // the direction Y
         // `Dust.NewDust(..., 14, 14, 228, ...)` (`Dust.cs:170-190`): the six
-        // body draws (position ×2, velocity ×2, frame, scale).
+        // body draws (position ×2, velocity ×2, frame, scale) plus the
+        // type-228 family draw (`:214-219`, `Next(-10,6)`) — seven in total.
         let _ = rng.next_range(0, 10); // position X
         let _ = rng.next_range(0, 10); // position Y
         let _ = rng.next_range(-20, 21); // velocity X
         let _ = rng.next_range(-20, 21); // velocity Y
         let _ = rng.next_range(0, 3); // frame Y
         let _ = rng.next_range(-20, 21); // scale
+        let _ = rng.next_range(-10, 6); // the 228 family velocity Y (:216)
         let _ = rng.next_range(0, 2); // the variant gate
     }
     // `:32346-32356` — the 300-tick dragon/squid spawn.
