@@ -147,11 +147,22 @@ pub fn transform_to(npc: &mut Npc, world: &World, player: &Player, new: &KindDef
     // (`:8564-8571`), `ClearTarget()`'s 255 + `oldTarget` latch
     // (`:8539-8540`) and the frame reset (the `update_stardust_cell`
     // convention; `frameCounter` is private — the wiring step).
+    //
+    // The rest of the `SetDefaults` head must run too, or the Nymph
+    // inherits the Lost Girl's state: `timeLeft = activeTime`
+    // (`NPC.cs:8542` — otherwise a nearly-expired despawn countdown
+    // carries over), `rotation = 0f` (`:8523`), the collision latches
+    // (`:8527-8528`) and `dontTakeDamage = false` (`:8507`).
     npc.size_override = Some((new.width, new.height));
     npc.max_hp = new.life_max;
     npc.scale = 1.0;
     npc.alpha = 0;
     npc.net_update = true;
+    npc.despawn_timer = Npc::ACTIVE_TIME;
+    npc.rotation = 0.0;
+    npc.collide_x = false;
+    npc.collide_y = false;
+    npc.dont_take_damage = false;
     npc.ai = [0.0; 4];
     npc.local_ai = [0.0; 4];
     npc.target = 255;
