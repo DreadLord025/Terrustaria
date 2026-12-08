@@ -905,12 +905,13 @@ pub(crate) fn pass_mushroom(
         let mut attempts = 0;
         loop {
             // The middle 60% band, widening to 95% after w/4 attempts
-            // (`:12578-12582`).
-            let x = if attempts > w / 4 {
-                rng.range((w as f64 * 0.025) as i32, (w as f64 * 0.975) as i32)
-            } else {
-                rng.range((w as f64 * 0.2) as i32, (w as f64 * 0.8) as i32)
-            };
+            // (`:12578-12582`). C# ALWAYS draws the middle-band sample first
+            // and, on a widening attempt, draws the wide-band value over it —
+            // so a widening attempt consumes TWO `genRand.Next` samples.
+            let mut x = rng.range((w as f64 * 0.2) as i32, (w as f64 * 0.8) as i32);
+            if attempts > w / 4 {
+                x = rng.range((w as f64 * 0.025) as i32, (w as f64 * 0.975) as i32);
+            }
             // The non-remix band: rockLayer + 50 .. maxTilesY - 300 (`:12586`).
             // The remix/errorWorld Y arms (`:12586-12597`) are the documented
             // seed-lane skips (research/12j-g42); the `.max(lo + 1)` clamp is
@@ -1156,6 +1157,11 @@ fn shroom_patch(
                     speed_y: 2.0,
                     no_y_change: true,
                     rock_layer,
+                    // The mud runners are not inside `GenVars.mudWall`, so
+                    // `TileRunner` applies the secret-seed strength/steps
+                    // modifiers (`:76772-76788`); thread the world flags like
+                    // every other call site in this file.
+                    flags: world.seeds,
                     ..Default::default()
                 },
             );
