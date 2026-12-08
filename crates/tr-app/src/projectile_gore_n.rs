@@ -64,7 +64,8 @@ pub fn cluster_bomb_gores(
     rng: &mut dyn DropRng,
     world: &World,
 ) {
-    let signs = [(1.0, 1.0), (-1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)];
+    // `:78051-78062` - the nested loop emits (-,-), (-,+), (+,-), (+,+).
+    let signs = [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)];
     for (sx, sy) in signs {
         let ty = rng.next_range(61, 64);
         let idx = gore.new_gore_direct(&mut crate::projectile::DynGoreRng(rng), world, p.pos, Vec2::ZERO, ty, 1.0);

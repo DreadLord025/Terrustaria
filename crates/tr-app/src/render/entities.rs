@@ -1707,7 +1707,7 @@ fn npc_add_height(n: &Npc) -> f32 {
         // `:22005-22008` 125 (the Retinazer) and `:22025-22028` 126 (the
         // Spazmatism) — both 30.
         Retinazer | Spazmatism => 30.0,
-        // `:22015` 54 (the Clothier).
+        // `:22009-22012` 54 (the Clothier).
         Clothier => 2.0,
         // `:22029-22032` 6 (the Eater of Souls) 26; 173 (the Crimera) takes
         // the same row below. 23 (the Meteor Head) has NO arm (`:22004`).
@@ -1846,24 +1846,25 @@ fn npc_add_height(n: &Npc) -> f32 {
 
 /// `Main.cs:23048-23090`'s `halfSize` overrides. The C# starts from
 /// `halfSize = (Width/2, Height/frameCount/2)` and only the Y is
-/// overridden; the returned value is in SOURCE pixels (the draw's
-/// `origin`), or `None` when the C# keeps the frame-centre default.
+/// overridden here (the Eye/Twins arm additionally sets X=55, which equals
+/// this sheet's frame centre); the returned value is in SOURCE pixels (the
+/// draw's `origin`), or `None` when the C# keeps the frame-centre default.
 fn boss_half_size(kind: NpcKind, frame_h: f32) -> Option<f32> {
     match kind {
         // `:23052-23059` - the Eye of the Cthulhu / the Twins halfSize = (55, 107).
         NpcKind::EyeOfCthulhu | NpcKind::Retinazer | NpcKind::Spazmatism => Some(107.0),
-        // `:23077` - the Plantera head's absolute 77.
+        // `:23083-23086` - the Plantera head's absolute 77.
         NpcKind::Plantera => Some(77.0),
         // `:23087-23090` - type 264 (PlanterasTentacle) `halfSize.Y = 21`.
         // NB: 246/249 (GolemHead/GolemHeadFree) are NOT in the C# switch
         // (`Main.cs:23048-23100`), so they keep the frame centre.
         NpcKind::PlanterasTentacle => Some(21.0),
-        // `:23070` - the 63/64/103 jellyfish's halfSize.Y += 4
+        // `:23075-23078` - the 63/64/103 jellyfish's halfSize.Y += 4
         // (`BlueJellyfish`/`PinkJellyfish`/`GreenJellyfish`).
         NpcKind::BlueJellyfish | NpcKind::PinkJellyfish | NpcKind::GreenJellyfish => {
             Some(frame_h * 0.5 + 4.0)
         }
-        // `:23074` - type 69 (the Antlion)'s halfSize.Y += 8.
+        // `:23079-23081` - type 69 (the Antlion)'s halfSize.Y += 8.
         NpcKind::Antlion => Some(frame_h * 0.5 + 8.0),
         // Every other kind keeps the sheet's frame centre.
         _ => None,
@@ -1871,9 +1872,10 @@ fn boss_half_size(kind: NpcKind, frame_h: f32) -> Option<f32> {
 }
 
 /// The XNA `origin = halfSize` pivot for the rotated body draw, in the
-/// same (already scaled) units as `size`. X is always the frame centre
-/// (the C# never overrides `halfSize.X` for a ported kind); Y is the
-/// override from [`boss_half_size`] or the frame centre.
+/// same (already scaled) units as `size`. X is the frame centre for every
+/// kind but the Eye/Twins, whose `halfSize = (55, 107)` is also the centre
+/// of their 110-px strip, so `size[0] * 0.5` matches; Y is the override
+/// from [`boss_half_size`] or the frame centre.
 fn npc_rotation_origin(n: &Npc, frame_h: f32, size: [f32; 2]) -> [f32; 2] {
     // The dedicated `DrawNPCDirect` arms pass their own XNA origin (the
     // `halfSize` override only feeds the generic `:23048` path):

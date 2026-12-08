@@ -44,7 +44,9 @@
 //! Order: the C# runs these rows interleaved per slot inside
 //! `UpdateEquips`' 3..10 loop (`Player.cs:14602-14604`); every row here
 //! is a boolean OR grant with no RNG draw, so a second pass after the
-//! main accessory match is behaviour-identical.
+//! main accessory match is behaviour-identical. The pass re-applies the
+//! `IsItemSlotUnlockedAndUsable` gate (`Player.cs:12948`), so a payload in a
+//! locked slot 8/9 grants nothing.
 
 use crate::player::Player;
 
@@ -53,7 +55,11 @@ use crate::player::Player;
 /// the defense/immunity rows listed in the module doc. Called from
 /// `Player::update` right after the main accessory match.
 pub fn apply_defense_accessories(p: &mut Player) {
-    for &kind in &p.equipped[3..10] {
+    for slot in 3..10 {
+        if !p.is_item_slot_unlocked_and_usable(slot) {
+            continue; // `Player.cs:12948` gate
+        }
+        let kind = p.equipped[slot];
         match kind {
             // `Player.cs:15209-15213` — the Obsidian Shield: the Cobalt
             // Shield's knockback immunity plus the Obsidian Skull's fire

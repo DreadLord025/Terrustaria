@@ -121,7 +121,15 @@ pub fn duck_gores(
             rng.next_range(-10, 11) as f32,
             rng.next_range(-10, 11) as f32,
         );
-        dir = dir.normalize_or_zero();
+        // `Vector2.Normalize` (`:77170-77171`) is `v / sqrt(v·v)`: the exact
+        // (0,0) draw yields NaN/NaN (the invisible gore the C# adds), NOT the
+        // glam zero vector.
+        let len = dir.length();
+        dir = if len == 0.0 {
+            Vec2::new(f32::NAN, f32::NAN)
+        } else {
+            dir / len
+        };
         if is_371 {
             dir *= 0.4;
         }

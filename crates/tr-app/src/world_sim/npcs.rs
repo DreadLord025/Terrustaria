@@ -1660,10 +1660,10 @@ pub(crate) fn try_spawn_sleeping_golfer(app: &mut App) -> bool {
         return false;
     };
     let ty = (p.y / TILE_PX) as i32;
-    // `(rockLayer * 2 + maxTilesY) / 3` — the deep band the C# checks
-    // (`:1683`'s `num10 *= 0.5` branch).
-    let deep_band = (app.world.rock_layer * 2.0 + app.world.height as f64) / 3.0;
-    if (ty as f64) <= app.world.rock_layer || (ty as f64) <= deep_band {
+    // `WorldGen.checkUnderground` (`WorldGen.cs:10123-10133`): true once the
+    // tile is below `worldSurface + 80`; the `deep_band` term only scales the
+    // other spawn rates in the C# (`NPC.cs:1683-1693`), it is NOT a gate.
+    if (ty as f64) <= app.world.world_surface + 80.0 {
         return false;
     }
     let water = app
@@ -1717,15 +1717,13 @@ pub(crate) fn try_spawn_sleeping_angler(app: &mut App) -> bool {
     let water = app.world.tile(tx, ty).is_some_and(|t| t.has_any_liquid());
     let near_edge = tx < BEACH || tx > app.world.width as i32 - BEACH;
     let above_surface = (ty as f64) < app.world.world_surface;
-    // `:1775`'s ocean-water arm vs `:1925`'s beach-sand arm — the water arm
-    // also runs below the surface (`!isThereAWorldSurface`), the sand arm
-    // only above it.
-    let eligible = (water && near_edge) || (ground && near_edge && above_surface);
-    if !eligible {
-        return false;
-    }
-    // `Next(20) == 0` (`NPC.cs:1775-1794`'s two 376 arms).
-    if app.rngs.stream(RngKey::UpdateTime).next_max(20) != 0 {
+    // `:1775`'s no-surface water arm vs `:1795`'s ocean arm vs `:1925`'s
+    // beach-sand arm. Only the no-surface water arm (`!isThereAWorldSurface`,
+    // which the port's worlds always have) rolls `Next(20)`; the ocean and
+    // beach arms spawn deterministically once their conditions hold.
+    let ocean = water && near_edge;
+    let beach = !water && ground && near_edge && above_surface;
+    if !ocean && !beach {
         return false;
     }
     let mut m = Npc::new(
@@ -2142,7 +2140,18 @@ pub(crate) fn brain_swarm_prepass(app: &mut App) {
         // brain's centre, `:32374-32385`) — the pass's `UpdateNPCs`
         // stream.
         let rng = app.rngs.stream(RngKey::UpdateNpcs);
-        for _ in 0..20 {
+        // `GetBrainOfCthuluCreepersCount` (`NPC.cs:50936-50943`): 40 on a
+        // For-the-Worthy world, 20 otherwise.
+        let count = if app
+            .world
+            .seeds
+            .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
+        {
+            40
+        } else {
+            20
+        };
+        for _ in 0..count {
             let sx = brain.x + bw * 0.5 + (rng.next_float() * 2.0 - 1.0) * bw as f32;
             let sy = brain.y + bh * 0.5 + (rng.next_float() * 2.0 - 1.0) * bh as f32;
             let svx = (rng.next_float() * 61.0 - 30.0) * 0.1;

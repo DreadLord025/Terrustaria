@@ -535,7 +535,7 @@ impl SceneMetrics {
             has_star_in_bottle: false,
             has_sunflower: false,
             has_garden_gnome: false,
-            npc_banner_buff: vec![false; 320],
+            npc_banner_buff: vec![false; 293],
             has_banner: false,
             meteor_tile_count: 0,
             dungeon_tile_count: 0,
@@ -620,12 +620,11 @@ impl SceneMetrics {
         }
     }
 
-    /// `metrics.EnoughTilesForSnow` (`SceneMetrics.cs:258`) — reads
-    /// `SnowTileThreshold` (the skyblock-aware getter above). The no-arg form
-    /// keeps the normal threshold for the classic callers; the skyblock arm
-    /// rides [`Self::enough_tiles_for_snow_at`].
+    /// `metrics.EnoughTilesForSnow` (`SceneMetrics.cs:258`) - reads
+    /// `SnowTileThreshold` with the world's stored `Skyblock.lowTiles` flag;
+    /// [`Self::enough_tiles_for_snow_at`] takes an explicit flag.
     pub fn enough_tiles_for_snow(&self) -> bool {
-        self.enough_tiles_for_snow_at(false)
+        self.enough_tiles_for_snow_at(self.skyblock_low_tiles)
     }
 
     /// `EnoughTilesForSnow` with the world's `Skyblock.lowTiles` flag.
@@ -633,9 +632,10 @@ impl SceneMetrics {
         self.snow_tile_count >= snow_tile_threshold(skyblock_low_tiles)
     }
 
-    /// `metrics.EnoughTilesForDesert` (`SceneMetrics.cs:262`) — normal threshold.
+    /// `metrics.EnoughTilesForDesert` (`SceneMetrics.cs:262`) - uses the
+    /// world's stored `Skyblock.lowTiles` flag.
     pub fn enough_tiles_for_desert(&self) -> bool {
-        self.enough_tiles_for_desert_at(false)
+        self.enough_tiles_for_desert_at(self.skyblock_low_tiles)
     }
 
     /// `EnoughTilesForDesert` with the world's `Skyblock.lowTiles` flag.
