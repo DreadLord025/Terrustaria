@@ -7,7 +7,7 @@
 //! The stop-and-fire cycle (the martian-shooter seam's shape, extended with
 //! the dungeon per-type rows):
 //! * `ai[1]` counts down each tick (`:59086-59089`); a hit rests it at 30
-//!   and clears the aim octant (`:59091-59097`, `justHit` → `hurt_cd`).
+//!   and clears the aim octant (`:59091-59097`, the one-tick `justHit`).
 //! * `num162` the shot cooldown: 30 the Paladin, 200 the Sniper, 120 the
 //!   Tactical, 90 the Commando (`:59147-59150`/`:59115-59126`); the fire
 //!   lands at `ai[1] == num162 / 2` (`:59184`, `:59208`).
@@ -30,11 +30,10 @@
 //! NONE in the aim but two per bolt ×4 in the volley (`:59567-59568`).
 //!
 //! Deliberate stand-ins (the `update_martian_shooter` precedent, recorded in
-//! ANALYSIS): the player's `stealth`/`itemAnimation` gate (`:59641`) is
-//! constants-off (the port's Player carries no swing timer); the walk rides
-//! the shared `walker_step_fighter` (the C#'s `num180` 1f / 0.07 / 0.8 ladder
-//! folds into the fighter core, the pirate/martian shooters' convention);
-//! `confused` (`:59197`) reads the buff engine's Confused (31).
+//! ANALYSIS): the walk rides the shared `walker_step_fighter` (the C#'s
+//! `num180` 1f / 0.07 / 0.8 ladder folds into the fighter core, the
+//! pirate/martian shooters' convention); `confused` (`:59197`) reads the buff
+//! engine's Confused (31).
 
 use crate::npc::{Npc, NpcKind, GRAVITY, MAX_FALL};
 use crate::player::Player;
@@ -86,8 +85,9 @@ pub fn dungeon_shooter_ai(npc: &mut Npc, world: &World, player: &Player, rng: &m
     if npc.ai[1] > 0.0 {
         npc.ai[1] -= 1.0;
     }
-    // `:59091-59097` — a hit rests the cycle at 30 and clears the octant.
-    if npc.hurt_cd > 0.0 {
+    // `:59091-59097` — a hit rests the cycle at 30 and clears the octant
+    // (the ONE-TICK `justHit`, not the whole hurt cooldown).
+    if npc.just_hit {
         npc.ai[1] = 30.0;
         npc.ai[2] = 0.0;
         npc.net_update = true;
@@ -139,6 +139,11 @@ pub fn dungeon_shooter_ai(npc: &mut Npc, world: &World, player: &Player, rng: &m
             // `:59558-59593` — the spawn. The Tactical fires four bolts, each
             // re-aimed from the (already shifted) spawn point with its own
             // ±40 jitter at speed 12 (`:59560-59572`); the others fire one.
+            // The C# octant below reads `num165/num167` AFTER this block, so
+            // for the Tactical it is the LAST bolt's jittered direction
+            // (`:59564-59570` mutate them in place).
+            let mut oct_ax = ax;
+            let mut oct_ay = ay;
             if npc.kind == NpcKind::TacticalSkeleton {
                 for _ in 0..4 {
                     let mut bx = pcx - sx;
@@ -148,13 +153,15 @@ pub fn dungeon_shooter_ai(npc: &mut Npc, world: &World, player: &Player, rng: &m
                     by += rng.next_range(-40, 41) as f32;
                     bx *= b_inv;
                     by *= b_inv;
+                    oct_ax = bx;
+                    oct_ay = by;
                     npc.wants_hostile_shot.push((proj, sx, sy, bx, by, dmg));
                 }
             } else {
                 npc.wants_hostile_shot.push((proj, sx, sy, ax, ay, dmg));
             }
-            // `:59595-59617` — the aim octant on ai[2].
-            npc.ai[2] = octant(ax, ay);
+            // `:59595-59617` — the aim octant on ai[2] (the last-written aim).
+            npc.ai[2] = octant(oct_ax, oct_ay);
         }
         // `:59619-59623` — the sleep exit: airborne or the timer expired.
         if npc.vy != 0.0 || npc.ai[1] <= 0.0 {
@@ -167,13 +174,17 @@ pub fn dungeon_shooter_ai(npc: &mut Npc, world: &World, player: &Player, rng: &m
         }
     }
     // `:59634-59712` — the stop entry: grounded, the timer idle, the player
-    // alive, CanHit, the jittered aim under 700 px. (The stealth/itemAnimation
-    // gate `:59641` is constants-off — the martian-shooter stand-in.)
+    // alive, CanHit, the jittered aim under 700 px.
     if npc.ai[2] <= 0.0 && npc.vy == 0.0 && npc.ai[1] <= 0.0 && !player.dead {
-        let can_hit = crate::projectile::can_hit(
+        let mut can_hit = crate::projectile::can_hit(
             world, npc.x, npc.y, w, h, player.x, player.y,
             crate::player::WIDTH, crate::player::HEIGHT,
         );
+        // `:59641-59644` — the target must be stealthed (`stealth != 0`) or
+        // mid-item-use (`itemAnimation != 0`); otherwise CanHit is overridden.
+        if player.stealth == 0.0 && !player.item_animation_active {
+            can_hit = false;
+        }
         if can_hit {
             let mut ax = pcx - cx;
             let lead_y = ax.abs() * 0.1;
