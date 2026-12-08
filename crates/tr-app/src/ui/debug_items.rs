@@ -93,9 +93,16 @@ pub fn command_compare(a_order: i32, b_order: i32) -> std::cmp::Ordering {
     a_order.cmp(&b_order)
 }
 
-/// `UIDebugLoadoutItem.CompareTo` (`:26-29`): the friendly `Name` string
-/// (`string.CompareTo`, culture-aware ordinal-ish; the port uses Rust's byte
-/// order — the names are ASCII identifiers, documented deviation).
+/// `UIDebugLoadoutItem.CompareTo` (`:26-29`): `this.Name.CompareTo(other.Name)`.
+/// `string.CompareTo` uses `CultureInfo.CurrentCulture.CompareInfo.Compare`
+/// (`CompareOptions.None`) — culture-sensitive collation, case- and
+/// accent-aware, so e.g. `"alpha"` sorts before `"Beta"` where a byte order
+/// puts `"Beta"` first. The port compares ordinal (byte) order instead: std has
+/// no locale collation and the port carries no ICU/collation dependency, so
+/// this is a deliberate deviation. The names are loadout JSON file stems from
+/// the user's `Loadouts` directory (`new FileInfo(path).Name.Replace(".json", "")`,
+/// `UIDebugLoadoutsList.cs:140`), so mixed-case or accented names can order
+/// differently; the `/loadouts` debug screen is developer-only.
 pub fn loadout_compare(a_name: &str, b_name: &str) -> std::cmp::Ordering {
     a_name.cmp(b_name)
 }
