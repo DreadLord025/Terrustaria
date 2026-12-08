@@ -11,12 +11,10 @@
 //! and the ash case-633 (`:74829-74865`). The case-70 arm stays
 //! `growth.rs::overworld_mushroom_growth` (T-3).
 //!
-//! Deviations (ANALYSIS): `Main.halloween` has no port field — the pumpkin
-//! arm's `Next(75)` gate folds to false (the seasonal-constants-off
-//! precedent), so the draw never fires; `SquareTileFrame` re-frames and the
-//! `netMode == 2` sends are the framer's / MP's job (the T-3 precedent).
-//! `WorldGen.expertMode` is single-difficulty normal (the port precedent):
-//! the underground life-fruit odds stay 40 and its scan radius 60.
+//! Deviations (ANALYSIS): the halloween pumpkin arm's `netMode == 2` send is
+//! the MP's job; `SquareTileFrame` re-frames are the framer's (the T-3
+//! precedent). `WorldGen.expertMode` is single-difficulty normal (the port
+//! precedent): the underground life-fruit odds stay 40 and its scan radius 60.
 
 use crate::tile::FLAG_ACTIVE;
 use crate::UnifiedRandom;
@@ -55,8 +53,29 @@ pub(super) fn overworld_grass_growth(
     let color = block_color_at(world, i, j);
     let mut num10 = t.kind as i32;
     // The halloween pumpkin arm (`:74524-74546`): `Main.halloween &&
-    // Next(75) == 0 && (2 || 109)` — the port carries no halloween flag, the
-    // gate folds false and the draw is never spent (ANALYSIS).
+    // Next(75) == 0 && (2 || 109)` — the 100-tile type-254 census (step 2)
+    // must find fewer than 6 pumpkins before `PlacePumpkin` plants the 2x2
+    // above `(i, min_j)`. The `netMode == 2` send is MP's job (T-3).
+    if world.halloween && rng.next_max(75) == 0 && (num10 == 2 || num10 == 109) {
+        let mut pumpkins = 0;
+        for x in (i - 100..i + 100).step_by(2) {
+            for y in (j - 100..j + 100).step_by(2) {
+                if x > 1
+                    && x < world.width as i32 - 2
+                    && y > 1
+                    && y < world.height as i32 - 2
+                    && world
+                        .tile(x, y)
+                        .is_some_and(|t| t.active() && t.kind == 254)
+                {
+                    pumpkins += 1;
+                }
+            }
+        }
+        if pumpkins < 6 {
+            super::pumpkins::place_pumpkin(world, i, min_j, rng);
+        }
+    }
     // The plant-above roll (`:74547-74590`): the cell above must be inactive
     // AND dry; the else-if ladder draws ONE Next per kind (2 at Next(12),
     // the rest at Next(10)) and only when the kind matches.

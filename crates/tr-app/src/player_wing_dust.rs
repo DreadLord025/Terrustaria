@@ -12,9 +12,11 @@
 //! `noLightEmittance = flag` write lands `false` (the default the pool
 //! already writes; the field is set explicitly to keep the mapping). The
 //! `shader` writes are dropped fields (`particles.rs`'s note). `gravDir` is
-//! the vanilla `1f`, so the `gravDir == -1` height folds collapse. The C#
-//! `base.height / 2` / `base.width / 2` are INTEGER divisions — the port
-//! truncates the f32 hitbox first.
+//! the vanilla `1f`, so the `gravDir == -1` height folds collapse. The
+//! mid-body box arms use the C# `(float)(base.height / 2)` / `(float)(base.width / 2)`
+//! INTEGER divisions — the port truncates the f32 hitbox first. The spawn
+//! origins that C# takes from `base.Bottom`/`base.Center` are float halves
+//! (`(float)width / 2f`, `Entity.cs:54,126`), so the port multiplies by 0.5.
 
 use crate::app::App;
 use crate::player::{RudolphTrail, WingAirDust, WingFrameDust};
@@ -265,7 +267,8 @@ fn nebula_trail(app: &mut App, b: &WingAirDust) {
 /// F8-2: moved here from the retired `player_trail_dust` module (the only
 /// drain there that had no f3 duplicate).
 pub(crate) fn drain_rudolph_trail(app: &mut App, b: RudolphTrail) {
-    let cx = b.x + (b.width as i32 / 2) as f32;
+    // `base.Center.X` (`Entity.cs:54`) is the float half, `position.X + width / 2f`.
+    let cx = b.x + b.width * 0.5;
     let foot_y = b.y + b.height - 6.0;
     // `:36168-36197`: facing > 0 → the (-22, +12) pair, else (-32, +2).
     let offsets: [f32; 2] = if b.facing > 0 { [-22.0, 12.0] } else { [-32.0, 2.0] };
@@ -340,7 +343,8 @@ pub(crate) fn drain_wing_frame(app: &mut App, b: WingFrameDust) {
         // playerVel then ×0.35.
         45 => {
             if roll(app, 8) {
-                let bx = b.x + (b.width as i32 / 2) as f32;
+                // `base.Bottom.X` (`Entity.cs:126`) is the float half.
+                let bx = b.x + b.width * 0.5;
                 let by = b.y + b.height;
                 // `Utils.CenteredRectangle`: (int)(center - size/2).
                 let rx = (bx - 20.0) as i32;
@@ -356,7 +360,8 @@ pub(crate) fn drain_wing_frame(app: &mut App, b: WingFrameDust) {
         // centred 50×20 box 10 above Bottom, type 31 Black, scale 0.7,
         // velocity ×0.4 then Y += 0.5.
         39 => {
-            let bx = b.x + (b.width as i32 / 2) as f32;
+            // `base.Bottom.X` (`Entity.cs:126`) is the float half.
+            let bx = b.x + b.width * 0.5;
             let by = b.y + b.height - 10.0;
             let rx = (bx - 25.0) as i32;
             let ry = (by - 10.0) as i32;
@@ -622,10 +627,17 @@ fn chicken_bones(app: &mut App, b: &WingFrameDust) {
 fn heroicis_light_lum(app: &App, b: &WingFrameDust) -> f32 {
     let tx = b.mounted_cx as i32 >> 4;
     let ty = b.mounted_cy as i32 >> 4;
-    let sample = if let Some(legacy) = app.legacy_light.as_ref() {
-        legacy.get_color(tx, ty)
-    } else {
+    // `Lighting.GetColor` reads `_activeEngine` (`Lighting.cs:223`): the
+    // modern engine in Color mode, the legacy engine in White/Retro/Trippy
+    // (`Lighting.cs:40-56`). `legacy_light` is never reset once created, so
+    // selecting on its presence alone samples a stale legacy frame after a
+    // round-trip back to Color (audit B1).
+    let sample = if app.light_mode == tr_core::lighting::LightMode::Color {
         app.light.get(tx, ty)
+    } else {
+        app.legacy_light
+            .as_ref()
+            .map_or([0.0; 3], |legacy| legacy.get_color(tx, ty))
     };
     let brightness = if b.blind { 1.0 } else { tr_core::lighting::GLOBAL_BRIGHTNESS };
     // `Lighting.GetColor` returns BYTES: `(int)(v * brightness * 255)` clamped

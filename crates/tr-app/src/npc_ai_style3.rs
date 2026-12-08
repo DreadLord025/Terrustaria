@@ -336,6 +336,11 @@ fn run_ladder(
             world, cx, cy, 1.0, 1.0, target_x, target_y, 1.0, 1.0,
         ),
         def_damage: npc.kind.contact_damage(),
+        // `Main.expertMode` (`Main.cs:2700`) and `Main.remixWorld`
+        // (`World.seeds`' `SeedFlags::REMIX` bit) — the two world flags the
+        // 181/489 ladder rows read (`NPC.cs:57608-57612`, `:58372`).
+        expert: matches!(world.game_mode, 1 | 2),
+        remix: world.seeds.contains(tr_core::seeds::SeedFlags::REMIX),
     };
     let ((vx, vy), fx) = crate::npc_ai3_speeds::apply_ladder(&mut ctx)?;
     npc.vx = vx;

@@ -264,11 +264,13 @@ fn destroyer_overlaps_solid_or_liquid(world: &World, n: &Npc) -> bool {
             let Some(t) = world.tile(k, l) else {
                 continue;
             };
-            // `:49912` — NO `inActive()` test here (unlike Collision's
-            // solid gates); the Living Trees 192 exclusion is the port's
-            // table convention (`WorldGen.cs:15715`, collision.rs).
+            // `:49912` — `nactive()` is `active() && !inActive()`
+            // (`Tile.cs:240-247`), so an actuated solid tile is NOT a hit.
+            // No 192 exclusion: `Main.tileSolid[192]` is true at the
+            // post-worldgen default (`Main.cs:10258`).
             let solid = t.active()
-                && ((tr_core::tiledata::TILE_SOLID.has(t.kind) && t.kind != 192)
+                && !t.inactive()
+                && (tr_core::tiledata::TILE_SOLID.has(t.kind)
                     || (tr_core::tiledata::TILE_SOLID_TOP.has(t.kind) && t.frame_y == 0));
             if solid || t.liquid > 64 {
                 let tx = (k * 16) as f32;
@@ -286,7 +288,7 @@ fn destroyer_overlaps_solid_or_liquid(world: &World, n: &Npc) -> bool {
 /// inside `AI_005_EaterOfSouls`' type-139 arm): the SNAPPED centre
 /// (`(int)position.X + width / 2`, INTEGER half — `:50624-50627`) must be
 /// in-world and non-solid; the light itself uses the QUOTIENT-truncated
-/// float centre (`:50630`). RAW position (the arm's netOffset wraps are
+/// integer-half centre (`:50630`). RAW position (the arm's netOffset wraps are
 /// at `:50689`/`:51007`, elsewhere).
 pub(crate) fn probe_light(n: &Npc, world: &World) -> Option<Light> {
     if cs_type(n) != 139 {
@@ -344,7 +346,14 @@ fn magic_aura_color(t: i32, variation: i32) -> Option<[f32; 3]> {
         20 => [40, 255, 80],
         663 => {
             let c = hsl_to_rgb(0.92, 1.0, 0.78);
-            [(c[0] * 255.0) as u8, (c[1] * 255.0) as u8, (c[2] * 255.0) as u8]
+            // `hsl_to_rgb` already returns `byte / 255`: round back to the
+            // exact byte rather than truncating the f32 round-trip
+            // (`NPC.cs:52916-52932`).
+            [
+                (c[0] * 255.0).round() as u8,
+                (c[1] * 255.0).round() as u8,
+                (c[2] * 255.0).round() as u8,
+            ]
         }
         _ => return None,
     };
@@ -551,7 +560,7 @@ pub(crate) fn fighter_tail_light(n: &Npc) -> Option<Light> {
 ///   until the content init lands (`npc_ai_slime.rs`'s A1-5 census).
 /// * `:61053-61057` — RainbowSlime 244: `Main.DiscoR/G/B / 255` at the
 ///   quotient-truncated centre (the named-argument overload's `i`/`j`
-///   are the float-centre form).
+///   are the integer-half form).
 /// * `:61109-61112` — GoldenSlime 667: the fixed (204, 181, 72) bytes
 ///   /255 ×1.1 at the quotient-truncated centre.
 /// * `:61128-61130` — ShimmerSlime 676: `AddLight(Center, 23)` — the
@@ -580,8 +589,8 @@ pub(crate) fn slime_lights(n: &Npc, p: &LightParams) -> Vec<Light> {
     }
     if t == 244 {
         out.push((
-            tile_x(raw, w, XAnchor::Center),
-            tile_y(raw, h, XAnchor::Center),
+            tile_x_pos(raw.x, w),
+            tile_y_pos(raw.y, h),
             [
                 p.disco[0] as f32 / 255.0,
                 p.disco[1] as f32 / 255.0,
@@ -611,8 +620,8 @@ pub(crate) fn slime_lights(n: &Npc, p: &LightParams) -> Vec<Light> {
     if t == 59 {
         let pos = raw + n.net_offset;
         out.push((
-            tile_x(pos, w, XAnchor::Center),
-            tile_y(pos, h, XAnchor::Center),
+            tile_x_pos(pos.x, w),
+            tile_y_pos(pos.y, h),
             [1.0, 0.3, 0.1],
         ));
     }
@@ -730,7 +739,7 @@ pub(crate) fn cast_lights(n: &Npc) -> Vec<Light> {
     }
     if t == 44 {
         out.push((
-            (pos.x + w / 2.0) as i32 / 16,
+            (pos.x + int_half(w)) as i32 / 16,
             (pos.y + 4.0) as i32 / 16,
             [0.9, 0.75, 0.5],
         ));
@@ -787,15 +796,24 @@ fn n_pos(n: &Npc) -> glam::Vec2 {
     glam::Vec2::new(n.x, n.y)
 }
 
-/// The quotient-truncated centre tile x (`(int)((position.X + width/2)
-/// / 16f)` — the common AI form).
-fn tile_x_pos(x: f32, w: f32) -> i32 {
-    ((x + w / 2.0) / 16.0) as i32
+/// The C#'s `(float)(width / 2)` — integer division before the float cast
+/// (`Entity.width` is an `int`). Odd boxes lose the 0.5; the float-half
+/// `XAnchor::Center` form is a DIFFERENT anchor (`npc_lights_a::int_half`).
+#[inline]
+fn int_half(v: f32) -> f32 {
+    (v as i32 / 2) as f32
 }
 
-/// The quotient-truncated centre tile y.
+/// The quotient-truncated centre tile x (`(int)((position.X +
+/// (float)(width / 2)) / 16f)` — the common AI form, integer half).
+fn tile_x_pos(x: f32, w: f32) -> i32 {
+    ((x + int_half(w)) / 16.0) as i32
+}
+
+/// The quotient-truncated centre tile y (`(int)((position.Y +
+/// (float)(height / 2)) / 16f)` — the common AI form, integer half).
 fn tile_y_pos(y: f32, h: f32) -> i32 {
-    ((y + h / 2.0) / 16.0) as i32
+    ((y + int_half(h)) / 16.0) as i32
 }
 
 #[cfg(test)]

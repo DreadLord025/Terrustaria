@@ -34,8 +34,9 @@
 //!   (`:59069-59800`, the `ai3_walk_speed` rows, S1-D-3c) until that block
 //!   ports; this ladder returns `None` for them.
 //! - `Main.remixWorld` (the 181 row `:57609-57612`) and `Main.expertMode`
-//!   (the 489 row `:58367`) have no port world flags (single-difficulty
-//!   normal, `world.rs`'s S1 note) — the normal-world terms ship.
+//!   (the 489 row `:58372`) are on `World` (`game_mode` 1/2 and `seeds`'
+//!   `REMIX` bit) and reach the arms through `LadderCtx.expert` /
+//!   `.remix`; the `run_ai3_ladder` / `run_ladder` constructors fill them.
 //! - The 430-436/494/495/591 arm's `CanHit` ray (`:58288`) rides the port's
 //!   `projectile::can_hit` stand-in at the call site's granularity.
 
@@ -72,6 +73,12 @@ pub struct LadderCtx {
     pub can_hit_target: bool,
     /// `NPC.defDamage` — the 430 family's damage restore.
     pub def_damage: i32,
+    /// `Main.expertMode` (`Main.cs:2700`: `Difficulty >= Expert`) — the 489
+    /// row's `(3 - d)` numerator instead of `(2.5 - d)`.
+    pub expert: bool,
+    /// `Main.remixWorld` (`World.seeds`' `SeedFlags::REMIX` bit) — the 181
+    /// row's 3.75 cap instead of the 1.5 base.
+    pub remix: bool,
 }
 
 /// The ladder's side effects beyond velocity: the 305-309 hop flag (the
@@ -223,9 +230,16 @@ pub fn apply_ladder(c: &mut LadderCtx) -> Option<((f32, f32), LadderFx)> {
             return None; // the frost sibling owns 338-352
         }
         // `:57608-57692` — the per-type cap rows. The 181 remix term
-        // (`:57609`) needs `Main.remixWorld`, unported — the base 1.5 ships.
+        // (`:57609-57612`) precedes the chain and needs `Main.remixWorld`.
         let life_frac = 1.0 - c.life as f32 / c.life_max as f32;
         let mut cap = match t {
+            181 => {
+                if c.remix {
+                    3.75 // `:57609-57612`
+                } else {
+                    1.5 // `:57608`
+                }
+            }
             294 => 2.0,
             295 => 1.75,
             296 => 1.25,
@@ -548,15 +562,16 @@ pub fn apply_ladder(c: &mut LadderCtx) -> Option<((f32, f32), LadderFx)> {
             632 => 0.8,  // `:58357-58360`
             691 => 0.85, // `:58361-58364`
             489 => {
-                // `:58365-58373` — the distance-scaled cap. The expert
-                // term (`Main.expertMode`) is unported — normal ships.
+                // `:58365-58373` — the distance-scaled cap; `Main.expertMode`
+                // (`:58372`) switches the numerator from 2.5 to 3.
                 let dx = c.target_center_x - c.center_x;
                 let dy = c.target_center_y - c.center_y;
                 let mut d = (dx * dx + dy * dy).sqrt() * 0.0025;
                 if (d as f64) > 1.5 {
                     d = 1.5;
                 }
-                (2.5 - d) * 0.8
+                let base = if c.expert { 3.0 } else { 2.5 };
+                (base - d) * 0.8
             }
             _ => 1.0,
         };
@@ -606,6 +621,8 @@ mod tests {
             below_surface: true,
             can_hit_target: true,
             def_damage: 20,
+            expert: false,
+            remix: false,
         }
     }
 

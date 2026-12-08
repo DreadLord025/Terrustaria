@@ -14,11 +14,13 @@
 //! the DRAW caller adds `hp > 0`, the HitEffect caller gates `hp <= 0`).
 //!
 //! Deviations (recorded): the shimmer-variant per-type offsets
-//! (`Main.cs:27029-27060`) and the town-slime / pet special cases
-//! (`:26945-27028`, types 637/638/656/663-frame/670-684) name kinds the port
-//! does not ship, so only the ported town roster's rows are carried. The
-//! `IsABestiaryIconDummy` / `IsAPortraitDummy` gates fold to false (the port
-//! draws no bestiary/portrait dummies through this pass).
+//! (`Main.cs:27029-27060`) are dropped — a shimmered town NPC wearing a hat
+//! would be mis-anchored (reachable only if the shimmered roster draws hats),
+//! so only the normal table is carried. The `IsABestiaryIconDummy` /
+//! `IsAPortraitDummy` gates fold to false (the port draws no bestiary/portrait
+//! dummies through this pass). The town-pet / town-slime special cases
+//! (`:26945-27028`, types 637/638/656 and 670/678-684) ARE ported: those
+//! kinds ship (`npc/data.rs` `WIRE_IDS`) and hold the `townNPC` flag.
 
 use crate::npc::Npc;
 #[cfg(test)]
@@ -124,6 +126,13 @@ pub(crate) fn hat_frame_column(color: PartyHatColor) -> u32 {
     }
 }
 
+/// `NPCID.Sets.IsTownSlime` (`NPCID.cs:10119`): the eight town slimes. The
+/// per-hat block flips the sprite direction and picks the slime `num3`/`num4`
+/// rows (`Main.cs:27001-27028`).
+fn is_town_slime(ty: i32) -> bool {
+    matches!(ty, 670 | 678 | 679 | 680 | 681 | 682 | 683 | 684)
+}
+
 /// `NPCID.Sets.HatOffsetY` (`NPCID.cs:10462`) for the ported town roster —
 /// the per-type Y nudge added to the hat anchor (`Main.cs:27066`). Types
 /// absent from the set answer the factory default 0.
@@ -140,13 +149,20 @@ fn hat_offset_y(ty: i32) -> i32 {
         54 => 4,
         369 => 6,
         353 => -2,
+        // `NPCID.cs:10462`: the Pirate 229→4, the Tavernkeep 550→-2, the town
+        // bunny 656→4 (the cat 637/dog 638/slimes 670/678-684 are 0 = the
+        // default). 37/441/453/633 are 4/6/2/-2 there but never wear a hat
+        // (`uses_party_hat` excludes 37/441/633; 453 is not `townNPC`).
+        229 => 4,
+        550 => -2,
+        656 => 4,
         _ => 0,
     }
 }
 
 /// `NPCID.Sets.NPCFramingGroup` (`NPCID.cs:10486`) → the
 /// `TownNPCsFramingGroups` row (`:10488-10537`). The ported kinds land in
-/// groups 0/1/2/3; the per-frame Y offset is `array[frame]` (clamped to 0 when
+/// groups 0-7; the per-frame Y offset is `array[frame]` (clamped to 0 when
 /// the frame index runs past the row, `Main.cs:26918-26921`).
 fn framing_group_offset(ty: i32, frame: u32) -> i32 {
     const GROUP0: [i32; 26] = [
@@ -162,17 +178,41 @@ fn framing_group_offset(ty: i32, frame: u32) -> i32 {
     const GROUP3: [i32; 22] = [
         0, 0, -2, 0, 0, 0, 0, -2, -2, -2, 0, 0, 0, 0, -2, -2, 0, 0, 0, 0, 0, 0,
     ];
+    // `NPCID.cs:10488-10537` groups 4-7: the town cat 637, dog 638, bunny 656
+    // and the eight town slimes 670/678-684.
+    const GROUP4: [i32; 28] = [
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 2, 4, 6, 4, 2, 2, -2, -4, -6, -4, -2, -4, -4, -6, -6,
+        -6, -4,
+    ];
+    const GROUP5: [i32; 28] = [
+        0, 0, 0, 0, 0, 0, 0, 0, -2, -2, -2, 0, 0, -2, -2, 0, 0, 4, 6, 6, 6, 6, 4, 4, 4, 4, 4,
+        4,
+    ];
+    const GROUP6: [i32; 26] = [
+        0, 0, -2, -4, -4, -2, 0, -2, 0, 0, 2, 4, 6, 4, 2, 0, -2, -4, -6, -6, -6, -6, -6, -6,
+        -4, -2,
+    ];
+    const GROUP7: [i32; 14] = [0, -2, 0, -2, -4, -6, -4, -2, 0, 0, 2, 2, 4, 2];
     let group = match ty {
         // `NPCID.cs:10486`: Steampunker 178 → group 1, Truffle 160 → group 3.
         18 | 20 | 208 | 178 | 124 | 353 | 633 => 1,
         369 => 2,
         160 => 3,
+        // `NPCID.cs:10486`: the town pets ride groups 4-7.
+        637 => 4,
+        638 => 5,
+        656 => 6,
+        670 | 678 | 679 | 680 | 681 | 682 | 683 | 684 => 7,
         _ => 0,
     };
     let row: &[i32] = match group {
         1 => &GROUP1,
         2 => &GROUP2,
         3 => &GROUP3,
+        4 => &GROUP4,
+        5 => &GROUP5,
+        6 => &GROUP6,
+        7 => &GROUP7,
         _ => &GROUP0,
     };
     let idx = frame as usize;
@@ -184,15 +224,37 @@ fn framing_group_offset(ty: i32, frame: u32) -> i32 {
 }
 
 /// The hat anchor's per-type X/Y nudges and the `ai[0] == 5` (attack-pose)
-/// lift (`Main.cs:26942-27163`), reduced to the ported town roster. Returns
-/// `(num3, num4, num6, num7)`:
-/// * `num3` — the base X offset (Princess 663 → 1, else 0);
-/// * `num4` — the base Y offset (town slimes only — 0 for the port);
-/// * `num6` — the `ai[0] == 5` Y lift (per-type, else 0 when not attacking);
+/// lift (`Main.cs:26942-27163`). Returns `(num3, num4, num6, num7)`:
+/// * `num3` — the base X offset (`Main.cs:26945-27028`): Princess 663 → 1,
+///   the town cat 637 → 6, dog 638 → 12, bunny 656 → 6, and the town slimes'
+///   per-type rows (the 637/656 per-frame tweaks ride `hat_draw`, which has
+///   the frame index);
+/// * `num4` — the base Y offset (`Main.cs:27016-27022`: town slime 682 → 2,
+///   683 → -2, else 0);
+/// * `num6` — the `ai[0] == 5` Y lift (`Main.cs:27067-27099`, per-type, else 0
+///   when not attacking);
 /// * `num7` — the closing X offset (`Main.cs:27110-27162`).
 fn hat_type_offsets(ty: i32, attacking: bool) -> (i32, i32, i32, i32) {
-    let num3 = if ty == 663 { 1 } else { 0 };
-    let num4 = 0; // town-slime rows (682/683) are unported.
+    let num3 = match ty {
+        // `Main.cs:26945-27000`: the Princess / town cat / dog / bunny base.
+        663 => 1,
+        637 => 6,
+        638 => 12,
+        656 => 6,
+        // `Main.cs:27001-27028`: the town slimes' switch (default → 1).
+        678 | 680 => 1,
+        670 | 679 => -1,
+        681 => -2,
+        682 => -1,
+        683 => -1,
+        684 => -4,
+        _ => 0,
+    };
+    let num4 = match ty {
+        682 => 2,
+        683 => -2,
+        _ => 0,
+    };
     let num6 = if attacking {
         match ty {
             38 => -8,
@@ -200,6 +262,8 @@ fn hat_type_offsets(ty: i32, attacking: bool) -> (i32, i32, i32, i32) {
             588 => -4,
             // `Main.cs:27087-27089`: the Mechanic and the Steampunker (178).
             108 | 178 => -6,
+            // `Main.cs:27091-27097`: the town cat 637 and the Princess 663.
+            637 => -12,
             663 => -8,
             _ => -4,
         }
@@ -209,12 +273,17 @@ fn hat_type_offsets(ty: i32, attacking: bool) -> (i32, i32, i32, i32) {
     let num7 = match ty {
         588 => 0,
         227 => -4,
-        228 => -2,
-        17 | 18 | 19 | 20 | 22 | 124 | 353 | 633 => -1,
+        // `Main.cs:27122-27126`: 228 and the slimes 678/681/682 are −2.
+        228 | 678 | 681 | 682 => -2,
+        // `Main.cs:27128-27145`: 229/637/638/656/670/679/680/683/684 join −1.
+        17 | 18 | 19 | 20 | 22 | 124 | 229 | 353 | 633 | 637 | 638 | 656 | 670 | 679 | 680
+        | 683 | 684 => -1,
         // `Main.cs:27147-27156`: Truffle 160 and Cyborg 209 are −3.
         38 | 54 | 107 | 108 | 160 | 207 | 209 => -3,
         // `Main.cs:27157-27161`: Steampunker 178 is +1 with 208/369.
         178 | 208 | 369 => 1,
+        // `Main.cs:27113-27115`: the Tavernkeep 550.
+        550 => -4,
         _ => 0,
     };
     (num3, num4, num6, num7)
@@ -239,7 +308,8 @@ pub(crate) struct HatDraw {
     pub origin: [f32; 2],
     /// `n.scale`.
     pub scale: f32,
-    /// The horizontal flip (`spriteDirection == 1` flips, the NPC draw rule).
+    /// The horizontal flip (`spriteDirection == 1` flips, the NPC draw rule;
+    /// a town slime inverts it, `Main.cs:27167-27170`).
     pub flip: bool,
     /// The strip column.
     pub column: u32,
@@ -258,11 +328,34 @@ pub(crate) fn hat_draw(
 ) -> HatDraw {
     let ty = n.kind.net_id();
     let (_, h) = n.size();
-    let num5 = n.sprite_dir; // `n.spriteDirection`
     // The port's `frame` is the row index already (the C# `n.frame.Y /
     // n.frame.Height`); a zero-height frame answers row 0.
     let frame_row = if frame_h > 0.0 { n.frame() } else { 0 };
-    let (num3, num4, num6, num7) = hat_type_offsets(ty, n.ai[0] == 5.0);
+    // `Main.cs:27001-27003`: a town slime flips `num5` for the anchor, and the
+    // draw XORs `FlipHorizontally` (`:27167-27170`) — the port's `flip` is
+    // `num5 == 1`, so negating here reproduces both at once.
+    let mut num5 = n.sprite_dir; // `n.spriteDirection`
+    if is_town_slime(ty) {
+        num5 = -num5;
+    }
+    let (mut num3, num4, num6, num7) = hat_type_offsets(ty, n.ai[0] == 5.0);
+    // `Main.cs:26949-26999`: the town-cat 637 / bunny 656 `num3` per-frame
+    // tweaks. C# clamps the frame index to 0 past the group row first, but
+    // every case below sits under the 28/26-long group rows, so it cannot
+    // differ.
+    match ty {
+        637 => match frame_row {
+            19 | 22..=27 => num3 -= 2,
+            11..=15 => num3 += 2,
+            _ => {}
+        },
+        656 => match frame_row {
+            1..=3 | 8 => num3 -= 2,
+            18..=25 => num3 -= 4,
+            _ => {}
+        },
+        _ => {}
+    }
     // `vector = -new Vector2(0, n.height) + new Vector2(-2*num5, n.gfxOffY)`.
     let mut vx = -2.0 * num5 as f32;
     let mut vy = -h + n.gfx_off_y;
@@ -271,6 +364,13 @@ pub(crate) fn hat_draw(
     vy += num4 as f32;
     vy += hat_offset_y(ty) as f32;
     vy += num6 as f32;
+    // `Main.cs:27101-27108`: the Pirate/Bartender attack-pose X nudges.
+    if ty == 229 && n.ai[0] == 12.0 {
+        vx -= num5 as f32 * 4.0;
+    }
+    if ty == 550 && n.ai[0] == 5.0 {
+        vx += num5 as f32 * 7.0;
+    }
     // The closing X fold (`:27163-27164`): `num7 * num5 + 4 * num5`.
     vx += num7 as f32 * num5 as f32;
     vx += 4.0 * num5 as f32;
@@ -281,8 +381,9 @@ pub(crate) fn hat_draw(
     // `rectangle = value.Frame(20, 1, num2 % 20); Width -= 2; Height -= 2`.
     let cell_w = cell_w - 2.0;
     let cell_h = cell_h - 2.0;
-    // `origin = rectangle.Size() - new Vector2(rectangle.Width / 2, 12)`.
-    let origin = [cell_w - cell_w * 0.5, cell_h - 12.0];
+    // `origin = rectangle.Size() - new Vector2(rectangle.Width / 2, 12)` —
+    // `rectangle.Width` is an int, so `/ 2` truncates (`Main.cs:27109`).
+    let origin = [cell_w - ((cell_w as i32) / 2) as f32, cell_h - 12.0];
     HatDraw {
         anchor,
         cell: [cell_w, cell_h],

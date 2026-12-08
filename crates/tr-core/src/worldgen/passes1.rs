@@ -106,9 +106,10 @@ pub(crate) fn pass_sand_patches(world: &mut World, rng: &mut Rng, layers: &Layer
 /// the surface (remix: ×1.5). Per mountain: the column rolls inside
 /// `[0.25, 0.75)·width`, re-rolled out of the ±90 spawn middle (non-remix)
 /// and away from every placed anchor (<100 tiles); `maxTilesX / 5` failed
-/// spacing tries abandon the mountain. The column then scans from the sky
-/// for its first active tile and refuses when any sand 53 / sandstone 151 /
-/// gemspark 274 sits in the ±50×±25 window around it. A clean spot calls
+/// spacing tries abandon the mountain. The column then scans down from the
+/// sky; an active tile whose ±50×±25 window holds sand 53 / sandstone 151 /
+/// gemspark 274 refuses the column (the scan still walks the deeper active
+/// tiles, but the refusal latches so none of them place). A clean spot calls
 /// `Mountinater` and publishes `GenVars.mCaveX/mCaveY[numMCaves]`.
 pub(crate) fn pass_mount_caves(world: &mut World, gv: &mut GenVars, rng: &mut Rng, layers: &Layers) {
     let (width, height) = (world.width, world.height);
@@ -152,7 +153,9 @@ pub(crate) fn pass_mount_caves(world: &mut World, gv: &mut GenVars, rng: &mut Rn
             continue;
         }
         // The sky scan + the sand/gemstone proximity refusal
-        // (`:11830-11853`): the FIRST active tile of the column decides.
+        // (`:11830-11853`): a refused active tile does NOT abort the column —
+        // the C# keeps the `k` loop running (`:11844` has no `break`), and the
+        // already-set refusal flag latches, so no deeper tile can place either.
         let mut refused = false;
         for k in 0..world_surface as i32 {
             if !world.tile(x, k).is_some_and(|t| t.active()) {
@@ -177,8 +180,10 @@ pub(crate) fn pass_mount_caves(world: &mut World, gv: &mut GenVars, rng: &mut Rn
                 gv.m_cave_x[gv.num_m_caves as usize] = x;
                 gv.m_cave_y[gv.num_m_caves as usize] = k;
                 gv.num_m_caves += 1;
+                // `WorldGen.cs:11850`: the `break` lives INSIDE the placement
+                // arm — a refused tile falls through to the next active one.
+                break;
             }
-            break; // the C# breaks on the first active tile either way
         }
     }
 }

@@ -11,12 +11,11 @@
 //! W4-d51 scope: the extra-jump chain (`Player.JumpMovement`,
 //! `Player.cs:20818-21012`), the `DashMovement` lane (`:21259-21512`) and the
 //! fast-run trail (`SpawnFastRunParticles`, `:20217-20298`). The regen lanes
-//! land in later batches of the same task. The
-//! `Gore.NewGore` siblings of the Fart / Santank / Cloud arms
-//! (`:20855-20863`, `:20989-20993`, `:21013-21020`) and the Tabi dash-start
-//! gore pair (`:21427-21434`) are the gore lane's (W4-d55) — their `Main.rand`
-//! draws are a documented skip here, exactly as the rest of the port treats
-//! unported gore (docs/ANALYSIS.md).
+//! land in later batches of the same task. The `Gore.NewGore` bodies of the
+//! Fart / Santank / Cloud arms (`:20855-20863`, `:20989-20993`, `:21013-21021`)
+//! and the Tabi dash-start pair (`:21427-21434`) are the gore lane's (W4-d55);
+//! only their RNG *argument* draws (the type roll and `NewGore`'s two velocity
+//! kicks) are replayed here, so the shared `UpdatePlayers` stream stays in sync.
 //!
 //! `gravDir` is the vanilla `1f` (the port has no gravity flip, the
 //! `sticky_movement` convention, `Player.cs:1956`), so the `gravDir == -1`
@@ -24,9 +23,9 @@
 //!
 //! W4-f3 scope (third batch, `Player.cs:21654-27933`): the `DoubleJumpVisuals`
 //! per-tick trail (`:21892-22021`), the petrify-transition burst (`:25226-25233`)
-//! and the `CheckDrowning` bubble (`:23283-23316`). The `Gore.NewGore` sibling of
-//! the Sandstorm visual arm (`:21922`) is the gore lane's (W4-d55) — its
-//! `Main.rand` draw is a documented skip here.
+//! and the `CheckDrowning` bubble (`:23283-23316`). The `Gore.NewGore` body of
+//! the Sandstorm visual arm (`:21922`) is the gore lane's (W4-d55); its RNG
+//! argument draws are replayed here like the other gore siblings.
 
 use crate::app::App;
 use crate::player::{DashDust, DoubleJumpDust, ExtraJump, FastRunArm, FastRunDust, FloorDust, JumpDust, SplashArm, SplashDust, StonedDust, VortexStealthDust, WallDust, WingGlideDust};
@@ -48,6 +47,19 @@ fn dash_num18(height: f32) -> f32 {
 #[inline]
 fn int_half(v: f32) -> f32 {
     (v as i32 / 2) as f32
+}
+
+/// Replay the `Main.rand` draws of a deferred `Gore.NewGore` (the gore BODY is
+/// W4-d55's lane): the type ARGUMENT `Next(lo, hi)` is drawn at the call site,
+/// then `NewGore` draws `Next(10, 31)` / `Next(-20, 21)` for its velocity kick
+/// (`Gore.cs:1327-1328`). `ChildSafety.Disabled` is true by default
+/// (`GameContent/ChildSafety.cs`), so it adds no draws; the gore body's own
+/// position/velocity writes are RNG-free.
+fn gore_type_draws(app: &mut App, lo: i32, hi: i32) {
+    let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+    let _ = rng.next_range(lo, hi);
+    let _ = rng.next_range(10, 31);
+    let _ = rng.next_range(-20, 21);
 }
 
 /// One `Dust.NewDust` on the `UpdatePlayers` stream, returning the slot index
@@ -130,8 +142,9 @@ fn sail(app: &mut App, b: &JumpDust) {
 
 /// `:20849-20854` — the Fart's 10 type-188 puffs, box 102×32 at
 /// `(x-34, y+height-16)`, speed `(-vx*0.5, vy*0.5)`. Post: `velocity.X =
-/// vX*0.5 - vx*0.1`, `velocity.Y = vY*0.5 - vy*0.3` (no RNG). The three
-/// `Gore.NewGore` siblings (`:20855-20863`) are the gore lane's (skip).
+/// vX*0.5 - vx*0.1`, `velocity.Y = vY*0.5 - vy*0.3` (no RNG). Then the three
+/// `Gore.NewGore` siblings (`:20855-20863`): type `Next(435,438)` + the two
+/// `NewGore` kicks per gore (`Gore.cs:1327-1328`); the gore bodies are deferred.
 fn fart(app: &mut App, b: &JumpDust) {
     let pos = Vec2::new(b.x - 34.0, b.y + b.height - 16.0);
     for _ in 0..10 {
@@ -150,6 +163,9 @@ fn fart(app: &mut App, b: &JumpDust) {
         let d = app.dust.slot_mut(idx);
         d.velocity.x = d.velocity.x * 0.5 - b.vx * 0.1;
         d.velocity.y = d.velocity.y * 0.5 - b.vy * 0.3;
+    }
+    for _ in 0..3 {
+        gore_type_draws(app, 435, 438);
     }
 }
 
@@ -201,8 +217,10 @@ fn ring(app: &mut App, b: &JumpDust, ty: RingTy) {
 /// `:20960-20972` — the Santank's 15 pairs. Per iteration: a type-4 puff
 /// (color 250,230,230,150, alpha 100, scale 1.5) with the Fart-style velocity
 /// post-arms + `noGravity`, then a type-6 puff (alpha 20, scale 1.5) with
-/// `velocity.Y--` and, on even iterations, `fadeIn = NextFloat*2`. The three
-/// `Gore.NewGore` siblings (`:20989-20993`) are the gore lane's (skip).
+/// `velocity.Y--` and, on even iterations, `fadeIn = NextFloat*2`. Then the
+/// three type-4 gore siblings (`:20989-20993`): type `Next(61,63)` + the two
+/// `NewGore` kicks + `NextVector2Circular(1,1)` (two `NextFloat`) per gore; the
+/// gore bodies are deferred.
 fn santank(app: &mut App, b: &JumpDust) {
     let pos = Vec2::new(b.x - 34.0, b.y + b.height - 16.0);
     for num21 in 0..15 {
@@ -244,12 +262,21 @@ fn santank(app: &mut App, b: &JumpDust) {
             app.dust.slot_mut(idx).fade_in = fade;
         }
     }
+    for _ in 0..3 {
+        gore_type_draws(app, 61, 63);
+        // `Main.rand.NextVector2Circular(1f, 1f)` (`Utils.cs:1266-1268`):
+        // `NextVector2Unit()` is one `NextFloat`, times one more `NextFloat`.
+        let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+        let _ = rng.next_float();
+        let _ = rng.next_float();
+    }
 }
 
 /// `:21007-21012` — the Cloud's 10 type-16 puffs, box 102×32 at
 /// `(x-34, y+height-16)`, speed `(-vx*0.5, vy*0.5)`, the Fart-style velocity
-/// post-arms (no RNG). The two `Gore.NewGore` siblings (`:21013-21020`) are the
-/// gore lane's (skip).
+/// post-arms (no RNG). Then the three type-16 gore siblings
+/// (`:21013-21021`): type `Next(11,14)` + the two `NewGore` kicks per gore; the
+/// gore bodies are deferred.
 fn cloud(app: &mut App, b: &JumpDust) {
     let pos = Vec2::new(b.x - 34.0, b.y + b.height - 16.0);
     for _ in 0..10 {
@@ -268,6 +295,9 @@ fn cloud(app: &mut App, b: &JumpDust) {
         let d = app.dust.slot_mut(idx);
         d.velocity.x = d.velocity.x * 0.5 - b.vx * 0.1;
         d.velocity.y = d.velocity.y * 0.5 - b.vy * 0.3;
+    }
+    for _ in 0..3 {
+        gore_type_draws(app, 11, 14);
     }
 }
 
@@ -330,7 +360,7 @@ fn dash_trail_tabi(app: &mut App, b: &DashDust) {
     let num20 = (16.0 * num18) as i32;
     for l in 0..2 {
         let (pos, h) = if b.vy != 0.0 {
-            (Vec2::new(b.x, b.y + b.height / 2.0 - num19 * 2.0), num20)
+            (Vec2::new(b.x, b.y + int_half(b.height) - num19 * 2.0), num20)
         } else {
             (Vec2::new(b.x, b.y + b.height - num19), num20 / 2)
         };
@@ -392,7 +422,7 @@ fn dash_trail_vortex(app: &mut App, b: &DashDust) {
             [68, 69, 70][rng.next_max(3) as usize]
         };
         let (pos, h) = if b.vy != 0.0 {
-            (Vec2::new(b.x, b.y + b.height / 2.0 - num32 * 2.0), num33)
+            (Vec2::new(b.x, b.y + int_half(b.height) - num32 * 2.0), num33)
         } else {
             (Vec2::new(b.x, b.y + b.height - num32), num33 / 2)
         };
@@ -473,8 +503,9 @@ fn start_jitter(app: &mut App, idx: usize) {
 }
 
 /// `:21419-21426` — the Tabi start: 20 type-31 puffs over the whole body box,
-/// scale 2. The two `Gore.NewGore` siblings (`:21427-21434`) are the gore
-/// lane's (W4-d55, skip — their draws included).
+/// scale 2. Then the two type-31 gore siblings (`:21427-21434`): type
+/// `Next(61,64)` + the two `NewGore` kicks + the two `Next(-50,51)` velocity
+/// post-writes per gore; the gore bodies are deferred.
 fn dash_start_tabi(app: &mut App, b: &DashDust) {
     for _ in 0..20 {
         let idx = nd(
@@ -490,6 +521,13 @@ fn dash_start_tabi(app: &mut App, b: &DashDust) {
             2.0,
         );
         start_jitter(app, idx);
+    }
+    for _ in 0..2 {
+        gore_type_draws(app, 61, 64);
+        // `:21428-21429` — `velocity.X/Y = Next(-50,51) * 0.01` post-writes.
+        let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+        let _ = rng.next_range(-50, 51);
+        let _ = rng.next_range(-50, 51);
     }
 }
 
@@ -544,7 +582,10 @@ fn dash_start_vortex(app: &mut App, b: &DashDust) {
         let d = app.dust.slot_mut(idx);
         d.position.x += rng.next_range(-5, 6) as f32;
         d.position.y += rng.next_range(-5, 6) as f32;
-        // `Vector2.Normalize` — the zero vector stays zero (no draws).
+        // `Entity.DirectionTo` is `Vector2.Normalize(dst - Center)`; XNA's
+        // `Normalize` divides by the length, so the zero vector yields NaN
+        // (no draws either way). The port keeps zero instead of NaN — the ±5
+        // jitter can only land exactly on `Center` with probability 0.
         let delta = d.position - center;
         d.velocity = if delta == Vec2::ZERO { Vec2::ZERO } else { delta.normalize() * 2.0 };
         d.scale *= 1.0 + rng.next_max(20) as f32 * 0.01;
@@ -837,12 +878,12 @@ fn dj_sandstorm(app: &mut App, b: &DoubleJumpDust) {
     // W4-f3 seal (KEEP-E1) — `:21920-21925`: the Sandstorm gore sibling. When
     // the `miscCounter % 3 == 0` gate fires, the `Gore.NewGore` type ARGUMENT
     // `Main.rand.Next(220,223)` (`:21922`) draws on `UpdatePlayers` BEFORE the
-    // gore body. The body + its `velocity`/`alpha` post-writes are W4-d55's
-    // lane (the gore body is unported), but the argument draw is NOT d55's —
-    // it rides this stream and must not be skipped (determinism invariant).
+    // gore body, and `NewGore` adds its two velocity kicks (`Gore.cs:1327-1328`).
+    // The body + its `velocity`/`alpha` post-writes are W4-d55's lane (the gore
+    // body is unported), but these argument draws are NOT d55's — they ride
+    // this stream and must not be skipped (determinism invariant).
     if b.sandstorm_gore_gate {
-        let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
-        let _ = rng.next_range(220, 223);
+        gore_type_draws(app, 220, 223);
     }
 }
 
@@ -1314,15 +1355,15 @@ pub(crate) fn drain_wing_glide(app: &mut App, b: WingGlideDust) {
     // `:27149`: wings 4 — the rocket-boots glide puff (the wingFrame machine +
     // Item13 cadence are cited seams). The `Next(2)` position pick draws always.
     if b.wings == 4 {
-        let mut x3 = b.x + b.width * 0.5 + 16.0;
+        let mut x3 = b.x + int_half(b.width) + 16.0;
         if b.facing > 0 {
-            x3 = b.x + b.width * 0.5 - 26.0;
+            x3 = b.x + int_half(b.width) - 26.0;
         }
         let mut y3 = b.y + b.height - 18.0;
         if glide_draw(app, 2) == 1 {
-            x3 = b.x + b.width * 0.5 + 8.0;
+            x3 = b.x + int_half(b.width) + 8.0;
             if b.facing > 0 {
-                x3 = b.x + b.width * 0.5 - 20.0;
+                x3 = b.x + int_half(b.width) - 20.0;
             }
             y3 += 6.0;
         }

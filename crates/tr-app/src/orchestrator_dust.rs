@@ -26,9 +26,10 @@
 //! - 2775/2778 — `Spawn_TerraBlade`'s pair (`:2702-2783`).
 //! - 2837/2840 — `Spawn_Excalibur`'s pair (`:2785-2845`).
 //! - 2893 — `Spawn_ClassyCane`'s 7-dust loop (`:2874-2899`); the gore
-//!   sibling :2888 stays W4-d55/g17's lane — its ARGUMENT draws are
-//!   consumed here in order (the e2 split), the `NewGore` body rolls
-//!   (`Gore.cs:1327-1328`, two draws) are the gore pool owner's.
+//!   sibling :2888's ARGUMENT draws AND its `NewGore` body kicks
+//!   (`Gore.cs:1327-1328`: `Next(10, 31)` then `Next(-20, 21)`) are consumed
+//!   here in C# order. The body itself still has no spawn owner (the
+//!   orchestrator has no gore-pool seam); only the stream is kept aligned.
 //! - 2997/3000/3058/3061 — `Spawn_TrueExcalibur`'s two gated pairs
 //!   (`:2955-3067`), ported WHOLE (the golden rule).
 //! - 3195/3198 — `Spawn_TrueNightsEdge`'s double pair (`:3139-3203`),
@@ -251,13 +252,14 @@ pub(crate) fn excalibur(
 
 /// Site 2893 — `Spawn_ClassyCane` (`:2874-2899`). The box recentres by
 /// INTEGER halves (`num2 / 2`, `num3 / 2`, `:2883-2884`); `num4 =
-/// Next(0, 2)` gates the gore loop. Gore sibling :2888 is W4-d55/g17's:
-/// its argument draws (X `Next(num2)`, Y `Next(num3)`, then the velocity
-/// overwrite's `Next(-10, 11)` + `Next(6)`) are consumed HERE in C#
-/// order; the `NewGore` body's two internal draws (`Gore.cs:1327-1328`,
-/// type 1218 has SpecialAI 0 and is not DangerousGore — no extra rolls)
-/// stay the gore pool owner's. Then 7 type-10 dusts, alpha 80, scale
-/// 1.1, speedY -1, each with a `Next(3) != 0` noGravity gate.
+/// Next(0, 2)` gates the gore loop. Gore sibling :2888's argument draws
+/// (X `Next(num2)`, Y `Next(num3)`), then `Gore.NewGore`'s two body kicks
+/// (`Gore.cs:1327-1328`: `Next(10, 31)` on Y, `Next(-20, 21)` on X),
+/// then the velocity overwrite's `Next(-10, 11)` + `Next(6)` are consumed
+/// HERE in C# order (type 1218 has SpecialAI 0 and is not DangerousGore,
+/// so no extra rolls). The body itself has no spawn owner yet — only the
+/// draws are mirrored. Then 7 type-10 dusts, alpha 80, scale 1.1,
+/// speedY -1, each with a `Next(3) != 0` noGravity gate.
 pub(crate) fn classy_cane(
     s: &OrchestraSettings,
     rng: &mut UnifiedRandom,
@@ -270,9 +272,15 @@ pub(crate) fn classy_cane(
     let pos = Vec2::new(s.position.x - (num2 / 2) as f32, s.position.y - (num3 / 2) as f32);
     let num4 = rng.next_range(0, 2); // `:2885`
     for _ in 0..num4 {
-        // `:2888` — the gore ARGUMENT draws (the body rolls are d55/g17's).
+        // `:2888` — the gore ARGUMENT draws.
         let _gx = rng.next_max(num2);
         let _gy = rng.next_max(num3);
+        // `Gore.NewGore`'s body kicks (`Gore.cs:1327-1328`), rolled BEFORE the
+        // velocity overwrite: `Next(10, 31)` on Y, then `Next(-20, 21)` on X.
+        // The body itself has no spawn owner yet, but the two draws must stay
+        // on the shared `Main.rand` stream in C# order.
+        let _gy_kick = rng.next_range(10, 31);
+        let _gx_kick = rng.next_range(-20, 21);
         // `:2889` — the velocity overwrite's argument draws.
         let _vx = rng.next_range(-10, 11) as f32 * 0.4;
         let _vy = 0.0 - (3.0 + rng.next_max(6) as f32 * 0.3);
@@ -474,8 +482,8 @@ pub(crate) fn stardust_punch(
     let _hue = rng.next_float(); // `:3411`
     let _lum = rng.next_float(); // `:3411`
     for _ in 0..2 {
-        // `:3428` — the dust colour argument: hue base 0.59.
-        let h = (0.59 + rng.next_float() * 0.02) % 1.0;
+        // `:3428` — the dust colour argument: hue base 0.59, span 0.05.
+        let h = (0.59 + rng.next_float() * 0.05) % 1.0;
         let l = 0.4 + rng.next_float() * 0.25;
         sparkle_267_tail(hsl(h, l), None, true, None, s, rng, dust, ctx, world);
     }

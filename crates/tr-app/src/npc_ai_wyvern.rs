@@ -43,20 +43,35 @@
 //! (`is_worm()` excludes 87-92), so this module duplicates nothing it
 //! owns at runtime.
 //!
-//! Determinism — **RNG by construction**: the 87-92 path through
-//! `AI_006_Worms` draws NOTHING from `Main.rand`. Census of every draw in
-//! the whole arm (`NPC.cs:50963-52273`): the 117 leech dust (`:50974`),
-//! the 454-459/621-623 fade dust (`:50993`/`:51015`/`:51024`), the 402
-//! stardust burst (`:51043-51058`), the expert EoW VileSpit rolls
-//! (`:51087`/`:51100`), the 454 chain's `Next(6,10)` (`:51235`), the 513
-//! chain's `Next(12,21)` (`:51259`), the budget rolls `Next(8,13)` etc.
-//! (`:51310-51341` — the type list `:51303` excludes 87), the tile-scan
-//! crumble `Next(100)` (`:51590` — unreachable, flag3 true) and the 412
-//! crawltipede dust (`:51656`/`:51662`). None fires for a wyvern. The
-//! `NewNPC` getGoodWorld roll (`:80752`) is gated on `Main.getGoodWorld`
-//! (false in the port). So neither [`assemble_wyvern_chain`] nor
-//! [`wyvern_head_step`] takes an RNG parameter; the witness tests pin a
-//! seeded `UnifiedRandom` bit-identical across both.
+//! Determinism — the machine's own AI body is RNG-free:
+//! [`assemble_wyvern_chain`], [`wyvern_head_step`] and
+//! [`wyvern_follower_step`] draw NOTHING, and the witness test pins that.
+//! The 87-92 arm of `AI_006_Worms` itself has no `Main.rand` draw: the 117
+//! leech dust (`:50974`), the 454-459/621-623 fade dust
+//! (`:50993`/`:51015`/`:51024`), the 402 stardust burst (`:51043-51058`),
+//! the expert EoW VileSpit rolls (`:51087`/`:51100`), the 454 chain's
+//! `Next(6,10)` (`:51235`), the 513 chain's `Next(12,21)` (`:51259`), the
+//! budget rolls `Next(8,13)` etc. (`:51310-51341` — the type list `:51303`
+//! excludes 87), the tile-scan crumble `Next(100)` (`:51590` —
+//! unreachable, flag3 true) and the 412 crawltipede dust (`:51656`/
+//! `:51662`) all belong to other types. The `NewNPC` getGoodWorld roll
+//! (`:80752`) is gated on `Main.getGoodWorld` (false in the port).
+//!
+//! One real draw site is the ORPHAN-DEATH `HitEffect()` call inside the AI
+//! (`:51428-51430`/`:51471-51473`): for 87-92 with `life = 0` it runs the
+//! death half (`:88921-88932`) — 10 `Dust.NewDust` calls at six draws each
+//! (two box, two velocity, frame, scale; `ChildSafety.Disabled` skips the
+//! seventh) = 60 draws, then `Next(1,4)` and one `Next(11,14)` per gore
+//! (1..=3) → 62-64 draws per dying link. The port models the orphan death
+//! as `hp = 0` without spawning the dust/gore (the recorded cosmetic skip,
+//! ANALYSIS "The Wyvern family"), so every link death leaves the global
+//! `Main.rand` stream 62-64 draws short of the C# (14+1 per boss). The RNG
+//! is not threaded through this module because the caller's `UpdateNpcs`
+//! stream lives in `world_sim/npcs.rs` (another lane). So
+//! [`assemble_wyvern_chain`], [`wyvern_head_step`] and
+//! [`wyvern_follower_step`] take no RNG parameter; the witness test pins a
+//! seeded `UnifiedRandom` bit-identical across them (it does not exercise
+//! the orphan death).
 //!
 //! Pool indices: the C# links are `Main.npc` slot indices (`ai[0]` the
 //! follower, `ai[1]` the leader, `ai[3]`/`realLife` the head). The port's
@@ -66,6 +81,12 @@
 //! assembly time, the C#'s values) and the stable identity. The follower
 //! step resolves its leader through the stable identity, never a stale
 //! index.
+//!
+//! The C# head-vs-follower dispatch reads the stored `ai[1] > 0f` (a
+//! leader SLOT, with 0 the sentinel, `:51867`); the port keys it on
+//! `seg_index` and records the head-at-pool-slot-0 quirk (a first link
+//! carrying `ai[1] == 0` flies the head machine in the C#) as a
+//! deliberate deviation in the driver's follower branch.
 //!
 //! Wiring (N16): `world_sim/npcs.rs::update_wyverns` calls
 //! [`wyvern_family_step`] after the per-NPC step (the Destroyer
@@ -546,26 +567,25 @@ pub fn wyvern_follower_step(npc: &mut Npc, leader: Option<&Npc>) {
 /// dust loop, bound `dmg / lifeMax * 50.0` in DOUBLE precision (the C#'s
 /// `(double)num738 < dmg / (double)this.lifeMax * 50.0`); the DEATH half
 /// is 10 dusts + `Next(1, 4)` gores, each gore's type a further
-/// `Next(11, 14)` draw. The gore draws are REAL RNG — the plan returns
-/// the dust count only (RNG-free by contract) and the wiring feeds the
-/// gore draws to its stream in this order (one Next(1,4), then one
-/// Next(11,14) per gore). The AI itself never calls HitEffect; only
-/// the strike/death path does.
+/// `Next(11, 14)` draw. The gore draws are REAL RNG, but no caller feeds
+/// them today: the orphan-death switch that calls `HitEffect` in the C#
+/// (`:51428`/`:51471`) is modelled as `hp = 0` here (the cosmetic skip),
+/// so this plan stays RNG-free and `gores` never carries the draw.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum WyvernHitDust {
     /// The hit half (`:88911-88919`): `count` dusts, no gore, no draws.
     Hit { count: u32 },
     /// The death half (`:88921-88932`): 10 dusts. The C# then draws
     /// `Next(1, 4)` gores (`Next(11, 14)` per gore); this plan is
-    /// RNG-free by contract, so the count is NOT resolved here and
-    /// `gores` is always 0 — the wiring owns that draw, in that order.
+    /// RNG-free by contract and no caller resolves the draw (the
+    /// documented cosmetic skip), so `gores` is always 0.
     Death { dust: u32, gores: u32 },
 }
 
 /// The dust/gore counts for one strike (`NPC.cs:88909-88933`). `life`
 /// is `this.life` AT THE CALL (the death path passes <= 0 after
 /// `life = 0`); `dmg` the strike's damage, `life_max` the 4000 pool.
-/// Pure — the gore RNG draws happen in the wiring, in the C#'s order.
+/// Pure — the gore RNG draws belong to the C# call site the port skips.
 pub fn wyvern_hit_dust_plan(life: i32, dmg: f64, life_max: i32) -> WyvernHitDust {
     if life > 0 {
         // `:88913` — the double-precision loop bound, counted exactly as
@@ -578,9 +598,9 @@ pub fn wyvern_hit_dust_plan(life: i32, dmg: f64, life_max: i32) -> WyvernHitDust
         return WyvernHitDust::Hit { count };
     }
     // `:88921-88932` — the flat 10 dusts. The `Next(1, 4)` gore draw
-    // (1..=3, then `Next(11, 14)` per gore) is the WIRING's stream —
-    // this plan is RNG-free (the module census), so `gores` stays 0 and
-    // carries a count only once a caller resolves the draw.
+    // (1..=3, then `Next(11, 14)` per gore) belongs to the orphan-death
+    // `HitEffect` call the wiring models as `hp = 0` (the cosmetic
+    // skip), so this RNG-free plan leaves `gores` at 0.
     WyvernHitDust::Death { dust: 10, gores: 0 }
 }
 
@@ -608,13 +628,13 @@ fn wyvern_link_alive(npcs: &[Npc], wid: u32, seg: u32) -> bool {
 ///   51475`), [`wyvern_head_step`], the noGravity/noTileCollide
 ///   integration tail (`NPC.cs:90473-90476` dead-band X snap + `:90496-
 ///   90498` stamps + raw `position += velocity`);
-/// - a follower (seg > 0): the orphan-leader death (`:51401-51405` +
-///   `:51425-51433`), the family-wide dead-target `EncourageDespawn(300)`
-///   (`:51141-51148` — the flag types are heads only, the `player.dead`
-///   term serves every segment), [`wyvern_follower_step`] with the leader
-///   resolved by `worm_id`/`seg_index - 1` (never a stale ai[] index), the
-///   same integration tail (the follower's velocity is zeroed — a no-op
-///   move, the C#'s own).
+/// - a follower (seg > 0): the shared prologue's target re-pick
+///   (`:51137-51140`), the dead-target `EncourageDespawn(300)`
+///   (`:51141-51148` — 87-92 have no surface-gate case), the orphan-leader
+///   death (`:51401-51405` + `:51425-51433`), [`wyvern_follower_step`] with
+///   the leader resolved by `worm_id`/`seg_index - 1` (never a stale ai[]
+///   index), the same integration tail (the follower's velocity is zeroed —
+///   a no-op move, the C#'s own).
 ///
 /// The orphan deaths write `hp = 0` (the port's `active = false`
 /// convention); the death retain + the death-sound pass own the rest.
@@ -623,8 +643,11 @@ fn wyvern_link_alive(npcs: &[Npc], wid: u32, seg: u32) -> bool {
 /// (`:88921-88932`, `Next(1,4)` + per-gore `Next(11,14)`) ride the
 /// documented cosmetic skip (ANALYSIS "The Wyvern family").
 ///
-/// RNG-free by construction (the module docs' census) — no RNG parameter;
-/// the caller's `UpdateNpcs` stream cannot shift across this pass.
+/// The step takes no RNG parameter: [`wyvern_head_step`],
+/// [`wyvern_follower_step`] and [`assemble_wyvern_chain`] draw nothing.
+/// The C#'s orphan-death `HitEffect` (62-64 draws per link) is the one
+/// draw site this pass skips (`hp = 0` stands in for it), so the caller's
+/// `UpdateNpcs` stream is short those draws — module docs.
 pub fn wyvern_family_step(
     npcs: &mut Vec<Npc>,
     world: &World,
@@ -708,13 +731,22 @@ pub fn wyvern_family_step(
             // gate); `real_life` rides the carrier mirror above — the
             // port's net sync reads `worm_id` (the module docs).
         } else {
-            // The family-wide dead-target despawn discouragement
-            // (`:51141-51148`, BEFORE the orphan switches in the C#):
-            // no flag sink (87-92 have no surface-gate case). The head's
-            // own step ran it. (The `:51137-51140` re-pick also runs for
-            // the C# followers; its only writes are target/facing —
-            // unread by the leader-based follow; the worm pass's
-            // segment convention: encouragement only.)
+            // `:51137-51140` — the shared prologue's target re-pick runs
+            // for EVERY family NPC, followers included, before the orphan
+            // switches; the head's step already ran its own copy. `flag`
+            // is false for 87-92 (no surface-gate case, `:51112-51128`),
+            // so only the invalid/dead terms remain; `== 255`
+            // short-circuits the player read (the C#'s `||` order).
+            let t = npcs[i].target;
+            let invalid =
+                t < 0 || t == 255 || players.get(t as usize).map_or(false, |p| p.dead);
+            if invalid {
+                target_closest(&mut npcs[i], world, players, true, 6, ticker);
+            }
+            // `:51141-51148` — the dead-target despawn discouragement
+            // (before the orphan switches in the C#). No flag sink
+            // (87-92 have no surface-gate case); the head's own step ran
+            // this too.
             if target_player(players, npcs[i].target).dead {
                 npcs[i].encourage_despawn(300);
             }
