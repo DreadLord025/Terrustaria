@@ -719,6 +719,7 @@ impl Ambience {
         // The relayed seed: the host stamps every entity it creates and the
         // net tick broadcasts the unsent ones.
         self.spawn_seed = seed;
+        let first = self.entities.len();
         let mut random = FastRandom::new(seed as u64);
         match ty {
             AirBalloon => self.entities.push(spawn_air_balloon(&mut random, ctx)),
@@ -751,6 +752,19 @@ impl Ambience {
                 .push(spawn_eoc(&mut random, ctx, EocVariant::Crimera)),
             Hellbats => append_group(&mut self.entities, &mut random, ctx, GroupKind::HellBats),
             BoneSerpent => {}
+        }
+        // `AmbienceServer.SpawnForPlayer` -> `BroadcastOrLoopback`
+        // (`AmbienceServer.cs:199-202`) sends ONE `NetAmbienceModule` per
+        // `Spawn` call, and the payload's int is the very seed the C#
+        // constructor stream used (`NetAmbienceModule.cs:13-18`): the client
+        // rebuilds the whole entity/group from `AmbientSky.Spawn(player, type,
+        // seed)` (`:34-37`). Stamp that seed on every entity this call created
+        // and leave only the first relayable, so `take_unsent_ambience` yields
+        // one `(type, seed)` per spawn - not one packet (and one fresh group)
+        // per entity, all with seed 0.
+        for (i, e) in self.entities[first..].iter_mut().enumerate() {
+            e.net_seed = seed;
+            e.net_sent = i != 0;
         }
     }
 }
