@@ -338,9 +338,9 @@ const fn stats() -> SetStats {
 
 /// `(name, (head, body, legs), stats)` — the registration triples of
 /// `ArmorSetBonuses.Initialize` (`:390-493`) for the sets whose benefit is a
-/// scalar stat. The `PartType.Head` rows keep their concrete triples (the
-/// Wizard Hat/Magic Hat pairs carry `0` for the unneeded pieces, which is what
-/// the port's empty armor slots hold).
+/// scalar stat. A `0` triple field is a don't-care wildcard, exactly like the
+/// C# `TryCounting` (`ArmorSetBonus.cs:183-193`); the Wizard Hat/Magic Hat
+/// pairs use it for the unneeded legs slot, so any greaves complete the set.
 pub const SET_STATS: &[(&str, (i32, i32, i32), SetStats)] = &[
     // `:417` Benefits.Necro — `rangedCrit += 10`.
     (
@@ -801,7 +801,12 @@ pub fn set_buff_immunity(head: i32, body: i32, legs: i32) -> &'static [i32] {
 pub fn set_stats(head: i32, body: i32, legs: i32) -> Option<(&'static str, SetStats)> {
     SET_STATS
         .iter()
-        .find(|(_, (h, b, l), _)| *h == head && *b == body && *l == legs)
+        .find(|(_, (h, b, l), _)| {
+            // `ArmorSetBonus.TryCounting` (`:183-193`) only counts a set part
+            // whose registration id is non-zero, so a `0` triple field is a
+            // don't-care wildcard (Wizard/Magic Hat legs, `:421-436`).
+            (*h == 0 || *h == head) && (*b == 0 || *b == body) && (*l == 0 || *l == legs)
+        })
         .map(|(name, _, stats)| (*name, *stats))
 }
 
