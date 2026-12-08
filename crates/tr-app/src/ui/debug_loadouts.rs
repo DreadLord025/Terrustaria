@@ -138,20 +138,23 @@ pub fn preview_groups(loadout: &ScenarioTestLoadout) -> [Vec<ItemSlot>; 4] {
 }
 
 /// One icon's centre in a group (`PositionItems`, `UIDebugLoadoutItem.cs:
-/// 94-112`): the group element spans `[start, end]` of the row width at
+/// 94-112`): the group element spans `[start, end]` of `parent`'s width at
 /// `vertical` of its height; icon i sits at `HAlign = i/(n-1)` (0.5 when
-/// alone), each icon 32x32 (`UIItemIcon.cs:16-17`).
-pub fn icon_center(row: &[f32; 4], group: usize, i: usize, n: usize) -> (f32, f32) {
+/// alone), each icon 32x32 (`UIItemIcon.cs:16-17`). `PositionItems` appends
+/// the group to the row `UIPanel` (`:97`), so `parent` is that panel's
+/// **inner** rect: `SetPadding(6)` insets the row by 6 on every side
+/// (`UIDebugLoadoutItem.cs:37`, `UIElement.cs:287,298-303`).
+pub fn icon_center(parent: &[f32; 4], group: usize, i: usize, n: usize) -> (f32, f32) {
     let (start, end, vertical) = ICON_GROUPS[group];
-    let gx = row[0] + start * row[2];
-    let gw = (end - start) * row[2];
+    let gx = parent[0] + start * parent[2];
+    let gw = (end - start) * parent[2];
     let h_align = if n > 1 { i as f32 / (n - 1) as f32 } else { 0.5 };
     // The icon element's own 32 px width rides the alignment shift
     // (`UIElement.cs:319`).
     let x = gx + gw * h_align - 32.0 * h_align + 16.0;
-    // `Top = vertical%` of the row; the 32 px icon has no VAlign, so its
+    // `Top = vertical%` of the parent; the 32 px icon has no VAlign, so its
     // centre is top + 16.
-    let y = row[1] + vertical * row[3] + 16.0;
+    let y = parent[1] + vertical * parent[3] + 16.0;
     (x, y)
 }
 
@@ -385,11 +388,12 @@ fn draw_row(
     );
     // The icon groups (`PositionItems` + `UIItemIcon.DrawSelf`,
     // `UIItemIcon.cs:21-25`: `DrawItemIcon(item, 31, center, item.scale,
-    // 32, White)`).
+    // 32, White)`). Each group is appended to the row panel, so its
+    // percentages resolve against the panel's inner (6 px inset) rect.
     let groups = preview_groups(&entry.loadout);
     for (g, items) in groups.iter().enumerate() {
         for (i, item) in items.iter().enumerate() {
-            let center = icon_center(&rect, g, i, items.len());
+            let center = icon_center(&inner, g, i, items.len());
             super::slot::draw_item_icon_32(r, lookups, item, center);
         }
     }
