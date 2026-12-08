@@ -566,11 +566,18 @@ fn convert_old_tile_entities(world: &mut World) {
         world
             .tile_entities
             .place_unchecked(TeKind::WeaponsRack, x as i16, y as i16);
-        if has_item && item_type > 0 && prefix >= 0 {
+        // `WorldFile.cs:1143-1145`: the only gates are `Place(...) != -1` (the
+        // unconditional `place_unchecked` above) and `flag2` = `has_item`; the
+        // conversion hands the raw `int` type/prefix to the placement. Store
+        // them in the port's wire-width fields (`TeItem.kind: u16`,
+        // `TeItem.prefix: u8` — `Item.prefix` is a `byte`, `Item.cs:305`); an
+        // out-of-range value falls back to 0 rather than wrapping (C#
+        // `SetDefaults` maps an invalid type to 0). No extra item-type gate.
+        if has_item {
             if let Some(e) = world.tile_entities.get_at_mut(x as i16, y as i16) {
                 e.data = TeData::Item(Some(TeItem {
-                    kind: item_type as u16,
-                    prefix: prefix as u8,
+                    kind: u16::try_from(item_type).unwrap_or(0),
+                    prefix: u8::try_from(prefix).unwrap_or(0),
                     stack: 1,
                 }));
             }
@@ -723,12 +730,34 @@ fn expect_section_end(r: &Reader, pointers: &[usize], idx: usize) -> Result<()> 
 }
 
 /// Walks the present pointers 3..min(count, 11) in order, rejecting one that
-/// goes backwards or past EOF. Unimplemented sections are skip-read — the
-/// pointer table is their length — which is what the port has always done with
-/// them; a section phase turns its entry into a real read + end-offset check.
+/// goes backwards or past EOF. Only the slots the current version's gates
+/// actually consume are validated (`LoadWorld_Version2:1760-1852`); a stale
+/// pointer in a gated-out slot is ignored like the C# does. Unimplemented
+/// sections are skip-read — the pointer table is their length — which is what
+/// the port has always done with them; a section phase turns its entry into a
+/// real read + end-offset check.
 fn skip_sections(r: &Reader, table: &SectionTable<'_>) -> Result<()> {
+    let version = table.version;
     let mut cursor = r.0.pos();
     for idx in 3..table.pointers.len().min(SECTION_COUNT) {
+        // `LoadWorld_Version2:1760-1852` only inspects `positions[i]` for the
+        // section its version gate lets it read: chests/signs/NPCs are
+        // unconditional, tile entities need >= 116, pressure plates >= 170,
+        // town rooms >= 189, bestiary >= 210 and creative powers >= 220. A
+        // stale pointer in a gated-out slot is never looked at by C#, so do
+        // not reject the file for it (B11).
+        let consumed = match idx {
+            3 | 4 | 5 => true,
+            6 => version >= 116,
+            7 => version >= 170,
+            8 => version >= 189,
+            9 => version >= 210,
+            10 => version >= 220,
+            _ => false,
+        };
+        if !consumed {
+            continue;
+        }
         let end = table.pointers[idx];
         if end < cursor {
             bail!("bad section pointer {idx}: {end} is before the cursor {cursor}");
@@ -956,11 +985,12 @@ fn load_tiles(r: &mut Reader, world: &mut World, importance: &[bool], version: i
     for x in 0..width {
         let mut y = 0;
         while y < height {
-            let mut tile = Tile {
-                frame_x: -1,
-                frame_y: -1,
-                ..Default::default()
-            };
+            // `LoadHeader` seeds the grid from `WorldGen.clearWorld()`
+            // (`WorldFile.cs:1977`), whose `Tile.ClearEverything` leaves the
+            // frames at 0 (`Tile.cs:110-121`). Only the ACTIVE non-important
+            // arm below sets -1 (`WorldFile.cs:2574-2575`); an inactive record
+            // never touches the frame fields, so it must come back 0 (B4).
+            let mut tile = Tile::default();
             // The record's sparse `World.extras` byte, composed from the wall
             // paint and the coating bits. C#'s `Tile.CopyFrom` carries them
             // (`Tile.cs:142-153`), so the RLE-filled rows below get the same
@@ -1004,6 +1034,11 @@ fn load_tiles(r: &mut Reader, world: &mut World, importance: &[bool], version: i
                     if tile.kind == 144 {
                         tile.frame_y = 0;
                     }
+                } else {
+                    // `WorldFile.cs:2574-2575`: an active non-important kind has
+                    // no frame bytes and loads with the -1 "recompute" sentinel.
+                    tile.frame_x = -1;
+                    tile.frame_y = -1;
                 }
                 if b2 & 8 != 0 {
                     let paint = r.u8()?;
@@ -1142,6 +1177,13 @@ fn load_tiles(r: &mut Reader, world: &mut World, importance: &[bool], version: i
         }
     }
 
+    // `WorldFile.cs:2689-2707,2716` also folds each record into
+    // `WorldGen.tileCounts` and then calls `WorldGen.AddUpAlignmentCounts`
+    // (which feeds `Main.SceneMetrics`). The port does not accumulate that
+    // load-time statistic: `scene::SceneMetrics::aggregate_tile_counts`
+    // recomputes the same counts on demand from the loaded grid
+    // (`world_sim/scene_scan.rs`), so there is no consumer for a stored
+    // `tileCounts` table and adding one would be dead state (B7).
     // `WorldFile.cs:2716-2720`: after the tile walk a pre-105 world runs
     // `WorldGen.FixHearts` (D1-15).
     if version < 105 {
