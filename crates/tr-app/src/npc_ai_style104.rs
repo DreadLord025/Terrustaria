@@ -20,9 +20,11 @@
 //! The WHOLE arm is one line (`:40726`): `this.active = false;` — the
 //! developer's DD2 attacker test dummy despawns on its first AI tick.
 //! No movement, no draws, no sounds, no netUpdate. The port's `Npc`
-//! has no `active` field; the deactivation rides the
-//! [`Style104Outcome::died`] seam (the style100 convention — the caller
-//! owes the pool removal).
+//! has no `active` field: [`style104_step`] arms `encourage_despawn(0)`
+//! (the `despawn_timer == 0` silent cull — the style27/shimmer
+//! `active = false` convention), and the same-tick despawn retain drops
+//! the NPC BEFORE the death pass, so no `DeathSound` / loot / bestiary
+//! credit fires (the C# `active = false` never reaches `checkDead`).
 //!
 //! ## RNG order (by construction)
 //!
@@ -76,16 +78,23 @@ pub const DD2_ATTACKER_TEST_FRAME_COUNT: u32 = 1;
 /// The arm's per-tick side effects beyond the NPC state.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Style104Outcome {
-    /// The `active = false` deactivation (`:40726`) — ALWAYS true; the
-    /// caller owes the pool removal (the style100 `died` seam).
+    /// The `active = false` deactivation (`:40726`) — ALWAYS true. The
+    /// step already arms the port's `active` analogue
+    /// (`encourage_despawn(0)` → the `despawn_timer == 0` silent cull);
+    /// this flag records the deactivation for the caller.
     pub died: bool,
 }
 
 /// One fixed step of the aiStyle-104 arm (`NPC.cs:40724-40727`): the
 /// whole body is `this.active = false;`. The NPC state is untouched
-/// otherwise — no velocity, no ai, no netUpdate.
-pub fn style104_step(_npc: &mut Npc) -> Style104Outcome {
-    // `:40726` — this.active = false;
+/// otherwise — no velocity, no ai, no netUpdate — only the port's
+/// `active` analogue (the `despawn_timer`) is armed.
+pub fn style104_step(npc: &mut Npc) -> Style104Outcome {
+    // `:40726` — this.active = false; the port's silent deactivation is
+    // `encourage_despawn(0)` (the `despawn_timer == 0` cull at the
+    // `update_npcs` retain, BEFORE the death pass — so no `checkDead`
+    // death cue/loot/bestiary, exactly the C# `active = false`).
+    npc.encourage_despawn(0);
     Style104Outcome { died: true }
 }
 
