@@ -87,7 +87,8 @@ impl ObjectDrop {
     /// `Check*` `Item.NewItem` in `WorldGen.cs:37855-57984` reads `32, 32`
     /// except the arms below), 16x16 for the door drops (`DropDoorItem`,
     /// `WorldGen.cs:69414`) and the `CheckOnTable1x1` single-cell kill's
-    /// per-cell drop (`KillTile_DropItems`, `:63955` — 13/33/49/78), and
+    /// per-cell drop (`KillTile_DropItems`, `:63955` — the on-table 1x1 group
+    /// 13/33/49/50/78/174/372/646/707), and
     /// 48x32 for the two wide echo arms (`case 705` the oasis echo
     /// `:49454`, `case 391-394` the worm cages `:49481`).
     ///
@@ -101,7 +102,7 @@ impl ObjectDrop {
         let (hw, hh) = match self.tile_kind {
             // `DropDoorItem` (:69414) + the on-table 1x1 per-cell drop
             // (:63955): 16x16 → centre +8.
-            10 | 11 | 13 | 33 | 49 | 78 => (8.0, 8.0),
+            10 | 11 | 13 | 33 | 49 | 50 | 78 | 174 | 372 | 646 | 707 => (8.0, 8.0),
             // The 48x32 rects (:49454/:49481): centre +24 x, +16 y.
             391..=394 | 705 => (24.0, 16.0),
             // `TEFoodPlatter.DropItem` (`TEFoodPlatter.cs` `DropItem`): the
@@ -969,7 +970,7 @@ fn mannequin_drop_event(
 /// a broken 723/724 anchor drops its stored item
 /// (`TELeashedEntityAnchorWithItem.DropItemForTileBreak`,
 /// `TELeashedEntityAnchorWithItem.cs:20-30`) and removes the entity; the
-/// empty 395/471/520/698/470/475 kinds lose their entity too, so a dead tile
+/// empty 395/471/520/698/423/470/475 kinds lose their entity too, so a dead tile
 /// never leaves an orphan in `ByID`/`ByPosition`. The 470/475 furniture item
 /// is the `Framing_CheckTile` drop (`TEDisplayDoll.cs:316-323`,
 /// `TEHatRack.cs:149-150`) the port's reframe dispatch has no arm for, so
@@ -1061,6 +1062,20 @@ fn anchor_teardown(world: &mut World, x: i32, y: i32, kind: u16, head: &Tile) ->
                 .is_some_and(|e| e.kind == te)
             {
                 world.tile_entities.remove_at(ox as i16, oy as i16);
+            }
+            None
+        }
+        // `WorldGen.cs:63869-63872` — `if (tile.type == 423) TELogicSensor.Kill(i, j)`.
+        // The sensor is a 1x1 entity at the broken cell; the C# `Kill` also pulses
+        // `Wiring.HitSwitch` when a liquid/player-above check is lit, but the core
+        // cascade has no wiring handle, so only the entity teardown is ported.
+        423 => {
+            if world
+                .tile_entities
+                .get_at(x as i16, y as i16)
+                .is_some_and(|e| e.kind == TeKind::LogicSensor)
+            {
+                world.tile_entities.remove_at(x as i16, y as i16);
             }
             None
         }
@@ -1598,7 +1613,7 @@ fn square_tile_frame(
 /// registry) to the guarded `Check2x1`, so only the 1x1 pile runs unwrapped.
 fn destroy_object_guarded(cell: &Tile) -> bool {
     match cell.kind {
-        78 | 82 | 83 | 84 => false,
+        13 | 33 | 49 | 50 | 78 | 82 | 83 | 84 | 174 | 372 | 646 | 707 => false,
         185 => cell.frame_y == 18,
         _ => true,
     }
@@ -1775,8 +1790,8 @@ struct CheckPlan {
 /// The `TileFrameImportant` object dispatch (`WorldGen.cs:84962`): runs the
 /// `Check*` routine for the cell's registry kind and returns its destruction
 /// plan. Cell routines: 10 → `CheckDoorClosed` (:86432), 11 →
-/// `CheckDoorOpen` (:86339), 13/33/49/78 → `CheckOnTable1x1` (:43503, the
-/// 13/33/49/50/78/174/372/646/707 group at :85604-85614), 15 → `Check1x2`
+/// `CheckDoorOpen` (:86339), 13/33/49/50/78/174/372/646/707 → `CheckOnTable1x1`
+/// (:43503, the group at :85604-85614), 15 → `Check1x2`
 /// (:43335), 18 → `Check2x1` (:46973), 21 → `CheckChest` (:57923, via
 /// `TileID.Sets.BasicChest` :85616-85619), 27 → `CheckSunflower` (:85639),
 /// 28 → `CheckPot` (:85643), 34 → `Check3x3` (:53059), 79/90 → `Check4x2`
@@ -1805,7 +1820,7 @@ fn check_object(
     match kind {
         10 => check_door_closed(world, x, y),
         11 => check_door_open(world, x, y),
-        13 | 33 | 49 | 78 => check_on_table_1x1(world, x, y),
+        13 | 33 | 49 | 50 | 78 | 174 | 372 | 646 | 707 => check_on_table_1x1(world, x, y),
         // `TileFrameImportant`'s sign group (`WorldGen.cs:85762-85772`):
         // `case 55/85/395/425/510/511/573: CheckSign(i, j, type)`. The 395
         // item frame is the only arm that also needs a tile entity; it is
@@ -6310,7 +6325,9 @@ fn anchor_valid_table(below: &Tile) -> bool {
 
 /// `WorldGen.CheckOnTable1x1` (`WorldGen.cs:43503-43546`) — the dispatch
 /// group 13/33/49/50/78/174/372/646/707 (:85604-85614); the registry carries
-/// 13 the placed bottle, 33/49 the candles and 78 the clay pot. The support
+/// all nine (13 the placed bottle, 33/49 the water candles, 50 the books, 78
+/// the clay pot, 174 the platinum candle, 372 the peace candle, 646 the shadow
+/// candle, 707 the books echo). The support
 /// cell below decides:
 /// a top slope kills unless the platform corner rule holds (:43513-43515 —
 /// `blockType` 3/slope 2 leans on an active flat platform at `x - 1`,
