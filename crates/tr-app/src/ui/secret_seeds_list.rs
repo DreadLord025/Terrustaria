@@ -53,7 +53,9 @@ pub fn description_key(id: &str) -> String {
 /// The interface rows from the draft's lists — the port's
 /// `SecretSeedsTracker.SeedsForInterface` stand-in: every distinct
 /// registered seed the entered or parked texts unlock, sorted by the
-/// unlock text (`CustomSort`, `:205-217` — an ordinal string compare).
+/// unlock text (`CustomSort`, `:205-217`). The C# sorts with the
+/// culture-sensitive `String.CompareTo`; this port deliberately uses the
+/// ordinal `cmp` (identical for the ASCII seed aliases).
 pub fn interface_rows(draft: &NewWorldDraft) -> Vec<SeedRow> {
     let mut rows: Vec<SeedRow> = Vec::new();
     let mut push = |text: &str, enabled: bool| {
@@ -162,14 +164,16 @@ pub fn content_height(rows: usize) -> f32 {
 
 /// The description container: `Width (-20, 1)`, `Height 60` (num + num2),
 /// `HAlign 0.5, VAlign 1`, `PaddingBottom 12` (`:120-129`); the highlight
-/// inside is `Height 56, Top 2` (`AddDescriptionPanel`, `:136-144`).
+/// inside is `Height 56, Top 2` (`AddDescriptionPanel`, `:136-144`). The
+/// children are clamped to the container's 48 px inner height
+/// (`UIElement.cs:35,315-316`), hence the 48 below.
 pub fn description_rect(panel: &[f32; 4]) -> [f32; 4] {
     let w = panel[2] - 20.0;
     [
         panel[0] + (panel[2] - w) * 0.5,
         panel[1] + panel[3] - 60.0 + 2.0,
         w,
-        56.0,
+        48.0,
     ]
 }
 
@@ -229,6 +233,17 @@ pub fn wheel_target(screen: Vec2, mouse: Vec2, rows: usize) -> bool {
 pub fn toggle_row(draft: &mut NewWorldDraft, row: &SeedRow) {
     if row.enabled {
         draft.remove_seed_from_seed_menu(&row.unlock_text);
+        // The C# rows come from the persistent `SeedsForInterface` tracker,
+        // so a disabled seed keeps its (greyed) row and can be toggled back
+        // (`UIWorldCreationAdvancedSecretSeedsList.cs:223-227`). Park the
+        // text so `interface_rows` keeps drawing it disabled.
+        if !draft
+            .disabled_secret_texts
+            .iter()
+            .any(|t| t == &row.unlock_text)
+        {
+            draft.disabled_secret_texts.push(row.unlock_text.clone());
+        }
     } else {
         draft.add_seed_from_seedmenu(&row.unlock_text);
         // A parked text re-enables through the same list (the C#'s
@@ -355,6 +370,19 @@ fn draw_row(
         hovered,
         super::world_creation::OPTION_BUTTON_COLOR,
     );
+    // Hover does not recolour the selected inset rim: the C# draws the rim at
+    // `Lerp(color, White, 0.7) * 0.7` and the white `_borderColor` layer
+    // separately (`GroupOptionButton.cs:236-240`).
+    let rim = if hovered {
+        super::world_creation::option_button_colors(
+            row.enabled,
+            false,
+            super::world_creation::OPTION_BUTTON_COLOR,
+        )
+        .1
+    } else {
+        accent
+    };
     uistate::draw_spliced_panel(
         r,
         lookups,
@@ -367,17 +395,17 @@ fn draw_row(
         color::tint(fill),
     );
     if row.enabled {
-        let rim = 7.0; // the ctor default (`GroupOptionButton.cs:32`)
+        let rim_inset = 7.0; // the ctor default (`GroupOptionButton.cs:32`)
         uistate::draw_spliced_panel(
             r,
             lookups,
             lookups.cc_panel_highlight,
-            [rect[0] + rim, rect[1] + rim, rect[2] - rim * 2.0, rect[3] - rim * 2.0],
+            [rect[0] + rim_inset, rect[1] + rim_inset, rect[2] - rim_inset * 2.0, rect[3] - rim_inset * 2.0],
             10.0,
             10.0,
             10.0,
             10.0,
-            color::tint(accent),
+            color::tint(rim),
         );
     }
     if hovered {
@@ -393,10 +421,12 @@ fn draw_row(
             [1.0; 4],
         );
     }
-    // The unlock text: `UIText` scale 1, VAlign 0.5, Left 10,
-    // TextOriginX 0 — the small-font draw lifts 2 (`UIText.cs:138`).
+    // The unlock text: `UIText` scale 1, VAlign 0.5, HAlign 0.5 with
+    // `Width = (-10, 1)` / `Left = 10`, TextOriginX 0 — x = row + 10 +
+    // rowW*0.5 - (rowW-10)*0.5 = row + 15 (`GroupOptionButton.cs:167-186`,
+    // `UIElement.cs:309,319`); the small-font draw lifts 2 (`UIText.cs:138`).
     let ty = rect[1] + (rect[3] - text::line_height(lookups)) * 0.5 - 2.0;
-    text::hud_text(r, lookups, rect[0] + 10.0, ty, 1.0, [1.0; 4], &row.unlock_text);
+    text::hud_text(r, lookups, rect[0] + 15.0, ty, 1.0, [1.0; 4], &row.unlock_text);
     // The glow ring (`DrawGlowRing`): centre at top-right + (-22, 22).
     if row.enabled {
         if let Some(sheet) = lookups.wc_icons[1] {
