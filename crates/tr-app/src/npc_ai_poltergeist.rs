@@ -19,8 +19,6 @@
 //! `UpdateNPCs` stream (`Main.cs:17767`), exactly once per such tick.
 //!
 //! Deliberate stand-ins (house pattern, recorded in ANALYSIS):
-//! - `justHit` (`:24682-24685`) folds onto `hurt_cd > 0` (the port's
-//!   per-tick hurt cooldown, as in the WoF/Deerclops machines).
 //! - `npcTypeNoAggro` (`:24997-25013`) is constant-false in the port (no
 //!   aggro table yet) — the scan never runs, as in `npc_target.rs`.
 //! - `flag36` (`AI_GlobalFiringDistanceCheck`, `:24795`) is computed but
@@ -67,8 +65,10 @@ pub fn poltergeist_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut U
     // `:24668-24673` — flag31: the Poltergeist flees outside the Pumpkin
     // Moon. (flag30 is constant-false for 330 — see the module note.)
     let flee = !world.pumpkin_moon;
-    // `:24682-24685` — `justHit` resets the dwell/dash counter.
-    if npc.hurt_cd > 0.0 {
+    // `:24682-24685` — `justHit` resets the dwell/dash counter. This is
+    // the ONE-TICK `npc.just_hit` strike flag (`NPC.cs:81274`, cleared at
+    // `:90516`), NOT the ~11-tick `hurt_cd` cooldown.
+    if npc.just_hit {
         npc.ai[2] = 0.0;
     }
     if flee {
