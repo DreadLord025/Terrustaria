@@ -50,6 +50,7 @@
 
 use glam::Vec2;
 use tr_core::World;
+use tr_core::edit::solid_tile as worldgen_solid_tile;
 use tr_core::loot::DropRng;
 
 use crate::player::Player;
@@ -578,26 +579,26 @@ impl Projectile {
                         if !stands {
                             continue;
                         }
-                        // `:50633-50662` — the try/catch: the first two
-                        // probes' null tiles throw into the catch's -9.1;
-                        // the later `SolidTile` calls read null as solid
-                        // (`WorldGen.cs:70115-70117`).
+                        // `:50633-50662` — the try/catch emulation:
+                        // `WorldGen.SolidTile` *itself* catches an out-of-range
+                        // index and returns false (`WorldGen.cs:70113-70131`),
+                        // so an out-of-world probe reads not-solid and falls to
+                        // the -5.1 arm; the catch's -9.1 covers the other reads
+                        // in the body (none can throw here). In-world cells are
+                        // never null in the port, so `worldgen_solid_tile`'s
+                        // in-bounds path is the C# predicate verbatim.
                         let num59 =
                             (self.pos.x + self.w * 0.5) as i32 / 16 + num50 + self.vel.x as i32;
                         let num60 = (self.pos.y + self.h * 0.5) as i32 / 16;
-                        if world.tile(num59, num60 - 1).is_none()
-                            || world.tile(num59, num60 - 2).is_none()
-                        {
-                            self.vel.y = -9.1;
-                        } else if !solid_tile(world, num59, num60 - 1)
-                            && !solid_tile(world, num59, num60 - 2)
+                        if !worldgen_solid_tile(world, num59, num60 - 1)
+                            && !worldgen_solid_tile(world, num59, num60 - 2)
                         {
                             self.vel.y = -5.1;
-                        } else if !solid_tile(world, num59, num60 - 2) {
+                        } else if !worldgen_solid_tile(world, num59, num60 - 2) {
                             self.vel.y = -7.1;
-                        } else if solid_tile(world, num59, num60 - 5) {
+                        } else if worldgen_solid_tile(world, num59, num60 - 5) {
                             self.vel.y = -11.1;
-                        } else if solid_tile(world, num59, num60 - 4) {
+                        } else if worldgen_solid_tile(world, num59, num60 - 4) {
                             self.vel.y = -10.1;
                         } else {
                             self.vel.y = -9.1;
