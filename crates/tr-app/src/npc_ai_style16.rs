@@ -21,9 +21,9 @@
 //! BloodFeeder 241 / CrimsonGoldfish 465 / GoldGoldfish 592 / Pupfish 607 /
 //! Dolphin 615 / Pufferfish 688 / Orca 692) through the SAME
 //! `update_swimmer` family arm — [`vanilla_type`] maps each kind to its
-//! `cs_id`. The tenth, AnglerFish 102, is the W4-d35 roster lane (its
-//! lure-light [`Ai16Effects::light`] stays write-only until that kind
-//! lands). The Orca's DRAW sheet is atlas-deferred (the 136x992 strip
+//! `cs_id`. The AnglerFish 102 (W4-d35) is mapped too; its lure-light
+//! [`Ai16Effects::light`] stays write-only until the entity-lights feed
+//! lands. The Orca's DRAW sheet is atlas-deferred (the 136x992 strip
 //! overflows the 8192 bound — the wyvern precedent); its AI + stats are
 //! fully wired.
 //!
@@ -71,8 +71,8 @@
 //! stream state byte-for-byte (`UnifiedRandom: PartialEq`).
 
 // WIRED by the S1-D-3 bat/fish reconcile (`update_swimmer`'s migration).
-// `Ai16Effects::light` stays write-only until the AnglerFish (102) lands
-// its kind + the entity-lights feed — the allow covers that seam.
+// `Ai16Effects::light` is produced by the AnglerFish (102) arm and stays
+// write-only until the entity-lights feed lands — the allow covers that seam.
 #![allow(dead_code)]
 
 use crate::npc::{Npc, NpcKind};
@@ -117,13 +117,17 @@ pub struct Ai16Effects {
 /// The port's aiStyle-16 kinds → their vanilla `NPC.type`
 /// (`npc/data.rs`'s cs_id rows; `NPCID.cs:10787`/`:10793`/`:10807` +
 /// W4-c4's nine: `:10791`/`:10991`/`:11159`/`:11603`/`:11861`/`:11891`/
-/// `:11907`/`:12053`/`:12061`). The AnglerFish (102) is the one unported
-/// member left — its kind is the W4-d35 roster lane.
+/// `:11907`/`:12053`/`:12061`). The AnglerFish (102) kind landed with the
+/// W4-d35 data wave.
 fn vanilla_type(kind: NpcKind) -> i32 {
     match kind {
         NpcKind::Goldfish => 55,
         NpcKind::Piranha => 58,
         NpcKind::Shark => 65,
+        // W4-d35: the AnglerFish (102) landed with its data row; its lure
+        // light (`:23762-23765`) and the 65/102/692 chase group
+        // (`:23803-23823`) are already in `ai_016_arm`.
+        NpcKind::AnglerFish => 102,
         // W4-d34: the CorruptGoldfish (57) rides the same family arm — the
         // C#'s type-57 branches are the shared wet/dry machine (no 57-only
         // arm; the critter exclusion `:23700` keeps it OUT, so it chases).
