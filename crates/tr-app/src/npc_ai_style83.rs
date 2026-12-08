@@ -23,12 +23,12 @@
 //!
 //! ## Wiring (the W4-d31 wiring wave, the d10 activation contract)
 //!
-//! The arm is WIRED on the style axis: `npc.rs::update_rng_dust`'s
-//! `83 =>` arm (the solo path) + the pooled branch in
-//! `world_sim/npcs.rs`'s tick closure (the live route, the style75
-//! precedent). The 437/438 KINDS ride the roster wave (W4-d40
-//! `7fec14aa` rowed the SetDefaults kinds); until they merge no kind has
-//! `ai_style() == 83` and the dispatch is dormant. The sim's
+//! The arm is WIRED and LIVE on the style axis:
+//! `npc.rs::update_rng_dust`'s `83 =>` arm (the solo path) + the pooled
+//! branch in `world_sim/npcs.rs`'s tick closure (the live route, the
+//! style75 precedent). The 437/438 kinds landed with the W4-d40 roster
+//! wave (`NpcKind::CultistTablet` / `NpcKind::CultistDevote`, both
+//! `ai_style() == 83`), so the dispatch is active. The sim's
 //! `ritual_link_prepass` re-derives the slot-aligned ai fields from the
 //! stable uids each tick; `resolve_ritual_requests` allocates the spawns
 //! + links + `TabletDestroyed`; the 526 shots spawn owner-re-pinned to
@@ -36,8 +36,9 @@
 //! `spawn_hostile_ai_owned` precedent — the generic drain's 255 would
 //! leave the channel-track tail inert). The death volley rides a side
 //! channel (the dying tablet is culled by the death retain before the
-//! generic shot drain). The 379 archer has no ported kind yet — its
-//! spawn folds to None (the recorded roster-wave gap, ANALYSIS).
+//! generic shot drain). The 379 archer kind
+//! (`NpcKind::CultistArcherBlue`) landed as well, so all four ritual
+//! spawns resolve.
 //!
 //! ## The machine
 //!
@@ -147,7 +148,7 @@
 //! See docs/ANALYSIS.md "The cultist ritual (W4-d31 aiStyle-83,
 //! code-only)" + research/281 (the RETIRE/FINAL + the cultist-ritual
 //! family declaration).
-#![allow(dead_code)] // the SetDefaults row consts are the census witnesses' pins; the dispatch activates with the roster-wave kinds
+#![allow(dead_code)] // the SetDefaults row consts are the census witnesses' pins (the live roster rows are `npc/data.rs`); the dispatch itself is live
 
 use crate::npc::{HostileShotAi, Npc};
 use crate::npc_ai_style37::rotated_by;
@@ -260,11 +261,11 @@ pub struct RitualSpawn {
 /// one-tick fold). Indices reference [`Style83Out::spawns`].
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct RitualLinks {
-    /// `ai[0] = spawn0 + 1`, `ai[1] = spawn2 + 1` (the archers,
-    /// `:36787`).
+    /// `ai[0] = spawn0 + 1`, `ai[1] = spawn3 + 1` (the two archers —
+    /// spawn indices 0 and 3; `:36787`).
     pub archers: [Option<usize>; 2],
-    /// `localAI[1] = spawn1 + 1`, `localAI[2] = spawn3 + 1` (the
-    /// devotees, `:36782`).
+    /// `localAI[1] = spawn1 + 1`, `localAI[2] = spawn2 + 1` (the two
+    /// devotees — spawn indices 1 and 2; `:36782`).
     pub devotees: [Option<usize>; 2],
     /// `ai[2] = boss spawn index + 1` (the port's slot+1 link
     /// convention — the C# writes the RAW slot at `:36842`; the
@@ -367,11 +368,12 @@ fn solid_tiles(world: &World, x0: i32, x1: i32, y0: i32, y1: i32) -> bool {
 }
 
 /// `CultistRitual.CheckFloor` (`CultistRitual.cs:102-131`): the four
-/// ritual spots at the ±10/±6-tile columns (`i` walks -5..5 step 2,
-/// the ±1 skips are dead — the step never lands on them), each the
-/// first floor tile in the -5..11 row window whose 3×3 body space is
-/// clear (or clear under the two-column fallback). `None` unless all
-/// four columns find a spot.
+/// ritual spots at the ±10/±6-tile columns (`i` walks -5..5 step 2, so
+/// it DOES land on -1 and +1 — the `continue` guard is load-bearing:
+/// without it six columns match and the `num != 4` test always fails),
+/// each the first floor tile in the -5..11 row window whose 3×3 body
+/// space is clear (or clear under the two-column fallback). `None`
+/// unless all four columns find a spot.
 pub fn check_floor(world: &World, center: (f32, f32)) -> Option<[(i32, i32); 4]> {
     let mut array = [(0i32, 0i32); 4];
     let mut num = 0usize;
@@ -379,7 +381,8 @@ pub fn check_floor(world: &World, center: (f32, f32)) -> Option<[(i32, i32); 4]>
     let py = to_tile(center.1);
     let mut i = -5;
     while i <= 5 {
-        // `:109-112` — the dead ±1 skips, kept verbatim.
+        // `:109-112` — the ±1 skips (the step lands on both; the guard is
+        // load-bearing — six matching columns would fail `num != 4`).
         if i != -1 && i != 1 {
             let mut j = -5;
             while j < 12 {
@@ -453,12 +456,11 @@ fn ring_particle(
 /// carrier convention, the C#'s `ai[2]` raw slot translated by the
 /// wiring) index the same slice. `type_of` resolves a pool NPC's
 /// vanilla `NPC.type` (the `:36810`/`:36814` active+type scans read
-/// `Main.npc[slot].type` — the `npc_ai_style52.rs` seam): the wiring
-/// passes the kind→id table; no ported kind resolves to 379/438 yet,
-/// so the summon gate reads all-gone until the ritual kinds land (the
-/// witnesses pass a stand-in mapping). `players` feeds the release
-/// block's archer `TargetClosest` replays, executed on the pool slots
-/// in C# order.
+/// `Main.npc[slot].type` — the `npc_ai_style52.rs` seam): the wired
+/// callers pass `kind.cs_id()`, and the 379/438 kinds have landed, so
+/// the summon gate reads the real types (the witnesses pass a stand-in
+/// mapping). `players` feeds the release block's archer
+/// `TargetClosest` replays, executed on the pool slots in C# order.
 pub fn style83_step(
     npcs: &mut [Npc],
     me: usize,
@@ -609,17 +611,19 @@ pub fn style83_step(
         if npcs[me].ai[0] == -1.0 {
             npcs[me].ai[3] += 1.0;
             // The boss-centre aim: the C# reads
-            // `Main.npc[(int)ai[2]].Center` live (the RAW slot, 0
-            // valid). The port's link convention is slot + 1 (the
-            // Moon Lord parts' carrier convention — 0 = unresolved),
-            // so the caller writes `ai[2] = boss slot + 1` when it
-            // resolves [`RitualLinks::boss`]; an unresolved link reads
-            // the tablet's own centre (the summon tick itself fires no
-            // particles: ai[3] restarts at 1).
+            // `Main.npc[(int)ai[2]].Center` live (the RAW slot — always
+            // a valid 0..200 index, stale coords after the boss dies).
+            // The port's link convention is slot + 1 (the Moon Lord
+            // parts' carrier convention), so the caller writes
+            // `ai[2] = boss slot + 1`. An unresolved link (0) maps back
+            // to the C#'s raw slot 0 — `Main.npc[0]`, NOT the tablet's
+            // own centre; a culled/out-of-range slot falls back to the
+            // tablet centre (the C# cannot read a culled slot).
             let boss_center = if npcs[me].ai[2] > 0.0 {
-                npcs[npcs[me].ai[2] as usize - 1].center()
+                let raw = (npcs[me].ai[2] as usize).saturating_sub(1);
+                npcs.get(raw).map_or((cx, cy), |n| n.center())
             } else {
-                (cx, cy)
+                npcs.first().map_or((cx, cy), |n| n.center())
             };
             if npcs[me].ai[3] > 300.0 {
                 // `:36852-36854` — the death.
