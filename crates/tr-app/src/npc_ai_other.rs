@@ -187,10 +187,31 @@ fn intersects(a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)) -> bool {
     a.0 < b.0 + b.2 && a.0 + a.2 > b.0 && a.1 < b.1 + b.3 && a.1 + a.3 > b.1
 }
 
+/// `Dust.NewDust`'s six draws under the empty-pool assumption
+/// (`Dust.cs:170-175`, `:190`): the two box `Next(w-4)`/`Next(h-4)`
+/// (clamped to 5), the velocity `Next(-20,21)` pair, the frame `Next(3)`,
+/// and the scale `Next(-20,21)`. Type 34 adds none (`:244-252`).
+fn new_dust_draws(rng: &mut UnifiedRandom, width: i32, height: i32) {
+    let w = width.max(5);
+    let h = height.max(5);
+    rng.next_max(w - 4);
+    rng.next_max(h - 4);
+    rng.next_range(-20, 21);
+    rng.next_range(-20, 21);
+    rng.next_max(3);
+    rng.next_range(-20, 21);
+}
+
 /// `NPC.GetMeleeCollisionData` (`NPC.cs:94952-95007`): the attacker's
-/// melee rect differs for a handful of types. Returns `None` when the
-/// rect is emptied (the 400).
-fn melee_rect(npc: &Npc) -> Option<(f32, f32, f32, f32)> {
+/// melee rect differs for a handful of types. `npc_rect` starts as the
+/// full `Hitbox` and a special body strip only REPLACES it when the victim
+/// overlaps that strip (`:94996`, `:95005`, `:95020`, `:95073`, `:95089`),
+/// so a victim that only touches the attacker's normal body still collides
+/// (`:92438-92440`). Returns `None` when the rect is emptied (the 400).
+fn melee_rect(
+    npc: &Npc,
+    victim_hitbox: (f32, f32, f32, f32),
+) -> Option<(f32, f32, f32, f32)> {
     let (w, h) = npc.size();
     let cs = npc.kind.cs_id() as i32;
     let mut rect = (npc.x, npc.y, w, h);
@@ -214,13 +235,17 @@ fn melee_rect(npc: &Npc) -> Option<(f32, f32, f32, f32)> {
         if npc.facing < 0 {
             r.0 -= r.2;
         }
-        // `:94996` — only overrides when the victim hitbox intersects it;
-        // the caller re-checks the same victim hitbox, so returning the
-        // special rect is equivalent.
-        rect = r;
+        // `:94996` — the full hitbox stays the fallback when the victim
+        // does not touch the strip.
+        if intersects(victim_hitbox, r) {
+            rect = r;
+        }
     } else if cs == 417 && npc.ai[0] == 6.0 && npc.ai[3] > 0.0 && npc.ai[3] < 4.0 {
         let (cx, cy) = npc.center();
-        rect = (cx - 50.0, cy - 50.0, 100.0, 100.0);
+        let r = (cx - 50.0, cy - 50.0, 100.0, 100.0);
+        if intersects(victim_hitbox, r) {
+            rect = r;
+        }
     } else if cs == 466 {
         // `:95011-95025` — the 30x8 body strip, 32 px above the bottom.
         let (cx, _) = npc.center();
@@ -228,7 +253,9 @@ fn melee_rect(npc: &Npc) -> Option<(f32, f32, f32, f32)> {
         if npc.facing < 0 {
             r.0 -= r.2;
         }
-        rect = r;
+        if intersects(victim_hitbox, r) {
+            rect = r;
+        }
     } else if cs == 576 || cs == 577 {
         // `:95026-95078` — the OOA flyers' per-frame body rect.
         let (cx, cy) = npc.center();
@@ -271,7 +298,9 @@ fn melee_rect(npc: &Npc) -> Option<(f32, f32, f32, f32)> {
             if npc.facing < 0 {
                 r.0 -= rw;
             }
-            rect = r;
+            if intersects(victim_hitbox, r) {
+                rect = r;
+            }
         }
     } else if (cs == 552 || cs == 553 || cs == 554)
         && npc.ai[0] > 0.0
@@ -283,7 +312,9 @@ fn melee_rect(npc: &Npc) -> Option<(f32, f32, f32, f32)> {
         if npc.facing < 0 {
             r.0 -= r.2;
         }
-        rect = r;
+        if intersects(victim_hitbox, r) {
+            rect = r;
+        }
     }
     Some(rect)
 }
@@ -373,7 +404,7 @@ fn get_hurt_by_other_npcs(
             && contact_damage(&npcs[j]) > 0
             && !critter_can_turn_on_players(that_ty)
         {
-            let Some(npc_rect) = melee_rect(&npcs[j]) else {
+            let Some(npc_rect) = melee_rect(&npcs[j], hitbox) else {
                 continue;
             };
             if intersects(hitbox, npc_rect)
@@ -440,8 +471,20 @@ pub fn check_drowning(n: &mut Npc, world: &World, rng: &mut UnifiedRandom) {
                 n.net_update = true;
                 if n.hp <= 0 {
                     n.hp = 1;
-                    // `StrikeNPCNoInteraction(2, 0f, 0)` — the drowning kill.
-                    let _ = n.hurt(2, n.x, 0.0, false, false);
+                    // `StrikeNPCNoInteraction(2, 0f, 0)` (`:94917`) — the
+                    // drowning kill is i-frame free (no `hurt_cd` gate) and
+                    // applies the defense + `takenDamageMultiplier` line
+                    // (`:81239-81249`). `hurt_from_projectile` is the port's
+                    // gate-free strike twin. C# passes `hitDirection = 0`; the
+                    // port derives the hit side from `from_x` (dir 1 here), a
+                    // cosmetic `last_hit_dir` residual.
+                    let mut dmg =
+                        tr_core::damage::strike_npc_damage(2, n.defense(), false);
+                    let mult = n.kind.taken_damage_multiplier();
+                    if mult > 1.0 {
+                        dmg = (dmg as f32 * mult) as i32;
+                    }
+                    let _ = n.hurt_from_projectile(dmg.max(1), n.x, 0.0, false, false);
                 }
             }
         }
@@ -452,15 +495,19 @@ pub fn check_drowning(n: &mut Npc, world: &World, rng: &mut UnifiedRandom) {
         }
         n.breath_counter = 0;
     }
-    // `:94932-94941` — the bubble-dust gate. The `Main.rand.Next(20)` draw
-    // rides the stream; the dust-34 body is the cosmetic dust seam.
+    // `:94932-94941` — the bubble-dust gate. Past the `Next(20)` gate the
+    // C# `Dust.NewDust(..., width-8, 8, 34, ...)` spends six draws
+    // (position X/Y, velocity X/Y, frame `Next(3)`, scale); type 34 adds
+    // none (`Dust.cs:170-175,190`, `:244-252`). Consume them so the
+    // `UpdateNpcs` stream stays aligned; the bubble visual itself is
+    // render-side only.
     if flag
         && rng.next_max(20) == 0
         && !n.lava_wet
         && !n.honey_wet
         && !n.shimmer_wet
     {
-        let _ = (n.facing, n.kind == NpcKind::Duck2 || n.kind == NpcKind::DuckWhite2);
+        new_dust_draws(rng, w as i32 - 8, 8);
     }
 }
 
