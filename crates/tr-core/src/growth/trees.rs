@@ -407,8 +407,9 @@ fn put_tree_tile(world: &mut World, x: i32, y: i32, fx: i16, fy: i16, paint: u8)
 /// tenthAnniversary paint roll (`:29783-29786`) is gated on
 /// `!isGeneratingOrLoadingWorld` and the port has no runtime genRand here, so
 /// it parks (paint = the ground's `BlockColorAndCoating`). `RangeFrame`
-/// (`:29974`) is the framer's job (the worldgen convention); the
-/// `frame_important[5]` boot bit is kept for the runtime path.
+/// (`:30248`) now runs at the tail through [`reframe_tree_span`]; the
+/// `frame_important[5]` boot bit is set first so the tree cells keep their
+/// explicit frames.
 pub fn grow_tree<R: WorldGenRand>(world: &mut World, i: i32, y: i32, rng: &mut R) -> bool {
     let not_the_bees = world.seeds.contains(crate::seeds::SeedFlags::NOT_THE_BEES);
     let remix = world.seeds.contains(crate::seeds::SeedFlags::REMIX);
@@ -574,13 +575,35 @@ pub fn grow_tree<R: WorldGenRand>(world: &mut World, i: i32, y: i32, rng: &mut R
     let canopy = rng.next(13) != 0 && !flag3;
     let num4 = rng.next(3) as i16;
     put_tree_tile(world, i, j - num2, if canopy { 22 } else { 0 }, 198 + num4 * 22, paint);
-    // `RangeFrame(i-2, j-num2-1, i+2, j+1)` (:30241) is the framer's job; the
-    // frame-important boot bit serves the runtime path.
+    // The frame-important boot bit for the grown tree kind MUST be set before
+    // the reframe below (a non-important tree cell would have its explicit
+    // frame recomputed by `TileFrame`).
     if world.frame_important.len() <= 5 {
         world.frame_important.resize(crate::tiledata::TILE_COUNT, false);
     }
     world.frame_important[5] = true;
+    // `RangeFrame(i - 2, j - num2 - 1, i + 2, j + 1)` (`:30248`): the port
+    // tiles the one-beyond rectangle with the radius-3 square helper.
+    reframe_tree_span(world, i, j - num2 - 2, j + 2);
     true
+}
+
+/// `WorldGen.RangeFrame(startX - 1..=endX + 1, startY - 1..=endY + 1)`
+/// (`WorldGen.cs:80400-80411`) over the trunk rectangle, tiled with the port's
+/// radius-3 square helper (`reframe_area` caps its radius at 4, so a tall
+/// trunk needs overlapping squares). Tree tiles are `frame_important`, so
+/// their explicit frames are preserved; only the surrounding ground/walls
+/// refresh. `top..=bottom` is the C# `startY - 1..=endY + 1` span; the helper's
+/// vertical footprint makes this a documented superset.
+fn reframe_tree_span(world: &mut World, cx: i32, top: i32, bottom: i32) {
+    if bottom < top {
+        return;
+    }
+    let mut cy = top;
+    while cy <= bottom {
+        crate::framing::reframe_area(world, cx, cy, 3, false);
+        cy += 6;
+    }
 }
 
 /// `WorldGen.GrowTreeSettings.Profiles.TryGetFromTreeId` (`:3853-3884`): the
@@ -606,16 +629,25 @@ fn profile_for_tree(kind: u16) -> Option<GrowTreeSettings> {
 }
 
 /// `WorldGen.TryConvertingOrKillingTreesAboveIfTheyWouldBecomeInvalid`
-/// (`:54802-54860`): the tree standing on the spread cell is killed when the
-/// new floor type fails the tree's profile ground test — a forest tree 5
-/// survives only a grass/jungle/snow/mushroom ground, a palm 323 only sand,
-/// and the profile trees their `GroundTest`'s kind.
+/// (`:54802-54900`): the tree standing on the spread cell is re-grounded or
+/// killed when the new floor type fails the tree's ground test — a forest
+/// tree 5 survives only a grass/jungle/snow/mushroom ground, a palm 323 only
+/// sand, and the profile trees their `GroundTest`'s kind.
 ///
-/// The 596/616 `ConvertTreeAndGround` arm (the sakura/willow re-grounding to
-/// a vanilla tree on a grass conversion) is the port's Out — the tree-
-/// conversion machinery is not ported.
+/// The `!flag` switch (`:54844-54898`) runs the C7 `ConvertTreeAndGround`
+/// cross-conversion arms (596/616 → 5/323 on a grass/sand floor, 5 → 323 on
+/// sand, 323 → 5 on grass) and otherwise `KillTile`. The caller signature
+/// carries no live `genRand` stream (the sibling
+/// `spread::try_kill_invalid_tree_above` gets one from its callers); this
+/// copy uses the existing `spread.rs` legacy stand-in — a seed-derived
+/// `UnifiedRandom` — so the frame rolls and kill cascade stay deterministic
+/// without touching `world.frame_rng`.
 pub(crate) fn kill_invalid_tree_above(world: &mut World, i: i32, j: i32, new_floor: u16) {
     if new_floor as usize >= crate::tiledata::TILE_COUNT {
+        return;
+    }
+    // `InWorld(i, j, 2)` (`:54808`): reject within two tiles of any edge.
+    if i < 2 || j < 2 || i >= world.width - 2 || j >= world.height - 2 {
         return;
     }
     let Some(t) = world.tile(i, j) else {
@@ -634,27 +666,70 @@ pub(crate) fn kill_invalid_tree_above(world: &mut World, i: i32, j: i32, new_flo
     if !crate::tree::is_tree(tree_kind) && tree_kind != 323 {
         return;
     }
-    let mut ground_ok = true;
-    match tree_kind {
-        // The C#'s `Conversion.Grass` (2/23/199/109/477/492) + `JungleGrass`
-        // (60/661/662) + `Snow` (147) + `MushroomGrass` (70) sets — the port's
-        // `SET_GRASS` is the first; the rest are the literal members (no port
-        // sets carry them).
-        5 => {
-            ground_ok = crate::tiledata::SET_GRASS.has(new_floor)
-                || matches!(new_floor, 60 | 661 | 662 | 147 | 70);
-        }
-        323 => {
-            ground_ok = crate::tiledata::SET_CONVERSION_SAND.has(new_floor);
-        }
-        _ => {}
-    }
+    // The C#'s `Conversion.Grass` (2/23/199/109/477/492) + `JungleGrass`
+    // (60/661/662) + `Snow` (147) + `MushroomGrass` (70) sets — the port's
+    // `SET_GRASS` is the first; the rest are the literal members (no port
+    // sets carry them). `Sand` is the conversion-sand set.
+    let grass_side = crate::tiledata::SET_GRASS.has(new_floor)
+        || matches!(new_floor, 60 | 661 | 662 | 147 | 70);
+    let sand_side = crate::tiledata::SET_CONVERSION_SAND.has(new_floor);
+    let mut ground_ok = match tree_kind {
+        5 => grass_side,
+        323 => sand_side,
+        _ => true,
+    };
     if let Some(profile) = profile_for_tree(tree_kind) {
         ground_ok = profile.ground.test(new_floor);
     }
     if !ground_ok {
-        let idx = world.index(i, j - 1);
-        world.tiles[idx] = crate::tile::Tile::default();
+        // The `!flag` switch (`:54844-54898`): the cross-conversion arms, else
+        // the plain kill. The seed-derived stream mirrors the
+        // `spread::try_kill_invalid_tree_above` legacy stand-in (callers here
+        // have no live `genRand` to thread); it never touches `world.frame_rng`.
+        let new_tree: Option<u16> = match tree_kind {
+            // `case 596: case 616:` (`:54855-54872`).
+            596 | 616 => {
+                if grass_side {
+                    Some(5)
+                } else if sand_side {
+                    Some(323)
+                } else {
+                    None
+                }
+            }
+            // `case 5:` (`:54873-54884`).
+            5 => {
+                if sand_side {
+                    Some(323)
+                } else {
+                    None
+                }
+            }
+            // `case 323:` (`:54885-54896`).
+            323 => {
+                if grass_side {
+                    Some(5)
+                } else {
+                    None
+                }
+            }
+            // `default:` (`:54850-54854`).
+            _ => None,
+        };
+        let mut gen_rng = crate::UnifiedRandom::new(world.seed as i32);
+        if let Some(new_tree) = new_tree {
+            crate::tree::convert_tree_and_ground(
+                world,
+                &mut gen_rng,
+                i,
+                j - 1,
+                new_floor,
+                tree_kind,
+                new_tree,
+            );
+        } else {
+            let _ = crate::edit::kill_tile(world, i, j - 1, false, &mut gen_rng);
+        }
     }
 }
 
@@ -927,8 +1002,9 @@ pub fn grow_tree_with_settings<R: WorldGenRand>(
     }
     world.frame_important[settings.tree_tile_type as usize] = true;
     // `RangeFrame(checkedX - 2, num - num3 - 1, checkedX + 2, num + 1)`
-    // (`:30841`) — the port's radius-clamped superset (reset: false, no draw).
-    crate::framing::reframe_area(world, checked_x, num - num3, 3, false);
+    // (`:30841`) — the whole trunk rectangle, tiled with the radius-3 square
+    // helper (reset: false, no draw).
+    reframe_tree_span(world, checked_x, num - num3 - 2, num + 2);
     true
 }
 
