@@ -2111,6 +2111,7 @@ fn town_shimmer_state25(
     npc.shimmer_wet = false;
     npc.honey_wet = false;
     npc.wet = false;
+    npc.lava_wet = false; // `:53197`
     // :53198-53201 — the client-only early return (netMode 1) is out.
     if npc.ai[1] == 0.0 && npc.ai[2] < 1.0 {
         shimmer_teleport_to_landing_spot(npc, world, env.homeless); // :53204
@@ -2594,7 +2595,7 @@ pub fn town_npc_ai(
         }
     }
     // `:53375-53391` — the Angler's wet edge rescue.
-    if net_id == 369 && npc.home.is_none() && npc.wet {
+    if net_id == 369 && env.homeless && npc.wet {
         if cx / 16.0 < 380.0 || cx / 16.0 > (world.width - 380) as f32 {
             out.home_updates.push(HomeTileUpdate {
                 homeless: true,
@@ -2827,12 +2828,15 @@ pub fn town_npc_ai(
                         if matches!(npc.ai[0], 3.0 | 4.0 | 16.0 | 17.0) {
                             let partner_slot = npc.ai[2] as usize;
                             if let Some((_, partner)) = env.npcs.iter().find(|(s, _)| *s == partner_slot) {
-                                let _ = partner; // active check below via the view
-                                out.partner_writes.push(TownPartnerWrite::Flee {
-                                    slot: partner_slot,
-                                    timer: 120.0 + rng.next_max(120) as f32,
-                                    direction: -num14,
-                                });
+                                // `:53588` — only a live partner is re-armed;
+                                // a dead slot must not consume the Next(120).
+                                if partner.active {
+                                    out.partner_writes.push(TownPartnerWrite::Flee {
+                                        slot: partner_slot,
+                                        timer: 120.0 + rng.next_max(120) as f32,
+                                        direction: -num14,
+                                    });
+                                }
                             }
                         }
                         npc.ai[0] = 1.0;
@@ -2894,7 +2898,11 @@ pub fn town_npc_ai(
             let seat = ((npc.x + w / 2.0) as i32 / 16, (npc.y + h - 2.0) as i32 / 16);
             match tile_at(world, seat.0, seat.1) {
                 Some(t) if t.kind == 15 || t.kind == 497 => {}
-                _ => npc.ai[1] = 0.0,
+                // `:54279-54282` — a null/out-of-bounds tile takes the C#
+                // `else` (keep the sit, register with the sitting manager),
+                // so only a real non-chair tile ends it.
+                None => {}
+                Some(_) => npc.ai[1] = 0.0,
             }
         }
         if npc.ai[1] <= 0.0 {
