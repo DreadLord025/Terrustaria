@@ -47,7 +47,8 @@ pub struct SlimeStats {
     /// `NPC.value` in copper (`NPCLoot_DropMoney`'s base).
     pub value: f32,
     /// `NPC.alpha` (`SetDefaults` row): 175 for every slime type, the Baby
-    /// variant's 120 (`NPC.cs:7706`; Blue `:8582`).
+    /// variant's 120 (`NPC.cs:7706`; Blue `:8582`) and the Slimeling's 55
+    /// (case -1 inherits base type 81's 55, `NPC.cs:9848`).
     pub alpha: u8,
 }
 
@@ -147,8 +148,8 @@ impl SlimeVariant {
                 value: 500.0,
                 alpha: 175,
             },
-            // `NPC.cs:7660-7668` case -1 — no `color` write, so the class
-            // default white stands.
+            // `NPC.cs:7660-7668` case -1 — no `alpha` write either, so the
+            // base type 81's 55 (`:9848`) stands; `color` stays white.
             SlimeVariant::Slimeling => SlimeStats {
                 life: 90,
                 damage: 45,
@@ -157,7 +158,7 @@ impl SlimeVariant {
                 color: [255, 255, 255, 255],
                 gel: (0, 0),
                 value: 100.0,
-                alpha: 175,
+                alpha: 55,
             },
         }
     }
@@ -2826,7 +2827,9 @@ impl NpcKind {
     /// `NPC.friendly` (`NPC.cs:8519`'s default `false` plus the `SetDefaults`
     /// arms `:8983-9060`, `:10257`, `:10493-10507`, `:13502-13516`,
     /// `:13796-13809`, `:16652-16665`): every town NPC and the six
-    /// bound/rescue forms the port ships. `ProcessHitAgainstNPC` refuses
+    /// bound/rescue forms the port ships, plus the 13 non-town
+    /// `friendly = true` rows the audit confirmed (357/377/446/448,
+    /// 484-487, 548, 606, 685, 695, 696). `ProcessHitAgainstNPC` refuses
     /// every friendly NPC (`Player.cs:44272-44276`), and
     /// `Damage_PVE_Inner` gates projectiles on the same flag
     /// (`Projectile.cs:12601`).
@@ -2844,6 +2847,23 @@ impl NpcKind {
                     // row (`NPC.cs:16556`), NOT townNPC (`Sets.BoundTownNPCs`,
                     // `NPCID.cs:10441`).
                     | NpcKind::BartenderUnconscious
+                    // The 13 non-town `SetDefaults` rows (verified against
+                    // `NPC.cs:13545-17768`). 548 (DD2 Eternia Crystal) is
+                    // the permanent HIGH; 357/377/446/448/484-487/606 are
+                    // the catchable critters.
+                    | NpcKind::Worm
+                    | NpcKind::Grasshopper
+                    | NpcKind::GoldGrasshopper
+                    | NpcKind::GoldWorm
+                    | NpcKind::EnchantedNightcrawler
+                    | NpcKind::Grubby
+                    | NpcKind::Sluggy
+                    | NpcKind::Buggy
+                    | NpcKind::DD2EterniaCrystal
+                    | NpcKind::Maggot
+                    | NpcKind::BoundTownSlimeOld
+                    | NpcKind::PalworldCattivaDistressed
+                    | NpcKind::PalworldFoxsparksDistressed
             )
     }
 
