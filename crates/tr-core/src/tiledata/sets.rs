@@ -257,6 +257,17 @@ pub static SET_COMMON_SAPLING: TileSet = TileSet(&[
     0x0000000000000000, 0x0000008000084000, 0x0000000000000000, 0x0000000000000000, 
 ]);
 
+// `TileID.Sets.Conversion.Dirt` (`TileID.cs:88`, `CreateBoolSet(default(int))`)
+// — the C# conversion family's dirt table `{0}`. It is distinct from
+// `Sets.Dirt` (`TileID.cs:555`, `{0,668}`, emitted below as `SET_DIRT`); the
+// generator keys both by their last segment, so this hand-added row keeps the
+// conversion table representable until it emits `Conversion.Dirt` directly.
+pub static SET_CONVERSION_DIRT: TileSet = TileSet(&[
+    0x0000000000000001, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000, 
+    0x0000000000000000, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000, 
+    0x0000000000000000, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000, 
+]);
+
 pub static SET_CONVERSION_HARDENED_SAND: TileSet = TileSet(&[
     0x0000000000000000, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000, 
     0x0000000000000000, 0x0000000000000000, 0x000000000004e000, 0x0000000000000000, 
