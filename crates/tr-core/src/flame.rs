@@ -13,8 +13,9 @@
 //! * [`glow_quads`] — the remaining `DrawSingleTile_Flames` branches
 //!   (`TileDrawing.cs:2684-2825`, `:3463-3491`): the per-type glow-mask /
 //!   jar / campfire / sundial overlays. Not ported here: type 85's graveyard
-//!   flames (`:2724-2750`) need `Main.GraveyardVisualIntensity`, which the
-//!   port does not model (`ZoneGraveyard` is not simulated), and the separate
+//!   flames (`:2724-2750`) need `Main.GraveyardVisualIntensity`, which is
+//!   modelled as `SceneState::graveyard_visual_intensity` but not carried by
+//!   [`FlameEnv`], and the separate
 //!   `Main.tileGlowMask` table (`Main.cs:10024+`, consumed inside
 //!   `DrawSingleTile` at `TileDrawing.cs:1178`) is its own wide task.
 //!
@@ -773,8 +774,9 @@ pub fn flame_quads(
 // rectangle built from the tile's own frame, except the teleporter pulse
 // (`:3471`), which centres on `tileX * 16 - tileWidth / 2`, rises 10 px and
 // samples the whole sheet. Type 85 (`:2724-2750`, the graveyard tombstone
-// flames) is not ported: it needs `Main.GraveyardVisualIntensity`, which the
-// port does not model (`ZoneGraveyard` is not simulated).
+// flames) is not ported: it needs `Main.GraveyardVisualIntensity`, which is
+// modelled as `SceneState::graveyard_visual_intensity` but not carried by
+// `FlameEnv`.
 
 /// Which sheet a [`GlowQuad`] samples.
 #[derive(Clone, Copy, Debug, PartialEq)]
