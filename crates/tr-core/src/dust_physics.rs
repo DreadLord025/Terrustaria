@@ -439,7 +439,9 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
     } else if ty == 304 {
         // `:1159-1190` — the shimmer sine + the alpha ladder; the Player
         // customData homing (`:1176-1189`) is dropped.
-        d.velocity.y = d.rotation.sin() / 5.0;
+        // `Dust.cs:1161` is `(float)Math.Sin(dust.rotation) / 5f`: the float arg is
+        // promoted to double, so compute the sine in f64 and round back to f32.
+        d.velocity.y = (d.rotation as f64).sin() as f32 / 5.0;
         d.rotation += 0.015;
         if d.scale < 1.15 {
             d.alpha = (d.alpha - 20).max(0);
@@ -567,9 +569,11 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
             (d.position.x / 16.0) as i32,
             (d.position.y / 16.0) as i32,
         );
-        let num48 = c.r as f32 / 270.0 * d.scale * 1.07 * (d.color.r as f32 / 255.0);
-        let num49 = c.g as f32 / 270.0 * d.scale * 1.07 * (d.color.g as f32 / 255.0);
-        let num50 = c.b as f32 / 270.0 * d.scale * 1.07 * (d.color.b as f32 / 255.0);
+        // `Dust.cs:1412-1414` groups the RHS as `num48 *= (scale * 1.07f) * colorMul`,
+        // so the products associate as `(light/270) * ((scale*1.07) * color/255)`.
+        let num48 = c.r as f32 / 270.0 * (d.scale * 1.07 * (d.color.r as f32 / 255.0));
+        let num49 = c.g as f32 / 270.0 * (d.scale * 1.07 * (d.color.g as f32 / 255.0));
+        let num50 = c.b as f32 / 270.0 * (d.scale * 1.07 * (d.color.b as f32 / 255.0));
         // `:1415-1434` — the alpha/scale ramp.
         if d.alpha < 255 {
             d.scale += 0.09;
@@ -704,7 +708,9 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
             d.scale *= 0.95;
             d.velocity *= 0.25;
         } else {
-            d.velocity.y = (d.position.x * 0.0043982295).sin() * 2.0;
+            // `Dust.cs:1776/1815` is `(float)Math.Sin(pos.X * 0.0043982295f) * 2f`: the
+            // f32 product is promoted to double for the sine, then rounded back to f32.
+            d.velocity.y = ((d.position.x * 0.0043982295) as f64).sin() as f32 * 2.0;
             d.velocity.y -= 3.0;
             d.velocity.y /= 20.0;
         }
@@ -735,7 +741,9 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
             d.scale *= 0.9;
             d.velocity *= 0.25;
         } else {
-            d.velocity.y = (d.position.x * 0.0043982295).sin() * 2.0;
+            // `Dust.cs:1776/1815` is `(float)Math.Sin(pos.X * 0.0043982295f) * 2f`: the
+            // f32 product is promoted to double for the sine, then rounded back to f32.
+            d.velocity.y = ((d.position.x * 0.0043982295) as f64).sin() as f32 * 2.0;
             d.velocity.y += 3.0;
         }
     } else if !d.no_gravity && ty != 41 && ty != 44 && ty != 309 {
