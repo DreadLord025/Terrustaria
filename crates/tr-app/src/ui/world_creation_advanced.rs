@@ -543,7 +543,7 @@ fn draw_seed_button(
 ) {
     // The selected inset always uses the `Lerp(color, White, 0.7) * 0.7` rim;
     // hover only adds the separate border pass (`GroupOptionButton.cs:233-240`).
-    let (fill, rim) = super::world_creation::option_button_colors(
+    let (fill, rim_color) = super::world_creation::option_button_colors(
         selected,
         false,
         super::world_creation::OPTION_BUTTON_COLOR,
@@ -570,7 +570,7 @@ fn draw_seed_button(
             10.0,
             10.0,
             10.0,
-            color::tint(rim),
+            color::tint(rim_color),
         );
     }
     if hovered {
