@@ -64,7 +64,11 @@ fn solid_tile2(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
         return true;
     };
-    t.active() && td::TILE_SOLID.has(t.kind) && t.slope() == 0 && !t.half_brick() && !t.inactive()
+    t.active()
+        && td::TILE_SOLID.has(t.kind)
+        && ((td::SET_PLATFORMS.has(t.kind) && (t.half_brick() || t.top_slope())) || t.slope() == 0)
+        && !t.half_brick()
+        && !t.inactive()
 }
 
 /// The `Floating Island Houses` pass body (`WorldGen.cs:17859-17874`):
@@ -266,7 +270,7 @@ fn island_house(
         _ => 2219,
     };
     let chest_style = if get_good { 2 } else { 13 };
-    add_sky_chest(world, i, num13 - 3, main_item, chest_style, rng, stock);
+    add_sky_chest(world, i, num13 - 3, main_item, chest_style, remix, rng, stock);
     // `:79377-79393`: the fountain (islandStyle > 0) — the 100000-attempt
     // scatter, Place2xX(207) + SwitchFountain.
     if island_style > 0 {
@@ -367,36 +371,47 @@ fn island_house(
 /// `WorldGen.AddBuriedChest(i, num13 - 3, mainItem, notNearOtherChests:
 /// false, 13/2, trySlope: false, 0)`'s sky-band slice
 /// (`WorldGen.cs:35871-36210`): the `chestTileType 0 → 21` default, the
-/// floor scan (the 231 larva rejection, the ±2 altar 26/237 rejection —
-/// the C#'s `Boulders` arm is inert during worldgen, D20), the
-/// `SolidTile` floor gate, then the 2×2 `PlaceChest` at `(i - 1, k - 1)`
+/// floor scan (the `anyShimmer` and 231 larva rejections, the remix
+/// central-band rejection, the ±2 altar 26/237 + `Boulders` rejection),
+/// the `SolidTile` floor gate, then the 2×2 `PlaceChest` at `(i - 1, k - 1)`
 /// with the resolved style and the S1-A-4 stocking hook. The full
 /// loot-branch tree (`flag2/3/4…`) never fires on the sky band (styles
 /// 13/2, main item > 0, above the surface) — the chest lane owns it.
-/// Deviation: the C#'s `anyShimmer()` veto (`:35904`) reads liquid-only
-/// shimmer; the port's shimmer lane publishes no tiles before this pass
-/// on a classic world, so the probe is deferred with that lane.
 fn add_sky_chest(
     world: &mut World,
     x: i32,
     y: i32,
     main_item: u16,
     chest_style: i32,
+    remix: bool,
     rng: &mut Rng,
     stock: Option<&mut ChestStockHook<'_>>,
 ) {
     for k in y..(world.height - 10) {
-        // `:35908-35911`: the larva veto.
+        // `:35906-35908`: the shimmer veto.
+        if world.tile(x, k).is_some_and(|t| t.any_shimmer()) {
+            return;
+        }
+        // `:35910-35913`: the larva veto.
         if world.tile(x, k).is_some_and(|t| t.active() && t.kind == 231) {
             return;
         }
-        // `:35950-35960`: the ±2 altar veto (`InWorld(n, m, 100)`).
+        // `:35945-35948`: the remix central-band veto.
+        if remix
+            && (x as f64) > (world.width as f64) * 0.37
+            && (x as f64) < (world.width as f64) * 0.63
+            && k > world.height - 250
+        {
+            return;
+        }
+        // `:35949-35959`: the ±2 `Boulders`/26/237 veto (`InWorld(n, m, 100)`).
         for n in (x - 2)..=(x + 2) {
             for m in (k - 2)..=(k + 2) {
                 if in_world(world, n, m, 100)
-                    && world
-                        .tile(n, m)
-                        .is_some_and(|t| t.active() && (t.kind == 26 || t.kind == 237))
+                    && world.tile(n, m).is_some_and(|t| {
+                        t.active()
+                            && (td::SET_BOULDERS.has(t.kind) || t.kind == 26 || t.kind == 237)
+                    })
                 {
                     return;
                 }
