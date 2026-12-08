@@ -8,12 +8,12 @@
 //!   rotation step.
 //! * `:32287-32291` — the first-tick sound latch (Item123).
 //! * `:32292-32319` — the alpha-0 burst (two dusts, the `Next(2,4)` speed,
-//!   the `Next(-10,11)`×2 direction, each `Dust.NewDust` body's six draws,
-//!   the `Next(8)` variant gate).
+//!   the `Next(-10,11)`×2 direction, each `Dust.NewDust` body's six draws
+//!   plus the type-228 family draw, the `Next(8)` variant gate).
 //! * `:32320-32345` — the `ai[0]++` and the per-tick `ai[0] >= 60` dust
 //!   (the `Next(1,3)` speed, the `Next(-10,11)`×2 direction, the
-//!   `Dust.NewDust` body's six draws, the `Next(2)` variant gate) — it runs
-//!   every tick from 60 to the 320 kill, not once at 60.
+//!   `Dust.NewDust` body's six draws plus the family draw, the `Next(2)`
+//!   variant gate) — it runs every tick from 60 to the 320 kill, not once at 60.
 //! * `:32346-32356` — the 300-tick spawn: `NPC.NewNPC` at the int-truncated
 //!   centre, the dragon head (454) if `!NPC.AnyNPCs(454)` else the squidhead
 //!   (521).
