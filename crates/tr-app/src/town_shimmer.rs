@@ -65,11 +65,13 @@ pub fn town_shimmer_step(npc: &mut Npc, wet: bool, net_mode: i32) -> TownShimmer
     if npc.ai[1] == 0.0 {
         npc.vx = 0.0;
     }
-    // `:53194-53197` — the wet flags clear. The port's NPC carries the
-    // swimmer `wet` cache (cleared here); `shimmerWet`/`honeyWet`/`lavaWet`
-    // are f47's liquid-shimmer fields (its branch adds them) — cited, the
-    // wiring clears them once they land.
+    // `:53194-53197` — the four wet flags clear (C# order: shimmerWet, wet,
+    // lavaWet, honeyWet). The port's NPC carries all four as plain fields;
+    // `wet` here is the cached swimmer flag, not the fresh probe argument.
+    npc.shimmer_wet = false;
     npc.wet = false;
+    npc.lava_wet = false;
+    npc.honey_wet = false;
     // `:53198-53201` — the client-only early return (netMode 1, ai[1]==0)
     // is the wiring's gate; the core keeps climbing (the host path).
     // `:53202-53205` — the landing-spot teleport (ai[1]==0 && ai[2]<1) is
