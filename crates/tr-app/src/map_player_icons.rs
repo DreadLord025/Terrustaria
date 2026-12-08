@@ -174,21 +174,26 @@ pub(crate) fn minimap_pin_pos(
 }
 
 /// The minimap head gate (`Main.cs:55726`): strictly inside the panel
-/// inset `(6, 6)`..`(width-16, height-14)`.
+/// inset `(6, 6)`..`(width-16, height-14)`. The C# compares both sides in
+/// the pre-`MapScale` transform space; `panel` is the already-scaled 240 px
+/// minimap rect, so `Main.MapScale == panel width / 240` and the raw insets
+/// ride that factor.
 pub(crate) fn minimap_head_gate(pos: [f32; 2], panel: [f32; 4]) -> bool {
-    pos[0] > panel[0] + 6.0
-        && pos[0] < panel[0] + panel[2] - 16.0
-        && pos[1] > panel[1] + 6.0
-        && pos[1] < panel[1] + panel[3] - 14.0
+    let s = panel[2] / 240.0;
+    pos[0] > panel[0] + 6.0 * s
+        && pos[0] < panel[0] + panel[2] - 16.0 * s
+        && pos[1] > panel[1] + 6.0 * s
+        && pos[1] < panel[1] + panel[3] - 14.0 * s
 }
 
 /// The minimap death gate (`Main.cs:55752`): the `(8, 8)`..`(w-18, h-16)`
-/// inset — different from the head gate's.
+/// inset — different from the head gate's, scaled by `Main.MapScale` like it.
 pub(crate) fn minimap_death_gate(pos: [f32; 2], panel: [f32; 4]) -> bool {
-    pos[0] > panel[0] + 8.0
-        && pos[0] < panel[0] + panel[2] - 18.0
-        && pos[1] > panel[1] + 8.0
-        && pos[1] < panel[1] + panel[3] - 16.0
+    let s = panel[2] / 240.0;
+    pos[0] > panel[0] + 8.0 * s
+        && pos[0] < panel[0] + panel[2] - 18.0 * s
+        && pos[1] > panel[1] + 8.0 * s
+        && pos[1] < panel[1] + panel[3] - 16.0 * s
 }
 
 /// The death-marker position (`Main.DrawPlayerDeathMarker`,
