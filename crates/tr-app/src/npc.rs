@@ -16103,13 +16103,10 @@ impl Npc {
         seq[i.min(seq.len() - 1)]
     }
 
-    /// `FindFrame`'s humanoid-group default arm (`NPC.cs:69481-69577`):
-    /// the frame writes only while grounded (the vanilla's
-    /// `velocity.Y == 0` block leaves the air row untouched), the idle
-    /// snaps to row 0, the walk rides rows 2..count-1 — the accumulator
-    /// `|vx| * 2 + 1` (the C#'s `frameCounter += Math.Abs(velocity.X) *
-    /// 2f; frameCounter++`) advances the row every 6 (the `num108`
-    /// stride) and the end wraps back to row 2 (`num109 = num * 2`).
+    /// `FindFrame`'s humanoid-group default arm (`NPC.cs:68543-69655`):
+    /// grounded rows ride the walk accumulator (`|vx| * 2 + 1`, the
+    /// `num108` stride, wrap back to row 2), airborne writes row 1 with a
+    /// reset counter, and the `:69647` type list pins row 0 in the air.
     /// The sit/talk/attack `ai[0]` zones (`:68666-69519`) ride the AI
     /// states the port's town machines do not model — the follow-up.
     fn humanoid_town_frame(&mut self) {
@@ -16136,6 +16133,18 @@ impl Npc {
                 if self.frame >= count {
                     self.frame = 2;
                 }
+            }
+        } else {
+            // `:69642-69650` — the airborne half: reset the counter, show
+            // row 1, then the type list pins row 0 (Skeleton/UndeadMiner/…).
+            self.frame_counter = 0.0;
+            self.frame = 1;
+            if matches!(
+                self.kind.net_id(),
+                489 | 21 | 31 | 294 | 326 | 295 | 296 | 44 | 77 | 120 | 140 | 159 | 167 | 197
+                    | 201 | 202
+            ) {
+                self.frame = 0;
             }
         }
     }
@@ -17361,61 +17370,83 @@ impl Npc {
                     4
                 };
             }
-            // The DD2 goblins: the 14-frame humanoid strip
-            // (`Main.npcFrameCount` 552-554).
-            NpcKind::DD2GoblinT1 | NpcKind::DD2GoblinT2 | NpcKind::DD2GoblinT3 => {
-                self.frame_counter += (self.vx != 0.0) as i32 as f32 + 0.6;
-                if self.frame_counter >= 8.0 {
-                    self.frame_counter = 0.0;
-                    self.frame = (self.frame + 1) % 14;
-                }
+            // The DD2 goblins: the faithful 14-row machine
+            // (`npc_findframe_extra11`, `NPC.cs:67452-67492`).
+            NpcKind::DD2GoblinT1 => {
+                self.find_frame_extra11(
+                    crate::npc_findframe_extra11::FindFrameExtra11Kind::DD2GoblinT1,
+                )
             }
-            // The support families: the bombers/javelineers/skeletons ride
-            // the humanoid strips (the same accumulator; the skeletons'
-            // materialize cycle drives their own timer).
-            NpcKind::DD2GoblinBomberT1
-            | NpcKind::DD2GoblinBomberT2
-            | NpcKind::DD2GoblinBomberT3
-            | NpcKind::DD2JavelinT1
-            | NpcKind::DD2JavelinT2
-            | NpcKind::DD2JavelinT3
-            | NpcKind::DD2SkeletonT1
-            | NpcKind::DD2SkeletonT3 => {
-                self.frame_counter += (self.vx != 0.0) as i32 as f32 + 0.6;
-                if self.frame_counter >= 8.0 {
-                    self.frame_counter = 0.0;
-                    self.frame = (self.frame + 1) % 14;
-                }
+            NpcKind::DD2GoblinT2 => {
+                self.find_frame_extra11(
+                    crate::npc_findframe_extra11::FindFrameExtra11Kind::DD2GoblinT2,
+                )
             }
-            // Betsy: the 11-frame dragon strip.
+            NpcKind::DD2GoblinT3 => {
+                self.find_frame_extra11(
+                    crate::npc_findframe_extra11::FindFrameExtra11Kind::DD2GoblinT3,
+                )
+            }
+            // The bombers/javelineers/skeletons: the faithful attack + walk
+            // machines exist in the extra11/extra12 bridges
+            // (`NPC.cs:67797-67841`, `:67559-67583`).
+            NpcKind::DD2GoblinBomberT1 => {
+                self.find_frame_extra11(
+                    crate::npc_findframe_extra11::FindFrameExtra11Kind::DD2GoblinBomberT1,
+                )
+            }
+            NpcKind::DD2GoblinBomberT2 => {
+                self.find_frame_extra11(
+                    crate::npc_findframe_extra11::FindFrameExtra11Kind::DD2GoblinBomberT2,
+                )
+            }
+            NpcKind::DD2GoblinBomberT3 => {
+                self.find_frame_extra11(
+                    crate::npc_findframe_extra11::FindFrameExtra11Kind::DD2GoblinBomberT3,
+                )
+            }
+            NpcKind::DD2JavelinT1 => {
+                self.find_frame_extra11(
+                    crate::npc_findframe_extra11::FindFrameExtra11Kind::DD2JavelinT1,
+                )
+            }
+            NpcKind::DD2JavelinT2 => {
+                self.find_frame_extra11(
+                    crate::npc_findframe_extra11::FindFrameExtra11Kind::DD2JavelinT2,
+                )
+            }
+            NpcKind::DD2JavelinT3 => {
+                self.find_frame_extra11(
+                    crate::npc_findframe_extra11::FindFrameExtra11Kind::DD2JavelinT3,
+                )
+            }
+            NpcKind::DD2SkeletonT1 => {
+                self.find_frame_extra12(
+                    crate::npc_findframe_extra12::FindFrameExtra12Kind::DD2SkeletonT1,
+                )
+            }
+            NpcKind::DD2SkeletonT3 => {
+                self.find_frame_extra12(
+                    crate::npc_findframe_extra12::FindFrameExtra12Kind::DD2SkeletonT3,
+                )
+            }
+            // Betsy: the 11-row dragon phase ladders (`NPC.cs:67258`).
             NpcKind::DD2Betsy => {
-                self.frame_counter += (self.vx != 0.0) as i32 as f32 + 0.6;
-                if self.frame_counter >= 8.0 {
-                    self.frame_counter = 0.0;
-                    self.frame = (self.frame + 1) % 11;
-                }
+                self.find_frame_extra12(
+                    crate::npc_findframe_extra12::FindFrameExtra12Kind::DD2Betsy,
+                )
             }
-            // The WitherBeast: `Main.npcFrameCount[568/569]` = 17 rows.
+            // The WitherBeast: the aura ladder + walk (`NPC.cs:67025`).
             NpcKind::DD2WitherBeast => {
-                self.frame_counter += (self.vx != 0.0) as i32 as f32 + 0.6;
-                if self.frame_counter >= 8.0 {
-                    self.frame_counter = 0.0;
-                    self.frame = (self.frame + 1)
-                        % crate::render::entities::npc_rows(
-                            crate::render::entities::texture_net_id(self.kind),
-                        );
-                }
+                self.find_frame_extra12(
+                    crate::npc_findframe_extra12::FindFrameExtra12Kind::DD2WitherBeastT2,
+                )
             }
-            // The tavernkeeper: `Main.npcFrameCount[550]` = 25 rows.
+            // The tavernkeeper: the shared town walk (`NPC.cs:68616`).
             NpcKind::DD2Bartender => {
-                self.frame_counter += (self.vx != 0.0) as i32 as f32 + 0.6;
-                if self.frame_counter >= 8.0 {
-                    self.frame_counter = 0.0;
-                    self.frame = (self.frame + 1)
-                        % crate::render::entities::npc_rows(
-                            crate::render::entities::texture_net_id(self.kind),
-                        );
-                }
+                self.find_frame_extra11(
+                    crate::npc_findframe_extra11::FindFrameExtra11Kind::DD2Bartender,
+                )
             }
             // The Old One's Army's tier-2/3 families (M4-EVENT-19): the
             // `FindFrame` arms' frame counts off `Main.npcFrameCount` —
@@ -17423,18 +17454,20 @@ impl Npc {
             // 8-frame altimeter), the Dark Mage T3's 9 (the T1's strip),
             // the Wither Beast T3's 17, the drakins' 16, the kobold
             // walkers' 18 and the ogres' 10.
-            NpcKind::DD2WyvernT1 | NpcKind::DD2WyvernT2 | NpcKind::DD2WyvernT3 => {
-                // `:67838-67863`: the dive (`ai[0] == 2`) parks on the last
-                // row, otherwise the strip walks at 6 ticks a row.
-                if self.ai[0] == 2.0 {
-                    self.frame = 4;
-                } else {
-                    self.frame_counter += 1.0;
-                    if self.frame_counter >= 6.0 {
-                        self.frame_counter = 0.0;
-                        self.frame = (self.frame + 1) % 5;
-                    }
-                }
+            NpcKind::DD2WyvernT1 => {
+                self.find_frame_extra11(
+                    crate::npc_findframe_extra11::FindFrameExtra11Kind::DD2WyvernT1,
+                )
+            }
+            NpcKind::DD2WyvernT2 => {
+                self.find_frame_extra11(
+                    crate::npc_findframe_extra11::FindFrameExtra11Kind::DD2WyvernT2,
+                )
+            }
+            NpcKind::DD2WyvernT3 => {
+                self.find_frame_extra11(
+                    crate::npc_findframe_extra11::FindFrameExtra11Kind::DD2WyvernT3,
+                )
             }
             NpcKind::DD2KoboldFlyerT2 | NpcKind::DD2KoboldFlyerT3 => {
                 // `:67887-67900`: while flying the strip altimeter-walks
@@ -17460,28 +17493,27 @@ impl Npc {
                     self.frame_counter = 0.0;
                 }
             }
-            // `NPC.FindFrame` case 565 rides the SAME 5x9 pose ladder
-            // (`:67998`'s shared arm) — the T3 varies only its stats.
-            NpcKind::DD2DarkMageT3 => self.dark_mage_find_frame(),
-            NpcKind::DD2WitherBeastT3 => {
-                // `Main.npcFrameCount[568/569]` = 17.
-                self.frame_counter += (self.vx != 0.0) as i32 as f32 + 0.6;
-                if self.frame_counter >= 8.0 {
-                    self.frame_counter = 0.0;
-                    self.frame = (self.frame + 1)
-                        % crate::render::entities::npc_rows(
-                            crate::render::entities::texture_net_id(self.kind),
-                        );
-                }
+            // `NPC.FindFrame` case 565 rides the same 5x9 pose ladder
+            // (`:67998`'s shared arm) — the extra12 machine.
+            NpcKind::DD2DarkMageT3 => {
+                self.find_frame_extra12(
+                    crate::npc_findframe_extra12::FindFrameExtra12Kind::DD2DarkMageT3,
+                )
             }
-            NpcKind::DD2DrakinT2 | NpcKind::DD2DrakinT3 => {
-                // `:67036`-family's stand-and-shoot strip: the aiming rows
-                // ride `ai[0]` 1-5, the walk rows otherwise.
-                self.frame_counter += (self.vx != 0.0) as i32 as f32 + 0.6;
-                if self.frame_counter >= 8.0 {
-                    self.frame_counter = 0.0;
-                    self.frame = (self.frame + 1) % 16;
-                }
+            NpcKind::DD2WitherBeastT3 => {
+                self.find_frame_extra12(
+                    crate::npc_findframe_extra12::FindFrameExtra12Kind::DD2WitherBeastT3,
+                )
+            }
+            NpcKind::DD2DrakinT2 => {
+                self.find_frame_extra12(
+                    crate::npc_findframe_extra12::FindFrameExtra12Kind::DD2DrakinT2,
+                )
+            }
+            NpcKind::DD2DrakinT3 => {
+                self.find_frame_extra12(
+                    crate::npc_findframe_extra12::FindFrameExtra12Kind::DD2DrakinT3,
+                )
             }
             NpcKind::DD2KoboldWalkerT2 | NpcKind::DD2KoboldWalkerT3 => {
                 // `:63198`'s `localAI[3]` spawn-in rides `caster_counter`;
@@ -17492,9 +17524,18 @@ impl Npc {
                     self.frame = (self.frame + 1) % 18;
                 }
             }
+            // The ogres stay on the v1 10-row strip. Their C# `FindFrame`
+            // arm (`NPC.cs:67584-67709`) writes the RAW `frame.Y` grid cell
+            // 0..47, and only the `Frame(5, 10, cell / 10, cell % 10)` grid
+            // draw (`Main.cs:23792`) can sample it — `render/entities.rs`
+            // still draws the ogre as a 10-row strip (`t.h / 10` +
+            // `npc_frame_uv`), so cells 10..47 would run the UV past v = 1
+            // (cell 43, the air pin, is always bad). The module header's
+            // grid-draw seam contract (`npc_findframe_extra12.rs:115-126`)
+            // requires the draw arm to convert FIRST, so `DD2OgreT2/T3`
+            // stay unwired here (the 435/436 pure-landing precedent) and
+            // the bounded strip stands.
             NpcKind::DD2OgreT2 | NpcKind::DD2OgreT3 => {
-                // `:63029`'s ogre: the 10-frame strip with the roar/pound
-                // sub-states riding `ai[1]`.
                 self.frame_counter += (self.vx != 0.0) as i32 as f32 + 0.6;
                 if self.frame_counter >= 8.0 {
                     self.frame_counter = 0.0;

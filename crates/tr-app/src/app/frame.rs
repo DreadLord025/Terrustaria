@@ -146,13 +146,18 @@ impl App {
         };
         self.last_frame = now;
         self.frame_count += 1;
-        // Main.cs:16801-16815,18376 — view zoom keys (S1-B-5).
-        self.update_view_zoom_keys();
+        // Main.cs:16801-16815,18376 — view zoom keys (S1-B-5). The capture
+        // gate returns before the update in C# (`Main.cs:16886-16890`).
+        if !self.capture.is_capturing() {
+            self.update_view_zoom_keys();
+        }
         // The adaptive fps loop's counter (`Main.cs:16961-16964`, S1-B-6):
         // the per-second arms run off the measured frames, dt-pinned under
-        // `TR_SHOT` like the rest of the clock.
-        self.gfx_quality
-            .count_frame(dt, if self.shot_path.is_some() { 60 } else { 1 });
+        // `TR_SHOT` like the rest of the clock. The capture gate freezes it.
+        if !self.capture.is_capturing() {
+            self.gfx_quality
+                .count_frame(dt, if self.shot_path.is_some() { 60 } else { 1 });
+        }
         // S1-B-3 — the step keys' snapshot pair (`WorldUpdateStepper.cs:39-43`):
         // `down` reads live (the frame's events have landed), then the
         // previous-frame pin shifts — the `Main.oldKeyState = Main.keyState`
@@ -177,15 +182,22 @@ impl App {
         // `YoyoInputs` at the projectile tick.
         self.mouse_tick_delta = (self.mouse_pos - self.mouse_tick_prev) / self.zoom;
         self.mouse_tick_prev = self.mouse_pos;
-        self.anim_time += dt;
+        // `Main.GlobalTimerPaused` (`CaptureCamera.cs:112`/`:390`): the
+        // animation clock is frozen for the capture. `anim_time` feeds the
+        // sky/star/shimmer shader phases, so between chunks it must not drift.
+        if !self.capture.is_capturing() {
+            self.anim_time += dt;
+        }
         // `UserInterface.Update`'s lockout countdown
         // (`UserInterface.cs:203-204`): the pointer machine's 200 ms
         // state-change gate decays with the frame step, deterministic under
         // `TR_SHOT` (dt pinned to 1/60 above). `Main.UpdateUIStates`
         // (`Main.cs:17487-17491`) runs this whichever UI side is live, so it
         // must not sit inside the in-game branch below — see
-        // [`App::tick_pointer_clock`].
-        self.tick_pointer_clock(dt);
+        // [`App::tick_pointer_clock`]. The capture gate freezes it.
+        if !self.capture.is_capturing() {
+            self.tick_pointer_clock(dt);
+        }
         // `UserInterface.Update`'s hover pass (`:190-212`): the element under
         // the pointer is re-tested every frame, and the false→true edge plays
         // `FadedMouseOver`'s sound 12. The `CursorMoved` arm keeps the cheap
@@ -286,10 +298,13 @@ impl App {
         // `DrawInterface_38_MouseCarriedObject`'s per-frame head lifecycle
         // (`Main.cs:45185-45211`) + the closed-inventory clear (`:45666`).
         self.refresh_mouse_npc();
-        // `Main.DoUpdate_AnimateDiscoRGB`: the disco-ball colour cycle.
-        self.advance_disco();
+        // `Main.DoUpdate_AnimateDiscoRGB`: the disco-ball colour cycle. The
+        // capture gate freezes it (`Main.cs:17146` sits after the return).
+        if !self.capture.is_capturing() {
+            self.advance_disco();
+        }
         let anim_time = self.anim_time;
-        if !self.follow_player {
+        if !self.follow_player && !self.capture.is_capturing() {
             self.pan_camera(dt);
         }
         // `Main.UpdateWorld_Time` (`Main.cs:18083-18097`, the `Main.UpdateTime`
@@ -300,11 +315,25 @@ impl App {
         // (S1-B-1) and `docs/ANALYSIS.md` "World update order".
         // `Main.cs:19751-19765`: with Autosave on, `WorldGen.saveAndPlay` runs
         // every 600000 ms (10 minutes); the player/map save rides along.
-        if self.menu.is_none() && self.front.is_none() && self.settings.auto_save {
-            self.autosave += dt;
-            if self.autosave >= 600.0 {
+        // `Main.cs:19737-19771` — the three autosave branches: a client saves
+        // its toon every 5 minutes (no world write); a host world-saves every
+        // 10 minutes regardless of `autoSave`; single-player needs `autoSave`.
+        if self.menu.is_none() && self.front.is_none() && !self.capture.is_capturing() {
+            let client = matches!(self.net, crate::app::NetRole::Client);
+            let host = matches!(self.net, crate::app::NetRole::Host(_));
+            let interval: f32 = if client { 300.0 } else { 600.0 };
+            if client || host || self.settings.auto_save {
+                self.autosave += dt;
+                if self.autosave >= interval {
+                    self.autosave = 0.0;
+                    if client {
+                        self.save_toon();
+                    } else {
+                        self.save_world();
+                    }
+                }
+            } else {
                 self.autosave = 0.0;
-                self.save_world();
             }
         }
 
@@ -328,7 +357,10 @@ impl App {
     /// fullscreen map also keeps it hidden (`Main.cs:56037-56040`,
     /// `:62160-62164`).
     fn in_world_os_cursor_hidden(&self, no_hud: bool) -> bool {
-        self.menu.is_none() && self.front.is_none() && !no_hud
+        // `FocusHelper.UpdateFocus` (`:152-163`): the OS pointer is hidden only
+        // while this window is the selected application, on every screen;
+        // unfocused it is restored.
+        self.window_focused && self.menu.is_none() && self.front.is_none() && !no_hud
     }
 
     fn frame_shared_setup(&mut self, dt: f32) -> (Vec2, f32) {
@@ -422,8 +454,22 @@ impl App {
         // (`:13488-13497`) and the out-of-range keep-last-volume arm
         // (`LegacySoundPlayer.cs:383-397` — `flag` false skips the block;
         // the case bodies are `:1249-1279` + `:1279-1307`).
-        self.ambient_counter += dt;
-        if self.ambient_counter >= 0.25 {
+        // `Main.Ambience` runs only at `:17233` — in-world, unpaused, not on
+        // the menu. It is NOT net-gated: the call is a plain statement in
+        // `Update` (`:17233`); the only nearby `netMode` gates are
+        // `updateCloudLayer` (`:17224`) and `snowing` (`:17234`). The
+        // `netMode != 1` belongs to `Main.AmbienceServer.Update` (`:17214`), a
+        // different system. Its internal cadence is 15 *calls*
+        // (`Main.cs:13468-13473`), not a wall-clock accumulator.
+        let amb_world_live = self.menu.is_none()
+            && self.front.is_none()
+            && !self.capture.is_capturing()
+            && !self.game_paused
+            && !self.can_pause_game();
+        if amb_world_live {
+            self.ambient_counter += 1.0;
+        }
+        if amb_world_live && self.ambient_counter >= 15.0 {
             self.ambient_counter = 0.0;
             // `Main.screenPosition + (screenWidth/2, screenHeight/2)` with
             // the int halving (`Main.cs:13488-13489`); the view's top-left
@@ -553,11 +599,15 @@ impl App {
     fn frame_focus_pause(&mut self) -> bool {
         // S1-B-3 — the focus pause (`FocusHelper.UpdateFocus`'s `wantsToPause`
         // arm, `Main.cs:17128-17141`): `wantsToPause = (!IsActive &&
-        // netMode == 0) && !SettingPlayWhenUnfocused`. The C# clears the mouse
-        // release edges, runs `UpdateMenu` when `gameMenu` (the menu/front path
-        // keeps flowing) and returns from *Update* — Draw keeps running, so the
-        // port's fused `frame()` gates the world branch instead of returning.
-        let focus_paused = !self.window_focused && !self.settings.play_when_unfocused;
+        // netMode == 0) && !SettingPlayWhenUnfocused`. A Host/Client never takes
+        // the arm (`FocusHelper.cs:141`), so its world keeps updating unfocused.
+        // The C# clears the mouse release edges, runs `UpdateMenu` when
+        // `gameMenu` (the menu/front path keeps flowing) and returns from
+        // *Update* — Draw keeps running, so the port's fused `frame()` gates the
+        // world branch instead of returning.
+        let focus_paused = !self.window_focused
+            && !self.settings.play_when_unfocused
+            && matches!(self.net, crate::app::NetRole::Off);
         if focus_paused {
             // `Main.cs:17129-17134`: the mouse release edges clear every
             // focus-paused frame, so no edge accumulated while unfocused fires
@@ -653,11 +703,9 @@ impl App {
             self.cursor_item_icon_push = 0;
             // S1-E-17: `DoUpdate`'s capture gate (`Main.cs:16886-16890`):
             // `if (CaptureManager.Instance.IsCapturing) { FocusHelper.UpdateFocus;
-            // return; }` — while a capture renders the ENTIRE game update
-            // freezes (Sandstorm.EmitDust at :17247, SceneState.Update at
-            // :17816, the world sim, all sit AFTER this return). The capture
-            // interface itself still updates (it rides the interface pass,
-            // not DoUpdate's world branch), so update_capture runs regardless.
+            // return; }` — the world branch sits after this return. The port
+            // also freezes the head clocks it can (anim_time/disco/zoom/fps/
+            // pointer/autosave); the audio pool and the draw half still run.
             if !self.capture.is_capturing() {
                 self.update_world_frame(dt, screen);
             }

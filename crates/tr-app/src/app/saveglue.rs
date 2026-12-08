@@ -207,6 +207,13 @@ fn rolling_backups(path: &std::path::Path, keep: usize, old_world: Option<&[u8]>
 }
 
 impl App {
+    /// `WorldGen.saveToonWhilePlaying` (`Main.cs:19747`, the client 5-min
+    /// toon save): achievements + the character `.plr`, no world write.
+    pub(crate) fn save_toon(&self) {
+        self.achievements.save();
+        self.save_player_plr();
+    }
+
     /// `WorldGen.SaveWorld` (`WorldFile.cs:825`'s entry) over the loaded file:
     /// the port writes its native `.trwld` (`save::save`, whose v7-v11 side
     /// records carry the chests/banners/bestiary/NPCs/ore-tiers), a retail
@@ -219,8 +226,7 @@ impl App {
     /// (`frame.rs`, `Main.cs:19751-19765`'s 600 s), `F9`, the window's close
     /// request and the menu's Quit — so the dispatch below is the one place a
     /// save path is decided.
-    pub(crate) fn save_world(&mut self) {
-        // Screenshot/benchmark runs are read-only: a TR_SHOT or TR_BENCH pass
+    pub(crate) fn save_world(&mut self) {        // Screenshot/benchmark runs are read-only: a TR_SHOT or TR_BENCH pass
         // may point TR_WORLD at assets/test/golden.wld, and saving would
         // overwrite the C# fixture (and rotate its .bak copies). Never write
         // in those deterministic modes.

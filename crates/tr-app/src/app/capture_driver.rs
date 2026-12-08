@@ -208,8 +208,14 @@ impl App {
             // `WiresUI.Settings.DrawWires` is unported (wires always draw).
             capture_mech: true,
             biome,
-            ..CaptureSettings::default()
+            ..CaptureSettings::now()
         };
+        // `CaptureInterface.cs:1090-1094` — a non-Ocean area capture resets
+        // the live shimmer fade before the camera starts (the chunk render
+        // uses its own local array).
+        if capture_settings.biome.water_style != 13 {
+            self.liquid_alpha[13] = 0.0;
+        }
         let full_screen = crate::capture::CaptureInterface::full_screen_area(
             (
                 self.camera.x - self.screen_size().0 * 0.5 / self.zoom,
