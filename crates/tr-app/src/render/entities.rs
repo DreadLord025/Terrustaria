@@ -3622,10 +3622,12 @@ fn strip_row_uv(tex: &BgTex, rows: u32, row: u32) -> [f32; 4] {
     ]
 }
 
-/// I7-12 — the Moon Lord arms, the hand's carried eye and the head's face /
-/// eye (`Main.cs:24706-24823`, `:24850-24881`). These are the extras drawn
-/// AHEAD of the body quad; the head's rotating connectors are the separate
-/// [`ml_head_connector_quads`] pass (drawn after the body, `:24883-24885`).
+/// I7-12 — the Moon Lord arm chains and the head's face / eye
+/// (`Main.cs:24706-24823`, `:24850-24881`). These are the extras drawn
+/// AHEAD of the body quad; the hand's carried eye is [`ml_hand_eye_quad`]
+/// (between the base plate and the body) and the head's rotating connectors
+/// are the separate [`ml_head_connector_quads`] pass (after the body,
+/// `:24883-24885`).
 ///
 /// Note on the research verdict: `Extra[14]` is the CORE's arm chain
 /// (`type == 398`, `:24706`), `Extra[15]` the HAND's (`:24771`) and
@@ -3707,27 +3709,6 @@ fn ml_extra_quads(
                     });
                 }
             }
-            // `:24812-24817` — the live hand's carried eye (the `ai[0] ==
-            // -2` death state draws `Extra[26]` instead).
-            if n.ai[0] != -2.0 {
-                if let Some(t) = eye {
-                    let a = n.local_ai[0];
-                    let el = vector2_from_elipse(
-                        [a.cos(), a.sin()],
-                        [30.0 * n.local_ai[1], 66.0 * n.local_ai[1]],
-                    );
-                    let dir = if n.ai[2] == 0.0 { -1.0 } else { 1.0 };
-                    let (hx, hy) = n.center();
-                    out.push(ExtraQuad {
-                        pos: [hx + el[0] - dir, hy + el[1] + 3.0],
-                        origin: [t.w * 0.5, t.h * 0.5],
-                        size: [t.w, t.h],
-                        uv: t.uv,
-                        rot: 0.0,
-                        flip: false,
-                    });
-                }
-            }
         }
         NpcKind::MoonLordHead => {
             if n.ai[0] < 0.0 {
@@ -3780,6 +3761,32 @@ fn ml_extra_quads(
         _ => {}
     }
     out
+}
+
+/// The Moon Lord hand's carried eye (`Main.cs:24812-24817`). Emitted by the
+/// call site AFTER the hand's base plate and BEFORE the body, so the plate
+/// never covers the iris (C# draws base `:24814` then eye `:24816`). Returns
+/// `None` in the `ai[0] == -2` death state (which draws `Extra[26]` instead).
+fn ml_hand_eye_quad(n: &Npc, eye: Option<&BgTex>) -> Option<ExtraQuad> {
+    if n.kind != NpcKind::MoonLordHand || n.ai[0] == -2.0 {
+        return None;
+    }
+    let t = eye?;
+    let a = n.local_ai[0];
+    let el = vector2_from_elipse(
+        [a.cos(), a.sin()],
+        [30.0 * n.local_ai[1], 66.0 * n.local_ai[1]],
+    );
+    let dir = if n.ai[2] == 0.0 { -1.0 } else { 1.0 };
+    let (hx, hy) = n.center();
+    Some(ExtraQuad {
+        pos: [hx + el[0] - dir, hy + el[1] + 3.0],
+        origin: [t.w * 0.5, t.h * 0.5],
+        size: [t.w, t.h],
+        uv: t.uv,
+        rot: 0.0,
+        flip: false,
+    })
 }
 
 /// I7-12 — the Moon Lord head's rotating connectors (`Main.cs:24883-24885`):
@@ -4551,13 +4558,23 @@ pub(crate) fn player_draw_layers(
 /// `Player.SetArmorEffectVisuals` (`Player.cs:37003-37172`) + the afterimage
 /// block (`LegacyPlayerRenderer.cs:286-431`): the armour-set and dash ghosts
 /// beyond the dodge pair. The offsets approximate the missing `shadowPos[]`
-/// history with the `-velocity*(2+n*2)` trail (recorded deviation), and the
-/// outline fade is the `global_time` saw of the C# `ghostFade` step.
+/// history with the `-velocity*(2+n*2)` trail (recorded deviation), and each
+/// outline arm's fade is its own `global_time` saw of the C# `ghostFade`.
 fn armor_effect_ghosts(
     player: &Player,
     armor: ArmorKinds,
-    _anim_time: f32,
+    anim_time: f32,
+    ghost_seed: u64,
 ) -> Vec<crate::player_dodge_draw::DodgeGhost> {
+    fn push_ring(ghosts: &mut Vec<crate::player_dodge_draw::DodgeGhost>, fade: f32) {
+        let spread = fade * 5.0;
+        for (dx, dy) in [(spread, 0.0), (-spread, 0.0), (0.0, spread), (0.0, -spread)] {
+            ghosts.push(crate::player_dodge_draw::DodgeGhost {
+                offset: Vec2::new(dx, dy),
+                shadow: fade,
+            });
+        }
+    }
     let slot = |kind: u16, f: fn(&crate::registry::ItemDef) -> i16| {
         registry::get(kind).map_or(-1, f)
     };
@@ -4640,24 +4657,38 @@ fn armor_effect_ghosts(
         }
     }
     let (out, forb, shadow, lokis, subtle) = flags;
-    if !(out || forb || shadow || lokis || subtle || player.basilisk_charge > 0.0) {
+    let basilisk = player.basilisk_charge > 0.0;
+    if !(out || forb || shadow || lokis || subtle || basilisk) {
         return out_ghosts;
     }
-    // The `ghostFade` saw: 0.1..0.9, one ±0.075 step per draw.
-    let phase = ((_anim_time * 60.0 * 0.075) % 1.6) / 1.6;
-    let tri = if phase < 0.5 { phase * 2.0 } else { 2.0 - phase * 2.0 };
-    let fade = 0.1 + 0.8 * tri;
+    // `armorEffectDrawOutlines` steps `ghostFade` ±0.075 per draw and the
+    // forbidden arm ±0.025 (`LegacyPlayerRenderer.cs:316-403`), one shared
+    // state. The port derives each arm from the frame clock (the documented
+    // `shadowPos[]`/`ghostFade` approximation) — two separate saws, so the
+    // Forbidden pulse no longer rides the 3× faster outline rate.
+    let saw = |rate: f32| {
+        let phase = ((anim_time * 60.0 * rate) % 1.6) / 1.6;
+        let tri = if phase < 0.5 { phase * 2.0 } else { 2.0 - phase * 2.0 };
+        0.1 + 0.8 * tri
+    };
     let trail = |n: f32| Vec2::new(-player.vx * (2.0 + n * 2.0), -player.vy * (2.0 + n * 2.0));
-    if out || forb {
-        let spread = fade * 5.0;
-        for (dx, dy) in [(spread, 0.0), (-spread, 0.0), (0.0, spread), (0.0, -spread)] {
+    if out {
+        push_ring(&mut out_ghosts, saw(0.075));
+    }
+    if forb {
+        push_ring(&mut out_ghosts, saw(0.025));
+    }
+    // `if armorEffectDrawShadowBasilisk { ... } else if armorEffectDrawShadow`
+    // (`:404-418`): the basilisk arm suppresses the plain shadow copies.
+    if basilisk {
+        let n = (player.basilisk_charge * 3.0) as i32;
+        for m in 0..n.max(0) {
             out_ghosts.push(crate::player_dodge_draw::DodgeGhost {
-                offset: Vec2::new(dx, dy),
-                shadow: fade,
+                offset: trail(m as f32),
+                shadow: 0.5 + 0.2 * m as f32,
             });
         }
-    }
-    if shadow {
+    } else if shadow {
         for n in 0..3 {
             out_ghosts.push(crate::player_dodge_draw::DodgeGhost {
                 offset: trail(n as f32),
@@ -4675,28 +4706,21 @@ fn armor_effect_ghosts(
         }
     }
     if subtle {
-        // `:428-431`: 4 random ±2 px jitter copies at shadow 0.9.
-        for n in 0..4 {
-            let jx = (((n * 37 + 11) % 41) as f32 - 20.0) * 0.1;
-            let jy = (((n * 53 + 29) % 41) as f32 - 20.0) * 0.1;
+        // `:426-431`: 4 copies of `Main.rand.Next(-20, 21) * 0.1` per axis
+        // (a per-frame shake). The port reproduces it with the frame-pinned
+        // RNG (the `shadowDodgeCount` convention), not the global stream.
+        let mut rng = tr_core::unified_random::UnifiedRandom::new(ghost_seed as i32);
+        for _ in 0..4 {
+            let jx = rng.next_range(-20, 21) as f32 * 0.1;
+            let jy = rng.next_range(-20, 21) as f32 * 0.1;
             out_ghosts.push(crate::player_dodge_draw::DodgeGhost {
                 offset: Vec2::new(jx, jy),
                 shadow: 0.9,
             });
         }
     }
-    if player.basilisk_charge > 0.0 {
-        let n = (player.basilisk_charge * 3.0) as i32;
-        for m in 0..n.max(0) {
-            out_ghosts.push(crate::player_dodge_draw::DodgeGhost {
-                offset: trail(m as f32),
-                shadow: 0.5 + 0.2 * m as f32,
-            });
-        }
-    }
     out_ghosts
 }
-
 
 /// (`LegacyPlayerRenderer.cs:433-467`): the shadow-dodge pair and the
 /// brain-of-confusion ring draw BEFORE the main copy (`:468-475`), each a
@@ -4742,8 +4766,8 @@ pub(crate) fn draw_dodge_afterimages(
     // sim keeps); the port has no history field, so the trail offsets reuse
     // `-velocity * (2 + n*2)` (the `DrawGhost` convention) — a documented
     // approximation. The ghost fade is the deterministic `global_time` saw
-    // (the C# steps `ghostFade` ±0.075 per draw).
-    ghosts.extend(armor_effect_ghosts(player, armor, anim_time));
+    // (the C# steps `ghostFade` ±0.075 outlines / ±0.025 forbidden per draw).
+    ghosts.extend(armor_effect_ghosts(player, armor, anim_time, ghost_seed));
     if player.shadow_dodge_count > 0.0 {
         let mut rng = tr_core::unified_random::UnifiedRandom::new(ghost_seed as i32);
         if let Some(pair) = crate::player_dodge_draw::shadow_dodge_ghosts(
@@ -4830,10 +4854,12 @@ pub(crate) fn draw_ghost(
     let uv = flip_uv(uv, player.facing != 1);
     // The tint: `Lighting.GetColor(centre tile, new Color(mtc/2 + 100, ...))`
     // — the byte ctor saturates at 255; the light multiplies it per channel.
+    // The 3-arg `GetColor` applies no `GlobalBrightness` (`Lighting.cs:198-205`),
+    // hence `shade_plain` (F2).
     let (cx, cy) = player.center();
     let (tx, ty) = ((cx / TILE_PX) as i32, (cy / TILE_PX) as i32);
     let base = (mouse_text_color / 2).saturating_add(100) as f32 / 255.0;
-    let l = style.shade(light.get(tx, ty), tx, ty, anim_time);
+    let l = style.shade_plain(light.get(tx, ty), tx, ty, anim_time);
     let tint = [l[0] * base, l[1] * base, l[2] * base, base];
     // `GetImmuneAlpha`: the immuneAlpha scale, transparent past 125.
     let immune_scale = if player.immune_alpha > 125 {
@@ -5313,6 +5339,8 @@ fn npc_shows_health_bar(n: &Npc) -> bool {
             | 40
             | 41
             | 88..=92
+            | 96
+            | 97
             | 99
             | 100
             | 118
@@ -8885,6 +8913,23 @@ pub(crate) fn draw_npcs(
                 size,
                 euv,
                 tint,
+            );
+            quads += 1;
+        }
+        // The hand's carried eye rides AFTER the base plate and BEFORE the
+        // body (`Main.cs:24814-24818`): the plate must not cover it (F11/B7).
+        if let Some(q) = ml_hand_eye_quad(n, assets.ml_eye.as_ref()) {
+            push_centered(
+                r,
+                q.pos,
+                q.size,
+                q.origin,
+                flip_uv(q.uv, q.flip),
+                tint,
+                q.rot,
+                camera,
+                zoom,
+                screen,
             );
             quads += 1;
         }
