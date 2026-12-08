@@ -170,7 +170,7 @@ fn cave_slice_mode(
     // `Lighting.GetColor` folds `GlobalBrightness * 255` and truncates.
     let byte = |v: f32| (v * brightness * 255.0).min(255.0) as i32;
     let (r, g, b) = (byte(light[0]), byte(light[1]), byte(light[2]));
-    if r >= 230 && g >= 230 && b >= 230 {
+    if r >= 230 || g >= 230 || b >= 230 {
         return CaveLight::Flat;
     }
     let over = |q: i32| {
@@ -584,6 +584,12 @@ fn should_draw_background_tile_at(
     }
 }
 
+/// `WorldGen.InWorld(x, y, 0)` (`WorldGen.cs:9688`): the two-arg overload used by
+/// the dirt base pass (`Main.cs:53451`).
+fn in_world_0(world: &World, x: i32, y: i32) -> bool {
+    x >= 0 && x < world.width && y >= 0 && y < world.height
+}
+
 /// `WorldGen.InWorld(x, y, 1)` (`WorldGen.cs:9688`).
 fn in_world_1(world: &World, x: i32, y: i32) -> bool {
     x >= 1 && x < world.width - 1 && y >= 1 && y < world.height - 1
@@ -710,8 +716,9 @@ pub(crate) fn draw_background(
     // the cross-fade and dims every FLAT cave arm by `1 - alpha`.
     shimmer_alpha: f32,
     // `Main.BackgroundEnabled` (`Main.cs:52806-52810`): the settings' "Backgrounds"
-    // toggle must skip the whole cave backdrop too (the C# calls the retired
-    // `OldDrawBackground` first; the port has no old path, so it returns).
+    // toggle must skip the whole cave backdrop too. The C# first calls
+    // `OldDrawBackground` (`Main.cs:54097`, the legacy underground backdrop);
+    // that renderer is NOT ported, so this returns nothing instead.
     background_enabled: bool,
 ) {
     // `Main.cs:52800-52805`: full shimmer skips the pass and zeroes the fade.
@@ -720,7 +727,7 @@ pub(crate) fn draw_background(
         return;
     }
     if !background_enabled {
-        return; // `Main.cs:52806-52810` (the old-draw path is retired)
+        return; // `Main.cs:52806-52810` (`OldDrawBackground` is not ported)
     }
     // `Main.backgroundHeight[2]` / the rock-transition snap keep reading the
     // DIRT sheet's dims even for non-classic styles (the C# loads
@@ -1085,6 +1092,10 @@ fn draw_background_dirt_background(
     // SECOND whole corner-lit loop after the cells (`Main.cs:53651-53694`),
     // ported below — so the base cells draw with the fade disabled.
     let no_fade = UgFade { sheet: None, transition: 0.0, old_pitch: 0.0 };
+    // `num2` is a single C# local: the band at `:53722-53730` reuses whatever
+    // the last loop wrote — the dirt pass's jitter, or the old-sheet overlay's
+    // when `ugBackTransition > 0` (`:53656`).
+    let mut band_jitter = n2;
     if loops_y > 0 {
         if let Some(dirt_tex) = dirt_sheet {
             let rows = (dirt.h as i32 / 16).max(1);
@@ -1094,6 +1105,15 @@ fn draw_background_dirt_background(
                         for l in 0..rows {
                             let cell_x = start_x + num * i as f32 + 16.0 * k as f32;
                             let cell_y = start_y + dirt.h * j as f32 + 16.0 * l as f32;
+                            // `Main.cs:53451`: `WorldGen.InWorld(num4, num5)` on
+                            // the light sample (2-arg → fluff 0). The rock and
+                            // magma loops gate the same way.
+                            let sp = camera - screen * 0.5;
+                            let wx = ((cell_x + 8.0 + sp.x) / TILE_PX).floor() as i32;
+                            let wy = ((cell_y + 8.0 + sp.y) / TILE_PX).floor() as i32;
+                            if !in_world_0(world, wx, wy) {
+                                continue;
+                            }
                             push_cave_cell(
                                 r,
                                 camera,
@@ -1142,6 +1162,7 @@ fn draw_background_dirt_background(
                     loops: oloops,
                     jitter: on2,
                 } = pass_prologue(screen, screen_pos, onum, cave_parallax);
+                band_jitter = on2; // `:53656` overwrites the shared `num2`
                 let a = ((255.0 * old.transition) as u8) as f32 / 255.0;
                 for i in 0..oloops {
                     for j in 0..loops_y {
@@ -1208,9 +1229,7 @@ fn draw_background_dirt_background(
     };
     let num = 128.0; // Main.cs:53701 — the band block is 128 px wide
     let PassPrologue {
-        start_x,
-        loops,
-        jitter: n2,
+        start_x, loops, ..
     } = pass_prologue(screen, screen_pos, num, cave_parallax);
     let band_top = rock_transition_point - screen_pos.y - 16.0; // Main.cs:53705
     if !(band_top > -32.0) {
@@ -1228,9 +1247,9 @@ fn draw_background_dirt_background(
                 zoom,
                 screen,
                 band,
-                cave_cell_sx(band, 16.0 * j as f32 + n2 + 16.0),
+                cave_cell_sx(band, 16.0 * j as f32 + band_jitter + 16.0),
                 0.0,
-                [cell_x + n2, band_top],
+                [cell_x + band_jitter, band_top],
                 [cell_x + 8.0, band_top],
                 light,
                 bg_brightness,
@@ -2343,7 +2362,13 @@ pub(crate) fn draw_front_trees(
                 l.parallax,
                 magic * l.k + l.top + sc_adj,
                 l.flip,
-                l.tint.unwrap_or(tint),
+                // `ColorOfSurfaceBackgroundsModified = base * alpha`
+                // (`Main.cs:59533`, `:59829`) premultiplies rgb too; the
+                // Mushroom rows (`tint: Some`) already carry that product.
+                match l.tint {
+                    Some(t) => t,
+                    None => [tint[0] * alpha, tint[1] * alpha, tint[2] * alpha],
+                },
                 alpha,
                 l.x_shift,
                 l.extra,
@@ -2411,6 +2436,9 @@ pub(crate) fn draw_bg_layer(
     tint: [f32; 3],
     alpha: f32,
 ) {
+    // `ColorOfSurfaceBackgroundsModified = base * alpha` scales rgb as well as
+    // a (`Main.cs:59533`, `:59829`); push_screen feeds a premultiplied blend.
+    let tint = [tint[0] * alpha, tint[1] * alpha, tint[2] * alpha];
     draw_tiled(
         r, camera, zoom, screen, tex, scale, parallax, top, flip, tint, alpha, 0.0, 0,
     );
@@ -2466,7 +2494,9 @@ pub(crate) fn draw_bg_layer_shifted(
             [x, top],
             [num10, sh],
             uv,
-            [tint[0], tint[1], tint[2], alpha],
+            // Storm banks: `ColorOfSurfaceBackgroundsModified * num5`
+            // (`Main.cs:59406`) premultiplies rgb by the same alpha.
+            [tint[0] * alpha, tint[1] * alpha, tint[2] * alpha, alpha],
         );
         x += num10;
     }
