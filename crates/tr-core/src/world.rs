@@ -960,8 +960,9 @@ pub struct World {
     /// (`WorldGen.cs:36882/:36892`) reads it through the `ChestSiteEvent`.
     /// Runtime-only like the other `GenVars` reads — the vanilla never
     /// saves it; `World::new`'s stock is the no-terrain estimate
-    /// `(rockLayer + maxTilesY)/2 + 65` (the C# `Next(-100,20)`/`Next(50,80)`
-    /// draws' midpoints), overwritten by the terrain step at generation.
+    /// `(rockLayer + maxTilesY)/2 + 25` (the C# `Next(-100,20)`/`Next(50,80)`
+    /// draws' midpoints, ≈ −40 + 65), overwritten by the terrain step at
+    /// generation.
     pub lava_line: i32,
     /// `Main.chest[]` as it exists at the end of generation — the vanilla
     /// stocks every chest's inventory **inline with its placement** inside
@@ -1170,7 +1171,7 @@ impl World {
             ore_tiers: crate::ores::SavedOreTiers::new(),
             // The no-terrain estimate (the field note): the terrain step
             // overwrites it with the drawn `GenVars.lavaLine`.
-            lava_line: (height as f64 * 0.45 + height as f64) as i32 / 2 + 65,
+            lava_line: (height as f64 * 0.45 + height as f64) as i32 / 2 + 25,
             chests: Vec::new(),
             stocked_chests: std::collections::HashSet::new(),
             gen_npcs: Vec::new(),
