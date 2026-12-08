@@ -36,8 +36,8 @@ fn retype(world: &mut World, x: i32, y: i32) {
 /// draw — the first always fires, `:12318` vs `:12323`). Per row: the two
 /// drift draws, the i>0 averaging with the previous row's stored bounds
 /// (C# int division truncates toward zero — Rust's `/` matches), the
-/// dungeon-side bias `Next(4)` (the port pins dungeon Right, so always the
-/// `++` arm — the fixed-side convention of the beach anchors), then the
+/// dungeon-side bias `Next(4)` (`++` when the rolled side is Right, `--`
+/// otherwise — the side follows `gv.dungeon_location`), then the
 /// per-column retype. Publishes `snowMinX/snowMaxX/snowBottom` for d102's
 /// Slush sweep (`:14697`).
 pub(crate) fn pass_ice_biome(world: &mut World, gv: &mut GenVars, rng: &mut Rng, layers: &Layers) {
@@ -59,6 +59,11 @@ pub(crate) fn pass_ice_biome(world: &mut World, gv: &mut GenVars, rng: &mut Rng,
     let mut num3 = gv.snow_origin_left;
     let mut num4 = gv.snow_origin_right;
     let mut num5 = 10;
+    // The dungeon-side bias (`:12338-12350`): one `Next(4)` per row; on a
+    // hit the rolled side nudges both bounds (Right `++`, Left/None `--`).
+    // The port's dungeon rides `gv.dungeon_location`; the C# compare is
+    // `dungeonSide >= DungeonSide.Right` (Right = 1, `DungeonSide.cs:13-15`).
+    let dungeon_side = if gv.dungeon_location > world.width / 2 { 1 } else { -1 };
     for i in 0..=num2 - 140 {
         num3 += rng.range(-4, 4);
         num4 += rng.range(-3, 5);
@@ -66,12 +71,14 @@ pub(crate) fn pass_ice_biome(world: &mut World, gv: &mut GenVars, rng: &mut Rng,
             num3 = (num3 + gv.snow_min_x[(i - 1) as usize]) / 2;
             num4 = (num4 + gv.snow_max_x[(i - 1) as usize]) / 2;
         }
-        // The dungeon-side bias (`:12338-12350`): the port's dungeon sits
-        // Right (the fixed-side convention), so the `>= Right` arm always
-        // runs — one `Next(4)` per row, a hit nudges both bounds right.
         if rng.range(0, 4) == 0 {
-            num3 += 1;
-            num4 += 1;
+            if dungeon_side >= 1 {
+                num3 += 1;
+                num4 += 1;
+            } else {
+                num3 -= 1;
+                num4 -= 1;
+            }
         }
         gv.snow_min_x[i as usize] = num3;
         gv.snow_max_x[i as usize] = num4;
