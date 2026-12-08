@@ -9,19 +9,24 @@
 //! deaths (`:75250-76039`) and the i17 special-arrow deaths stay with their
 //! main-landed modules; only UNCLAIMED arms are ported here.
 //!
-//! # Wiring (the gallop-dust queue→drain precedent)
+//! # Wiring (the gallop-dust queue→drain precedent) — STAGED, NOT WIRED
 //!
-//! The pool cannot borrow the App's `DustPool` or hold the live
-//! `UpdateProjectiles` stream alongside its `rng` parameter, so the death hook
-//! (`ProjectilePool::update`'s `!active` block, `projectile.rs`) only SNAPSHOTS
-//! the dying slot into a [`DeathSnapshot`] — no draws there. The world-sim pass
-//! drains the snapshots at its tail ([`drain`]) onto the real
-//! `DustPool::new_dust` on the live `UpdateProjectiles` stream: every explicit
-//! `Main.rand` draw the C# arm takes AND the `new_dust` internals run there, in
-//! C# order, per death in slot order. This is the recorded gallop-dust
-//! deviation (`world_sim/npcs.rs`, ANALYSIS "W-10 unicorn tails"): the dust
-//! draws land at the pass tail rather than mid-walk, stream-neutral for the
-//! port's per-consumer streams.
+//! NOTE: the hooks described below do NOT exist yet — nothing pushes a
+//! [`DeathSnapshot`] (`DeathSnapshot::of` has no caller) and nothing calls
+//! `drain_death_dust` / this module's [`drain`], so every arm below is inert
+//! staged code. Wiring needs the `!active` hook in `projectile.rs` and the
+//! pass-tail drain in `world_sim/projectiles.rs` (files not owned by this lane).
+//!
+//! The intended design: the pool cannot borrow the App's `DustPool` or hold the
+//! live `UpdateProjectiles` stream alongside its `rng` parameter, so the death
+//! hook would only SNAPSHOT the dying slot into a [`DeathSnapshot`] — no draws
+//! there. The world-sim pass would drain the snapshots at its tail ([`drain`])
+//! onto the real `DustPool::new_dust` on the live `UpdateProjectiles` stream:
+//! every explicit `Main.rand` draw the C# arm takes AND the `new_dust` internals
+//! run there, in C# order, per death in slot order. This is the recorded
+//! gallop-dust deviation (`world_sim/npcs.rs`, ANALYSIS "W-10 unicorn tails"):
+//! the dust draws land at the pass tail rather than mid-walk, stream-neutral
+//! for the port's per-consumer streams.
 //!
 //! # The DustPool contract (origin/task/W4-d50-dust-type-table)
 //!
@@ -3567,9 +3572,9 @@ fn death_bursts(
         }
         // `:77161-77192` — the 370/371: 5× dust-13 defaults + 30 gore rows
         // (draws-only): each a Next(−10,11) X/Y direction pair, the
-        // Next(4,9) speed, the Next(40,141) (370) / Next(20,100) (371)
-        // scale, the 371's Next(435,438) type argument, then the NewGore
-        // kicks. The 370's type 331 is fixed (no draw).
+        // Next(4,9) speed, then the 370's Next(40,141) scale / the 371's
+        // Next(435,438) type argument before its Next(20,100) scale, then
+        // the NewGore kicks. The 370's type 331 is fixed (no draw).
         370 | 371 => {
             for _ in 0..5 {
                 dust.new_dust(rng, ctx, world, s.pos, s.w, s.h, 13, 0.0, 0.0, 0, Color::default(), 1.0);
@@ -3581,8 +3586,9 @@ fn death_bursts(
                 if s.kind == 370 {
                     let _ = rng.next_range(40, 141);
                 } else {
-                    let _ = rng.next_range(20, 100);
+                    // C# evaluates the type argument (`:77189`) before the scale.
                     let _ = rng.next_range(435, 438);
+                    let _ = rng.next_range(20, 100);
                 }
                 let _ = rng.next_range(10, 31);
                 let _ = rng.next_range(-20, 21);
