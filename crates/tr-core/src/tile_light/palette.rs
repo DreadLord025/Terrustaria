@@ -218,9 +218,14 @@ pub fn hsl_to_rgb(hue: f32, saturation: f32, luminosity: f32) -> [f32; 3] {
     let sat = saturation as f64;
     let lum = luminosity as f64;
     let num2 = if lum < 0.5 {
+        // `< 0.5` arm is f64 in the C#: `(double)Luminosity * (1.0 + (double)Saturation)`.
         lum * (1.0 + sat)
     } else {
-        lum + sat - lum * sat
+        // `>= 0.5` arm is `(double)(Luminosity + Saturation - Luminosity * Saturation)`
+        // (`Main.cs:47904`): every operand is a float, so the sum/product round to f32
+        // before the widening. Keep the f64 subtraction/multiply order and widen only
+        // the finished f32 value.
+        ((lum as f32) + (sat as f32) - (lum as f32) * (sat as f32)) as f64
     };
     let t = 2.0 * lum - num2;
     let c = hue + 1.0 / 3.0;
