@@ -814,14 +814,17 @@ pub fn draw_item_tooltip(
         w = w.max(hud_text_width(r, lookups, text, 1.0));
         h += lh;
     }
-    // `Main.cs:20196-20211`: an item tooltip reaches `MouseTextInner` through
-    // `DrawInterface_33`'s hacked origin `MouseText(..., Main.mouseX + 6,
-    // Main.mouseY + 6)` (`:45419`), so the `x != -1` arm sets
-    // `X = mouse + 6 + 10 = +16`, and `Main.ThickMouse` adds `+6/+6`
-    // (`:20203-20207`; the default `MouseBorderColor` makes it thick,
-    // `:66513-66514`). `item_tooltip_layout` keeps the plain `+14` fallback
-    // (`:20196`, the `x == -1` arm) that its witness pins.
-    let mouse = mouse + Vec2::splat(2.0 + if pulse.thick_mouse { 6.0 } else { 0.0 });
+    // `Main.cs:20196-20211`: with the box off `DrawInterface_33` calls
+    // `MouseText(name, rare, 0)` (`:45423`), so `MouseTextInner` takes its
+    // `X = mouse + 14` arm (`:20196`); with the box on the call is
+    // `MouseText(..., mouse + 6, mouse + 6)` (`:45419`) and the `x != -1` arm
+    // sets `X = mouse + 6 + 10 = +16` (`:20198-20201`) — a `+2` delta over the
+    // plain arm. `Main.ThickMouse` adds `+6/+6` in both cases (`:20203-20207`;
+    // the default `MouseBorderColor` makes it thick, `:66513-66514`).
+    // `item_tooltip_layout` adds the remaining `+14` origin.
+    let thick = if pulse.thick_mouse { 6.0 } else { 0.0 };
+    let hacked_origin = if opaque_box { 2.0 } else { 0.0 };
+    let mouse = mouse + Vec2::splat(thick + hacked_origin);
     let (rect, tx, ty) = item_tooltip_layout(mouse, w, h, screen, opaque_box);
     // `Main.cs:20398-20403`: the box draws only while the setting is on.
     if let Some(rect) = rect {

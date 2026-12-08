@@ -731,7 +731,9 @@ fn unshrink_draw(r: [f32; 4]) -> [f32; 4] {
     ]
 }
 
-// --- The created date ------------------------------------------------------------/// `WorldFileData.GetWorldName(allowCropping: true)`'s crop width
+// --- The created date ------------------------------------------------------------
+
+/// `WorldFileData.GetWorldName(allowCropping: true)`'s crop width
 /// (`WorldFileData.cs:118`): `FontAssets.MouseText.Value.CreateCroppedText(
 /// text, 494f)`.
 pub const WORLD_NAME_CROP_WIDTH: f32 = 494.0;
