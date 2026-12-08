@@ -3293,7 +3293,11 @@ fn step_fragile_ice(
         micro_surface::world_is_frozen(world, &mut rng, _opts.micro_flags, active);
         y0 = 0;
     }
-    biome_detail::pass_fragile_ice(world, world.width * 2 / 3, y0, &mut rng);
+    // `MakeWateryIceThing` keeps lava columns eligible only in the remix
+    // world (`Main.remixWorld`, `WorldGen.cs:79564`); the pass itself draws
+    // no RNG.
+    let remix = _opts.flags.contains(crate::seeds::SeedFlags::REMIX);
+    biome_detail::pass_fragile_ice(world, y0, remix);
 }
 
 fn step_underground_jungle_trees(
