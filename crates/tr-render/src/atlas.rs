@@ -314,21 +314,28 @@ impl Atlas {
                 plain,
                 page
             );
+            // F4: `plan_pages`' defensive oversize fallback registers a sheet
+            // wider than the page at `(0,0)`. Clamp the pixel copy (and the
+            // rect below) to the columns that fit the page row, so it can
+            // neither bleed into the next row nor run past the last page.
+            // Retail sheets always fit (`w <= bin_width`), so `copy_w` is
+            // `img.width` there and this is a no-op on the content path.
+            let copy_w = plan.page_width.saturating_sub(local_x).min(img.width);
             let page_base = page as usize * page_stride;
             for row_px in 0..img.height as usize {
                 let src = row_px * img.width as usize * 4;
                 let dst = page_base
                     + ((local_y as usize + row_px) * plan.page_width as usize + local_x as usize)
                         * 4;
-                pixels[dst..dst + img.width as usize * 4]
-                    .copy_from_slice(&img.rgba[src..src + img.width as usize * 4]);
+                pixels[dst..dst + copy_w as usize * 4]
+                    .copy_from_slice(&img.rgba[src..src + copy_w as usize * 4]);
             }
             sheets.insert(
                 img.name.clone(),
                 SheetRect {
                     x: px,
                     y: py,
-                    width: img.width,
+                    width: copy_w,
                     height: img.height,
                     plain_frame: plain,
                 },
@@ -491,7 +498,8 @@ fn plan_pages(rects: &[(u32, u32)], max_width: u32) -> PagePlan {
         if placed == 0 {
             // Unreachable for retail sheets (`w <= bin_width` holds: the
             // pre-paging packer asserted the same bound). Register the sheet
-            // anyway so no name ever disappears from the atlas.
+            // anyway so no name ever disappears from the atlas; `build_ref`
+            // clamps that sheet's pixel copy and rect to the page row (F4).
             let (_w, h) = rects[next];
             placements.push((page, 0, 0));
             page_used.push(h);
