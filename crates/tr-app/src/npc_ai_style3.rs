@@ -21,16 +21,21 @@
 //! ambient moans (`:57338-57367`) ride the sim's PRE-SLOT head emitter on
 //! the `UpdateNPCs` stream (the W4-d22 retire fold — the C# rolls them at
 //! the AI head BEFORE the machine's draws; the old sim-tail position is
-//! retired). RNG census (the W4-d22/g4 reconcile): the
-//! core draws ZERO rand for every claimed kind OUTSIDE a graveyard (the
-//! moan type lists name none of them; the ladder/scan are draw-free); the
-//! ONE possible draw is the bash's graveyard gate `Next(60)`
-//! (`NPC.cs:59997`, W4-g4 lane 15) — the sim pre-stamps
+//! retired). RNG census (corrected W2 c0085 F2 — the W4-d22/g4 text was
+//! false for the kinds this core USED to claim): for the narrowed claimed
+//! set the core itself draws ZERO rand OUTSIDE a graveyard — the ladder
+//! and the scan tail are draw-free. The ambient moans
+//! (`NPC.cs:57338-57367`) DO name some claimed ids (type 21 etc.), but
+//! they are emitted PRE-AI by `ambient_sound::fighter_ambient_moans`, so
+//! their `Next(1000)` rolls are not core draws. The ONE draw the core
+//! itself makes is the bash's graveyard gate `Next(60)`
+//! (`NPC.cs:59997`, W4-g4 lane 15): the sim pre-stamps
 //! `Npc::target_zone_graveyard` and the core threads the caller's
-//! `UpdateNPCs` stream into the scan (the signature union). In a
-//! graveyard the moan head draws first (none for the claimed set), then
-//! the bash's conditional draw — the C# order, the S1-E-21e
-//! moan-position remainder CLOSED.
+//! `UpdateNPCs` stream into the scan (the signature union). The
+//! draw-bearing per-type arms — Nailhead's `Next(3)` (`NPC.cs:57157`) and
+//! the shooter aim jitter `Next(-40, 41)` (`NPC.cs:59347-59348`) — belong
+//! to kinds that are NO LONGER claimed (their arms are unported; see the
+//! deferred list), so the census above holds for this set.
 //!
 //! Deferred per-type HEAD machines (documented, they sit BEFORE the core
 //! in the C# and are out of this lane's scope): the GigaZapper 389's
@@ -43,20 +48,53 @@
 //! Drakomire 415's `:56786-56853` rider-spawn cycle (`Next(10)` +
 //! the 20-dust `NextFloat` rolls). Their kinds are NOT claimed here.
 //!
+//! W2 c0085 F1 — `claims()` was narrowed to the truly-generic walkers.
+//! These kinds were REMOVED because their per-type arms inside
+//! `AI_003_Fighters` are NOT ported, so claiming them ran a plain walker
+//! in place of the real machine. Until those arms land they ride the
+//! kind match's `_ => {}` (inert), NOT this core:
+//!
+//! - head / early-body: Psycho 466 `:55901-55917` (statue alpha +
+//!   return), Creature from the Deep 461 `:55972-56050` (wet swim),
+//!   Granite Golem 482 `:56252-56289` (i-frame wind-up), Medusa 480
+//!   `:56356-56490` (petrify), Nailhead 463 `:57151-57218` (`Next(3)`
+//!   + the 498 volley), Butcher 460 `:57219-57229` (per-tick
+//!   knockBackResist), The Possessed 469 `:57230-57281` (wall-dash),
+//!   Fritz 462 `:57282-57314`, Gnome 624 `:55863-55900` (turn to stone),
+//!   Zombie Merman 586 `:56055-56180`, Chaos Elemental 120 `:57036-57066`
+//!   (`num57 = 180` + the `ai[3] == -120` warp).
+//! - mid-body: Ice Golem 243 `:58907-58943` (`Next(3)` + 257 shots),
+//!   Eyezor 251 `:58944-58983` (aim jitter + shots), the five spider
+//!   walk forms 163/164/236/239/530 `:58855-58905` (walk→wall
+//!   Transform).
+//! - the `:59069-59801` shooter block: Skeleton Archer 110, Paladin 290,
+//!   Skeleton Sniper 291, Tactical Skeleton 292, the Bone Throwing
+//!   Skeletons 449-452, Dr. Man Fly 468, Greek Skeleton 481.
+//!
+//! The remaining claimed kinds have NO per-type arm beyond the shared
+//! ladder (`npc_ai3_speeds`) and the scan (`npc_ai_fighter_scan`).
+//!
 //! Co-lane note: the g4 lane owns the full per-type fighter census and
 //! the g8 lane the kind wiring; this core is the shared seam both read —
-//! the claimed set below is the plain-walker family only (no `ai[1]`/
-//! `ai[2]`-owning machine, no unported draw-bearing head arm).
+//! the claimed set below is the kinds whose C# path is ONLY the shared
+//! phases (no per-type machine arm, no `ai[1]`/`ai[2]`-owning head arm).
 
 use crate::npc::{Npc, NpcKind, GRAVITY};
 use tr_core::{World, TILE_PX};
 
 /// The plain-walker set the shared core claims on the aiStyle-3 axis:
-/// every kind whose C# machine is the generic fighter (no shooter block,
-/// no draw-bearing head arm). The zombie family keeps its own
+/// every kind whose C# path in `AI_003_Fighters` is ONLY the shared head
+/// flip, the chase/despawn arms, the `num107` ladder and the scan tail —
+/// i.e. no per-type machine arm. The zombie family keeps its own
 /// `update_zombie` fold (byte-identical phases, S1-D-3z); the frost
 /// siblings 338-352 keep `npc_ai_frost_mob`'s machines (the ladder
-/// declines them); the shooters/martian-special kinds keep their fns.
+/// declines them); the martian head-arm kinds (383/386/389) are not
+/// claimed (their machines are the deferred head arms above). The kinds
+/// with an unported per-type arm
+/// (Medusa, Granite Golem, Psycho, The Possessed, Nailhead, Fritz,
+/// Butcher, Dr. Man Fly, Greek Skeleton, the shooters, the spiders, …)
+/// are EXCLUDED until those arms land — see the module header's W2 c0085
+/// F1 list (the correctness fix for the old over-wide claim).
 pub(crate) fn claims(kind: NpcKind) -> bool {
     matches!(
         kind,
@@ -82,40 +120,21 @@ pub(crate) fn claims(kind: NpcKind) -> bool {
             | NpcKind::Scarecrow9
             | NpcKind::Scarecrow10
             | NpcKind::Splinterling
-            // W5 npc-wire (verifier A): the five aiStyle-3 WALK forms of the
-            // style-40 wall-crawler family (WallCreeper 164 / JungleCreeper
-            // 236 / BlackRecluse 163 / BloodCrawler 239 / DesertScorpionWalk
-            // 530). They were missing from both the claim and the kind match,
-            // so they froze in `_ => {}`; `AI_003_Fighters` is the walker.
-            | NpcKind::WallCreeper
-            | NpcKind::BlackRecluse
-            | NpcKind::DesertScorpionWalk
-            // I2-10 — the remaining ported aiStyle-3 roster that had NO
-            // claim and NO kind arm (frozen statues). The shared fighter
-            // core at least runs the chase ladder, scan and integration;
-            // the per-type draw-bearing head machines remain the module's
-            // documented follow-ups.
-            | NpcKind::SkeletonArcher
-            | NpcKind::ChaosElemental
+            // W2 c0085 F1 — the remaining roster, narrowed to kinds whose
+            // C# path is only the generic fighter. The per-type-arm kinds
+            // (the spiders 163/164/236/239/530, the shooters, Medusa, the
+            // Golem, Psycho, Possessed, Nailhead, Fritz, DrManFly,
+            // GreekSkeleton, IceGolem, Eyezor, Gnome, ZombieMerman,
+            // ChaosElemental, CreatureFromTheDeep, the Bone Throwers) are
+            // NO LONGER claimed — see the module header's F1 list.
             | NpcKind::PossessedArmor
             | NpcKind::AngryBones
-            | NpcKind::Paladin
-            | NpcKind::TacticalSkeleton
             | NpcKind::BoneLee
-            | NpcKind::SkeletonSniper
             | NpcKind::Werewolf
             | NpcKind::Clown
             | NpcKind::GoblinScout
             | NpcKind::ArmoredSkeleton
-            | NpcKind::IceGolem
-            | NpcKind::Eyezor
-            | NpcKind::Butcher
             | NpcKind::CrimsonBunny
-            | NpcKind::ZombieMerman
-            | NpcKind::Gnome
-            | NpcKind::Medusa
-            | NpcKind::GreekSkeleton
-            | NpcKind::GraniteGolem
             | NpcKind::SeaSnail
             | NpcKind::CochinealBeetle
             | NpcKind::MushiLadybug
@@ -133,19 +152,7 @@ pub(crate) fn claims(kind: NpcKind) -> bool {
             | NpcKind::RustyArmoredBonesSwordNoArmor
             | NpcKind::ZombieMushroom
             | NpcKind::ZombieMushroomHat
-            | NpcKind::BoneThrowingSkeleton
-            | NpcKind::BoneThrowingSkeleton2
-            | NpcKind::BoneThrowingSkeleton3
-            | NpcKind::BoneThrowingSkeleton4
-            | NpcKind::DrManFly
-            | NpcKind::ThePossessed
             | NpcKind::CrimsonPenguin
-            | NpcKind::Psycho
-            | NpcKind::Fritz
-            | NpcKind::Nailhead
-            | NpcKind::CreatureFromTheDeep
-            | NpcKind::JungleCreeper
-            | NpcKind::BloodCrawler
     )
 }
 
@@ -153,8 +160,8 @@ pub(crate) fn claims(kind: NpcKind) -> bool {
 /// the C#'s order, then the port's gravity + collision integration.
 /// `rng` is the caller's `UpdateNPCs` stream (the W4-g4 lane-15 union):
 /// the only possible draw is the graveyard bash gate's `Next(60)`
-/// (`NPC.cs:59997`); outside a graveyard the core is draw-free (the
-/// module header's census).
+/// (`NPC.cs:59997`); outside a graveyard the core is draw-free for the
+/// narrowed claimed set (the module header's census).
 pub(crate) fn fighter_core_step(
     npc: &mut Npc,
     world: &World,
@@ -169,8 +176,9 @@ pub(crate) fn fighter_core_step(
     // `:57017-57026` — flag5/flag6 init; flag6 is the scan's own read.
     // `:57031-57034` — the Nutcracker transform: 348 has no claim here
     // (the frost sibling owns it); the 198 row names no port kind.
-    // `:57035-57038` — num57: 60 (the type-120 row's 180 cannot fire —
-    // 120 has no claim).
+    // `:57035-57038` — num57: 60. The type-120 row (`num57 = 180` + the
+    // `ai[3] == -120` warp, `:57036-57066`) is NOT ported; ChaosElemental
+    // (120) is no longer claimed here (the F1 narrowing above).
     let num57 = 60.0f32;
     // `:57067-57075` — flag8 from the type gate (the scarecrows 305-309
     // and the Scutlix 391 fold false).
@@ -178,7 +186,8 @@ pub(crate) fn fighter_core_step(
     // `:57120-57149` — the idle counter: the sim's pre-pass ticked it
     // (S1-E-21e); no re-tick here (the module header).
     // `:57336` — the chase gate; `:57338-57367` the moan arms ride the
-    // sim's PRE-SLOT head emitter (zero draws for the claimed set).
+    // sim's PRE-SLOT head emitter (no draw HERE; its lists do name
+    // claimed kinds — the module header's census).
     if npc.ai[3] < num57 && crate::npc_ai::fighters_not_discouraged(npc, world) {
         // `:57369` — the shared selection (the S1-D-3p candidate seam).
         let cand = crate::npc_target::session_candidate_for(player, npc.kind);
@@ -193,8 +202,10 @@ pub(crate) fn fighter_core_step(
         // `:57375-57401` — the discouraged arm.
         // `:57377-57380` — the daytime flee-despawn (624/631 exempt;
         // neither is claimed).
+        // The C# divides in f32 then widens (`(double)(position.Y / 16f)`,
+        // `NPC.cs:57377`) — keep the f32 divide before the f64 compare.
         if world.day_time
-            && (npc.y as f64 / 16.0) < world.world_surface
+            && ((npc.y / 16.0) as f64) < world.world_surface
             && t != 624
             && t != 631
         {
