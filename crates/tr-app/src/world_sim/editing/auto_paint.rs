@@ -13,9 +13,9 @@
 //! The paint/coating world writes are `tr_core::edit::paint_*`
 //! (`WorldGen.cs:44110-44252`); the dust effects (`paintEffect`
 //! `:44064-44085`, `paintCoatEffect` `:44087-44108`) live here — 10 dusts
-//! of type 143 per apply, the `genRand.Next(2)` scale/gravity arm on the
-//! world's framing stream (the port's `genRand` stand-in, the
-//! `reframe_area` convention), the pool's own rolls on `UpdatePlayers`
+//! of type 143 per apply, the `genRand.Next(2)` scale/gravity arm on
+//! `Main.rand` (`genRand => Main.rand`, `WorldGen.cs:4445`) — the
+//! `UpdatePlayers` stream here, shared with the pool's own rolls
 //! (placement runs under the `Main.cs:17754` swap).
 
 use tr_core::edit;
@@ -100,9 +100,9 @@ fn burn_one(app: &mut App, src: &mut PaintSource) {
 /// `WorldGen.paintEffect` (`WorldGen.cs:44064-44085`): 10 dusts of type
 /// 143 in the paint's colour (a 0 colour re-uses the OLD colour, `:44067-
 /// 44070`); each `genRand.Next(2) == 0` → noGravity + scale ×1.2, else
-/// scale ×0.5. `genRand` = the world's framing stream (the port's stand-in
-/// — the reframe rolls' convention); the pool's rolls ride the caller's
-/// `UpdatePlayers` stream.
+/// scale ×0.5. `genRand` aliases `Main.rand` (`:4445`), so both the dust
+/// spawn and the scale roll ride the caller's `UpdatePlayers` stream (the
+/// placement's `Main.rand`).
 fn paint_effect(app: &mut App, x: i32, y: i32, color: u8, old_color: u8) {
     let color2 = if color == 0 { old_color } else { color };
     let [r, g, b] = tr_core::tile_light::paint_color_bytes(color2);
@@ -123,7 +123,12 @@ fn paint_effect(app: &mut App, x: i32, y: i32, color: u8, old_color: u8) {
             new_color,
             1.0,
         );
-        if app.world.frame_rng.next_max(2) == 0 {
+        if app
+            .rngs
+            .stream(crate::app::RngKey::UpdatePlayers)
+            .next_max(2)
+            == 0
+        {
             let d = app.dust.slot_mut(idx);
             d.no_gravity = true;
             d.scale *= 1.2;
@@ -191,7 +196,12 @@ fn paint_coat_effect(app: &mut App, x: i32, y: i32, id: u8, old_colors: &[Color]
             new_color,
             1.0,
         );
-        if app.world.frame_rng.next_max(2) == 0 {
+        if app
+            .rngs
+            .stream(crate::app::RngKey::UpdatePlayers)
+            .next_max(2)
+            == 0
+        {
             let d = app.dust.slot_mut(idx);
             d.no_gravity = true;
             d.scale *= 1.2;
