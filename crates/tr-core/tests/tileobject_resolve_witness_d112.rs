@@ -13,8 +13,8 @@
 //! `CoordinateWidth + CoordinatePadding` / `CoordinateHeights[l] + Padding`
 //! (:96-108). The decode under test is the exact inverse (:5212-5240).
 //!
-//! WRITTEN NOT RUN (task constraint: no cargo in this lane); expected values
-//! hand-derived from the cited C# lines + the generated registry defs.
+//! Expected values are hand-derived from the cited C# lines and the generated
+//! registry defs; these are ordinary `#[test]`s, executed by `cargo test`.
 
 use tr_core::tile::{Tile, FLAG_ACTIVE, FLAG_INACTIVE};
 use tr_core::tileobject::{def_for_tile, get_tile_data, resolve_tile_def, GetStyleOverride};

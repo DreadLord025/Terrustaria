@@ -4,8 +4,8 @@
 //! wave A; this batch ports the RESOLUTION logic, not defs).
 //!
 //! Every expectation below is hand-derived from the cited `Initialize` chain
-//! + the resolver arithmetic, cross-checked against `registry.rs`. WRITTEN
-//! NOT RUN (code-only mode).
+//! + the resolver arithmetic, cross-checked against `registry.rs`. These are
+//! ordinary `#[test]`s, executed by `cargo test`.
 
 use tr_core::tile::Tile;
 use tr_core::tileobject::{
@@ -222,10 +222,11 @@ fn sunflower_20_multiplier_1_collapses_the_remainder_to_zero() {
 }
 
 #[test]
-fn boulder_215_wrap_16_horizontal_subtile_pick() {
-    // Kind 215: horizontal, wrap 16, multiplier 1, subs {1,4,9,17,20,25}.
-    // full_w = 3*18 = 54. fx 54 -> style 1 -> S1 (water_placement Allowed
-    // vs the base's NotAllowed — registry D_215/D_215_S1).
+fn campfire_215_wrap_16_horizontal_subtile_pick() {
+    // Kind 215 (campfire, TileID.cs:616): horizontal, wrap 16, multiplier 1,
+    // subs {1,4,9,17,20,25}. full_w = 3*18 = 54. fx 54 -> style 1 -> S1
+    // (water_placement Allowed vs the base's NotAllowed — registry
+    // D_215/D_215_S1).
     let base = def_for_tile(215).unwrap();
     assert_eq!(base.style_wrap_limit, 16);
     let d = get_tile_data_for_tile(&framed(215, 0, 0)).unwrap();
@@ -245,9 +246,19 @@ fn boulder_215_wrap_16_horizontal_subtile_pick() {
         d.water_placement,
         tr_core::tileobject::LiquidPlacement::NotAllowed
     );
-    // fy 36, fx 54 -> style 17 -> S17 exists.
+    // fy 36, fx 54 -> style 17 -> SubTiles[17] (addSubTile(1 + wrap)
+    // :3343). Every 215 sub-tile is field-for-field identical (kind 0, 3x2
+    // origin (1,1), water Allowed, anchor_bottom (11,3,0)), so `kind == 0`
+    // would accept any sibling sub-tile; pin the resolved identity instead
+    // (the C# returns the `SubTiles[num5]` object, :5241-5248).
+    let s17 = base
+        .subtiles
+        .iter()
+        .find(|(style, _)| *style == 17)
+        .expect("D_215_S17 registered")
+        .1;
     let d = get_tile_data_for_tile(&framed(215, 54, 36)).unwrap();
-    assert!(d.kind == 0, "a sub-tile, not the base");
+    assert!(core::ptr::eq(d, s17), "style 17 resolves D_215_S17");
 }
 
 #[test]
