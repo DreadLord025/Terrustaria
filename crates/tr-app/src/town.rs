@@ -32,8 +32,10 @@ use crate::npc::Npc;
 /// The outer guard's Y arm is `homeTileY < Main.maxTilesY` (`:5736`) —
 /// NOT `maxTilesY - 10`; the −10 cut lives inside `StartRoomCheck` alone.
 ///
-/// `npcs` is the live NPC list (the room's occupancy, `ScoreRoom`'s
-/// `ScoreRoom_IsThisRoomOccupiedBySomeone` `:5814-5829`); `ignore` is the
+/// `npcs` is the NPC list (the room's occupancy, `ScoreRoom`'s
+/// `ScoreRoom_IsThisRoomOccupiedBySomeone` `:5814-5829`); a just-killed
+/// corpse is filtered out by the helpers (`hp <= 0`, the C# `!nPC.active`);
+/// `ignore` is the
 /// NPC asking for the home (the C#'s `ignoreNPC` — `QuickFindHome` passes
 /// its own index). `unlocked_truffle_spawn` is `NPC.unlockedTruffleSpawn`
 /// for the special-conditions gate.
@@ -166,6 +168,12 @@ pub(crate) fn room_occupancy(
         if Some(i) == ignore {
             continue;
         }
+        // `nPC.active` (`:5818`): the port's `npcs` still holds a corpse until
+        // the post-NPC-pass retain (`world_sim/npcs.rs`), so a dead town NPC
+        // must not count as an occupant this tick.
+        if npc.hp <= 0 {
+            continue;
+        }
         // `:5818` reads the vanilla `townNPC` flag (I8-1); 453 is
         // `isLikeATownNPC` only (C# `townNPC == false`).
         if !npc.kind.is_town_npc_like() || npc.kind.net_id() == 453 {
@@ -235,6 +243,11 @@ pub fn is_room_considered_occupied_for_npc_index(
         if Some(i) == asking {
             continue; // `:5801`
         }
+        // `active && townNPC` (`:5804`) — the liveness half: a dead resident is
+        // still in `npcs` for one tick, but `nPC.active` is already false.
+        if npc.hp <= 0 {
+            continue;
+        }
         // `active && townNPC` (`:5804`) — the full vanilla flag (I8-1), minus
         // 453 (`isLikeATownNPC` only, C# `townNPC == false`).
         if !npc.kind.is_town_npc_like() || npc.kind.net_id() == 453 {
@@ -265,6 +278,11 @@ pub fn is_room_considered_already_occupied(
     npc_type_to_spawn: i32,
 ) -> bool {
     for npc in npcs {
+        // `active && townNPC` (`:5650`) — the liveness half: skip a corpse the
+        // post-pass retain has not removed yet.
+        if npc.hp <= 0 {
+            continue;
+        }
         // `active && townNPC` (`:5650`) — the full vanilla flag (I8-1), minus
         // 453 (`isLikeATownNPC` only).
         if !npc.kind.is_town_npc_like() || npc.kind.net_id() == 453 {
@@ -298,6 +316,11 @@ pub fn find_npc_looking_for_home_that_can_move_in(
 ) -> Option<usize> {
     for (i, npc) in npcs.iter().enumerate() {
         // `:5621`: active && homeless && type && timeout == 0 && conditions.
+        // The liveness half (`active`) is explicit: a dead homeless NPC must
+        // not be chosen as a relocation target for the tick.
+        if npc.hp <= 0 {
+            continue;
+        }
         if npc.home.is_none()
             && npc.kind.net_id() == npc_type
             && npc.look_for_home_timeout == 0
@@ -323,7 +346,12 @@ pub fn find_any_homeless_town_npc(npcs: &[Npc], include_guide: bool) -> Option<u
     for (i, npc) in npcs.iter().enumerate() {
         let id = npc.kind.net_id();
         // `:5635`: active && townNPC && homeless && the exclusion ids. The
-        // full vanilla `townNPC` flag (I8-1) — a homeless seller is a valid
+        // liveness half is explicit — a dead homeless NPC is not a relocation
+        // target for the one tick before the post-pass retain.
+        if npc.hp <= 0 {
+            continue;
+        }
+        // The full vanilla `townNPC` flag (I8-1) — a homeless seller is a valid
         // relocation target.
         if npc.kind.is_town_npc_like()
             && npc.home.is_none()
@@ -408,10 +436,19 @@ impl TownRooms {
         self.has_room[npc_id as usize] = true;
     }
 
-    /// `KickOut(npcType)` (`TownRoomManager.cs:80-85`): the pair is dropped and
-    /// the fast table cleared — the port's `KickOut(NPC)` does both.
+    /// `KickOut(int npcType)` (`TownRoomManager.cs:78-84`): the int overload
+    /// drops only the registered pair — `_hasRoom[npcType]` is deliberately
+    /// left untouched (the msg-60 client arm calls this overload, so the fast
+    /// table stays stale-true while `HasRoom` returns `None`).
     pub fn kick_out(&mut self, npc_id: i32) {
         self.rooms.retain(|&(id, _, _)| id != npc_id);
+    }
+
+    /// `KickOut(NPC n)` (`TownRoomManager.cs:72-76`): the NPC overload calls
+    /// `KickOut(n.type)` and *then* clears `_hasRoom[n.type]`. Used by
+    /// `WorldGen.kickOut` and the load-time `FixAgainstExploits` re-validation.
+    pub fn kick_out_npc(&mut self, npc_id: i32) {
+        self.kick_out(npc_id);
         if (0..NPCID_COUNT as i32).contains(&npc_id) {
             self.has_room[npc_id as usize] = false;
         }
@@ -524,14 +561,16 @@ impl Default for ShimmeredTownNpcs {
 pub fn fix_town_npc_homes(world: &World, npcs: &mut [Npc], rooms: &mut TownRooms) {
     for npc in npcs.iter_mut() {
         // `!nPC.active || !nPC.townNPC || nPC.type == 368 || nPC.type == 37 ||
-        // nPC.homeless` (`:1880-1883`). The port's live list holds only
-        // active NPCs; `is_town_npc_like` is the C#-faithful `townNPC` set
-        // (I8-1, the housing-subset `is_town_npc` missed every seller).
+        // nPC.homeless` (`:1880-1883`). The port's list can still hold a
+        // just-killed NPC until the post-pass retain, so the `active` half is
+        // checked explicitly; `is_town_npc_like` is the C#-faithful `townNPC`
+        // set (I8-1, the housing-subset `is_town_npc` missed every seller).
         if !npc.kind.is_town_npc_like()
             || matches!(npc.kind.net_id(), 368 | 37 | 453)
             || npc.home.is_none()
+            || npc.hp <= 0
         {
-            continue; // homeless NPCs are never re-validated
+            continue; // homeless and dead NPCs are never re-validated
         }
         let (home_x, home_y) = npc.home.unwrap();
         let mut fits = start_room_check(world, home_x, home_y - 1);
@@ -542,8 +581,9 @@ pub fn fix_town_npc_homes(world: &World, npcs: &mut [Npc], rooms: &mut TownRooms
                 fits = start_room_check(world, room_x, room_y - 1);
             }
             if !fits {
-                // `KickOut(nPC)` + `homeless = true` (`:1893-1894`).
-                rooms.kick_out(npc.kind.net_id());
+                // `KickOut(nPC)` + `homeless = true` (`:1893-1894`) — the NPC
+                // overload drops the pair *and* clears the fast table.
+                rooms.kick_out_npc(npc.kind.net_id());
                 npc.home = None;
             }
         }
@@ -557,7 +597,9 @@ pub fn fix_town_npc_homes(world: &World, npcs: &mut [Npc], rooms: &mut TownRooms
 pub fn kick_out(rooms: &mut TownRooms, npc: &mut Npc) {
     npc.home = None;
     npc.look_for_home_timeout = KICK_OUT_LOOK_FOR_HOME_TIMEOUT;
-    rooms.kick_out(npc.kind.net_id());
+    // `KickOut(NPC)` does both halves; `rooms.kick_out` is the int overload
+    // (pair only), so the NPC path must use `kick_out_npc`.
+    rooms.kick_out_npc(npc.kind.net_id());
 }
 
 /// `NPC.KickOutLookForHomeTimeout` (`NPC.cs:95267`): one minute of 60 Hz ticks.
