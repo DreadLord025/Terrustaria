@@ -195,7 +195,7 @@ impl App {
         // the research confirm panel ticks sound 12 on the ENTER edge only
         // (`FadedMouseOut` is silent). W6-UI-CRAFT.
         if self.journey.category == j::CATEGORY_RESEARCH {
-            let hovered = crate::ui::in_rect(self.mouse_pos, l.confirm);
+            let hovered = crate::ui::in_rect(self.hud_pointer(), l.confirm);
             if hovered && !self.journey.confirm_hovered {
                 self.audio.play("Menu_Tick");
             }
@@ -213,7 +213,7 @@ impl App {
             );
             let icon = rects
                 .iter()
-                .position(|r| crate::ui::in_rect(self.mouse_pos, *r))
+                .position(|r| crate::ui::in_rect(self.hud_pointer(), *r))
                 .map_or(-1, |i| i as i32);
             if icon != self.journey.hovered_difficulty_icon {
                 let ticks = i32::from(self.journey.hovered_difficulty_icon >= 0)
@@ -273,7 +273,7 @@ impl App {
                 view,
                 max_view,
                 self.journey.scroll,
-                self.mouse_pos,
+                self.hud_pointer(),
                 self.journey.scroll_hover,
             );
             if edge {
@@ -283,7 +283,7 @@ impl App {
             // `button_OnMouseOver` (`UICreativeItemsInfiniteFilteringOptions.cs:
             // 75-78`) and the two `UIImageButton.MouseOver` overrides
             // (`UIImageButton.cs:58-62`): sound 12 on each hover-enter edge.
-            let filter = j::filter_hit(&l, self.mouse_pos)
+            let filter = j::filter_hit(&l, self.hud_pointer())
                 .map(|i| i as i32)
                 .unwrap_or(-1);
             if filter != self.journey.hovered_filter {
@@ -297,7 +297,7 @@ impl App {
             }
             // `UIImageButton.MouseOver` only (`UIImageButton.cs:58-62`; its
             // `MouseOut` at `:64-67` plays no sound).
-            let button = crate::ui::in_rect(self.mouse_pos, j::search_button_rect(&l));
+            let button = crate::ui::in_rect(self.hud_pointer(), j::search_button_rect(&l));
             if button && !self.journey.search_button_hovered {
                 self.audio.play("Menu_Tick");
             }
@@ -306,7 +306,7 @@ impl App {
             // `UIImageButton.MouseOver` (`UIImageButton.cs:58-62`) plus the
             // `searchCancelButton_OnMouseOver` hook (`UIWrappedSearchBar.cs:
             // 148,166-169`); leaving is silent.
-            let cancel = crate::ui::in_rect(self.mouse_pos, j::search_cancel_rect(&l));
+            let cancel = crate::ui::in_rect(self.hud_pointer(), j::search_cancel_rect(&l));
             if cancel && !self.journey.search_cancel_hovered {
                 self.audio.play("Menu_Tick");
                 self.audio.play("Menu_Tick");
@@ -448,7 +448,7 @@ impl App {
         });
         let rects = j::slider_label_rects(panel, sizes);
         (0..3)
-            .find(|&k| crate::ui::in_rect(self.mouse_pos, rects[k]))
+            .find(|&k| crate::ui::in_rect(self.hud_pointer(), rects[k]))
             .map(|k| k as i32)
             .unwrap_or(-1)
     }
@@ -583,7 +583,10 @@ impl App {
                     slot = EMPTY_SLOT;
                 }
                 if held.count > 0 || slot.count > 0 {
-                    self.audio.play("Grab"); // `SoundEngine.PlaySound(7)` (`:1010`)
+                    // `SoundEngine.PlaySound(7)` (`:1010`) — the pitch draw
+                    // (`Main.rand.Next(-10, 11)`, `LegacySoundPlayer.cs:725`)
+                    // and the single-voice replace ride the helper.
+                    self.audio.play_grab_sound(-1.0, -1.0, self.rngs.global());
                 }
                 self.mouse_item = held;
                 self.journey.sacrifice = slot;
@@ -598,38 +601,44 @@ impl App {
             }
             return true;
         }
-        // The panel's hover blocks the world (`Hover_OnUpdate`, `:131-137`)
-        // but only a slot/button hit consumes the press.
+        // The panel's hover blocks the world through
+        // `App::mouse_interface_now`'s Journey-chrome arm
+        // (`Hover_OnUpdate`, `UICreativeInfiniteItemsDisplay.cs:131-137`; the
+        // strips' `_hovered` latch, `UICreativePowersMenu.cs:247-263`); only a
+        // slot/button hit consumes the press here.
         false
     }
 
     /// `ItemSlot.PickupItemIntoMouse` for the sacrifice slot (context 30):
-    /// one item per press onto the cursor, the slot drains
-    /// (`ItemSlot.cs:1717-1746`), sound 12 + the stack-split refresh
-    /// (`:1710-1711`, `:1774-1784`).
+    /// `superFastStack + 1` items per eligible frame onto the cursor, the slot
+    /// drains (`ItemSlot.cs:1704-1713`, `:1717-1746`), sound 12 + the
+    /// stack-split refresh after each (`:1710-1711`, `:1774-1784`).
     fn journey_take_one_from_slot(&mut self) {
         if self.stack_split > 1 || self.journey.sacrifice.count == 0 {
             return; // `:1700-1703`
         }
-        let slot = self.journey.sacrifice;
-        let can = self.mouse_item.count == 0
-            || (crate::bank::can_stack(&self.mouse_item, &slot)
-                && self.mouse_item.count < crate::registry::max_stack(slot.kind));
-        if !can {
-            return;
+        let transfers = self.super_fast_stack + 1; // `:1704`
+        for _ in 0..transfers {
+            let slot = self.journey.sacrifice;
+            let can = self.mouse_item.count == 0
+                || (crate::bank::can_stack(&self.mouse_item, &slot)
+                    && self.mouse_item.count < crate::registry::max_stack(slot.kind));
+            if !can {
+                break; // `:1707`
+            }
+            if self.mouse_item.count == 0 {
+                self.mouse_item = slot;
+                self.mouse_item.count = 0;
+            }
+            self.mouse_item.count += 1;
+            self.journey.sacrifice.count -= 1;
+            if self.journey.sacrifice.count == 0 {
+                self.journey.sacrifice = EMPTY_SLOT;
+            }
+            self.audio.play("Menu_Tick");
+            // `RefreshStackSplitCooldown` (`:1774-1784`).
+            self.stack_split = if self.stack_split == 0 { 30 } else { self.stack_delay };
         }
-        if self.mouse_item.count == 0 {
-            self.mouse_item = slot;
-            self.mouse_item.count = 0;
-        }
-        self.mouse_item.count += 1;
-        self.journey.sacrifice.count -= 1;
-        if self.journey.sacrifice.count == 0 {
-            self.journey.sacrifice = EMPTY_SLOT;
-        }
-        self.audio.play("Menu_Tick");
-        // `RefreshStackSplitCooldown` (`:1774-1784`).
-        self.stack_split = if self.stack_split == 0 { 30 } else { self.stack_delay };
     }
 
     /// The duplication page: the filter strip, the scrollbar and the grid
@@ -735,7 +744,8 @@ impl App {
                             count: max,
                             prefix: 0,
                         };
-                        self.audio.play("Grab"); // `SoundEngine.PlaySound(7)` (`:1245`)
+                        // `SoundEngine.PlaySound(7)` (`:1245`).
+                        self.audio.play_grab_sound(-1.0, -1.0, self.rngs.global());
                     }
                 }
                 // Context 34: action -1 — the partial cell refuses the left
@@ -743,17 +753,21 @@ impl App {
                 return true;
             }
             if right && ctx == 29 {
-                // The paced one-per-frame pickup (`ItemSlot.cs:1700-1713`),
+                // The `superFastStack + 1` pickup loop (`ItemSlot.cs:1704`),
                 // context 29 does NOT drain the cell (`:1739-1742`).
                 if self.ui_right_press {
                     self.ui_right_press = false;
                 }
                 if self.stack_split <= 1 {
-                    let can = self.mouse_item.count == 0
-                        || (self.mouse_item.kind == kind
-                            && self.mouse_item.prefix == 0
-                            && self.mouse_item.count < crate::registry::max_stack(kind));
-                    if can {
+                    let transfers = self.super_fast_stack + 1; // `:1704`
+                    for _ in 0..transfers {
+                        let can = self.mouse_item.count == 0
+                            || (self.mouse_item.kind == kind
+                                && self.mouse_item.prefix == 0
+                                && self.mouse_item.count < crate::registry::max_stack(kind));
+                        if !can {
+                            break; // `:1707`
+                        }
                         if self.mouse_item.count == 0 {
                             self.mouse_item = ItemSlot {
                                 kind,
@@ -1129,7 +1143,8 @@ impl App {
     /// `SacrificeItemInSacrificeSlot` — the whole stack sacrifices at once.
     pub(crate) fn journey_shift_sacrifice(&mut self, slot: usize) {
         std::mem::swap(&mut self.inventory[slot], &mut self.journey.sacrifice);
-        self.audio.play("Grab"); // `SoundEngine.PlaySound(7)` (`:818`)
+        // `SoundEngine.PlaySound(7)` (`:818`).
+        self.audio.play_grab_sound(-1.0, -1.0, self.rngs.global());
         let excess = j::sacrifice_confirm(&mut self.journey, &mut self.research);
         if excess {
             self.return_sacrifice_slot();

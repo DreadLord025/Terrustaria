@@ -416,6 +416,11 @@ pub fn layout(
 /// panel's `CreativePowersHelper.UpdateUseMouseInterface`
 /// `CreativePowersHelper.cs:186-192`). Mirrors the drawn blocking rects (B1).
 pub(crate) fn mouse_over_chrome(l: &Layout, m: &JourneyMenu, mouse: Vec2) -> bool {
+    // The toggle button's `DrawToggleButton` hover (`CreativeUI.cs:153-170`)
+    // sets `mouseInterface` like the panels below.
+    if in_rect(mouse, l.toggle) {
+        return true;
+    }
     // The main category strip is always drawn while the menu is open
     // (`CreateMainPowerStrip`, `UICreativePowersMenu.cs:163-209`).
     if in_rect(mouse, l.main_strip) {
@@ -571,7 +576,8 @@ pub fn cog_step(time_left: i32) -> [f32; 3] {
 /// `sacrificeWindow_OnUpdate`/`UpdateVisualFrame` (`:325-373`). The cog spin
 /// and the piston/spark half run only while the research page shows (the
 /// sacrifice container is only in the tree then, `:520-527`); the timer
-/// decrements on any page. `play` receives the cue name at its exact site
+/// decrements only while the display window is mounted (duplication/research
+/// pages). `play` receives the cue name at its exact site
 /// (the thunk at timeLeft 56 — its `Next(1, 4)` bank pick,
 /// `LegacySoundPlayer.cs:482`, draws BEFORE the 15 spark draws,
 /// `UICreativeInfiniteItemsDisplay.cs:349-364`; the completion chime at 40),
@@ -589,7 +595,7 @@ pub fn tick_animation(
     // `RefreshElementsOrder` (`UICreativePowersMenu.cs:426-474`) only appends
     // the display (whose `OnUpdate` decrements the timer) for the duplication
     // (1) and research (2) categories; every other category removes it, so the
-    // timer freezes off-page and resumes when you return (B2).
+    // timer freezes off-page and resumes when you return (B10).
     let display_in_tree = m.category == CATEGORY_DUPLICATION || m.category == CATEGORY_RESEARCH;
     if display_in_tree && m.anim_left > 0 {
         m.anim_left -= 1;
