@@ -173,17 +173,19 @@ fn drunk(world: &World) -> bool {
 
 /// `GenVars.crimsonLeft` (`GenVars.cs:280`) — the `genRand.Next(2)` half-roll
 /// of `Reset` (`WorldGen.cs:11216-11223`) that splits the world into a
-/// corruption-left / crimson-left half pair. The port's Reset stand-in lives
-/// in `pipeline::run` and its `GenVars` never reaches this pass's signature,
-/// so the drunk anchor arms (`:13962`, `:14302`) re-derive the roll from the
-/// pass stream: under the vanilla per-pass re-seed (`WorldGenerator.cs:497`)
-/// `Reset` and every pass start the identical `seed`-keyed sequence, so the
-/// half-roll is simply the pass stream's first draw. It must be evaluated
-/// before the pass draws anything and it consumes no draws of its own; a
-/// classic world never evaluates it. (M5-SEED-1 follow-up: once `step_evil`
+/// corruption-left / crimson-left half pair. The port's `Reset` stand-in
+/// (`pipeline::reset_genvars`) draws `jungleHut = Next(5)` first
+/// (`WorldGen.cs:11167`), so `crimsonLeft` is the SECOND draw. The pass
+/// stream is the identical `seed`-keyed sequence (`WorldGenerator.cs:497`),
+/// so replay that first draw before the `Next(2)`; reading it at index 0
+/// takes the `jungleHut` word and mirrors the anchors for ~half of drunk
+/// seeds (`micro_surface.rs:549-561` fixed the same bug). It must be
+/// evaluated before the pass draws anything and consumes no draws of its own;
+/// a classic world never evaluates it. (M5-SEED-1 follow-up: once `step_evil`
 /// forwards `&GenVars` the re-derivation can be dropped.)
 fn crimson_left(rng: &Rng) -> bool {
     let mut reset = rng.0.clone();
+    let _jungle_hut = reset.next_range(0, 5);
     reset.next_range(0, 2) == 1
 }
 
@@ -268,12 +270,19 @@ pub(crate) fn corruption_and_crimson(
     num4 += 10;
     num5 -= 10;
     num6 += 10;
-    // `num8 = 500; num9 = 100` (`:13925-13926`; the anniversary doubling is a
-    // secret seed) and `num10 = maxTilesX * 0.00045` (`:13927`; the remix
-    // doubling is a secret seed).
-    let num8 = 500i32;
-    let num9 = 100i32;
+    // `num8 = 500` (`:13925`), `num10 = maxTilesX * 0.00045` (`:13927`), then
+    // `:13928-13936`: remix doubles the biome count, while anniversary
+    // (non-DST) doubles the centre/dungeon margins (the retry derives those
+    // from the same flags). `num8` here feeds only the D14 width guard.
+    let mut num8 = 500i32;
     let mut num10 = world.width as f64 * 0.00045;
+    if world.seeds.contains(SeedFlags::REMIX) {
+        num10 *= 2.0;
+    } else if world.seeds.contains(SeedFlags::TENTH_ANNIVERSARY)
+        && !world.seeds.contains(SeedFlags::DONT_STARVE)
+    {
+        num8 *= 2;
+    }
     // `bool flag = WorldGen.crimson; if (WorldGen.drunkWorldGen) { flag = true;
     // num10 /= 2.0; }` (`:13936-13941`) — the drunk world halves the biome
     // count and forces the crimson pass on. `:14279`'s `flag = false` re-arms
@@ -534,6 +543,16 @@ fn evil_band_retry(
     crimson_left: bool,
 ) -> Option<(i32, i32, i32)> {
     let max_x = world.width;
+    // `num8`/`num9` (`:13925-13936`): the centre draw margin and the
+    // dungeon-overlap margin are doubled on anniversary (non-DST) worlds;
+    // remix doubles the biome count instead (handled by the caller).
+    let tenth_anniversary = world.seeds.contains(SeedFlags::TENTH_ANNIVERSARY);
+    let dont_starve = world.seeds.contains(SeedFlags::DONT_STARVE);
+    let (num8, num9) = if tenth_anniversary && !dont_starve {
+        (1000i32, 200i32)
+    } else {
+        (500i32, 100i32)
+    };
     let mut snow = snow_band; // num11/num12 crimson, num42/num43 corruption
     let mut jungle = jungle_band; // num13/num14 crimson, num44/num45 corruption
     let (mut centre, mut start, mut end) = (0i32, 0i32, 0i32);
@@ -549,7 +568,7 @@ fn evil_band_retry(
         // `num46 = Next(num8, maxTilesX - num8)` (`:13969`) — the classic
         // whole-world draw.
         if !drunk {
-            centre = rng.range(500, max_x - 500);
+            centre = rng.range(num8, max_x - num8);
         } else {
             // The drunk anchor draw: the centre comes from the world half the
             // flavour owns, `num8` = 500 marking the far margin. The two arms
@@ -562,15 +581,15 @@ fn evil_band_retry(
                 // `:13961-13964` — `num19 = 100` on the crimson arm.
                 num19 = 100;
                 centre = if crimson_left {
-                    rng.range(500, half)
+                    rng.range(num8, half)
                 } else {
-                    rng.range(half, max_x - 500)
+                    rng.range(half, max_x - num8)
                 };
             } else {
                 centre = if crimson_left {
-                    rng.range(half, max_x - 500)
+                    rng.range(half, max_x - num8)
                 } else {
-                    rng.range(500, half)
+                    rng.range(num8, half)
                 };
             }
         }
@@ -601,7 +620,7 @@ fn evil_band_retry(
             }
         }
         // The dungeon-overlap retry (`:13997-14000` / `:14444-14447`).
-        if start < dungeon_location + 100 && end > dungeon_location - 100 {
+        if start < dungeon_location + num9 && end > dungeon_location - num9 {
             continue;
         }
         // The centre/desert/snow/jungle block (`:14001-14041`, A3-8): the whole

@@ -685,6 +685,9 @@ pub(crate) fn zombie_asset(slot: usize) -> &'static str {
         116 => "Zombie_116",
         117 => "Zombie_117",
         109 => "Zombie_109",
+        104 => "Zombie_104",
+        110 => "Zombie_110",
+        111 => "Zombie_111",
         // S1-E-21h d77 deferred-arm wave — the Phantasmal Eye's death moan
         // slot 103 (`Projectile.cs:72989`, case 29's ×0.4 arm).
         103 => "Zombie_103",
@@ -1435,9 +1438,16 @@ pub struct WaterWetState {
 /// exit-WATER gate (`:93250` vs `:93152`, the reconcile finding,
 /// research/94 §6) — the C# quirks kept verbatim.
 ///
-/// RNG: the pass itself draws NOTHING — the case-19 pitch draw rides
-/// inside the caller's `play` (`Audio::play_splash_sound`) after the
-/// attenuation gate and the playing guard, on the `UpdateNPCs` stream.
+/// RNG: the pass itself draws NOTHING — the case-19 pitch draw rides the
+/// caller's `play` closure (`Audio::play_splash_sound`, wired to the
+/// `npcs_rng` `UpdateNPCs` stream at `world_sim/npcs.rs:9620-9622`),
+/// which runs the attenuation gate FIRST (`audio.rs:3646` `return None`
+/// on `play_sound(19, …).is_none()`), then the playing guard
+/// (`splash_case19` returns `None` before any draw, `sound.rs:552-555`),
+/// then the pitch draw (`sound.rs:564/567`). That is exactly the C#
+/// gate-then-draw order (`LegacySoundPlayer.cs:411-436`, then `:872-874`,
+/// then `:884/888`) with NO extra draw on an out-of-range/muted or
+/// playing-slot refusal.
 /// The dust bursts (`:93096-93118` etc.) are the documented visual skip
 /// (the dust lanes' territory, the E21f player-splash precedent); the
 /// exit velocity.X halving (`:93179`) rides [`WaterWetState::vx`] (the

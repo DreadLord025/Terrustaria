@@ -357,35 +357,18 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
                         app.world.xmas,
                         app.rngs.stream(crate::app::RngKey::UpdateWorldGen),
                     );
-                    app.items.push(crate::item::ItemDrop {
+                    // `Wiring.cs:2385`: `Item.NewItem(..., num140, num141 - 16,
+                    // 0, 0, 58)` — a zero-size rect whose centre is the spawn
+                    // point, so the shared centre entry also carries the
+                    // `Item.NewItem` velocity draws the old hand-built drop
+                    // skipped (F5).
+                    crate::world_sim::items::spawn_item_drop_centre(
+                        &mut app.items,
+                        app.rngs.stream(crate::app::RngKey::UpdateWorldGen),
                         kind,
-                        count: 1,
-                        shimmer_time: 0.0,
-                        shimmered: false,
-                        shimmer_pending: false,
-                        shimmer_wet: false,
-                        wet: false,
-                        honey_wet: false,
-                        lava_wet: false,
-                        wet_count: 0,
-                        splash_due: None,
-                        repulsion_brake: false,
-                        repulsed: false,
-                        pending_splash: None,
-                        prefix: 0,
-                        pos: Vec2::new(x as f32, y as f32),
-                        vel: Vec2::ZERO,
-                        age: 0.0,
-                        phase: 0.0,
-                        grab_delay_time: 0,
-                        grab_delay_player: 255,
-                        enemy_grab_delay_time: 0,
-                        being_grabbed: false,
-                        on_conveyor: false,
-                        age_ticks: 0,
-                        item_frame_counter: 0,
-                        instanced: false,
-                    });
+                        1,
+                        Vec2::new(x as f32, y as f32),
+                    );
                 }
                 tr_core::wiring::StatueSpawn::Teleport { x, y, roster } => {
                     // `Wiring.cs:2413-2440`/`:2442-2468`: the collection (first
@@ -517,71 +500,92 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
             }
         }
         for (from, to) in app.wiring.take_teleport_events() {
-            let ax = (from.0 * 16.0) as i32;
-            let ay = (from.1 * 16.0) as i32 - 48;
-            let bx = (to.0 * 16.0) as i32;
-            let by = (to.1 * 16.0) as i32 - 48;
-            let dx = (bx - ax) as f32;
-            let dy = (by - ay) as f32;
-            // `TeleporterHitboxIntersects` (`Wiring.cs:3181-3189`): the union
-            // of the 48×48 box and the entity box fits both spans.
-            let hits = |ex: f32, ey: f32, ew: f32, eh: f32| {
-                let ux0 = ax.max(ex as i32);
-                let uy0 = ay.max(ey as i32);
-                let ux1 = (ax + 48).min((ex as f32 + ew) as i32);
-                let uy1 = (ay + 48).min((ey as f32 + eh) as i32);
-                ux1 >= ux0 && uy1 >= uy0
+            // `Wiring.Teleport` (`Wiring.cs:3135-3174`): the pad box is the
+            // 48×48 rectangle at `(x*16, y*16-48)`, and the C# walks BOTH
+            // pads (`for i = 0, 1`), so an entity on either pad is sent to
+            // the other. The `teleporting` flag set by the first pass keeps
+            // the just-arrived entity from being sent back; the port's move
+            // defers to the replay, so it tracks the queued player/NPC ids.
+            let pad = |p: (f32, f32)| {
+                ((p.0 * 16.0) as i32, (p.1 * 16.0) as i32 - 48)
             };
-            if !app.wiring.block_player_teleportation() {
-                // W4-g11 union-exec: queue ONLY (the move defers to the
-                // replay so the Entry effect reads the true OLD box — the
-                // C# order Entry-at-OLD, move, Exit-at-NEW). The camera
-                // transition moved INTO the replay (`player_teleport`,
-                // `Player.cs:37456-37463` — research/116 gap 5: the pad and
-                // the player-tick callers share the one C#-position arm).
-                if let Some(p) = &mut app.player {
-                    let px = p.x;
-                    let py = p.y;
-                    if !p.dead && hits(px, py, crate::player::WIDTH, crate::player::HEIGHT) {
-                        p.queue_teleport_effect(px + dx, py + dy, 0, 0);
-                        if let Some((ox, oy, nx, ny, style, e2, ei, mult)) =
-                            p.take_teleport_effect()
-                        {
-                            teleport_replays.push(crate::main_dust::PlayerTeleportReq {
-                                old_x: ox,
-                                old_y: oy,
-                                new_x: nx,
-                                new_y: ny,
-                                style,
-                                extra_info2: e2,
-                                extra_info: ei,
-                                mult,
-                                key: crate::app::RngKey::UpdateWorldGen,
-                            });
+            let (ax, ay) = pad(from);
+            let (bx, by) = pad(to);
+            let mut player_done = false;
+            let mut npc_done: Vec<usize> = Vec::new();
+            for (ox, oy, dx, dy) in [
+                (ax, ay, (bx - ax) as f32, (by - ay) as f32),
+                (bx, by, (ax - bx) as f32, (ay - by) as f32),
+            ] {
+                // `TeleporterHitboxIntersects` (`Wiring.cs:3181-3189`): the
+                // union of the 48×48 box and the entity box fits both spans.
+                let hits = |ex: f32, ey: f32, ew: f32, eh: f32| {
+                    let ux0 = ox.max(ex as i32);
+                    let uy0 = oy.max(ey as i32);
+                    let ux1 = (ox + 48).min((ex as f32 + ew) as i32);
+                    let uy1 = (oy + 48).min((ey as f32 + eh) as i32);
+                    ux1 >= ux0 && uy1 >= uy0
+                };
+                if !player_done && !app.wiring.block_player_teleportation() {
+                    // W4-g11 union-exec: queue ONLY (the move defers to the
+                    // replay so the Entry effect reads the true OLD box — the
+                    // C# order Entry-at-OLD, move, Exit-at-NEW). The camera
+                    // transition moved INTO the replay (`player_teleport`,
+                    // `Player.cs:37456-37463` — research/116 gap 5: the pad and
+                    // the player-tick callers share the one C#-position arm).
+                    if let Some(p) = &mut app.player {
+                        let px = p.x;
+                        let py = p.y;
+                        if !p.dead && hits(px, py, crate::player::WIDTH, crate::player::HEIGHT) {
+                            player_done = true;
+                            p.queue_teleport_effect(px + dx, py + dy, 0, 0);
+                            if let Some((ox2, oy2, nx, ny, style, e2, ei, mult)) =
+                                p.take_teleport_effect()
+                            {
+                                teleport_replays.push(crate::main_dust::PlayerTeleportReq {
+                                    old_x: ox2,
+                                    old_y: oy2,
+                                    new_x: nx,
+                                    new_y: ny,
+                                    style,
+                                    extra_info2: e2,
+                                    extra_info: ei,
+                                    mult,
+                                    key: crate::app::RngKey::UpdateWorldGen,
+                                });
+                            }
                         }
                     }
                 }
-            }
-            // `Wiring.cs:3147-3157`: the NPC gates — `lifeMax > 5`, no bosses,
-            // `noTileCollide` and the `TeleportationImmune` set (none of the
-            // implemented kinds is immune; bosses = King Slime). W4-g11: each
-            // hit NPC rides `NPC.Teleport` (`Wiring.cs:3170`, the default
-            // style 0) — the Entry/Exit effect pair + the grants replay on the
-            // `UpdateWorldGen` stream, in pool order (the C#'s `k` walk), at
-            // the post-step drain.
-            for idx in 0..app.npcs.len() {
-                let n = &app.npcs[idx];
-                if n.max_hp > 5 && n.hp > 0 && n.kind != NpcKind::KingSlime {
-                    let (w, h) = n.size();
-                    if hits(n.x, n.y, w, h) {
-                        npc_teleports.push(crate::main_dust::NpcTeleportReq {
-                            index: idx,
-                            new_x: n.x + dx,
-                            new_y: n.y + dy,
-                            style: 0,
-                            extra_info: 0,
-                            key: crate::app::RngKey::UpdateWorldGen,
-                        });
+                // `Wiring.cs:3147-3157`: the NPC gates — `lifeMax > 5`,
+                // `!boss`, `!noTileCollide` and the `TeleportationImmune`
+                // set. W4-g11: each hit NPC rides `NPC.Teleport`
+                // (`Wiring.cs:3170`, the default style 0) — the Entry/Exit
+                // effect pair + the grants replay on the `UpdateWorldGen`
+                // stream, in pool order (the C#'s `k` walk).
+                for idx in 0..app.npcs.len() {
+                    if npc_done.contains(&idx) {
+                        continue;
+                    }
+                    let n = &app.npcs[idx];
+                    if n.max_hp > 5
+                        && n.hp > 0
+                        && !n.kind.is_boss_kind()
+                        && !n.kind.no_tile_collide()
+                        && !teleportation_immune(n.kind)
+                    {
+                        let (w, h) = n.size();
+                        if hits(n.x, n.y, w, h) {
+                            npc_done.push(idx);
+                            npc_teleports.push(crate::main_dust::NpcTeleportReq {
+                                index: idx,
+                                new_x: n.x + dx,
+                                new_y: n.y + dy,
+                                style: 0,
+                                extra_info: 0,
+                                key: crate::app::RngKey::UpdateWorldGen,
+                            });
+                        }
                     }
                 }
             }
@@ -1282,10 +1286,9 @@ fn extractinator_roll(app: &mut App, i: i32, j: i32, kind: u16) {
             }
             // `:2579`: `Item.NewItem(source, num*16, num2*16, 32, 32, ...)` —
             // the centre is `(ax*16+16, ay*16+16)`.
-            let rng = app.rngs.stream(crate::app::RngKey::UpdateWorldGen);
-            crate::world_sim::items::spawn_item_drop_px(
+            crate::world_sim::items::spawn_item_drop_centre(
                 &mut app.items,
-                rng,
+                app.rngs.stream(crate::app::RngKey::UpdateWorldGen),
                 item_type as u16,
                 stack.max(1) as u32,
                 Vec2::new(ax as f32 * 16.0 + 16.0, ay as f32 * 16.0 + 16.0),
@@ -1328,6 +1331,12 @@ fn fountain_anchored(app: &App, ai0: f32, ai1: f32) -> bool {
         .any(|p| (419..=422).contains(&p.kind) && p.ai[0] == ai0 && p.ai[1] == ai1)
 }
 
+/// `NPCID.Sets.TeleportationImmune` (`NPCID.cs:10433`): the Old One's Army
+/// band, net ids 548-549 and 551-578 (550 is not in the set).
+fn teleportation_immune(kind: NpcKind) -> bool {
+    matches!(kind.net_id(), 548..=549 | 551..=578)
+}
+
 /// The shared spawn: the port's pool when the family has `ProjData`, a silent
 /// drop otherwise (the ANALYSIS note lists the missing aiStyle families).
 /// Returns the spawned slot so the caller can apply the C# `SetDefaults`
@@ -1345,25 +1354,33 @@ fn spawn_device_kind(
     ai0: f32,
     ai1: f32,
 ) -> Option<usize> {
-    if crate::projectile::proj_data(kind).is_some() {
-        let slot = app
-            .projectiles
-            .spawn_with_data_ai(kind, x, y, vx, vy, damage, knock_back, ai0, ai1);
-        // W4-d13 — the geyser (654) is a trap that hurts the player: the C#
-        // row sets friendly AND hostile (`Projectile.cs:7033-7034`); the
-        // port's `!friendly` hostile proxy needs friendly=false so the
-        // aiStyle-126 column's contact damage reaches the player (the
-        // `damage_player` gate). The row shape carries neither flag (the
-        // data-row deviation census).
-        if kind == crate::projectile::GEYSER_TRAP {
-            if let Some(s) = slot {
-                app.projectiles.slots_mut()[s].friendly = false;
-            }
+    let Some(data) = crate::projectile::proj_data(kind) else {
+        // The family's aiStyle is not ported (the ANALYSIS census).
+        return None;
+    };
+    // `Projectile.NewProjectile` positions the projectile CENTRED on the
+    // passed point (`Projectile.cs:10876-10877`: `position.X = X - width *
+    // 0.5f`), and every wiring caller (`Wiring.cs:1979/2038/3080/3115`,
+    // `ShootFromCannon` `:50699`) passes that centre. The pool's `pos` is the
+    // top-left, so subtract the half-box once at this seam — the boulder arm
+    // already does its own -15.5 and does not come through here.
+    let x = x - data.w * 0.5;
+    let y = y - data.h * 0.5;
+    let slot = app
+        .projectiles
+        .spawn_with_data_ai(kind, x, y, vx, vy, damage, knock_back, ai0, ai1);
+    // W4-d13 — the geyser (654) is a trap that hurts the player: the C#
+    // row sets friendly AND hostile (`Projectile.cs:7033-7034`); the
+    // port's `!friendly` hostile proxy needs friendly=false so the
+    // aiStyle-126 column's contact damage reaches the player (the
+    // `damage_player` gate). The row shape carries neither flag (the
+    // data-row deviation census).
+    if kind == crate::projectile::GEYSER_TRAP {
+        if let Some(s) = slot {
+            app.projectiles.slots_mut()[s].friendly = false;
         }
-        slot
-    } else {
-        None
     }
+    slot
 }
 
 /// `Player.CanDoWireStuffHere` (`Player.cs:46921-46943`), the world-resolved
@@ -1494,7 +1511,7 @@ pub(crate) fn mass_wire_operation(
         while left > 0 {
             let chunk = left.min(crate::registry::max_stack(kind) as i32);
             left -= chunk;
-            crate::world_sim::items::spawn_item_drop_px(
+            crate::world_sim::items::spawn_item_drop_centre(
                 &mut app.items,
                 app.rngs.stream(drop_rng),
                 kind,

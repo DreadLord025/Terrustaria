@@ -1906,7 +1906,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
     // body/legs slots (`PlayerDrawSet.cs:1790`, `PlayerDrawLayers.cs:
     // 1177-1209`).
     let bottom_overridden = crate::id_tables::shoe_overrides_legs(s.shoe_acc)
-        || crate::id_tables::legs_override_pants(s.leg_armor);
+        || crate::id_tables::legs_override_pants(s.leg_armor, s.shoe_acc);
     let hides_bottom = crate::id_tables::hides_bottom_skin(s.body_armor, s.leg_armor);
     if !bottom_overridden && !hides_bottom {
         if s.sitting {
@@ -2090,7 +2090,7 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
     // `GetShoeDrawOffset` lifts shoes 27-30 by 2 y.
     if s.shoe_acc > 0
         && (s.shoe_acc as i32) < crate::id_tables::ARMOR_SHOE_COUNT
-        && !crate::id_tables::legs_override_pants(s.leg_armor)
+        && !crate::id_tables::legs_override_pants(s.leg_armor, s.shoe_acc)
     {
         let shoe_off = if matches!(s.shoe_acc, 27 | 28 | 29 | 30) {
             2.0

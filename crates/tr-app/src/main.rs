@@ -983,9 +983,24 @@ fn main() -> Result<()> {
     let world_path = if let Some(p) = crate::env::world_path() {
         p
     } else {
-        // The vanilla launch flags are `key=value` args (`Main.cs:5040+`),
-        // never world paths — skip them when picking the positional path.
-        match args.iter().skip(1).find(|a| !a.contains('=')) {
+        // Vanilla argv is `-flag [value]` (`Utils.ParseArguements`,
+        // `Utils.cs:177-214`), so skip each `-`/`+` token and the value that
+        // follows it; the first non-flag token is the positional world path.
+        let mut positional = None;
+        let mut i = 1;
+        while i < args.len() {
+            let a = &args[i];
+            if a.starts_with('-') || a.starts_with('+') {
+                i += 1;
+                if i < args.len() && !args[i].starts_with('-') && !args[i].starts_with('+') {
+                    i += 1;
+                }
+                continue;
+            }
+            positional = Some(a);
+            break;
+        }
+        match positional {
             Some(p) => PathBuf::from(p),
             None => app::terrstaria_world()?,
         }
