@@ -11,9 +11,11 @@
 //! Summoner's cast spawn) and `NPC.cs:15772` (the
 //! AncientCultistSquidhead 521, `ID/NPCID.cs:11719`, the cultist
 //! ritual's squid). No dynamic `aiStyle` reassignment to 86 exists.
-//! Neither kind has an `NpcKind` yet — the module lands UNWIRED (the
-//! style73/style83 precedent); the machine keys on the vanilla
-//! `npc_type` until the roster wave.
+//! Both kinds have an `NpcKind` (`NpcKind::ShadowFlameApparition`,
+//! `NpcKind::AncientCultistSquidhead`) and both map `ai_style() == 86`;
+//! `npc.rs`'s `86 =>` arm dispatches `axis_style86`, so the machine is
+//! live. It keys on the vanilla `npc_type` (`kind.cs_id()`) for the
+//! 472/521 split.
 //!
 //! ## The machine
 //!
@@ -96,7 +98,7 @@
 //!
 //! See docs/ANALYSIS.md "The shadow-flame apparitions (W4-d32
 //! aiStyle-86, code-only)".
-#![allow(dead_code)] // wiring deferred — the kinds + dispatch arm land with the roster wave
+#![allow(dead_code)] // the SetDefaults rows are read only by the roster tests; the machine is live via the `86 =>` arm
 
 use crate::npc::Npc;
 use crate::npc_target::{target_closest, TargetCandidate};
@@ -196,22 +198,25 @@ fn normalize_xna(x: f32, y: f32) -> (f32, f32) {
     (x * num, y * num)
 }
 
-/// `Main.player[this.target].Center` with the target-slot guard. The
-/// C# states read the slot directly (`NPC.cs:37374`, `:37388`,
-/// `:37392`, `:37439`) after a `TargetClosest`; vanilla's
-/// `Main.player` always holds slot 0 and `target` defaults to 0, so
-/// the read is safe even with no live player. The port's slice may be
-/// shorter/empty, so an out-of-range sentinel (`< 0`, the `-1` fixture
-/// default, or the `255` "no target" sentinel) returns `None` and the
-/// caller skips the target reads (the no-target branch) instead of
-/// indexing out of bounds.
+/// `Main.player[this.target].Center` (`Entity.cs:50-58`: `position +
+/// (width / 2f, height / 2f)` — FLOAT half-extents, not the integer
+/// `width / 2`). The C# states read the slot directly (`NPC.cs:37374`,
+/// `:37388`, `:37392`, `:37439`) after a `TargetClosest`, which leaves
+/// `target` in range; vanilla's fixed `Main.player` always holds slot 0,
+/// so an out-of-range port target (`< 0`, the `-1` fixture default, or
+/// the `255` "no target" sentinel) falls back to slot 0, mirroring the
+/// `target = 0` reset (`NPC.cs:77731-77733`). Only an empty port slice
+/// (no player modelled at all) returns `None`; the caller then skips the
+/// target reads instead of indexing out of bounds.
 fn player_center(npc: &Npc, players: &[TargetCandidate]) -> Option<(f32, f32)> {
     let t = npc.target;
-    if t < 0 || t as usize >= players.len() {
-        return None;
-    }
-    let p = &players[t as usize];
-    Some((p.x + (p.width / 2) as f32, p.y + (p.height / 2) as f32))
+    let idx = if t < 0 || t as usize >= players.len() {
+        0
+    } else {
+        t as usize
+    };
+    let p = players.get(idx)?;
+    Some((p.x + p.width as f32 / 2.0, p.y + p.height as f32 / 2.0))
 }
 
 /// One fixed step of the aiStyle-86 arm (`NPC.cs:37221-37470`), in
@@ -398,10 +403,11 @@ pub fn style86_step(
         }
     }
     // `:37343-37457` — the four-state hover. The C# reads
-    // `Main.player[this.target]` only inside the arms that run after a
-    // `TargetClosest` (`:37374`, `:37388`, `:37392`, `:37439`); the
-    // shared `player_center` guard skips those reads when the port's
-    // target is the invalid sentinel (no live player modelled).
+    // `Main.player[this.target]` in states 1 and 3 (`:37374`, `:37388`,
+    // `:37392`, `:37439`), both entered after a `TargetClosest`; the
+    // shared `player_center` resolves the slot (falling back to slot 0
+    // for an out-of-range target) and skips only when the port models no
+    // player at all (empty slice).
     let (cx, cy) = npcs[me].center();
     if npcs[me].ai[0] == 0.0 {
         // `:37343-37348`.
@@ -459,12 +465,9 @@ pub fn style86_step(
             npcs[me].ai[1] = npcs[me].facing as f32;
         }
     } else if npcs[me].ai[0] == 3.0 {
-        // `:37425-37457` — the climb-back. The C# reads the player here
-        // without an entry retarget; when the sentinel is still invalid
-        // (the port has no modelled slot), pick one first.
-        if player_center(&npcs[me], env.players).is_none() {
-            target_closest(&mut npcs[me], env.world, env.players, true, 86, env.ticker);
-        }
+        // `:37425-37457` — the climb-back. The C# reads the player
+        // directly with NO entry retarget (`:37439`); state 2's exit
+        // already ran `TargetClosest` (`:37420`).
         if let Some((pcx, pcy)) = player_center(&npcs[me], env.players) {
             let (num1219, num1220, num1221, num1222) = if ty == 521 {
                 (0.6f32, 0.3f32, 7.0f32, 0.9f32)
