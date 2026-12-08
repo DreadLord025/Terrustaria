@@ -21,8 +21,8 @@
 //! 3. W4-d62: `case 711` RainbowBoulder's FIRST-switch glow
 //!    (`TileDrawing.cs:4937-4938`) — the only first-switch glow in the d62
 //!    census range; it has no second-switch case, so the record folds into
-//!    [`glow_switch`] with the [`TILE_SHEET_GLOW`] mask sentinel (the glow
-//!    texture is the boulder's own tile sheet).
+//!    [`glow_switch`] with the [`TILE_SHEET_GLOW`] mask sentinel
+//!    (`mask == 0` — the glow texture is the boulder's own tile sheet).
 //!
 //! Seam: like the wave-B animator and wave-C furniture modules, this rides
 //! as a delegated pass AFTER `tr_core::drawdata::draw_data` +
@@ -32,11 +32,13 @@
 //! (`render/tiles.rs`). `drawdata.rs` itself is untouched — waves B/C
 //! own it.
 //!
-//! C# reads its glow gates from the RAW `tileFrameX/tileFrameY` locals —
-//! the glow switch never rewrites them — so the gates here use the tile's
-//! stored framing, NOT the style-unwound rect coordinates. A style-block-1
-//! dresser (`fx = 1998 + 24*54`) unwinds its frame but does NOT glow: its
-//! raw `tileFrameX / 54` is 61, not 24.
+//! The C# `GetTileDrawData` passes `ref short tileFrameX/tileFrameY`: the
+//! FIRST switch may rewrite them (the `frame_x_override`/`frame_y_override`
+//! records), and the second (glow) switch reads those post-first-switch
+//! locals. The glow gates here therefore use the override when present,
+//! NOT the style-unwound rect coordinates. A style-block-1 dresser
+//! (`fx = 1998 + 24*54`) unwinds its frame but does NOT glow: its raw
+//! `tileFrameX / 54` is 61, not 24.
 //!
 //! Rendering grid: all source rects stay on the 16 px / 18 px sheet grid
 //! (2 px padding); the style-block strides (1998 = 37 columns of 54,
@@ -138,8 +140,10 @@ pub const METEOR_GLOW: [u8; 4] = [100, 100, 100, 0];
 /// [`GlowData::mask`] sentinel: the glow texture is the tile's OWN sheet
 /// (`TextureAssets.Tile[kind]`), not a `TextureAssets.GlowMask` entry —
 /// `case 711` RainbowBoulder's FIRST-switch glow (`TileDrawing.cs:4937`).
-/// The glow pass (TILE-DRAW-2) resolves the sheet from the cell's kind.
-pub const TILE_SHEET_GLOW: u16 = u16::MAX;
+/// The value is 0: the glow pass (TILE-DRAW-2) only understands `mask == 0`
+/// as "bind the cell's tile sheet" (see `render/tile_glow.rs`), so a
+/// `u16::MAX` spelling would resolve no texture and drop the record.
+pub const TILE_SHEET_GLOW: u16 = 0;
 /// `TileDrawing._lavaMossGlow` (`:132`): `(150, 100, 50, 0)`.
 pub const LAVA_MOSS_GLOW: [u8; 4] = [150, 100, 50, 0];
 /// `TileDrawing._kryptonMossGlow` (`TileDrawing.cs:134`): `(0, 200, 0, 0)`.
@@ -153,13 +157,16 @@ pub const VIOLET_MOSS_GLOW: [u8; 4] = [150, 0, 250, 0];
 
 /// `WorldGen.SolidTile` (`WorldGen.cs:70111-70132`): active, in
 /// `Main.tileSolid`, not in `Main.tileSolidTop`, not half-brick, slope 0 and
-/// not actuated-inactive. A null tile (outside the array) is `true`; the
-/// port's `World::tile` returns `None` there, matching. The `noDoors`
-/// parameter defaults to `false` (case 4's probe, `TileDrawing.cs:4672`,
-/// passes nothing), so the door clause is not consulted here.
+/// not actuated-inactive. An out-of-world cell is `false`: the C# array
+/// index throws and the `catch` returns `false` (`:70128-70131`); the
+/// port's `World::tile` returns `None` there. (The C# in-bounds null-tile
+/// `true` at `:70115-70118` has no port analogue — the dense `World::tiles`
+/// grid has no null elements.) The `noDoors` parameter defaults to `false`
+/// (case 4's probe, `TileDrawing.cs:4672`, passes nothing), so the door
+/// clause is not consulted here.
 pub fn solid_tile(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
-        return true;
+        return false;
     };
     t.active()
         && TILE_SOLID.has(t.kind)
@@ -665,12 +672,12 @@ pub fn glow_switch(
         // `case 711` (:4931-4939) — the FIRST switch's glow, folded in here:
         // 711 has no second-switch case and no other pass writes its glow,
         // so the record is identical at this seam. The texture is the
-        // boulder's own tile sheet (`TextureAssets.Tile[711]`, the
-        // TILE_SHEET_GLOW sentinel), the rect the framed spelling
+        // boulder's own tile sheet (`TextureAssets.Tile[711]`), i.e. the
+        // mask-0 [`TILE_SHEET_GLOW`] sentinel, the rect the framed spelling
         // `(tileFrameX + addFrX, tileFrameY + addFrY, tileWidth, tileHeight)`
         // (:4938), and `glowColor` keeps the :4538 default
-        // `Color.Transparent` = (255, 255, 255, 0) — the case never writes it.
-        711 => out.glow = Some(GlowData { mask: TILE_SHEET_GLOW, src: rect_framed(height), color: [255, 255, 255, 0] }),
+        // `Color.Transparent` = (0, 0, 0, 0) — the case never writes it.
+        711 => out.glow = Some(GlowData { mask: TILE_SHEET_GLOW, src: rect_framed(height), color: [0, 0, 0, 0] }),
         _ => {}
     }
     out
@@ -678,13 +685,13 @@ pub fn glow_switch(
 
 /// The delegated dispatch arm the renderer calls after `draw_data` +
 /// `apply_world_corrections` (`render/tiles.rs`): case 518's float, the
-/// oasis/sea-oats biome rows, the FIRST-switch 711 glow and the second
-/// (glow) switch. `color` is the cell light (`Lighting.GetColor`,
-/// `TileDrawing.cs:4539`) as XNA bytes — the 637/638 lerps use it.
-/// `tile_frame` is `Main.tileFrame[kind]` (`:4533`) — case 564's glow rect
-/// reads its PRE-clear `* 36` row. Returns the glow record for the glow
-/// bind (`render/tile_glow.rs`, `TileDrawing.cs:1343-1403`); the frame/top
-/// deltas are folded into `data` in place.
+/// oasis/sea-oats biome rows and the second (glow) switch — which also
+/// carries `case 711`'s first-switch glow record. `color` is the cell light
+/// (`Lighting.GetColor`, `TileDrawing.cs:4539`) as XNA bytes — the 637/638
+/// lerps use it. `tile_frame` is `Main.tileFrame[kind]` (`:4533`) — case
+/// 564's glow rect reads its PRE-clear `* 36` row. Returns the glow record
+/// for the glow bind (`render/tile_glow.rs`, `TileDrawing.cs:1343-1403`);
+/// the frame/top deltas are folded into `data` in place.
 #[allow(clippy::too_many_arguments)]
 pub fn apply_cases_a(
     data: &mut TileDrawData,
@@ -699,27 +706,11 @@ pub fn apply_cases_a(
     tile_frame: i32,
 ) -> Option<GlowData> {
     let kind = tile.kind;
-    let fx = tile.frame_x as i32;
-    let fy = tile.frame_y as i32;
-    // `case 711` — RainbowBoulder's FIRST-switch glow
-    // (`TileDrawing.cs:4931-4939`): `glowTexture = Tile[711]`, framed rect,
-    // colour left at the init `Color.Transparent` (`:4538`). Mask 0 is the
-    // tile-sheet sentinel. The transparent tint draws nothing, but the
-    // record keeps the cell out of the black merge (`flag`, `:971`).
-    let first_switch_glow = if kind == 711 {
-        Some(GlowData {
-            mask: 0,
-            src: [
-                (fx + data.add_fr_x as i32) as i16,
-                (fy + data.add_fr_y as i32) as i16,
-                data.width as i16,
-                data.height as i16,
-            ],
-            color: [0, 0, 0, 0],
-        })
-    } else {
-        None
-    };
+    // The C# `ref short tileFrameX/tileFrameY` locals: any FIRST-switch
+    // rewrite (`frame_x_override`/`frame_y_override`) is what the second
+    // switch reads (`TileDrawing.cs:4938`, `:6294-6311` for 441/468).
+    let fx = data.frame_x_override.unwrap_or(tile.frame_x) as i32;
+    let fy = data.frame_y_override.unwrap_or(tile.frame_y) as i32;
     match kind {
         518 => {
             data.top = data
@@ -759,7 +750,7 @@ pub fn apply_cases_a(
         tile_frame * 36,
     );
     pass.apply(data);
-    pass.glow.or(first_switch_glow)
+    pass.glow
 }
 
 #[cfg(test)]
