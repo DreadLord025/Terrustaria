@@ -1167,7 +1167,6 @@ pub fn check_liquid_placement(kind: u16, style: i32, tile: &Tile) -> bool {
     }
 }
 
-
 /// `Player.PlaceThing_IsReplaceableBlock` (`Player.cs:39753-39760`): a
 /// `tileCut` target is replaceable EXCEPT the two named exemptions (484,
 /// 711); the drip-tile band 373-375 plus 461/709 is always replaceable;
