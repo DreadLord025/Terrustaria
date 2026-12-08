@@ -1536,15 +1536,14 @@ pub(crate) struct App {
     pub(crate) tile_anim: tr_core::drawdata_anim::TileAnimator,
     pub(crate) tile_anim_step: FixedStepper,
     /// `Main.*CageFrame`/`*CageFrameCounter` + the mode bytes
-    /// (`Main.cs:66902-66972`) — the critter-cage animator
-    /// (`Main.AnimateTiles_CritterCages`, `Main.cs:13511-16596`), ticked in
-    /// the same `animate_tiles_phase` as the tile animator (the C# calls it
-    /// at the tail of `AnimateTiles`, `Main.cs:19303`), gated on the
-    /// `critter_cage` proximity flag the tile draw raises (W4-g34 union).
-    /// `draw_tiles` reads its tables through `cage_draw_data`'s `frame_of`
-    /// for ALL 92 cage ids; the G6 `WorldFrameKey::tile_anim` covers it via
-    /// the `is_cage_kind`-gated FNV mix. PROCESS state — warmed up once at
-    /// construction on a fresh world-seed clone (`Initialize_TileAndNPCData2`,
+    /// (`Main.cs:66902-66972`) — the historical critter-cage animator
+    /// (`Main.AnimateTiles_CritterCages`, `Main.cs:13511-16596`). The draw
+    /// reads the `cages` copy below; this one survives only to feed the
+    /// lighting `Main.jellyfishCageMode` table (`frame/draw.rs`'s tile scan),
+    /// and ticks on a CLONE of the shared `Main.rand` stream in
+    /// `animate_tiles_phase` so vanilla's single cage pass (`Main.cs:19303`)
+    /// is not consumed twice. PROCESS state — warmed up once at construction
+    /// on a fresh world-seed clone (`Initialize_TileAndNPCData2`,
     /// `Main.cs:6800-6807`), NEVER reset on world entry (research/197).
     pub(crate) cage_anim: tr_core::critter_cage_anim::CritterCageAnimator,
     /// `Main.critterCage` (`Main.cs:1445`): set by the tile draw when a cage
@@ -1562,7 +1561,8 @@ pub(crate) struct App {
     /// (`Main.cs:6800-6807`). `draw_tiles` clears/sets `critter_cage`
     /// (TileDrawing.cs:474/:5672) and reads the tables through
     /// `drawdata_furniture::cage_draw_data`; the G6
-    /// `WorldFrameKey::cage_anim` covers the state.
+    /// `WorldFrameKey::cage_anim` slot hashes THIS animator's tables
+    /// (`anim_key`).
     pub(crate) cages: tr_core::drawdata_cages::CritterCageAnimator,
     /// `Wiring`'s statics: the mech queue, the wire floods and the teleporter
     /// pads (`Wiring.cs`).

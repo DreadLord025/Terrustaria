@@ -2071,7 +2071,7 @@ impl App {
                                 // with one more FNV round so the two inputs
                                 // cannot collide with a tile-only state.
                                 let mut h = base;
-                                for b in self.cage_anim.anim_key().to_le_bytes() {
+                                for b in self.cages.anim_key().to_le_bytes() {
                                     h ^= b as u64;
                                     h = h.wrapping_mul(0x0000_0100_0000_01b3);
                                 }
@@ -2113,9 +2113,10 @@ impl App {
                                 0
                             }
                         },
-                        // W4-f14: the cage animator's frame tables feed the
-                        // cage arms' addFrY rewrites inside the cached range
-                        // — the state must ride the key, gated on a cage
+                        // W4-f14: the drawn cage animator's (`self.cages`,
+                        // `drawdata_cages`) frame tables feed the cage arms'
+                        // addFrY rewrites inside the cached range — that is
+                        // the state that must ride the key, gated on a cage
                         // kind being active in the view rect (the tile_anim
                         // key's convention): a cage-free view keeps the
                         // pre-wiring cache behaviour bit-for-bit.
@@ -2134,7 +2135,7 @@ impl App {
                                 })
                             });
                             if any_cage {
-                                self.cage_anim.anim_key()
+                                self.cages.anim_key()
                             } else {
                                 0
                             }
