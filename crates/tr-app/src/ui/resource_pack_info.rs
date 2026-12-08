@@ -232,6 +232,11 @@ pub(crate) fn draw(
         &[[1.0, 1.0]], color::tint([255, 215, 0, 255]), &pack.name, // Color.Gold
     );
     let author = kit::author_line(pack);
+    // The baseline rides the element's outer height, not a measured line: a
+    // non-wrapped `UIText` pins `_textSize.Y` to `(large ? 32 : 16) * scale`
+    // (`UIText.cs:185-189`) and that value becomes `MinHeight`, so VAlign 1
+    // puts the top at `header.bottom - 16*0.9`; `Top -6` and the small
+    // `Y -= 2*scale` complete the pen (`:76-90`, `UIText.cs:134-138`).
     let line_y = l.header[1] + l.header[3] - 16.0 * 0.9 - 6.0 - 2.0 * 0.9;
     text::draw_border_string(
         r, lookups, text::BorderFont::Ui, l.header[0], line_y, 0.9,
