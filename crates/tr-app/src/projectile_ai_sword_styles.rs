@@ -16,7 +16,9 @@
 //!   `Main.cs:8694-8695`).
 //! - aiStyle 184: `AI_184_BadTorchLuck` `:42787-42822` — the Torch God's
 //!   fireball (949 TorchGod, row `:8948-8955`) + `SelfHurtPlayers`
-//!   `:15025-15062`.
+//!   `:15025-15062`. The dispatch routes this style to
+//!   `projectile_ai_torch_god::ai_184_bad_torch_luck`; the copy in this
+//!   file is a test-only legacy duplicate (see `ai_bad_torch_luck`).
 //! - aiStyle 185: `AI_185_LifeDrain` `:42631-42665` — the Soul Drain's
 //!   one-shot mana-pay latch (476 SoulDrain, row `:5505-5517`).
 //! - aiStyle 186: `AI_186_PrincessWeapon` `:42667-42785` — the Resonance
@@ -33,13 +35,15 @@
 //! RNG contract (the `UpdateProjectiles` stream, `Main.cs:17775-17777`, the
 //! `projectile_ai_misc` precedent): every EXPLICIT `Main.rand` draw at the
 //! call sites stays, in the C#'s order, INCLUDING the draws inside gates
-//! that feed only skipped visuals; the dust/gore/light/particle BODIES and
-//! the `Dust.NewDust*` internal rolls go with the dust layer (ANALYSIS
-//! "Dust & gore"). The one exception is the 1126 spore cloud's
-//! `KillTile_MakeTileDust` internals — pool-occupancy-dependent dust-index
-//! rolls the port cannot replay (the `ai_stardust_guardian` documented
-//! skip); the surrounding EXPLICIT draws (the fadeIn/scale floats and the
-//! spawn gate) stay. Per style:
+//! that feed only skipped visuals; the dust/gore/light/particle BODIES and,
+//! for the arms implemented here, the `Dust.NewDust*` internal rolls go
+//! with the dust layer (ANALYSIS "Dust & gore"). The live aiStyle-184
+//! machine dispatched to `projectile_ai_torch_god` is the exception that
+//! DOES replay those rolls (next bullet). The other exception is the 1126
+//! spore cloud's `KillTile_MakeTileDust` internals — pool-occupancy-dependent
+//! dust-index rolls the port cannot replay (the `ai_stardust_guardian`
+//! documented skip); the surrounding EXPLICIT draws (the fadeIn/scale floats
+//! and the spawn gate) stay. Per style:
 //! - 182: while `localAI[0] < 60` the dust loop draws one `NextFloat` per
 //!   particle for the position lerp (`:43168`), then the profile's
 //!   `StripDust` gate `Next(9)` (`FinalFractalHelper.cs:41`); on a 0 the
@@ -47,9 +51,13 @@
 //!   velocity length, `:46`/`:48`/`:50`). ZERO draws past tick 60 or on the
 //!   kill tick.
 //! - 183: ZERO draws (pure velocity/frame maths).
-//! - 184: four dusts per tick, each with one `Next(3)` noGravity gate
-//!   (`:42811`); the `SelfHurtPlayers` `DamageVar` draws ride
-//!   `tr_core::damage::damage_var` on the same stream.
+//! - 184: the LIVE machine is `projectile_ai_torch_god::ai_184_bad_torch_luck`
+//!   (the dispatch below routes there): four dusts per tick, each replaying
+//!   the `Dust.NewDust` census (six base rolls + the torch-family seventh)
+//!   then the AI's `Next(3)` noGravity gate (`:42810-42811`); the
+//!   `SelfHurtPlayers` `DamageVar` draws ride `tr_core::damage::damage_var`
+//!   on the same stream. The copy in THIS file is test-only (see
+//!   `ai_bad_torch_luck`) and keeps only the explicit `Next(3)`.
 //! - 185: ZERO draws — the arm is a hitbox scan + one `CheckMana` pay.
 //! - 186: while `ai[0]/60 < 0.9` two 3-iteration dust loops, each iteration
 //!   one `Next(2)` gate, on a hit one `NextFloat` (the ring angle) + one
@@ -69,8 +77,8 @@
 //! `UpdatePosition`'s skip list (`Projectile.cs:20435` names 933/1100) —
 //! the AI sets `Center` and NOTHING integrates after it. 183/185/186/190
 //! keep `tileCollide = false`, so `HandleMovement`'s default arm is the
-//! free `position += velocity` (the `kill_step` stand-in). 184 starts
-//! `tileCollide = false` and the arm re-arms it once `ai[1]` drains — the
+//! free `position += velocity` (the `kill_step` stand-in). The live 184 arm
+//! starts `tileCollide = false` and re-arms it once `ai[1]` drains — the
 //! blocked-move kill rides the same `kill_step` probe. `HandleMovement`
 //! runs even on the AI-killed tick (`:17015` before the `!active` return
 //! `:17027`) — the dispatch's post-arm `kill_step` keeps that order.
@@ -402,6 +410,12 @@ pub(crate) fn ai_zoologist_strike(p: &mut Projectile) {
 /// reason's player index −1 (the port's `hurt` carries no pvp lane; the
 /// single-player fold, ANALYSIS). The C#'s post-hurt `StatusPlayer` gate
 /// (`:15050-15053`) is a no-op for the 949 — it applies no debuff.
+///
+/// LEGACY TEST-ONLY COPY: the live 949 self-hurt is
+/// `projectile_ai_torch_god::self_hurt_players`; the aiStyle-184 dispatch
+/// never reaches this function (it is `#[cfg(test)]` and exists for the
+/// `w4_d19` witnesses below).
+#[cfg(test)]
 fn torch_god_self_hurt(
     p: &mut Projectile,
     player: Option<&mut crate::player::Player>,
@@ -443,10 +457,15 @@ fn torch_god_self_hurt(
 /// spawner passes the torch biome's dust id; the 66 disco-colour arm is
 /// dust-only (skipped, its `Main.DiscoR/G/B` reads draw nothing).
 ///
-/// BATCH-D MERGE-PENDING: the duplicate 949 machine adjudication is
-/// keep-f33 (research/26g-clouds-keep-one.md §3/§3a) - f33's event wave
-/// is NOT in this batch, so THIS interim machine stands until f33's
-/// merge executes the A-L drop table.
+/// LEGACY TEST-ONLY COPY — NOT WIRED. The aiStyle-184 dispatch calls
+/// `projectile_ai_torch_god::ai_184_bad_torch_luck`, whose census is
+/// complete: per dust it replays `Dust.NewDust`'s six base rolls plus the
+/// torch-family seventh before this arm's `Next(3)` (`:42810-42811`).
+/// This copy deliberately keeps only the explicit `Next(3)` (the dust-body
+/// skip convention) and is `#[cfg(test)]`; it exists only for the
+/// `w4_d19` witnesses below. Do not re-point the dispatch here without
+/// first porting the `Dust.NewDust` census.
+#[cfg(test)]
 pub(crate) fn ai_bad_torch_luck(
     p: &mut Projectile,
     mut player: Option<&mut crate::player::Player>,
@@ -481,6 +500,9 @@ pub(crate) fn ai_bad_torch_luck(
     let mut num3 = 0.0f32;
     while num3 < num2 {
         let _pos = p.pos + p.vel / num2 * num3;
+        // The noGravity gate (`:42811`). This test-only copy keeps only the
+        // explicit draw; the live torch-god machine replays Dust.NewDust's
+        // six + family seventh per dust before this one.
         let _ = rng.next_range(0, 3); // the noGravity gate (`:42811`)
         num3 += 1.0;
     }
