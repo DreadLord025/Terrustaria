@@ -10,13 +10,17 @@
 //! ONE vanilla member: ExplosiveBunny 281 (`ProjectileID.cs:1116`,
 //! `SetDefaults` `Projectile.cs:3676-3687`: 28×28, friendly, `alpha = 255`,
 //! `timeLeft = 600`, the id-static immunity pair (true, 10),
-//! `penetrate = -1`). The port carries only the `CANNON_BUNNY` const
-//! (`projectile/data.rs:710`, anchors the `BunnyCannonCanFire` scan) — no
-//! row, no arm. The `ai_style2` `162 | 281` ladder (projectile.rs:2658)
-//! mirrors the C#'s DEAD `AI_002` type-281 branch (`:23321-23365`): 281
-//! rides aiStyle 49, so `AI_002` never runs for it in C# either — faithful
-//! mirror, kept. This module lands UNWIRED (the `npc_ai_style25`
-//! precedent); the wiring round adds the row + the dispatch arm.
+//! `penetrate = -1`). The port carries the `CANNON_BUNNY` const
+//! (`projectile/data.rs:1164`, anchors the `BunnyCannonCanFire` scan) and
+//! is wired: the 281 `proj_data` row lives at `projectile/data.rs:7743`
+//! and aiStyle 49 dispatches `bunny_step_with_dust` at
+//! `projectile.rs:39211`. The `ai_style2` `162 | 281` ladder
+//! (projectile.rs:2658) mirrors the C#'s DEAD `AI_002` type-281 branch
+//! (`:23321-23365`): 281 rides aiStyle 49, so `AI_002` never runs for it
+//! in C# either — faithful mirror, kept. `bunny_kill` (the 281 death
+//! hook) and `bunny_bounce` (the blocked-move arm) are still uncalled;
+//! wiring them into the death / blocked-move path is the documented
+//! follow-up (audit 481 F2/F3).
 //!
 //! ## The AI machine (verbatim, `:28243-28322`)
 //!
@@ -80,7 +84,7 @@
 //!   activation contract cites this module). The ONE gore
 //!   `Next(61,64)` + kicks stay HERE until the g16 `tombstone_landing_gore`
 //!   seam activates (g63's emitter keeps only the argument draw).
-#![allow(dead_code)] // UNWIRED (W4-d5): the 281 row + the dispatch arm are the wiring step
+#![allow(dead_code)] // `bunny_kill`/`bunny_bounce` still await the death/blocked-move wiring (audit 481 F2/F3)
 
 use crate::projectile::Projectile;
 use glam::Vec2;
@@ -132,7 +136,7 @@ fn bunny_step_inner(
 ) {
     // `:28245-28255` — the corpse states.
     if p.ai[0] == -2.0 {
-        p.friendly = false; // `hostile = true` (the port's single flag)
+        p.hostile = true; // `:28247` — C# sets hostile and leaves friendly alone
         p.kill_time_left = p.time_left;
         p.active = false;
         p.time_left = 0;
@@ -216,6 +220,8 @@ pub struct BunnyRelease {
     pub y: i32,
     /// `Type: 614` — the vanilla Bunny.
     pub npc_type: u16,
+    /// `who: this.owner` — the releasing projectile's owner index (`:18844`).
+    pub who: u8,
 }
 
 /// `HandleMovement`'s type-281 collision arm (`Projectile.cs:18833-18860`),
@@ -239,6 +245,7 @@ pub fn bunny_bounce(
                 x: (p.pos.x + p.w * 0.5) as i32,
                 y: (p.pos.y + p.h) as i32 - 4,
                 npc_type: 614,
+                who: p.owner,
             };
             p.ai[0] = -3.0;
             p.net_update = true;
@@ -298,7 +305,7 @@ pub fn bunny_kill(p: &mut Projectile, rng: &mut dyn DropRng) -> BunnyKill {
             p.h = 128.0;
             p.pos = Vec2::new(cx - 64.0, cy - 64.0);
             if p.ai[0] == -2.0 {
-                p.friendly = false; // `hostile = true`
+                p.hostile = true; // `:75798` — C# sets hostile and leaves friendly alone
             }
             out.damage = true;
         }

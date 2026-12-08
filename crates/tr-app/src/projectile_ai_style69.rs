@@ -205,8 +205,10 @@ pub fn flairon_step(
 
 /// `Damage_PVE_Inner`'s aiStyle-69 arm (`Projectile.cs:14166-14170`) and
 /// `Damage_PVP`'s identical arm (`:14709-14713`): the FIRST hit latches
-/// the recall (`ai[0] = 1`) + netUpdate. The wiring caller invokes it on
-/// a landed hit (the 404 row's penetrate −1 keeps it alive).
+/// the recall (`ai[0] = 1`) + netUpdate. The live PVE latch is applied
+/// inline by `damage_pve`'s aiStyle-13/69 arm (`projectile.rs:31298-31303`);
+/// this helper mirrors those two writes and has no production caller yet
+/// (the 404 row's penetrate −1 keeps the head alive until the hit).
 pub fn flairon_hit_latch(p: &mut Projectile) {
     p.ai[0] = 1.0;
     p.net_update = true;

@@ -105,15 +105,17 @@ fn counts_flight(kind: u16) -> bool {
 
 /// The shared flight tail — the port's `ai_style1_flight` stand-in
 /// (projectile.rs:5244-5267, the ai001_b `finish_flight` replication): the
-/// ±16 Y clamp (the port convention; the C# clamps the upper bound only for
-/// non-1006 kinds, `:57760-57767`), the default rotation (`:57750`
-/// `atan2(vy, vx) + 1.57f`) and the kill-on-tile integration (the
-/// `HandleMovement` default arm `:19849-19853`: one last step into the tile,
-/// then `Kill()`). `kill_time_left` captures the C# `Kill()`'s `num`
+/// default rotation (`:57750` `atan2(vy, vx) + 1.57f`, computed FIRST), then
+/// the upper Y clamp only (`:57764-57767`; `flag4`'s lower clamp is 1006-only,
+/// `:56034-56036`), and the kill-on-tile integration (the `HandleMovement`
+/// default arm `:19849-19853`: one last `TileCollision`-resolved step, then
+/// `Kill()`). `kill_time_left` captures the C# `Kill()`'s `num`
 /// (`:70649`) for the 639's death-hook trail spawn.
 fn finish_flight(p: &mut Projectile, world: &World, npcs: &[Npc], immune: &[i32]) {
-    p.vel.y = p.vel.y.clamp(-16.0, 16.0);
     p.rot = p.vel.y.atan2(p.vel.x) + 1.57;
+    if p.vel.y > 16.0 {
+        p.vel.y = 16.0;
+    }
     // `Projectile.cs:57769-57793` — the Harpy-charm tail (W4-f20 F7):
     // after the clamp, before the movement. The 639 IS an arrow (the
     // producer's `arrow` gate charms it); the 638 is not.
@@ -124,6 +126,19 @@ fn finish_flight(p: &mut Projectile, world: &World, npcs: &[Npc], immune: &[i32]
         let hit_x = crate::player::collides_rect(world, nx, p.pos.y, p.w, p.h);
         let hit_y = crate::player::collides_rect(world, p.pos.x, ny, p.w, p.h);
         if hit_x || hit_y {
+            // `:19851-19852` — `position += base.velocity` with the
+            // `TileCollision`-resolved vector (`:17849`): a blocked axis is
+            // zero, so the kill step is the permitted amount, not the
+            // requested one.
+            let mut step = p.vel;
+            if hit_x {
+                step.x = 0.0;
+            }
+            if hit_y {
+                step.y = 0.0;
+            }
+            p.vel = step;
+            p.pos += crate::projectile_wet::wet_velocity(p, world);
             p.kill_time_left = p.time_left;
             p.active = false;
             p.time_left = 0;
@@ -231,13 +246,16 @@ pub(crate) fn step(p: &mut Projectile, world: &World, npcs: &[Npc], immune: &[i3
 
     // ---- 4. The rotation tail + clamp (AI_001) then movement --------------
     if p.kind == MOONLORD_ARROW_TRAIL {
-        // The ±16 clamp (`:57760-57767`, the port convention) and the 640's
-        // own rotation tail (`:57737-57743`): the flight angle + π/2 ONLY
-        // while moving — both run inside AI_001, BEFORE HandleMovement
+        // The 640's own rotation tail (`:57737-57743`) runs FIRST: the flight
+        // angle + π/2 ONLY while moving. The upper Y clamp (`:57764-57767`;
+        // `flag4`'s lower clamp is 1006-only) follows, so `rot` reads the
+        // pre-clamp component. Both run inside AI_001, BEFORE HandleMovement
         // (so the stick tick still records the flight heading).
-        p.vel.y = p.vel.y.clamp(-16.0, 16.0);
         if p.vel != Vec2::ZERO {
             p.rot = p.vel.y.atan2(p.vel.x) + std::f32::consts::FRAC_PI_2;
+        }
+        if p.vel.y > 16.0 {
+            p.vel.y = 16.0;
         }
         // `Projectile.cs:57769-57793` — the Harpy-charm tail (W4-f20 F7):
         // the 640 is not an arrow (the producer never charms it), so the
@@ -245,13 +263,14 @@ pub(crate) fn step(p: &mut Projectile, world: &World, npcs: &[Npc], immune: &[i3
         crate::projectile_harpy_charm::charm_tail(p, world, npcs, immune);
         // `HandleMovement`'s 466/580/640 arm (`:18308-18316`): on the first
         // blocked move (`localAI[1] < 1`) the counter jumps to 2, the
-        // projectile takes ONE last full-velocity step and the velocity
-        // zeroes (the stick). While `localAI[1] > 0` the `:17590` gate
-        // skips `TileCollision` entirely — the resolved velocity never
-        // differs, so the arm cannot re-fire and `UpdatePosition`
-        // (`:19858`) integrates freely. S1-P-i57: the stuck arm's integrate
-        // rides `wet_velocity` — the `:17590` 640-latch gate exempts it from
-        // the drag (the un-scaled capture, wet AND dry byte-identical).
+        // projectile takes ONE last `TileCollision`-resolved (clipped) step
+        // and the velocity zeroes (the stick). While `localAI[1] > 0` the
+        // `:17590` gate skips `TileCollision` entirely — the resolved
+        // velocity never differs, so the arm cannot re-fire and
+        // `UpdatePosition` (`:19858`) integrates freely. S1-P-i57: the stuck
+        // arm's integrate rides `wet_velocity` — the `:17590` 640-latch gate
+        // exempts it from the drag (the un-scaled capture, wet AND dry
+        // byte-identical).
         if p.local_ai[1] > 0.0 {
             p.pos += crate::projectile_wet::wet_velocity(p, world);
         } else {
@@ -262,11 +281,16 @@ pub(crate) fn step(p: &mut Projectile, world: &World, npcs: &[Npc], immune: &[i3
                 crate::player::collides_rect(world, p.pos.x, p.pos.y + last.y, p.w, p.h);
             if hit_x || hit_y {
                 // `:18310-18314` — `localAI[1] += 2f; position += velocity;
-                // velocity = Vector2.Zero` (the PRE-collision velocity).
-                // S1-P-i57: the last step rides `wet_velocity` (`:20441`'s
-                // wet swap — the `:17612-17655` drag while wet; the latch
-                // has not fired yet, the drag applies).
+                // velocity = Vector2.Zero`; at `:18313` `base.velocity` is
+                // the `:17849` `TileCollision` RESULT, so the last step is
+                // the collision-resolved (clipped) vector, not the request.
                 p.local_ai[1] += 2.0;
+                if hit_x {
+                    p.vel.x = 0.0;
+                }
+                if hit_y {
+                    p.vel.y = 0.0;
+                }
                 p.pos += crate::projectile_wet::wet_velocity(p, world);
                 p.vel = Vec2::ZERO;
             } else {

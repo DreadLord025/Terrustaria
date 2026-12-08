@@ -498,7 +498,8 @@ pub(crate) struct LayerSprite {
     /// The dye pass this layer draws with (0 = plain) — `DrawData.shader`'s
     /// source, the `c*` cache value `PlayerDrawHelper.SetShaderForData`
     /// unpacks (`PlayerDrawHelper.cs:29-60`). Assigned by `apply_dye` after
-    /// assembly; the builders keep 0.
+    /// assembly; only the per-extension long coats and the forbidden ring
+    /// stamp their own value.
     pub(crate) dye: u32,
 }
 
@@ -3610,14 +3611,23 @@ fn item_draw_offset_color(s: &PlayerCompositeState, dir: f32) -> ([f32; 2], [f32
         46 => {
             let len = (color[0] * color[0] + color[1] * color[1] + color[2] * color[2]).sqrt()
                 / 1.731;
+            // `Utils.Remap(len, 0.3, 0.5, 1, 0)` = `1 - t`; then
+            // `Lerp(Transparent, target, amount)` = `target * amount`. Bright
+            // light fades the sword out, darkness shows the white glow.
             let t = ((len - 0.3) / 0.2).clamp(0.0, 1.0);
+            let amount = 1.0 - t;
             let target = [
                 255.0 / 255.0 * 0.7,
                 255.0 / 255.0 * 0.7,
                 255.0 / 255.0 * 0.7,
                 127.0 / 255.0 * 0.7,
             ];
-            color = [target[0] * t, target[1] * t, target[2] * t, target[3] * t];
+            color = [
+                target[0] * amount,
+                target[1] * amount,
+                target[2] * amount,
+                target[3] * amount,
+            ];
         }
         // `:3129-3131`.
         204 => off = [4.0 * dir, -6.0],
@@ -3686,6 +3696,43 @@ pub(crate) fn get_item_light(
     c
 }
 
+/// The `Player.ItemDraw` anchor both `DrawPlayer_27_HeldItem` and
+/// `DrawPlayer_30_BladedGlove` centre on: `ItemLocation`
+/// (`PlayerDrawSet.cs:368`) plus the mount/wolf/seat adjustments
+/// (`PlayerDrawSet.cs:392-412`, `PlayerDrawLayers.cs:18-22`). Returns the
+/// facing, the anchor and the un-adjusted base rotation.
+fn held_item_anchor(s: &PlayerCompositeState) -> (f32, [f32; 2], f32) {
+    let dir = if s.facing < 0.0 { -1.0 } else { 1.0 };
+    let (w, h) = (s.item_size[0], s.item_size[1]);
+    let (loc, rotation) = if s.swing <= 0.0 {
+        hold_item_placement(s, dir, w, h)
+    } else {
+        // The per-style held-item placement — `Player.ItemDraw`'s
+        // useStyle branches (`Player.cs:50686-51243`).
+        use_item_placement(s, dir, w, h)
+    };
+    let mut anchor = [loc[0], loc[1] + s.gfx_off_y];
+    // `PlayerDrawSet.cs:368` + `:392-412`: `ItemLocation` is built BEFORE the
+    // mount `VisualPositionOffset` and the wolf/velociraptor adjustments.
+    anchor = mount_item_anchor_adjust(s, dir, anchor);
+    // `DrawPlayer_extra_TorsoPlus/Minus` (`PlayerDrawLayers.cs:18-28`): the
+    // seated `torsoOffset` is added to `ItemLocation.Y` too.
+    anchor[1] += seat_drop(s);
+    (dir, anchor, rotation)
+}
+
+/// `:3082-3086`: the held-item base colour — item 678 forces `Color.White`,
+/// every other item starts at the body-centre light — then
+/// `ItemSlot.GetItemLight` (`:3222`).
+fn held_item_color(s: &PlayerCompositeState) -> [f32; 4] {
+    let base = if s.item_type == 678 {
+        [1.0, 1.0, 1.0, 1.0]
+    } else {
+        [s.light_bright[0], s.light_bright[1], s.light_bright[2], 1.0]
+    };
+    get_item_light(base, s.item_type, s.ess_scale, s.disco, s.stealth)
+}
+
 pub(crate) fn held_item_layers(s: &PlayerCompositeState) -> Vec<LayerSprite> {
     // `PlayerDrawLayers.cs:3045` + `Mount.cs:5137-5145`: mounts 55/56/61
     // (`MountID.Sets.DontHoldItems`) set `IsAllowedToHoldItems = false`, so
@@ -3705,7 +3752,9 @@ pub(crate) fn held_item_layers(s: &PlayerCompositeState) -> Vec<LayerSprite> {
     };
     let resting = s.swing <= 0.0;
     let flag = !resting && s.use_style != 0;
-    let flag2 = s.hold_style != 0 && s.can_visually_hold;
+    // `PlayerDrawLayers.cs:3078`: `holdStyle != 0 && !pulley`, then the
+    // `CanVisuallyHoldItem` override. Hanging on a rope suppresses the item.
+    let flag2 = s.hold_style != 0 && !s.pulley && s.can_visually_hold;
     if s.item_size[0] <= 0.0 || !(flag || flag2) {
         return Vec::new();
     }
@@ -3730,43 +3779,15 @@ pub(crate) fn held_item_layers(s: &PlayerCompositeState) -> Vec<LayerSprite> {
     if crate::item::no_use_graphic(s.item_type as u16) {
         return Vec::new();
     }
-    let dir = if s.facing < 0.0 { -1.0 } else { 1.0 };
+    let (dir, mut anchor, mut rotation) = held_item_anchor(s);
     let (w, h) = (s.item_size[0], s.item_size[1]);
-    let mut rotation;
-    let mut anchor;
-    if resting {
-        let (loc, rot) = hold_item_placement(s, dir, w, h);
-        anchor = [loc[0], loc[1] + s.gfx_off_y];
-        rotation = rot;
-    } else {
-        // The per-style held-item placement — `Player.ItemDraw`'s
-        // useStyle branches (`Player.cs:50686-51243`): 1's arc, 3's thrust,
-        // 4's hold-up, 5's aim. Styles 2/7/9/11/13 pin the item near the
-        // hand and let the composite arms carry the pose.
-        // The per-style anchors (`ItemCheck_ApplyUseStyle`,
-        // `Player.cs:50686-51375`).
-        let (loc, rot) = use_item_placement(s, dir, w, h);
-        rotation = rot;
-        anchor = [loc[0], loc[1] + s.gfx_off_y];
-    }
-    // `PlayerDrawSet.cs:368` + `:392-412`: `ItemLocation` is built BEFORE the
-    // mount `VisualPositionOffset` and the wolf/velociraptor adjustments.
-    anchor = mount_item_anchor_adjust(s, dir, anchor);
-    // `DrawPlayer_extra_TorsoPlus/Minus` (`PlayerDrawLayers.cs:18-28`): the
-    // seated `torsoOffset` is added to `ItemLocation.Y` too.
-    anchor[1] += seat_drop(s);
     // `PlayerDrawLayers.cs:3094-3159`: the per-item `vector2`, plus the switch
     // `color` that the glow-mask draw consumes (the port has no held-item glow
     // pass — see the unassigned B7), so it does not tint the base sprite.
     let (item_off, _glow_color) = item_draw_offset_color(s, dir);
-    // `:3084-3086`: item 678 forces `drawinfo.itemColor = Color.White` before
-    // the stealth/`GetItemLight` pipeline; otherwise the base is the lighting
-    // colour (`:3082`).
-    let mut item_color = if s.item_type == 678 {
-        [1.0, 1.0, 1.0, 1.0]
-    } else {
-        [s.light_bright[0], s.light_bright[1], s.light_bright[2], 1.0]
-    };
+    // `:3082-3086`: the item base colour (678 → white) plus
+    // `ItemSlot.GetItemLight` (`:3222`).
+    let item_color = held_item_color(s);
     // `:3161`: `(width*0.5 - width*0.5*direction, height)`; useStyle tweaks.
     let mut origin = [w * 0.5 - w * 0.5 * dir, h];
     match s.use_style {
@@ -3853,8 +3874,20 @@ pub(crate) fn held_item_layers(s: &PlayerCompositeState) -> Vec<LayerSprite> {
             origin[1] = 2.0;
             origin[0] += 2.0 * dir;
         }
-        // `:3162-3174`: bow — centre-left hold.
-        9 => origin = [w * 0.5, h * 0.4],
+        // `:3162-3174`: while animating, useStyle 9 grips at `(0.5, 0.4)` of
+        // the frame; the eating/drinking items (Teacup 5009, CoffeeCup 5042,
+        // RockCandy 5645) grip at `(0.26, 0.5)`, mirrored to `0.74` facing
+        // left. At rest the default `(0.5W − 0.5W·dir, H)` origin is kept.
+        9 if !resting => {
+            let mut vector4 = [0.5f32, 0.4];
+            if matches!(s.item_type, 5009 | 5042 | 5645) {
+                vector4 = [0.26, 0.5];
+                if dir < 0.0 {
+                    vector4[0] = 1.0 - vector4[0];
+                }
+            }
+            origin = [w * vector4[0], h * vector4[1]];
+        }
         _ => {}
     }
     // `:3179`: `origin += vector2`.
@@ -3870,14 +3903,7 @@ pub(crate) fn held_item_layers(s: &PlayerCompositeState) -> Vec<LayerSprite> {
         anchor[1] -= 22.0;
         rotation = 1.57 * dir;
     }
-    // `:3222`: `ItemSlot.GetItemLight` (the item's own glow tint).
-    item_color = get_item_light(
-        item_color,
-        s.item_type,
-        s.ess_scale,
-        s.disco,
-        s.stealth,
-    );
+    // `:3222`: `ItemSlot.GetItemLight` is folded into `held_item_color`.
     let (sin, cos) = rotation.sin_cos();
     let top_left = [
         anchor[0] - (origin[0] * cos - origin[1] * sin),
@@ -3892,6 +3918,49 @@ pub(crate) fn held_item_layers(s: &PlayerCompositeState) -> Vec<LayerSprite> {
         rotation,
         dye: 0,
     }]
+}
+
+/// `DrawPlayer_30_BladedGlove` (`PlayerDrawLayers.cs:3749-3766`): the claw
+/// item (`Item.claw`, only 1827 — `Main.cs:6793-6795`) is drawn a second time
+/// at `ItemLocation` with the plain `(0.5W − 0.5W·dir, H)` origin, i.e. no
+/// use-style arc. It sits inside the `TorsoPlus/Minus` pair
+/// (`LegacyPlayerRenderer.cs:205-243`), so `held_item_anchor`'s seated drop
+/// already applies.
+fn bladed_glove_layer(s: &PlayerCompositeState) -> Option<LayerSprite> {
+    // `:3751`: `type > -1 && Item.claw[type] && shadow == 0`.
+    if s.shadow != 0.0 || !(s.item_type > 0 && crate::melee_swing::is_claw(s.item_type)) {
+        return None;
+    }
+    let uv = s.item_uv?;
+    // `:3758`: `!frozen && (itemAnimation > 0 || (holdStyle != 0 && !pulley))
+    // && type > 0 && !dead && !noUseGraphic && (!wet || !noWet)`.
+    let claw_gate = !s.frozen
+        && (s.swing > 0.0 || (s.hold_style != 0 && !s.pulley))
+        && !s.dead
+        && !crate::item::no_use_graphic(s.item_type as u16)
+        && (!s.wet || !s.held_no_wet);
+    if !claw_gate {
+        return None;
+    }
+    let dir = if s.facing < 0.0 { -1.0 } else { 1.0 };
+    let (w, h) = (s.item_size[0], s.item_size[1]);
+    let (_, anchor, _) = held_item_anchor(s);
+    // `:3754`: `origin = (W*0.5 − W*0.5*dir, H)` (`gravDir` is fixed at 1).
+    let origin = [w * 0.5 - w * 0.5 * dir, h];
+    let rotation = s.item_rotation;
+    let (sin, cos) = rotation.sin_cos();
+    Some(LayerSprite {
+        part: PlayerPart::HeldItem,
+        pos: [
+            anchor[0] - (origin[0] * cos - origin[1] * sin),
+            anchor[1] - (origin[0] * sin + origin[1] * cos),
+        ],
+        size: [w, h],
+        uv: flip_uv(uv, dir < 0.0),
+        color: held_item_color(s),
+        rotation,
+        dye: 0,
+    })
 }
 
 /// `Mount.Draw`'s per-type `drawType 3` frame override — the Wolf (`52`,
@@ -4118,11 +4187,12 @@ fn mount_layer(s: &PlayerCompositeState, a: &PlayerAssets, front: bool) -> Optio
 /// skin passes `shader = 0` explicitly (`PlayerDrawLayers.cs:1504`).
 fn apply_dye(layers: &mut [LayerSprite], s: &PlayerCompositeState) {
     for l in layers {
-        // The long-coat builders pick cBody vs cCoat per extension, so keep
-        // the dye they stamped.
+        // The long-coat builders pick cBody vs cCoat per extension and the
+        // forbidden ring stamps `cBody` on the body sprite but 0 on its four
+        // glow motes (`PlayerDrawLayers.cs:300-305`), so keep their stamps.
         if matches!(
             l.part,
-            PlayerPart::ArmorLongCoat | PlayerPart::ArmorBackCoat
+            PlayerPart::ArmorLongCoat | PlayerPart::ArmorBackCoat | PlayerPart::ForbiddenRing
         ) {
             continue;
         }
@@ -4741,7 +4811,9 @@ fn forbidden_ring_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Laye
         uv: flip_uv(ring.uv, s.facing < 0.0),
         color,
         rotation: s.body_rotation,
-        dye: 0,
+        // `PlayerDrawLayers.cs:300`: the ring body uses `shader = cBody`; the
+        // four glow motes below stay plain.
+        dye: s.c_body,
     });
     for k in 0..4 {
         let a_ang = k as f32 * std::f32::consts::FRAC_PI_2;
@@ -5231,6 +5303,10 @@ fn front_acc_back_half(s: &PlayerCompositeState, a: &PlayerAssets) -> Option<Lay
     let tex = a.acc_front.get(front as usize).copied().flatten()?;
     let flip = s.facing < 0.0;
     let mut anchor = body_anchor(s);
+    // `:205`/`:230`: `32_FrontAcc_BackPart` draws inside the `extra_TorsoPlus`
+    // span, so the seated `torsoOffset` rides it (the `:223` neck-layer call
+    // is the only one wrapped in Minus/Plus).
+    anchor[1] += seat_drop(s);
     // `GetFrontDrawOffset` (`Player.cs:4902-4910`) is part of the shared
     // `vector` in BOTH `_FrontPart` and `_BackPart`: front 13 → −2 x × facing.
     // Applying it to only the front half would misalign the pair.
@@ -5573,11 +5649,17 @@ pub(crate) fn assemble_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec
     ) {
         out.push(onhand);
     }
-    // `:241-245` 30_BladedGlove (the port's 27_HeldItem already draws the
-    // claw item at the hand) then 32_FrontAcc_FrontPart when it does NOT ride
-    // the neck-acc layer.
+    // `:241-243` 30_BladedGlove: the claw item's second, hand-aligned copy
+    // (a no-op for every non-claw held item), then `:244`
+    // 32_FrontAcc_FrontPart when it does NOT ride the neck-acc layer.
+    if let Some(claw) = bladed_glove_layer(s) {
+        out.push(claw);
+    }
     if !front_acc_in_neck_layer(s) {
-        if let Some(front) = front_acc_front_half(s, a) {
+        if let Some(mut front) = front_acc_front_half(s, a) {
+            // `:224`/`:244`: this call sits inside the `TorsoPlus` span; only
+            // the neck-layer call at `:223` is wrapped in Minus/Plus.
+            front.pos[1] += seat_drop(s);
             out.push(front);
         }
     }
