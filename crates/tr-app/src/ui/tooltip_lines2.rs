@@ -397,10 +397,17 @@ pub fn tooltip_name_color(rare: i32, expert: bool, diff: u8, world: &TooltipWorl
     };
     // `:20620-20627` — the diff overrides win over every rarity colour.
     match diff {
-        // `Main.mcColor = new Color(1f, 0.6f, 0f)` (`Main.cs:66765`).
-        1 => [1.0, 0.6, 0.0, 1.0],
+        // `Main.mcColor = new Color(1f, 0.6f, 0f)` (`Main.cs:66765`) — the
+        // `Color(float…)` ctor packs the channel bytes (`(uint)(c*255f)`),
+        // so store the quantised byte, as the `-13` arm above does.
+        1 => [1.0, (0.6f32 * 255.0) as u8 as f32 / 255.0, 0.0, 1.0],
         // `Main.hcColor = new Color(1f, 0.15f, 0.1f)` (`:66766`).
-        2 => [1.0, 0.15, 0.1, 1.0],
+        2 => [
+            1.0,
+            (0.15f32 * 255.0) as u8 as f32 / 255.0,
+            (0.1f32 * 255.0) as u8 as f32 / 255.0,
+            1.0,
+        ],
         _ => base,
     }
 }
@@ -578,10 +585,13 @@ pub fn append_second_half(
             ));
         }
     } else if let Some(p) = player {
+        // `Main.cs:21281` — `ArmorSetBonus.QueryContext` reads
+        // `player.GetEffectiveArmor(0..2)` (`ArmorSetBonus.cs:20-24`), so a
+        // loadout-shared set piece counts as worn.
         let (head, body, legs) = (
-            p.equipped[0] as i32,
-            p.equipped[1] as i32,
-            p.equipped[2] as i32,
+            p.get_effective_armor(0).0.kind as i32,
+            p.get_effective_armor(1).0.kind as i32,
+            p.get_effective_armor(2).0.kind as i32,
         );
         if let Some((row, result)) =
             crate::armor_sets::best_worn_set(kind as i32, head, body, legs)

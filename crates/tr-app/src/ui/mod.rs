@@ -2276,8 +2276,12 @@ pub fn draw_hud(
     };
     // `Main.LocalPlayer.inventory[Main.LocalPlayer.selectedItem].crit` — the
     // held item's own crit, which the tooltip's crit row subtracts
-    // (`Main.cs:20701`).
-    let held_crit = crate::registry::get(inventory[selected].kind).map_or(0, |d| d.crit);
+    // (`Main.cs:20701`). The instance field already carries the prefix's
+    // `crt` (`Item.Prefix`, `Item.cs:584`), so apply the held slot's prefix
+    // to the fresh `SetDefaults` row.
+    let held_crit = crate::registry::get(inventory[selected].kind).map_or(0, |d| {
+        crate::prefix::prefixed_stats_of(d, inventory[selected].prefix).crit
+    });
     // The journey grid's hovered cell (`UICreativeItemGrid.cs:22-29`): the
     // freshly-defaulted item becomes `Main.HoverItem` — it beats the panel
     // hover (the grid draws after the inventory). Its tooltip context is the
