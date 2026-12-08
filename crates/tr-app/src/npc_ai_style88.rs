@@ -101,7 +101,14 @@
 //!   [`Style88Env::brood_count`] — the sim supplies it from the
 //!   pool (the style75 host-scan precedent).
 //! * The egg spawn is a REQUEST ([`Style88Outcome::egg_spawn`]) —
-//!   the sim's `NewNPC` drain owns the slot + `netUpdate`.
+//!   the sim's `NewNPC` drain owns the slot. The C#
+//!   `Main.npc[num1254].netUpdate = true` (`:38320`) rides
+//!   [`Style88Outcome::egg_spawn_net_update`]; the current
+//!   `wants_sphere` drain does not read it yet (the wiring gap is
+//!   that drain in `npc.rs`, outside this module). The C#
+//!   `Start = base.whoAmI` 5th argument is a fixed-slot scan hint
+//!   (`GetAvailableNPCSlot`, `NPC.cs:80797-80828`) with no port
+//!   analogue: the sim appends into a compacted vec.
 //! * The `damage` writes ride [`Style88Outcome::damage`] (the
 //!   port's `damage_override` seam); `defDamage` is the 80 row.
 //! * The gravity-off flight integrates raw (the caller's movement
@@ -184,8 +191,17 @@ pub struct Style88Outcome {
     /// scalings — the port's `damage_override` seam.
     pub damage: i32,
     /// The state-4.2 egg spawn request: the tile site (the C#
-    /// `NewNPC(..., x*16+8, y*16, 478, whoAmI)`, `:38319`).
+    /// `NewNPC(..., x*16+8, y*16, 478, whoAmI)`, `:38319`). The C#
+    /// `whoAmI` fifth argument is `Start`, the `GetAvailableNPCSlot`
+    /// scan hint (`NPC.cs:80797-80828`), NOT a parent link; the port's
+    /// sim appends into a compacted vec, so the hint has no analogue.
     pub egg_spawn: Option<(i32, i32)>,
+    /// The C# `Main.npc[num1254].netUpdate = true` (`:38320`) — the
+    /// spawned egg's client-sync flag. The sim's spawn drain must stamp
+    /// it on the new NPC; the arm only carries the fact (the
+    /// `wants_sphere` drain does not read it yet — that wiring lives in
+    /// `npc.rs`, outside this module).
+    pub egg_spawn_net_update: bool,
 }
 
 /// `(float)Math.Sqrt(x*x + y*y)` — XNA `Vector2.Length()` (the
@@ -700,8 +716,11 @@ pub fn style88_step(npc: &mut Npc, env: &mut Style88Env<'_>) -> Style88Outcome {
             }
             npc.ai[3] += 1.0;
             if npc.ai[3] == num1253 as f32 {
-                // `:38319-38320` — the egg 478 spawn request.
+                // `:38319-38320` — the egg 478 spawn request plus its
+                // `netUpdate`. The C# `Start = base.whoAmI` scan hint
+                // has no port analogue (the sim appends instead).
                 out.egg_spawn = Some((num1249 * 16 + 8, num1250 * 16));
+                out.egg_spawn_net_update = true;
             } else if npc.ai[3] == (num1253 * 2) as f32 {
                 npc.ai[0] = 0.0;
                 npc.ai[1] = 0.0;
