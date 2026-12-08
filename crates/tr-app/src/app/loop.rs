@@ -632,6 +632,14 @@ impl ApplicationHandler for App {
                             self.achievements_scroll_drag = None;
                             self.achievements_back_sounded = false;
                             self.achievements_handle_hover = false;
+                            // `IngameFancyUI.Close` (`IngameFancyUI.cs:162-188`):
+                            // sound 11, then `Main.playerInventory = true` for
+                            // every in-game state that is not UIEmotesMenu /
+                            // UIVirtualKeyboard (`:169-184`).
+                            self.audio.play("Menu_Close");
+                            if self.menu.is_none() && self.front.is_none() {
+                                self.inventory_open = true;
+                            }
                             return;
                         }
                         if self.menu.is_some() {
@@ -928,6 +936,15 @@ impl ApplicationHandler for App {
                     // `Player.cs:25190-25197`: while the map is fullscreen the wheel
                     // zooms it instead of cycling the hotbar.
                     self.map_wheel_zoom(d);
+                } else if self.capture.interface.active {
+                    // `Player.cs:25199-25202`: Camera mode owns the wheel
+                    // (`CaptureManager.Instance.Scrolling()` →
+                    // `CaptureInterface.Scrolling`, `CaptureInterface.cs:1510-1531`);
+                    // the interface cycles its mode and plays sound 12 on a
+                    // change. The port's `d` is in notches, the C# delta / 120.
+                    if self.capture.scrolling(d.round() as i32 * 120) {
+                        self.audio.play_menu("Menu_Tick");
+                    }
                 } else {
                     let step = d.round() as i32;
                     // The UI-element scroll surfaces are the elements the
@@ -1669,6 +1686,11 @@ impl App {
         if self.selection.select(self.selected, slot, false) {
             self.audio.play_menu("Menu_Tick");
         }
+        // `Player.cs:25179-25182`: a hotbar digit that latched `num7 >= 0`
+        // drops the active capture interface in the same update.
+        if self.capture.interface.active {
+            self.capture.interface.active = false;
+        }
     }
 
     /// The chat keyboard chain — `DoUpdate_Enter_ToggleChat` +
@@ -1920,6 +1942,9 @@ impl App {
             && !self.capture.interface.active
             && !self.achievements_open
             && !self.bestiary_open
+            && !self.emotes.menu_open
+            && !self.debug_commands_open
+            && !self.debug_loadouts_open
             && !self.keys.contains(&KeyCode::Escape)
             && !self.keys.contains(&KeyCode::AltLeft)
             && !self.keys.contains(&KeyCode::AltRight)
@@ -2439,6 +2464,14 @@ impl App {
                 } else if self.bestiary_open {
                     self.bestiary_open = false;
                     self.bestiary_selected = None;
+                    // `Player.ToggleInv`'s fancy arm (`Player.cs:4997-4999`)
+                    // runs `IngameFancyUI.Close`, which plays sound 11 and
+                    // re-opens `Main.playerInventory` for the bestiary (not
+                    // UIEmotesMenu/UIVirtualKeyboard, `IngameFancyUI.cs:169-184`).
+                    self.audio.play("Menu_Close");
+                    if self.menu.is_none() && self.front.is_none() {
+                        self.inventory_open = true;
+                    }
                 } else if self.debug_commands_open {
                     // The overlay's Escape closes it (`IngameFancyUI`'s
                     // GoBack — the port's Escape stand-in, the achievements
@@ -2448,6 +2481,10 @@ impl App {
                     self.close_debug_loadouts();
                 } else if self.emotes.menu_open {
                     self.emotes.close();
+                    // `IngameFancyUI.Close` (`:162-188`) plays sound 11 for
+                    // every non-quiet close; UIEmotesMenu leaves
+                    // `Main.playerInventory` untouched (`:176-179`).
+                    self.audio.play("Menu_Close");
                 } else if self.capture.interface.active {
                     // `Player.ToggleInv`'s capture arm (`Player.cs:5001-5004`):
                     // `CaptureManager.Instance.Active = false` — no sound, no
