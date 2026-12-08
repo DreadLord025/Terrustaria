@@ -1776,7 +1776,8 @@ fn spike_type_cell(world: &mut World, x: i32, y: i32) {
     if !in_world(world, x, y, 0) {
         return;
     }
-    world.tiles[world.index(x, y)].kind = 232;
+    let i = world.index(x, y);
+    world.tiles[i].kind = 232;
 }
 
 /// The alternating neighbour spike write (`WorldGen.cs:34120-34136` /
