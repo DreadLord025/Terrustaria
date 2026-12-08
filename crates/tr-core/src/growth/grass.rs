@@ -147,19 +147,34 @@ pub fn update_world_grass_growth(
             }
         }
     }
-    // W4-g17 wiring — the mushroom-grass tree arm (`:74499-74507`,
-    // `case 70`): the cattail roll above the liquid (`PlaceCatTail` is
-    // the decoration lane's — parked), then `genRand.Next(250) == 0 &&
-    // TryGrowingTreeByType(5, i, j) && PlayerLOS(i, j)` queues the
-    // `TreeGrowFXCheck(i, j - 1)`. The kind-5 growth rides the settings
-    // profile (`grow_tree` — the vanilla `GrowTree` port); the C#
-    // `TryGrowingTreeByType(5, ..)` resolves to the same `GrowTree`
-    // (`:30373-30377`). The `&&` chain draws only when the earlier
-    // gates pass.
-    if t.kind == 70 && rng.next_max(250) == 0 {
-        let grew = super::trees::grow_tree(world, i, j, rng);
-        if grew && crate::tree::player_los(i, j, fx_ctx.players) {
-            fx.push((i, j - 1));
+    // The tail switch (`:74414-74507`, [`super::underground_tail`]). Case 60
+    // (jungle grass) was the entirely missing arm: the `Next(25)` plant roll
+    // and the Plantera bulb 238 / life fruit 236 / jungle rose 233 ladder.
+    // `underground_grass_tail` implements it; `flag` is its `:74418` gate.
+    if kind == 60 {
+        super::underground_tail::underground_grass_tail(
+            world,
+            i,
+            j,
+            min_j,
+            kind as u16,
+            flag,
+            rng,
+        );
+    } else if kind == 70 {
+        // `:74497-74501` — the liquid-above cattail, BEFORE the `Next(250)`
+        // tree roll. The tree arm stays inline because it feeds `fx`.
+        if world.tile(i, j - 1).is_some_and(|t| t.liquid > 0) {
+            let _ = super::underground_tail::place_cat_tail(world, i, j - 1);
+        }
+        // W4-g17 wiring — the mushroom-grass tree arm (`:74499-74507`): the
+        // `genRand.Next(250) == 0 && TryGrowingTreeByType(5, i, j) &&
+        // PlayerLOS(i, j)` chain queues the `TreeGrowFXCheck(i, j - 1)`.
+        if rng.next_max(250) == 0 {
+            let grew = super::trees::grow_tree(world, i, j, rng);
+            if grew && crate::tree::player_los(i, j, fx_ctx.players) {
+                fx.push((i, j - 1));
+            }
         }
     }
 }
@@ -213,7 +228,10 @@ pub(crate) fn use_block_colors(world: &mut World, x: i32, y: i32, color: BlockCo
 /// passes and the frozen unit fixtures call this; the runtime growth path
 /// uses [`spread_grass_colored`]).
 pub fn spread_grass(world: &mut World, i: i32, j: i32, dirt: u16, grass: u16) {
-    spread_grass_impl(world, i, j, dirt, grass, None);
+    // The C# default `repeat: true` and the generation-time flag: the two
+    // worldgen callers (`not_the_bees.rs`, `spider_gem_moss.rs`) recurse.
+    let mut grass_spread = 0i32;
+    spread_grass_impl(world, i, j, dirt, grass, None, true, true, &mut grass_spread);
 }
 
 /// [`spread_grass`] with the C# runtime tail: `SquareTileFrame(i, j)` after
@@ -227,7 +245,10 @@ pub(crate) fn spread_grass_colored(
     color: BlockColor,
     _rng: &mut crate::UnifiedRandom,
 ) {
-    spread_grass_impl(world, i, j, dirt, grass, Some(color));
+    // The runtime arm is `repeat: false` and not generation-time
+    // (`:74391,74400` pass `repeat: false`).
+    let mut grass_spread = 0i32;
+    spread_grass_impl(world, i, j, dirt, grass, Some(color), false, false, &mut grass_spread);
 }
 
 fn spread_grass_impl(
@@ -237,6 +258,9 @@ fn spread_grass_impl(
     dirt: u16,
     grass: u16,
     color: Option<BlockColor>,
+    generating: bool,
+    repeat: bool,
+    grass_spread: &mut i32,
 ) {
     // `!InWorld(i, j, 10)` (`:75150`).
     if i < 10 || j < 10 || i >= world.width as i32 - 10 || j >= world.height as i32 - 10 {
@@ -258,8 +282,18 @@ fn spread_grass_impl(
     // `:75162` closes the else-if with `&& !WorldGen.growGrassUnderground`:
     // the not-the-bees / remix loops raise that flag so plain grass may
     // convert dirt below the surface line (C2-16).
-    if !world.grow_grass_underground
-        && !matches!(grass, 23 | 199 | 661 | 662)
+    // The surface rule (`:75154-75165`): the C# `else if` is
+    // `(isGeneratingOrLoadingWorld || grass ∉ {199,23,661,662})
+    //  && (j >= worldSurface && dirt == 0) && !growGrassUnderground`.
+    // The generation-time 23/199 branch above it (`:75154-75161`, the
+    // beach/centre exclusion) is not modelled: no port worldgen caller
+    // spreads 23/199, and this entry carries no `isGenerating` flag — the
+    // branch would refuse any fixture (`beachDistance` 380). Generation-time
+    // 23/199 therefore keeps the previous surface-rule-exempt behaviour.
+    let gen_infection = generating && matches!(grass, 23 | 199);
+    if !gen_infection
+        && (generating || !matches!(grass, 23 | 199 | 661 | 662))
+        && !world.grow_grass_underground
         && dirt == 0
         && j as f64 >= world.world_surface
     {
@@ -369,6 +403,30 @@ fn spread_grass_impl(
     // converted cell inherits the spread source's paint + coatings.
     if let Some(color) = color {
         use_block_colors(world, i, j, color);
+    }
+    // The `repeat` recursion (`:75238-75252`): after the spread, re-run
+    // `SpreadGrass` over the same 3x3 for every neighbour still of type
+    // `dirt`, bounded by `grassSpread < 1000`. The C# recursive call uses the
+    // defaults (`color: default` / `repeat: true`).
+    if repeat {
+        for m in (i - 1)..=(i + 1) {
+            for n in (j - 1)..=(j + 1) {
+                let (u_active, u_kind) = match world.tile(m, n) {
+                    Some(u) => (u.active(), u.kind),
+                    None => continue,
+                };
+                if !u_active || u_kind != dirt {
+                    continue;
+                }
+                if *grass_spread < 1000 {
+                    *grass_spread += 1;
+                    spread_grass_impl(
+                        world, m, n, dirt, grass, None, generating, true, grass_spread,
+                    );
+                    *grass_spread -= 1;
+                }
+            }
+        }
     }
 }
 
@@ -944,14 +1002,16 @@ pub fn spread_grass_walls(
     let hallow =
         SPREADS_HALLOW_WALLS.contains(&wall) || (active && SPREADS_HALLOW.contains(&kind));
     // `(conversion type, the neighbour wall gate, the source set)`: the
-    // crimson arm's family is the 63-68 band, the corruption arm's is
-    // 63/65/66/68 (`:74959-74962`) and the hallow arm's the 63-68 band.
+    // crimson and corruption arms accept any natural wall in the 63..=68 band
+    // (`:74900-74906` / `:74927-74933`), while the hallow arm accepts only
+    // 63/65/66/68 (`:74957-74961` — the C# `(wall != 63 && != 65 && != 66 &&
+    // != 68)` chain).
     let arm: Option<(u8, &[u16], &[u16])> = if crimson {
         Some((4, &[63, 64, 65, 66, 67, 68], &crimson_set_slice()))
     } else if corrupt {
-        Some((1, &[63, 65, 66, 68], &corrupt_set_slice()))
+        Some((1, &[63, 64, 65, 66, 67, 68], &corrupt_set_slice()))
     } else if hallow {
-        Some((2, &[63, 64, 65, 66, 67, 68], &hallow_set_slice()))
+        Some((2, &[63, 65, 66, 68], &hallow_set_slice()))
     } else {
         None
     };
@@ -978,6 +1038,9 @@ pub fn spread_grass_walls(
     };
     let idx = world.index(x, y);
     world.tiles[idx].wall = new;
+    // `Convert_ActuallyConvertWall` ends with `WorldGen.SquareWallFrame(x, y)`
+    // (`:56340`) — the port's wall reframe superset.
+    crate::framing::reframe_area(world, x, y, 1, false);
 }
 
 /// `WorldGen.SpreadDesertWalls` (`WorldGen.cs:74984-75123`): the desert walls
@@ -1067,6 +1130,9 @@ pub fn spread_desert_walls(
     }
     let idx = world.index(x, y);
     world.tiles[idx].wall = new;
+    // `Convert_ActuallyConvertWall`'s `WorldGen.SquareWallFrame(x, y)`
+    // (`:56340`), via `Convert(..., tiles:false)`.
+    crate::framing::reframe_area(world, x, y, 1, false);
 }
 
 #[cfg(test)]

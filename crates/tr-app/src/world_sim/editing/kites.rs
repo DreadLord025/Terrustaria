@@ -86,7 +86,13 @@ pub(super) fn kite_use_refused(app: &App, held: ItemSlot) -> bool {
     app.projectiles.slots().iter().any(|p| {
         p.active
             && p.owner == app.local_id as u8
-            && KITE_KINDS.contains(&p.kind)
+            // `Projectile.cs:53466-53472`: `CheckUsability` clears usability
+            // for ANY `aiStyle == 160` same-owner projectile (the C# has no
+            // kind set). `KITE_KINDS` is the exact current 24-kind aiStyle-160
+            // set, kept as the fallback for rows the port's data table may not
+            // carry yet.
+            && (crate::projectile::proj_data(p.kind).is_some_and(|d| d.ai_style == 160)
+                || KITE_KINDS.contains(&p.kind))
     })
 }
 
@@ -359,7 +365,13 @@ pub(super) fn kite_launch(app: &mut App, held: ItemSlot, world_pos: Vec2) -> boo
         raw as i32, kb, 0.0, 0.0,
     );
     if slot.is_some() && windy {
-        let _ = app.achievements.notify_custom("Use");
+        // `Player.cs:49458-49460` -> `AchievementsHelper.HandleSpecialEvent(17)`
+        // -> `GetCondition("FLY_A_KITE_ON_A_WINDY_DAY", "Use").Complete()`.
+        // `notify_custom("Use")` broadcast the key to NINE rows (B1); target
+        // the single kite achievement instead.
+        let _ = app
+            .achievements
+            .complete_condition("FLY_A_KITE_ON_A_WINDY_DAY", "Use");
     }
     slot.is_some()
 }

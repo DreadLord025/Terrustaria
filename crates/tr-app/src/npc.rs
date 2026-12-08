@@ -18074,12 +18074,15 @@ impl Npc {
                     self.frame = (self.frame + 1) % count;
                 }
             }
+            // The Goblin Summoner: `FindFrame` case 471's ai[3] phase
+            // machine (`NPC.cs:75532-75617`) — the shadowflame bands /
+            // the summoning row-16 pin / the grounded walk / the air
+            // row 1. The v1 free strip never pinned those rows; the
+            // extra9 machine (line-faithful) now runs live.
             NpcKind::GoblinSummoner => {
-                self.frame_counter += (self.vx != 0.0) as i32 as f32 + 0.6;
-                if self.frame_counter >= 8.0 {
-                    self.frame_counter = 0.0;
-                    self.frame = (self.frame + 1) % 20;
-                }
+                self.find_frame_extra9_dispatch(
+                    crate::npc_findframe_extra9::FindFrameExtra9Kind::GoblinSummoner,
+                );
             }
             // The hungry (3 frames) / the leech segments (1).
             // Case 115 — the Hungry (`NPC.cs:74995-75017`): the 3-row
@@ -20126,12 +20129,21 @@ impl Npc {
                     self.frame = 1;
                 }
             }
-            NpcKind::Fritz
-            | NpcKind::Nailhead => {
+            NpcKind::Fritz => {
                 // The humanoid-group walk (`NPC.cs:68610-68613`'s case list
                 // carries 453/460/462/463): the town machine over the kind's
                 // own `npcFrameCount` strip.
                 self.humanoid_town_frame();
+            }
+            NpcKind::Nailhead => {
+                // `FindFrame` case 463 (`NPC.cs:68613`) rides the shared
+                // humanoid fighter body (`:68647-69655`): the ground flip,
+                // the 16-row walk and the air row 1. The d40
+                // `humanoid_town_frame` stand-in wrote no `spriteDirection`
+                // and had no airborne arm; the extra9 machine has both.
+                self.find_frame_extra9_dispatch(
+                    crate::npc_findframe_extra9::FindFrameExtra9Kind::Nailhead,
+                );
             }
             NpcKind::CrimsonBunny => {
                 // `FindFrame` case 464 (`NPC.cs:76855-76904`, the 443 bunny
@@ -20186,9 +20198,24 @@ impl Npc {
                     self.frame = 3;
                 }
             }
-            NpcKind::DeadlySphere
-            | NpcKind::ShadowFlameApparition => {
-                self.frame = 0;
+            // The Deadly Sphere: `FindFrame` case 467's two-phase
+            // wind-up/wind-down strip (`NPC.cs:75069-75102`). The d40
+            // row-0 stub never animated; the extra9 machine is
+            // line-faithful (the >4 step, the row-6 hold and the
+            // down-leg clamp-then-decrement).
+            NpcKind::DeadlySphere => {
+                self.find_frame_extra9_dispatch(
+                    crate::npc_findframe_extra9::FindFrameExtra9Kind::DeadlySphere,
+                );
+            }
+            // The Shadowflame Apparition: `FindFrame` case 472
+            // (`NPC.cs:71369-71397`) — the vx-sign direction write, the
+            // direction-folded atan2 tilt and the 6-row flap. The d40
+            // stub wrote nothing.
+            NpcKind::ShadowFlameApparition => {
+                self.find_frame_extra9_dispatch(
+                    crate::npc_findframe_extra9::FindFrameExtra9Kind::ShadowFlameApparition,
+                );
             }
             NpcKind::DrManFly => {
                 // `FindFrame` case 468 (`NPC.cs:71516-71577`): the grounded
@@ -57306,6 +57333,37 @@ mod w4_c7_seal_roster_tests {
 
 
 impl Npc {
+    /// The extra9 `FindFrame` machines (`npc_findframe_extra9.rs`) now
+    /// dispatched live: the 463 Nailhead fighter walk (`NPC.cs:68613`),
+    /// the 467 DeadlySphere wind-up/down (`:75069-75102`), the 471
+    /// GoblinSummoner ai[3] bands (`:75532-75617`) and the 472
+    /// ShadowFlameApparition tilt (`:71369-71397`). Every field the
+    /// arms read or write is copied in/out (`FrameState`).
+    fn find_frame_extra9_dispatch(
+        &mut self,
+        kind: crate::npc_findframe_extra9::FindFrameExtra9Kind,
+    ) {
+        let mut s = crate::npc_findframe_extra9::FrameState {
+            row: self.frame,
+            counter: self.frame_counter,
+            sprite_dir: self.sprite_dir,
+            rotation: self.rotation,
+            direction: self.facing,
+        };
+        let i = crate::npc_findframe_extra9::FrameInput {
+            vx: self.vx,
+            vy: self.vy,
+            direction: self.facing,
+            ai: self.ai,
+        };
+        crate::npc_findframe_extra9::find_frame_extra9(kind, &mut s, &i);
+        self.frame = s.row;
+        self.frame_counter = s.counter;
+        self.sprite_dir = s.sprite_dir;
+        self.rotation = s.rotation;
+        self.facing = s.direction;
+    }
+
     // RESTORE-5a: world-free find_frame bridges, verbatim HEAD arms.
     fn find_frame_extra_bridges(&mut self) {
         match self.kind {

@@ -485,7 +485,6 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                     // enemy-delay clock gates the monster suck too.
                     let mut drop = items[i].clone();
                     if expert_mode && drop.enemy_grab_delay_time == 0 {
-                        let coin_copper = registry::coin_value(kind) * drop.count as u64;
                         // The C# walks Main.npc in index order and processes
                         // EVERY intersecting NPC (no break, `:1121-1200`);
                         // the port's compacted list keeps the same order.
@@ -493,6 +492,11 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                         let dsz = crate::item::SIZE as i32;
                         let mut n_idx = 0;
                         while n_idx < app.npcs.len() && drop.count > 0 {
+                            // `:1128,1142` — the C# recomputes the budget
+                            // `num = this.stack * num2` from the CURRENT
+                            // remaining stack each NPC (B3), so the gate below
+                            // sees the post-share remainder.
+                            let coin_copper = registry::coin_value(kind) * drop.count as u64;
                             let eligible = {
                                 let n = &app.npcs[n_idx];
                                 let (nw, nh) = n.size();
@@ -856,46 +860,17 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
             // The port's host owns every drop in SP (the map is empty);
             // the MP reservation lives in `net_reserved` (the same read
             // the grab gate above uses).
-            // The port's host owns every drop in SP (the map is empty); an
-            // MP stream (a non-empty `net_reserved`) defaults an absent slot
-            // to the C# 255 (nobody) — also "not us". Both read as
-            // `playerIndex != Main.myPlayer` at `:683`/`:159`.
+            // The port's host owns every drop in SP (the map is empty); in MP
+            // the `ItemOwner` encoding makes an ABSENT key the C# 255
+            // (unreserved) state, and a `who` of 255 is unreserved too. Both
+            // read as `playerIndex != Main.myPlayer` at `:683`/`:159`.
             let reserved_elsewhere = match app.net_reserved.get(&(i as i16)) {
                 Some((who, _)) => *who != app.local_id as u8 && *who != 255,
-                None => !app.net_reserved.is_empty(),
+                // The client `ItemOwner` handler removes the entry when
+                // `reserved_for == 255` (`netglue.rs:6001-6004`), so an absent
+                // key is the UNRESERVED state (`TryGetValue` miss == 255).
+                None => false,
             };
-            // `WorldItem.CheckLavaDeath`'s voodoo arm (`WorldItem.cs:418-421`,
-            // `:681-763`): the doll in lava is consumed and the sacrifice
-            // runs (the resolve rides the post-tick pass — the closure holds
-            // the items borrow).
-            if drop.kind == 267 && !reserved_elsewhere {
-                let tx = (drop.center().x / TILE_PX) as i32;
-                let ty = (drop.center().y / TILE_PX) as i32;
-                let in_lava = world.tile(tx, ty).is_some_and(|t| {
-                    t.liquid > 0 && t.liquid_kind() == tr_core::tile::LiquidKind::Lava
-                });
-                if in_lava {
-                    voodoo = Some((drop.center(), drop.count));
-                    items.swap_remove(i);
-                    continue;
-                }
-            }
-            // `CheckLavaDeath`'s non-doll arm (`WorldItem.cs:688-698`): the
-            // `rare 0/-1` drops burn unless the item rides
-            // `ItemID.Sets.IsLavaImmuneRegardlessOfRarity` (the 18-row set,
-            // `ItemID.cs`'s `CreateBoolSet(false, 318, 312, 173, ...)`).
-            let lava_immune = LAVA_IMMUNE.contains(&drop.kind);
-            let rare = registry::get(drop.kind).map(|d| d.rare).unwrap_or(0);
-            let tx = (drop.center().x / TILE_PX) as i32;
-            let ty = (drop.center().y / TILE_PX) as i32;
-            let in_lava = world.tile(tx, ty).is_some_and(|t| {
-                t.liquid > 0 && t.liquid_kind() == tr_core::tile::LiquidKind::Lava
-            });
-            if in_lava && !reserved_elsewhere && (rare == 0 || rare == -1) && !lava_immune {
-                // `TurnToAirAndSync` — the drop vanishes.
-                items.swap_remove(i);
-                continue;
-            }
             let was_grabbed = drop.being_grabbed;
             // W4-g15 lane 5 — `TryFillBucket` (`WorldItem.cs:399-402`,
             // `:548-571`): an empty bucket (205) resting in the rain on a
@@ -1020,6 +995,28 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
             // the 3822 DD2 despawn, AFTER MoveInWorld and BEFORE the visual
             // effects. A fired burn airs the drop out (`TurnToAirAndSync`).
             if !was_grabbed {
+                // `WorldItem.cs:418-421` — `if (base.lavaWet) this.CheckLavaDeath()`
+                // runs AFTER MoveInWorld (the full-box `lava_wet` latch set by
+                // the probe) and BEFORE CheckInWorld / DespawnIfMeetingConditions.
+                // The check itself gates on the reservation and air (`:683-685`).
+                if drop.lava_wet && !reserved_elsewhere {
+                    if drop.kind == 267 {
+                        // `:681-697` — `VoodooDollLavaDeath` (the resolve rides
+                        // the post-tick pass — the closure holds the items borrow).
+                        voodoo = Some((drop.center(), drop.count));
+                        items.swap_remove(i);
+                        continue;
+                    }
+                    // `:688-698`: the `rare 0/-1` drops burn unless the item
+                    // rides `ItemID.Sets.IsLavaImmuneRegardlessOfRarity`.
+                    let lava_immune = LAVA_IMMUNE.contains(&drop.kind);
+                    let rare = registry::get(drop.kind).map(|d| d.rare).unwrap_or(0);
+                    if (rare == 0 || rare == -1) && !lava_immune {
+                        // `TurnToAirAndSync` — the drop vanishes.
+                        items.swap_remove(i);
+                        continue;
+                    }
+                }
                 let burned = {
                     let mut s = crate::item_dust::DustSink {
                         rng: app.rngs.stream(crate::app::RngKey::UpdateItems),
@@ -1245,7 +1242,8 @@ fn try_granting_make_a_wish_set(app: &mut App) {
         // `shimmerWet` the shimmer-liquid flag; a coin in shimmer is refused.
         let reserved_elsewhere = match app.net_reserved.get(&(i as i16)) {
             Some((who, _)) => *who != app.local_id as u8 && *who != 255,
-            None => !app.net_reserved.is_empty(),
+            // An absent entry is the unreserved state (see the physics pass).
+            None => false,
         };
         if reserved_elsewhere
             || !drop.wet
@@ -1482,22 +1480,26 @@ fn spawn_item_drop_at(
     pos: Vec2,
     x_bias: f32,
 ) {
-    let r1 = rng.next_float();
-    let r2 = rng.next_float();
-    let r3 = rng.next_float();
     // `Item.NewItem`'s `prefix: -1` on the tile/pot loot calls
     // (`WorldGen.cs:54248+`): the natural roll. Non-prefixable kinds draw
-    // nothing (`Prefix(-1)`'s `CanHavePrefixes` gate).
+    // nothing (`Prefix(-1)`'s `CanHavePrefixes` gate). `Item.Prefix` runs
+    // BEFORE the velocity scatter (`Item.cs:49730` vs `:49749-49750`).
     let prefix = crate::prefix::roll_prefix(kind, -1, rng);
+    // `Item.cs:49749-49750`: the default scatter is TWO integer `Main.rand`
+    // draws on the 0.1 lattice (X ∈ [-3.0, 3.0], Y ∈ [-4.0, -1.6]) — the same
+    // model the heart scatter uses (`npcs.rs:14005-14009`). The old 3-float
+    // triplet (r1/r2/r3 + a phantom `phase`) is superseded.
+    let vel_x = rng.next_range(-30, 31) as f32 * 0.1;
+    let vel_y = rng.next_range(-40, -15) as f32 * 0.1;
     let drop = ItemDrop::new(
         kind,
         count.max(1),
         prefix,
         pos.x + x_bias,
         pos.y,
-        (r1 * 2.0 - 1.0) * 1.4,
-        -2.2 - r2 * 1.2,
-        r3 * std::f32::consts::TAU,
+        vel_x,
+        vel_y,
+        0.0,
     );
     items.push(drop);
     if items.len() > 300 {
