@@ -3909,7 +3909,20 @@ impl App {
     /// (`:41574-41578`) fires when a chest opens, the shop closes (the port's
     /// collapsed `talkNPC == -1`/`npcShop != 0` pair — the menu rides beside
     /// the Tinkerer shop), or the crafting panel opens.
+    ///
+    /// The `Main.reforgeCooldown` decrement (`Main.cs:17121-17124`) rides this
+    /// frame head too: the C# ticks it above the pause gate, so it must run
+    /// for a paused (auto-paused inventory) menu as well.
     pub(crate) fn update_reforge_menu(&mut self) {
+        // `Main.reforgeCooldown`'s pre-pause decrement (`Main.cs:17121-17124`):
+        // once per game update, ABOVE the pause gate, so an auto-paused
+        // inventory/reforge menu still counts the 60-tick top-tier lockout
+        // down. Placed before the `in_reforge_menu` early return so a closed
+        // menu keeps ticking it too (vanilla is unconditional). Mirrors the
+        // `team_cooldown` frame-head countdown (`frame.rs:215`).
+        if self.reforge_cooldown > 0 {
+            self.reforge_cooldown -= 1;
+        }
         if !self.in_reforge_menu {
             return;
         }
