@@ -87,13 +87,18 @@
 //! `NPC.cs:74681-74692`: `spriteDirection = direction`; the counter
 //! increments, wraps at 16, and the row is `(int)(counter / 4)` over
 //! the 4-row sheet (`Main.npcFrameCount[542..545] = 4`, `Main.cs:67138`
-//! — the 540-549 row `7, 13, 4, 4, 4, 4, …`). [`shark_find_frame`]
-//! ports it as the pure pair function (the style73 convention).
+//! — the 540-549 row `7, 13, 4, 4, 4, 4, …`). The live machine is
+//! `npc_findframe_extra10` (`FindFrameExtra10Kind::SandShark`);
+//! `shark_find_frame` only adapts that arm to the `(row, counter)` pair
+//! the in-file witness uses.
 #![allow(dead_code)] // wiring deferred — the kind + dispatch arm land with the roster wave
 
 use crate::bow_launch::safe_normalize;
 use crate::npc::Npc;
-use crate::npc_target::{target_closest, TargetCandidate};
+use crate::npc_findframe_extra10::{
+    FindFrameExtra10Kind, FrameInput, FrameState, find_frame_extra10,
+};
+use crate::npc_target::{NO_TARGET, TargetCandidate, target_closest};
 use glam::Vec2;
 use tr_core::tiledata::{
     SET_CONVERSION_HARDENED_SAND, SET_CONVERSION_SAND, SET_CONVERSION_SANDSTONE,
@@ -254,14 +259,17 @@ fn tile_of(v: Vec2) -> (i32, i32) {
     (v.x as i32 >> 4, v.y as i32 >> 4)
 }
 
-/// The target slot's candidate — the style16 `target_of` fallback.
+/// The target slot's candidate — the style16 `target_of` fallback. The C#
+/// reads the fixed 256-slot `Main.player` array (`:40555`), so an empty or
+/// short port slice reads the inactive dummy slot [`NO_TARGET`] instead of
+/// indexing `players[0]` (the `npc_target` seam).
 fn target_of<'a>(npc: &Npc, players: &'a [TargetCandidate]) -> &'a TargetCandidate {
     let i = if npc.target >= 0 && (npc.target as usize) < players.len() {
         npc.target as usize
     } else {
         0
     };
-    &players[i]
+    players.get(i).unwrap_or(&NO_TARGET)
 }
 
 /// One fixed step of the aiStyle-103 arm (`NPC.cs:40543-40723`), in C#
@@ -272,7 +280,7 @@ pub fn style103_step(npc: &mut Npc, env: &Style103Env<'_>) -> Style103Outcome {
     let mut out = Style103Outcome::default();
     let (w, h) = npc.size();
     // `:40545-40548` — the unset facing picks a target first.
-    if npc.facing == 0 && !env.players.is_empty() {
+    if npc.facing == 0 {
         target_closest(npc, env.world, env.players, true, 103, env.ticker);
     }
     // `:40549-40551` — the sand gate. The C# `|` is NON-short-circuit;
@@ -280,10 +288,8 @@ pub fn style103_step(npc: &mut Npc, env: &Style103Env<'_>) -> Style103Outcome {
     let (cx, cy) = (npc.x + w / 2.0, npc.y + h / 2.0);
     let (tx, ty) = tile_of(Vec2::new(cx, cy));
     let in_sand = sand_at(env.world, tx, ty) || npc.wet; // flag120
-                                                         // `:40553` — the no-face retarget (always runs).
-    if !env.players.is_empty() {
-        target_closest(npc, env.world, env.players, false, 103, env.ticker);
-    }
+    // `:40553` — the no-face retarget (always runs).
+    target_closest(npc, env.world, env.players, false, 103, env.ticker);
     // `:40554` — targetRect.Center: the XNA INTEGER half-extents.
     let r = npc.target_rect;
     let aim = Vec2::new((r.0 + r.2 / 2) as f32, (r.1 + r.3 / 2) as f32);
@@ -329,9 +335,7 @@ pub fn style103_step(npc: &mut Npc, env: &Style103Env<'_>) -> Style103Outcome {
         }
         if chase {
             // `:40596-40616` — the chase accel + caps.
-            if !env.players.is_empty() {
-                target_closest(npc, env.world, env.players, true, 103, env.ticker);
-            }
+            target_closest(npc, env.world, env.players, true, 103, env.ticker);
             npc.vx += npc.facing as f32 * 0.15;
             npc.vy += npc.direction_y as f32 * 0.15;
             if npc.vx > 5.0 {
@@ -427,7 +431,7 @@ pub fn style103_step(npc: &mut Npc, env: &Style103Env<'_>) -> Style103Outcome {
     } else {
         // `:40694-40706` — the grounded crawl.
         if npc.vy == 0.0 {
-            if chase && !env.players.is_empty() {
+            if chase {
                 target_closest(npc, env.world, env.players, true, 103, env.ticker);
             }
             let crawl_cap = 1.0; // num1414
@@ -454,18 +458,24 @@ pub fn style103_step(npc: &mut Npc, env: &Style103Env<'_>) -> Style103Outcome {
     out
 }
 
-/// `NPC.FindFrame` cases 542-545 (`NPC.cs:74681-74692`) — one tick, as
-/// a pure pair function over `(frame_row, frameCounter)` (the style73
-/// convention). The counter wraps at 16; the row is `(int)(counter/4)`
-/// over the 4-row sheet. The `spriteDirection = direction` write is
-/// the caller's (the port's `Npc.sprite_dir`).
-pub fn shark_find_frame(_frame_row: u32, frame_counter: f32) -> (u32, f32) {
-    let mut counter = frame_counter + 1.0; // `this.frameCounter++`
-    if counter >= 16.0 {
-        counter = 0.0;
-    }
-    let row = (counter / 4.0) as u32;
-    (row, counter)
+/// `NPC.FindFrame` cases 542-545 (`NPC.cs:74681-74692`) — a `(frame_row,
+/// frameCounter)` adapter over the live `npc_findframe_extra10` arm
+/// (`FindFrameExtra10Kind::SandShark`), kept for the in-file witness. The
+/// counter wraps at 16; the row is `(int)(counter/4)` over the 4-row sheet.
+/// The `spriteDirection = direction` write is the caller's (the port's
+/// `Npc.sprite_dir`).
+pub fn shark_find_frame(frame_row: u32, frame_counter: f32) -> (u32, f32) {
+    let mut state = FrameState {
+        row: frame_row,
+        counter: frame_counter,
+        ..FrameState::default()
+    };
+    find_frame_extra10(
+        FindFrameExtra10Kind::SandShark,
+        &mut state,
+        &FrameInput::default(),
+    );
+    (state.row, state.counter)
 }
 
 #[cfg(test)]
