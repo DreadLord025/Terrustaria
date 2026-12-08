@@ -691,12 +691,20 @@ fn target_player<'a>(players: &'a [TargetCandidate], target: i32) -> Option<&'a 
     players.get(target_slot(target))
 }
 
-/// `WorldGen.SolidTile` — the active + solid-set test (the port's
-/// `TILE_SOLID` analog, same as the live arm's closure).
+/// `WorldGen.SolidTile(int i, int j, bool noDoors = false)` (`WorldGen.cs:70111`):
+/// active + solid-set, excluding solid-tops (platforms), half-bricks,
+/// slopes and actuated tiles. `noDoors` is false at both walk call sites.
+/// A missing tile reads `false` (the C# `null`/`catch` effective result).
 fn solid_tile(world: &World, x: i32, y: i32) -> bool {
-    world
-        .tile(x, y)
-        .is_some_and(|t| t.active() && tr_core::tiledata::TILE_SOLID.has(t.kind))
+    let Some(t) = world.tile(x, y) else {
+        return false;
+    };
+    t.active()
+        && tr_core::tiledata::TILE_SOLID.has(t.kind)
+        && !tr_core::tiledata::TILE_SOLID_TOP.has(t.kind)
+        && !t.half_brick()
+        && t.slope() == 0
+        && !t.inactive()
 }
 
 /// `Main.tile[x, y].liquid > 0` (`:25746`/`:25801`).
