@@ -13146,6 +13146,9 @@ impl Player {
         self.frost_armor = false;
         self.vanity_rocket_boots = 0;
         self.were_wolf = false;
+        // `Player.cs:18314`: `shimmering = false` — the absorbed state clears
+        // every tick; the buff-353 arm (`buff_frame_wiring.rs`) re-arms it.
+        self.shimmering = false;
         // `Player.cs:18317` moonLordLegs / `:18358` frogLegJumpBoost.
         self.moon_lord_legs = false;
         self.frog_leg_jump_boost = false;
