@@ -1094,8 +1094,8 @@ impl CritterCageAnimator {
     }
 
     /// The penguin loop (`Main.cs:15039-15203`). The 10..11 arm's
-    /// `> 3` wrap check is verbatim dead code (frames 10-11 can never
-    /// exceed 3 in one bump) — kept, with its `Next(3)` roll inside.
+    /// `> 3` wrap check always fires: the bump takes 10/11 to 11/12, so
+    /// its `Next(3)` roll (→ 8 or 10) is live every time.
     fn step_penguin(&mut self, i: usize, rand: &mut UnifiedRandom) {
         let t = &mut self.penguin;
         let f = t.frame[i];
@@ -1177,7 +1177,7 @@ impl CritterCageAnimator {
             t.counter[i] = 0;
             t.frame[i] += 1;
             if t.frame[i] > 3 {
-                // Main.cs:15166 — verbatim (> 3 never fires from 10/11).
+                // Main.cs:15166 — always true: 10/11 bump to 11/12.
                 t.frame[i] = if rand.next_max(3) == 0 { 8 } else { 10 };
             }
         } else if (12..=14).contains(&f) {
