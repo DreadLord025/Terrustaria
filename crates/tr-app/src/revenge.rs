@@ -25,8 +25,10 @@ pub(crate) const ENEMY_BOX: [f32; 2] = [2160.0, 1440.0];
 pub(crate) struct RevengeMarker {
     /// `_location` — the despawn spot, world pixels.
     pub location: Vec2,
-    /// `_npcNetID` (the `RespawnEnemyID` remap is the vanilla pair-table;
-    /// the port carries the kind straight).
+    /// `_npcNetID`. The `RespawnEnemyID` 0 rows never reach here
+    /// (`should_cache`); the variant-to-head remap (8/9 -> 7 …,
+    /// `CoinLossRevengeSystem.cs:353-358`) is still unapplied — the marker
+    /// stores the despawned kind straight (`world_sim/npcs.rs:10149`).
     pub kind: NpcKind,
     /// `_npcHPPercent` — the despawn life percent.
     pub hp_percent: f32,
@@ -106,10 +108,10 @@ pub(crate) fn expiration_addon(coin_value: u64) -> u64 {
     extra + 18_000
 }
 
-/// `RevengeMarker`'s boss exclusion (`CacheEnemy` :347-371's `npc.boss`):
-/// the port's boss kinds (the `NPC.boss` flag rows — the Eye 4, the King
-/// Slime 50, the EoW head 13, the Brain 63, the Queen Bee 43, the
-/// Skeletron 35, the Wall of Flesh 114, the mech trio 125/126/127).
+/// The 8-kind boss proxy the `AnyDanger` / projectile arms use
+/// (`world_sim/npcs.rs:59`, `projectile.rs:16175`). It is NOT `CacheEnemy`'s
+/// gate: `should_cache` reads the per-kind `NPC.boss` table
+/// (`Npc::is_boss_kind`, `npc.rs:3726` — all 21 `SetDefaults` rows).
 pub(crate) const BOSS_KINDS: &[NpcKind] = &[
     NpcKind::EyeOfCthulhu,
     NpcKind::QueenBee,
@@ -124,12 +126,86 @@ pub(crate) const BOSS_KINDS: &[NpcKind] = &[
     NpcKind::EmpressOfLight,
 ];
 
-/// `CoinLossRevengeSystem.CacheEnemy`'s gates (`:347-371`): the bosses and
-/// the sub-10-silver carriers skip; `CheckActive`'s gate (`:78000`) is the
-/// `extraValue > 0` driver. The worm-tail (`realLife != -1`) and the rare
-/// (`rarity > 0`) arms have no port mechanic yet.
+/// `NPCID.Sets.RespawnEnemyID` (`NPCID.cs:10134-10179`), keyed by
+/// `NPC.netID` (`crate::npc::wire_net_id`): the segment/family kinds fold to
+/// their head (8/9 -> 7, 11/12 -> 10, 40/41 -> 39, 96/97 -> 95, 99/100 ->
+/// 98, 88-92 -> 87, 118/119 -> 117, 511/512 -> 510, 514/515 -> 513,
+/// 622/623 -> 621) and the 0 rows (EoW 13/14/15, the Destroyer 134/135/136,
+/// the saucer 392/393/394, the crawltipede 412/413/414, the cultist dragon
+/// 454-459, the pirate ship 491/492) produce no marker at all.
+pub(crate) const RESPAWN_ENEMY_ID: &[(i16, i16)] = &[
+    (492, 0),
+    (491, 0),
+    (394, 0),
+    (393, 0),
+    (392, 0),
+    (13, 0),
+    (14, 0),
+    (15, 0),
+    (412, 0),
+    (413, 0),
+    (414, 0),
+    (134, 0),
+    (135, 0),
+    (136, 0),
+    (454, 0),
+    (455, 0),
+    (456, 0),
+    (457, 0),
+    (458, 0),
+    (459, 0),
+    (8, 7),
+    (9, 7),
+    (11, 10),
+    (12, 10),
+    (40, 39),
+    (41, 39),
+    (96, 95),
+    (97, 95),
+    (99, 98),
+    (100, 98),
+    (88, 87),
+    (89, 87),
+    (90, 87),
+    (91, 87),
+    (92, 87),
+    (118, 117),
+    (119, 117),
+    (514, 513),
+    (515, 513),
+    (511, 510),
+    (512, 510),
+    (622, 621),
+    (623, 621),
+];
+
+/// `CacheEnemy`'s `num = RespawnEnemyID[num]`, `if (num != 0)`
+/// (`CoinLossRevengeSystem.cs:353-358`): the mapped net id (the id itself
+/// when the table has no row), 0 = no marker.
+pub(crate) fn respawn_enemy_id(net_id: i16) -> i16 {
+    RESPAWN_ENEMY_ID
+        .iter()
+        .find(|(k, _)| *k == net_id)
+        .map(|(_, v)| *v)
+        .unwrap_or(net_id)
+}
+
+/// `CoinLossRevengeSystem.CacheEnemy`'s gates (`:347-371`): the bosses
+/// (`npc.boss` — the per-kind `SetDefaults` table, `npc.rs:3726`), the
+/// `RespawnEnemyID` 0 rows and the sub-10-silver carriers skip;
+/// `CheckActive`'s gate (`:78000`) is the `extraValue > 0` driver.
+///
+/// Documented gaps (each needs a caller, not this file): the worm-tail arm
+/// (`realLife != -1` — no `Npc` field), the rare arm (`rarity > 0` — no
+/// field), the four world-edge insets (`Main.leftWorld … :349` — the bounds
+/// are not on `Npc`; `world_sim/npcs.rs:10140`), the variant remap onto the
+/// marker (`world_sim/npcs.rs:10149` stores the raw kind) and
+/// `RevengeMarker.IsInvalid` (`:98-150` — needs the live event state in the
+/// 60-tick sweep, `world_sim/npcs.rs:7460`).
 pub(crate) fn should_cache(n: &Npc) -> bool {
-    n.extra_value >= MIN_COINS_FOR_CACHING && !BOSS_KINDS.contains(&n.kind)
+    n.extra_value >= MIN_COINS_FOR_CACHING
+        && !n.is_boss_kind()
+        && respawn_enemy_id(crate::npc::wire_net_id(n.kind)) != 0
 }
 
 #[cfg(test)]
