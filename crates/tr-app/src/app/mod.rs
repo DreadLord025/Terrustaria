@@ -3015,72 +3015,23 @@ impl App {
         }
     }
 
-    /// `Player.cs:24909-24965` — the NOT-fullscreen map-key block: the
-    /// MapZoomIn/Out and MapAlphaUp/Down triggers step the minimap
-    /// (`mapStyle == 1`, ×1.025/×0.975, ±0.015) or the overlay
-    /// (`mapStyle == 2`, ×1.05/×0.95, ±0.015), and the MapStyle trigger
-    /// (Tab) cycles `Main.mapStyle` 0→1→2→0 with sound 12 on the
-    /// `releaseMapStyle` press latch. Runs once per player tick while the
-    /// map is enabled and NOT fullscreen (the fullscreen arm lives in
-    /// [`Self::update_map_input`]); the clamps are the draw-side ones
-    /// (`Main.cs:55515-55530` / `:55550-55566`).
+    /// `Player.cs:24949-24965` — the NOT-fullscreen MapStyle trigger: the Tab
+    /// press cycles `Main.mapStyle` 0→1→2→0 with sound 12 on the
+    /// `releaseMapStyle` latch. The zoom/alpha rows above it (`:24911-24947`)
+    /// are owned solely by [`Self::update_minimap_zoom_keys`] (one port, one
+    /// run per tick); this function must not step them a second time. Runs
+    /// while the map is enabled and NOT fullscreen (the fullscreen arm lives
+    /// in [`Self::update_map_input`]).
     pub(crate) fn update_map_style_keys(&mut self) {
         if !self.settings.map_enabled || self.map.as_ref().is_some_and(|m| m.open) {
             return;
         }
-        let (sw, _) = self.screen_size();
         let map_binds = self.map_binds.clone();
         let bound = |action: crate::input_map::MapAction| {
             self.keys.iter().any(|k| {
                 map_binds[action.index()].as_str() == crate::input_map::key_name(*k)
             })
         };
-        let zoom_in = bound(crate::input_map::MapAction::ZoomIn);
-        let zoom_out = bound(crate::input_map::MapAction::ZoomOut);
-        let alpha_up = bound(crate::input_map::MapAction::AlphaUp);
-        let alpha_down = bound(crate::input_map::MapAction::AlphaDown);
-        if let Some(m) = self.map.as_mut() {
-            match self.map_style {
-                // `Player.cs:24911-24928`.
-                1 => {
-                    if zoom_in {
-                        m.minimap_scale = map::minimap_key_scale(m.minimap_scale, true);
-                    }
-                    if zoom_out {
-                        m.minimap_scale = map::minimap_key_scale(m.minimap_scale, false);
-                    }
-                    if alpha_up {
-                        m.minimap_alpha = map::map_key_alpha(m.minimap_alpha, true);
-                    }
-                    if alpha_down {
-                        m.minimap_alpha = map::map_key_alpha(m.minimap_alpha, false);
-                    }
-                    // `Main.cs:55515-55530`.
-                    m.minimap_scale = ui::minimap::clamp_minimap_scale(m.minimap_scale);
-                    m.minimap_alpha = map::map_alpha_clamp(m.minimap_alpha);
-                }
-                // `Player.cs:24930-24947`.
-                2 => {
-                    if zoom_in {
-                        m.overlay_scale = map::map_key_scale(m.overlay_scale, true);
-                    }
-                    if zoom_out {
-                        m.overlay_scale = map::map_key_scale(m.overlay_scale, false);
-                    }
-                    if alpha_up {
-                        m.overlay_alpha = map::map_key_alpha(m.overlay_alpha, true);
-                    }
-                    if alpha_down {
-                        m.overlay_alpha = map::map_key_alpha(m.overlay_alpha, false);
-                    }
-                    // `Main.cs:55550-55566`.
-                    m.overlay_scale =
-                        map::overlay_scale_clamp(sw, self.world.width, self.zoom, m.overlay_scale);
-                    m.overlay_alpha = map::map_alpha_clamp(m.overlay_alpha);
-                }
-                _ => {}
-            }
-        }
         // `Player.cs:24949-24965` — the style cycle rides `mapStyle != 0`
         // (the `if (this.mapStyle)` trigger, not the Main.mapStyle value):
         // the Tab press cycles 0→1→2→0 with sound 12, on the release latch.
@@ -3384,13 +3335,13 @@ impl App {
 
     /// `Main.DrawInventory`'s shop-close rule (`Main.cs:41784-41787`):
     /// `npcShop > 0 && (!playerInventory || talkNPC == -1)` →
-    /// `SetNPCShopIndex(0)`. The port's shop opens collapse the talk onto
-    /// the open (`try_open_town_shop_at_cursor`), so the talk index rides
-    /// `shop_npc` — the inventory close is the operative half. Runs in the
-    /// click cluster beside the other interface handlers (the C# runs it
-    /// inside `DrawInventory`).
+    /// `SetNPCShopIndex(0)`. The live shop open latches the talk first
+    /// (`talk_to_npc` runs ahead of `try_open_shop_at_cursor`), so ending
+    /// the talk while the inventory stays open must close the shop too.
+    /// Runs in the click cluster beside the other interface handlers (the
+    /// C# runs it inside `DrawInventory`).
     pub(crate) fn update_shop_close(&mut self) {
-        if self.shop_npc.is_some() && !self.inventory_open {
+        if self.shop_npc.is_some() && (!self.inventory_open || self.talk_npc.is_none()) {
             self.close_shop();
         }
         // `ItemSlot.UpdateInterface` (`ItemSlot.cs:516-521`, per-update at
