@@ -16,10 +16,11 @@
 //!
 //! Skips (ANALYSIS): the `player.afkCounter`/`afkCounterForKiting`
 //! resets (`:48597-48598`) have no port field (the `hotbar.rs:67`
-//! precedent); `ChangeDir`'s pulley snap is unreachable (the pulley
-//! gate kills the kite first, `:48435-48438`) and its composite-arm /
-//! itemRotation flips are render-side — the facing write stands alone
-//! (the yoyo `tick.facing` precedent); `GetArmPosition`'s hand offset
+//! precedent); `ChangeDir` runs through `Player::change_dir`
+//! (`:42091-42116`) so the composite-arm / itemRotation / itemLocation
+//! mirror (`:42112-42115`) lands with the facing write; its pulley-2
+//! snap is unreachable (the pulley gate kills the kite first,
+//! `:48435-48438`); `GetArmPosition`'s hand offset
 //! folds to `RotatedRelativePoint(MountedCenter)` (the spear anchor
 //! precedent, `Projectile.cs:45860`); `ApplyBuffTo`'s trap +
 //! deadMansSweater halving (`:12393-12396`) is moot (kites are not
@@ -355,13 +356,16 @@ fn kite_logic(
             return;
         }
     }
-    // `:48603-48609` — the life pin + the facing turn (the wide-side
-    // gate; `ChangeDir`'s pulley arm is unreachable — the module doc).
+    // `:48603-48609` — the life pin + the facing turn (the wide-side gate
+    // calls `player.ChangeDir(dir)`; the port routes it through the shared
+    // helper so the composite-arm / itemRotation / itemLocation mirror
+    // `:42112-42115` runs too — a bare `facing` write would drop it; the
+    // helper's pulley-2 snap is unreachable, the pulley gate killed above).
     p.time_left = 2;
     let vector5 = Vec2::from(p.center()) - anchor;
     let dir = if vector5.x > 0.0 { 1 } else { -1 };
-    if vector5.x.abs() > vector5.y.abs() / 2.0 && dir != pl.facing {
-        pl.facing = dir;
+    if vector5.x.abs() > vector5.y.abs() / 2.0 {
+        pl.change_dir(world, dir);
     }
     // `:48610-48624` — the rotation: the calm-rest damp vs the
     // anchor-facing + π/4 (the left-facing −π/2·direction flip) + the

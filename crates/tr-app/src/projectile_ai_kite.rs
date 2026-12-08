@@ -51,8 +51,10 @@ pub(crate) struct KiteOwner {
     pub refuse: bool,
     /// `player.channel` (`:35716`).
     pub channel: bool,
-    /// `player.direction` (`:35754`) — the L-walk's axis pick; the walks
-    /// are dead reads, so only the tail's `ChangeDir` uses it.
+    /// `player.direction` (`:35754`) — the L-walk's axis pick (the walks
+    /// are dead reads) and the `ChangeDir` early-return snapshot: the
+    /// mirror half (`:42112-42115`) runs only when the tail's flip
+    /// differs from this facing (`Player.cs:42093-42096`).
     pub direction: i32,
     /// `player.velocity.X`'s sign (`:35825-35829`).
     pub vel_x: f32,
@@ -63,8 +65,17 @@ pub(crate) struct KiteOwner {
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct KiteTick {
     /// `player.ChangeDir(Math.Sign(velocity.X))` when non-zero
-    /// (`:35825-35829`).
+    /// (`:35825-35829`) — the `dir` argument the drain must feed to
+    /// `Player::change_dir`; a bare `facing` assignment drops the mirror.
     pub facing: Option<i32>,
+    /// The `ChangeDir` mirror half (`Player.cs:42112-42115`): when the
+    /// facing really flips (`:42093-42096` does not early-return) the two
+    /// composite-arm rotations and `itemRotation` negate and
+    /// `itemLocation.X` mirrors about `MountedCenter`. `itemLocation` is
+    /// unported (`Player::change_dir`'s note); the drain applies this via
+    /// `Player::change_dir`, never a bare write.
+    #[allow(dead_code)] // read by the drain seam; the queue is never pushed (476 F2)
+    pub change_dir_mirror: bool,
     /// `player.heldProj = whoAmI` (`:35830`).
     pub held_proj: bool,
     /// `player.SetDummyItemTime(2)` (`:35831`) — the tick count.
@@ -139,8 +150,16 @@ pub(crate) fn ai_wire_kite(
     // the kill arms - the tail runs on the kill tick too (the d13 census).
     // `Math.Sign(float)` is the float sign (-1/0/+1 on the RAW value, NOT
     // the int-truncated one - a 0.5 velocity still flips the facing).
+    // `ChangeDir`'s mirror half (`Player.cs:42112-42115`) rides the tick:
+    // it negates the composite arms and `itemRotation`, so the drain must
+    // replay the flip through `Player::change_dir` (a bare `facing`
+    // assignment skips it).
     if owner.vel_x != 0.0 {
-        tick.facing = Some(if owner.vel_x > 0.0 { 1 } else { -1 });
+        let dir = if owner.vel_x > 0.0 { 1 } else { -1 };
+        tick.facing = Some(dir);
+        // `ChangeDir`'s mirror half runs only when the flip changes the
+        // facing (`:42093-42096` returns on the same value).
+        tick.change_dir_mirror = dir != owner.direction;
     }
     tick.held_proj = true;
     tick.dummy_item_time = Some(2);
