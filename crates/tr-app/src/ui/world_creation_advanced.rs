@@ -541,9 +541,11 @@ fn draw_seed_button(
     option_index: usize,
     glitch: EverythingGlitch,
 ) {
-    let (fill, accent) = super::world_creation::option_button_colors(
+    // The selected inset always uses the `Lerp(color, White, 0.7) * 0.7` rim;
+    // hover only adds the separate border pass (`GroupOptionButton.cs:233-240`).
+    let (fill, rim) = super::world_creation::option_button_colors(
         selected,
-        hovered,
+        false,
         super::world_creation::OPTION_BUTTON_COLOR,
     );
     uistate::draw_spliced_panel(
@@ -568,7 +570,7 @@ fn draw_seed_button(
             10.0,
             10.0,
             10.0,
-            color::tint(accent),
+            color::tint(rim),
         );
     }
     if hovered {
@@ -584,9 +586,16 @@ fn draw_seed_button(
             [1.0; 4],
         );
     }
-    // The icon: texture-sized at `Left -1` (`:70`), the opacity rule.
+    // The icon: texture-sized at `Left -1` (`:70`). `UpdateIconOpacity` only
+    // matches `GroupOptionButton<AWorldGenerationOption>` (`:292-306`); the
+    // secret cell is a plain `UIImage` whose colour is never touched, so it
+    // stays White (`:182-187`).
     if let Some(sheet) = icon {
-        let tint = if selected || hovered { [1.0; 4] } else { [0.5; 4] };
+        let tint = if option_index == usize::MAX || selected || hovered {
+            [1.0; 4]
+        } else {
+            [0.5; 4]
+        };
         if option_index == 8 {
             // The Everything `UIImageFramed`: the live cell at its own
             // size (`UIImageFramed.cs:20-21/48`), `Left -1` (`:73`).
