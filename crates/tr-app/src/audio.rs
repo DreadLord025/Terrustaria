@@ -2215,19 +2215,17 @@ impl Audio {
     ) -> Option<&'static str> {
         let style = &crate::soundid::SOUND_STYLES[style_index as usize];
         // The attenuation gate first — the C# walks the position/volume
-        // checks (`:369-436`) before the type switch draws anything.
-        if sound::play_sound(
-            u32::from(style.sound_id),
-            x,
-            y,
-            self.listener,
-            volume_scale,
-        )
-        .is_none()
-        {
+        // checks (`:369-436`) before the type switch draws anything, and the
+        // refusal order gates the RNG draws. The probe's return value is the
+        // C# `num2` (attenuation × soundVolume); the actual playback
+        // attenuation is applied EXACTLY ONCE downstream by `emit` →
+        // `prepare` → `play_sound`, so the gain built here must NOT include
+        // it (folding `num2` into the gain squares the attenuation). Only the
+        // caller's `volumeScale` multiplies the case gain, once, at `:1411`.
+        if sound::play_sound(u32::from(style.sound_id), x, y, self.listener, 1.0).is_none() {
             return None;
         }
-        let (cue, gain, pitch) = if style.sound_id == 42 {
+        let (cue, mut gain, pitch) = if style.sound_id == 42 {
             // Case 42 (`:1376-1381`): no volume tweak, no pitch switch —
             // only the caller's offset, clamped at `:1410`.
             let base = style.trackable.expect("trackable style carries an asset");
@@ -2236,7 +2234,9 @@ impl Audio {
             } else {
                 format!("{base}_0")
             };
-            (cue, volume_scale, pitch_offset.clamp(-1.0, 1.0))
+            // No case tweak (`:1376-1381`): the gain is the attenuation
+            // applied once downstream × the caller scale at `:1411`.
+            (cue, 1.0, pitch_offset.clamp(-1.0, 1.0))
         } else {
             debug_assert_eq!(style.sound_id, 2, "item-use styles are the id-2 family");
             // W4-c14 doc-sweep — the 53/55/159 playing guards
@@ -2265,10 +2265,10 @@ impl Audio {
             let cue = format!("Item_{num}");
             (
                 cue,
-                // `:1411` — the case tweak rides num2; the product stays the
-                // legacy player's `volumeScale`, applied once by `play_sound`
-                // (`sound.rs:220`).
-                volume_scale * tweak,
+                // `:606-608` — only the case tweak rides the instance; the
+                // attenuation is applied once downstream and the caller's
+                // `volumeScale` multiplies AFTER, once (`:1411`).
+                tweak,
                 (pitch + pitch_offset).clamp(-1.0, 1.0),
             )
         };
@@ -2286,10 +2286,11 @@ impl Audio {
             .find(|n| *n == cue);
         self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let Some(name) = name else { return None };
-        // `soundEffectInstance.Volume *= volumeScale` (`LegacySoundPlayer.cs:1411`)
-        // — applied exactly once, by `emit` → `prepare` → `sound::play_sound`
-        // (`sound.rs:220`). `gain` already carries the case tweak and the
-        // caller scale passed in above, so do not multiply here again.
+        // `soundEffectInstance.Volume *= volumeScale` (`LegacySoundPlayer.cs:1411`,
+        // W4-e7) — the caller's scale multiplies the case gain ONCE (the
+        // style façade passes `type.Volume * volumeScale`, the mount int
+        // overload passes 0.2 directly).
+        gain *= volume_scale;
         let sink = self.emit(name, x, y, gain, pitch);
         // W4-c14 doc-sweep — the case-2 instance pool (`:580-607`): the
         // guarded styles 53/55/159 and the default arm stop the slot's old
@@ -2330,7 +2331,7 @@ impl Audio {
         }
         let cue = "pal_chillet";
         self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        self.emit(cue, x, y, style.volume, pitch.clamp(-1.0, 1.0));
+        self.emit_once(cue, x, y, style.volume, pitch.clamp(-1.0, 1.0));
         Some(cue)
     }
 
@@ -2354,7 +2355,7 @@ impl Audio {
         }
         let cue = "pal_chillet_joy";
         self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        self.emit(cue, x, y, style.volume, pitch.clamp(-1.0, 1.0));
+        self.emit_once(cue, x, y, style.volume, pitch.clamp(-1.0, 1.0));
         Some(cue)
     }
 
@@ -2403,6 +2404,16 @@ impl Audio {
         Some(sink)
     }
 
+    /// The fire-and-forget tail: emit and [`rodio::Sink::detach`] so dropping
+    /// the handle does not stop the sound (rodio 0.20's `Drop` stops a
+    /// non-detached sink, `sink.rs:356-364`). The C#'s instance arrays keep
+    /// every one-shot alive; this is their port for the untracked cues.
+    fn emit_once(&self, name: &str, x: f32, y: f32, volume_scale: f32, pitch: f32) {
+        if let Some(sink) = self.emit(name, x, y, volume_scale, pitch) {
+            sink.detach();
+        }
+    }
+
     /// W4-d85 FINAL — the issue-report indicator's notify cue
     /// (`IssueReportsIndicator.AttemptLettingPlayerKnow`,
     /// `IssueReportsIndicator.cs:24`: `SoundEngine.PlaySound(
@@ -2433,7 +2444,7 @@ impl Audio {
             _ => "dd2_explosive_trap_explode_2",
         };
         self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        self.emit(cue, -1.0, -1.0, style.volume, pitch.clamp(-1.0, 1.0));
+        self.emit_once(cue, -1.0, -1.0, style.volume, pitch.clamp(-1.0, 1.0));
         Some(cue)
     }
     /// `SoundInstanceItem[num].State == Playing` — the case-2 guard input
@@ -2590,7 +2601,7 @@ impl Audio {
         };
         self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         // `:1410-1411` — Clamp(pitch + pitchOffset), Volume *= volumeScale(1).
-        let _ = self.emit(cue, x, y, tweak, pitch_offset.clamp(-1.0, 1.0));
+        self.emit_once(cue, x, y, tweak, pitch_offset.clamp(-1.0, 1.0));
         Some(cue)
     }
     /// W4-c13 — one type-1 slime voice-override hit play
@@ -2646,7 +2657,7 @@ impl Audio {
         self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         // Case 42 (`:1376-1381`): no volume tweak, no pitch draw — the
         // caller's offset only, clamped at `:1410`.
-        self.emit(cue, x, y, style.volume, pitch.clamp(-1.0, 1.0));
+        self.emit_once(cue, x, y, style.volume, pitch.clamp(-1.0, 1.0));
         Some(cue)
     }
 
@@ -2724,7 +2735,7 @@ impl Audio {
             }
             self.npc_hit_slots[idx] = self.emit(cue, x, y, volume_scale, pitch);
         } else {
-            let _ = self.emit(cue, x, y, volume_scale, pitch);
+            self.emit_once(cue, x, y, volume_scale, pitch);
         }
         Some(cue)
     }
@@ -2918,7 +2929,7 @@ impl Audio {
                 }
             }
         } else {
-            let _ = self.emit(cue, x, y, volume_scale, pitch);
+            self.emit_once(cue, x, y, volume_scale, pitch);
         }
         Some(cue)
     }
@@ -3224,7 +3235,7 @@ impl Audio {
             return None;
         }
         self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        self.emit("eow_dig", x, y, style.volume, pitch.clamp(-1.0, 1.0));
+        self.emit_once("eow_dig", x, y, style.volume, pitch.clamp(-1.0, 1.0));
         Some("eow_dig")
     }
 
@@ -3294,7 +3305,7 @@ impl Audio {
             return None;
         }
         self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        self.emit(cue, x, y, style.volume, pitch.clamp(-1.0, 1.0));
+        self.emit_once(cue, x, y, style.volume, pitch.clamp(-1.0, 1.0));
         Some(cue)
     }
     /// W4-g15 lane 5 — the Heroicis-set spawn cue
@@ -3318,7 +3329,7 @@ impl Audio {
             return None;
         }
         self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        self.emit("rainbow_boulder", x, y, style.volume, pitch.clamp(-1.0, 1.0));
+        self.emit_once("rainbow_boulder", x, y, style.volume, pitch.clamp(-1.0, 1.0));
         Some("rainbow_boulder")
     }
 
@@ -3496,7 +3507,7 @@ impl Audio {
             _ => "Female_Hit_2",
         };
         self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        self.emit(cue, x, y, 1.0, pitch_offset.clamp(-1.0, 1.0));
+        self.emit_once(cue, x, y, 1.0, pitch_offset.clamp(-1.0, 1.0));
         Some(cue)
     }
 
@@ -3850,12 +3861,12 @@ impl Audio {
         // `:63168` — case 38 first, the ×0.15 starGame cut and the ±0.08
         // pitch window (`Next(-40,41)*0.002`).
         self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        self.emit(coin, -1.0, -1.0, tweak38, pitch38.clamp(-1.0, 1.0));
+        self.emit_once(coin, -1.0, -1.0, tweak38, pitch38.clamp(-1.0, 1.0));
         let (slot37, tweak37, pitch37) = c37;
         let item = if slot37 == 57 { "Item_57" } else { "Item_58" };
         // `:63169` — case 37 second, the wider ±0.40 window (`*0.01`).
         self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        self.emit(item, -1.0, -1.0, tweak37, pitch37.clamp(-1.0, 1.0));
+        self.emit_once(item, -1.0, -1.0, tweak37, pitch37.clamp(-1.0, 1.0));
         Some((coin, item))
     }
 
@@ -3888,7 +3899,7 @@ impl Audio {
             return None;
         }
         self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        self.emit("MaxMana", -1.0, -1.0, 1.0, 0.0);
+        self.emit_once("MaxMana", -1.0, -1.0, 1.0, 0.0);
         Some("MaxMana")
     }
 
@@ -4062,7 +4073,7 @@ impl Audio {
             return None;
         }
         self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let _ = self.emit(cue, x, y, volume, pitch);
+        self.emit_once(cue, x, y, volume, pitch);
         Some(cue)
     }
 
@@ -4157,7 +4168,7 @@ impl Audio {
             sound::star_chime_case37(style, &mut |lo, hi| rng.next_range(lo, hi));
         let cue = if slot == 57 { "Item_57" } else { "Item_58" };
         self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        self.emit(cue, x, y, tweak, pitch.clamp(-1.0, 1.0));
+        self.emit_once(cue, x, y, tweak, pitch.clamp(-1.0, 1.0));
         Some(cue)
     }
 
@@ -4203,7 +4214,7 @@ impl Audio {
             return None;
         }
         self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        self.emit("Shatter", x, y, volume_scale, 0.0);
+        self.emit_once("Shatter", x, y, volume_scale, 0.0);
         Some("Shatter")
     }
 
@@ -4243,8 +4254,9 @@ impl Audio {
                     return None;
                 }
                 self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                self.emit("Shatter", x, y, 1.0, 0.0);
-                // `:784-788` — the old shatter is Stop()ed, then re-created.
+                // `:784-788` — the old shatter is Stop()ed, then re-created;
+                // there is one create, not a fire-and-forget plus a tracked
+                // one (the first sink was dropped and dead work).
                 let sink = self.emit("Shatter", x, y, 1.0, 0.0);
                 self.replace_single("Shatter", sink);
                 Some("Shatter")
@@ -4296,7 +4308,7 @@ impl Audio {
             sound::meowcart_case37(style, &mut |lo, hi| rng.next_range(lo, hi));
         let cue = if slot == 57 { "Item_57" } else { "Item_58" };
         self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        self.emit(cue, x, y, volume, pitch.clamp(-1.0, 1.0));
+        self.emit_once(cue, x, y, volume, pitch.clamp(-1.0, 1.0));
         Some(cue)
     }
 

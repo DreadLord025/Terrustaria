@@ -2429,24 +2429,12 @@ impl App {
                     // `Main.cs:62217`: `ScreenDarkness.DrawBack` sits right after
                     // `Overlays.Scene.Draw(Background)`.
                     crate::render::screen_fx::draw_darkness_back(renderer, screen, scene_state);
-                    // W4-c39 — the LanternSky draws in the
-                    // `SkyManager.DrawRemainingDepth` slot (after the surface
-                    // layers, before the underground backdrop — the
-                    // depth-sandwich interleave is the ambience pass's own
-                    // machinery, a recorded layering deviation; f40's
-                    // depth-band module is the surviving form at the merge,
-                    // research/114 §1b). The PartySky balloons moved INTO
-                    // draw_sky's depth boundaries (research/114 §1e).
-                    crate::event_skies::draw_lanterns(
-                        renderer,
-                        &self.event_skies,
-                        lookups,
-                        draw_cam,
-                        world_zoom,
-                        screen,
-                        anim_time % 3600.0,
-                        surface_px,
-                    );
+                    // The LanternSky is f40's `render/lantern_sky.rs`
+                    // depth-band module (the surviving form at the merge,
+                    // research/114 §1b); the c39 lantern batch that drew in
+                    // the `DrawRemainingDepth` slot is deleted. The PartySky
+                    // balloons ride draw_sky's depth boundaries
+                    // (research/114 §1e).
                     draw_phase("world");
                     // S1-G-13 consumers: the gated path renders the world
                     // through the layer family at the present site (the

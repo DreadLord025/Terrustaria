@@ -1,46 +1,24 @@
-//! The two world-event skies: `LanternSky` (`GameContent/Skies/LanternSky.cs`)
-//! and `PartySky` (`GameContent/Skies/PartySky.cs`) — the lantern-night
-//! floating lanterns and the birthday-party balloons. Both are `CustomSky`
-//! effects the `SkyManager` activates/deactivates on the schedulers'
-//! `UpdateTime` edges (`LanternNight.cs:133-150`, `BirthdayParty.cs:185-197`)
-//! and updates `max(1, dayRate)` times per tick (`SkyManager.cs:24-46`).
+//! The birthday-party sky: `PartySky` (`GameContent/Skies/PartySky.cs`), the
+//! floating balloons. It is a `CustomSky` effect the `SkyManager`
+//! activates/deactivates on the scheduler's `UpdateTime` edge
+//! (`BirthdayParty.cs:185-197`) and updates `max(1, dayRate)` times per tick
+//! (`SkyManager.cs:24-46`).
 //!
-//! Each owns a `new UnifiedRandom()` (`LanternSky.cs:71`, `PartySky.cs:79`) —
-//! the C# parameterless ctor is clock-seeded (`UnifiedRandom.cs:18-21`), so the
-//! port seeds it deterministically from the world seed (a recorded deviation:
-//! the visual scatter is reproducible, the stream shape is the exact C# one).
+//! It owns a `new UnifiedRandom()` (`PartySky.cs:79`) — the C# parameterless
+//! ctor is clock-seeded (`UnifiedRandom.cs:18-21`), so the port seeds it
+//! deterministically from the world seed (a recorded deviation: the visual
+//! scatter is reproducible, the stream shape is the exact C# one).
 //!
-//! The draw is a depth-sandwich member (`SkyManager.DrawToDepth`): lanterns
-//! span depths 1.6..6.0 (far first), balloons 1.6..3.35. The BALLOONS ride
-//! the sky pass's per-depth boundaries (`draw_balloons_band`, threaded
-//! through `draw_sky`/`AmbiencePass` — the f40 `lantern_sky` shape, W4-c39
-//! exec per research/114 §1e). The LANTERNS still draw as one batch in the
-//! `DrawRemainingDepth` flush slot — a recorded layering deviation; f40's
-//! `render/lantern_sky.rs` depth-band module is the surviving LanternSky at
-//! the merge (research/114 §1b), so the lantern half here is interim.
+//! The draw is a depth-sandwich member (`SkyManager.DrawToDepth`): balloons
+//! span depths 1.6..3.35 and ride the sky pass's per-depth boundaries
+//! (`draw_balloons_band`, threaded through `draw_sky`/`AmbiencePass` — the
+//! f40 `lantern_sky` shape, W4-c39 exec per research/114 §1e). The lantern
+//! half was folded into f40's `render/lantern_sky.rs` at the merge
+//! (research/114 §1b), which is the port's single LanternSky; only its
+//! tint helpers remain here because the c39 witnesses pin them.
 
 use glam::Vec2;
 use tr_core::UnifiedRandom;
-
-/// One floating lantern (`LanternSky.Lantern`, `LanternSky.cs:13-59`).
-#[derive(Clone, Debug)]
-pub(crate) struct Lantern {
-    pub active: bool,
-    pub position: Vec2,
-    pub depth: f32,
-    pub rotation: f32,
-    pub speed: f32,
-    pub variant: u32,
-    pub time_until_float: i32,
-    pub time_until_float_max: i32,
-}
-
-impl Lantern {
-    /// `FloatAdjustedSpeed` (`:53`): `Speed * (TimeUntilFloat / TimeUntilFloatMax)`.
-    fn float_adjusted_speed(&self) -> f32 {
-        self.speed * (self.time_until_float as f32 / self.time_until_float_max as f32)
-    }
-}
 
 /// One party balloon (`PartySky.Balloon`, `PartySky.cs:11-67`).
 #[derive(Clone, Debug)]
@@ -64,15 +42,9 @@ impl Balloon {
     }
 }
 
-/// The two event skies' live state.
+/// The event sky's live state (the party half; the lantern sky lives in
+/// `render/lantern_sky.rs`).
 pub(crate) struct EventSkies {
-    // --- LanternSky ---
-    lantern_active: bool,
-    lantern_leaving: bool,
-    lantern_opacity: f32,
-    lanterns: Vec<Lantern>,
-    lanterns_drawing: i32,
-    lantern_rng: UnifiedRandom,
     // --- PartySky ---
     party_active: bool,
     party_leaving: bool,
@@ -97,12 +69,6 @@ impl EventSkies {
     /// parameterless `UnifiedRandom()` is clock-seeded; the port pins it).
     pub(crate) fn new(world_seed: u64) -> Self {
         Self {
-            lantern_active: false,
-            lantern_leaving: false,
-            lantern_opacity: 0.0,
-            lanterns: Vec::new(),
-            lanterns_drawing: 0,
-            lantern_rng: UnifiedRandom::new((world_seed ^ 0x1A2B_3C4D) as i32),
             party_active: false,
             party_leaving: false,
             party_opacity: 0.0,
@@ -111,24 +77,6 @@ impl EventSkies {
             party_rng: UnifiedRandom::new((world_seed ^ 0x5E6F_7A8B) as i32),
             party_workaround: false,
         }
-    }
-
-    /// `LanternSky.Activate` (`:253-266`): a re-activate while active fills
-    /// only the missing slots; a fresh one regenerates all.
-    pub(crate) fn activate_lanterns(&mut self, ctx: &SkyCtx) {
-        if self.lantern_active {
-            self.lantern_leaving = false;
-            self.generate_lanterns(true, ctx);
-        } else {
-            self.generate_lanterns(false, ctx);
-            self.lantern_active = true;
-            self.lantern_leaving = false;
-        }
-    }
-
-    /// `LanternSky.Deactivate` (`:268-271`).
-    pub(crate) fn deactivate_lanterns(&mut self) {
-        self.lantern_leaving = true;
     }
 
     /// `PartySky.Activate` (`:247-260`).
@@ -146,51 +94,6 @@ impl EventSkies {
     /// `PartySky.Deactivate` (`:262-265`).
     pub(crate) fn deactivate_party(&mut self) {
         self.party_leaving = true;
-    }
-
-    /// `LanternSky.GenerateLanterns` (`:83-101`): `maxTilesY / 4` slots, each
-    /// scattered across the world width and the band above the view.
-    fn generate_lanterns(&mut self, only_missing: bool, ctx: &SkyCtx) {
-        let count = (ctx.max_tiles_y / 4) as usize;
-        if !only_missing {
-            self.lanterns = vec![
-                Lantern {
-                    active: false,
-                    position: Vec2::ZERO,
-                    depth: 0.0,
-                    rotation: 0.0,
-                    speed: 0.0,
-                    variant: 0,
-                    time_until_float: 0,
-                    time_until_float_max: 1,
-                };
-                count
-            ];
-        }
-        let num = (ctx.screen_position_y * 0.7 - ctx.screen_height) as i32;
-        let min_value = (num as f64 - ctx.world_surface * 16.0) as i32;
-        for i in 0..self.lanterns.len() {
-            if !only_missing || !self.lanterns[i].active {
-                let x = self.lantern_rng.next_range(0, ctx.max_tiles_x) * 16;
-                let y = self.lantern_rng.next_range(min_value, num);
-                self.lanterns[i].position = Vec2::new(x as f32, y as f32);
-                self.reset_lantern(i);
-                self.lanterns[i].active = true;
-            }
-        }
-        self.lanterns_drawing = self.lanterns.len() as i32;
-    }
-
-    /// `LanternSky.ResetLantern` (`:103-111`): the depth ladder (far first),
-    /// the −1.5..−4 speed, the 3-variant pick and the 4000..6400 float timer.
-    fn reset_lantern(&mut self, i: usize) {
-        let len = self.lanterns.len() as f32;
-        self.lanterns[i].depth = (1.0 - i as f32 / len) * 4.4 + 1.6;
-        self.lanterns[i].speed = -1.5 - 2.5 * self.lantern_rng.next_double() as f32;
-        self.lanterns[i].variant = self.lantern_rng.next_range(0, 3) as u32;
-        let t = ((2000 + self.lantern_rng.next_range(0, 1200)) as f32 * 2.0) as i32;
-        self.lanterns[i].time_until_float = t;
-        self.lanterns[i].time_until_float_max = t;
     }
 
     /// `PartySky.GenerateBalloons` (`:93-111`).
@@ -235,48 +138,6 @@ impl EventSkies {
         if self.party_rng.next_range(0, 30) == 0 {
             self.balloons[i].texture = 2;
         }
-    }
-
-    /// `LanternSky.Update` (`:113-152`), one `SkyManager` iteration. The
-    /// opacity ramps ±0.01 toward `LanternsUp`; each lantern bobs on the
-    /// sin of its X, drifts with the wind and the float-adjusted speed, and
-    /// resets (or deactivates while leaving) above Y 300.
-    pub(crate) fn update_lanterns(&mut self, lanterns_up: bool, wind: f32, ctx: &SkyCtx) {
-        let dir = if lanterns_up { 1.0 } else { -1.0 };
-        self.lantern_opacity = (self.lantern_opacity + dir * 0.01).clamp(0.0, 1.0);
-        let len = self.lanterns.len() as f32;
-        for i in 0..self.lanterns.len() {
-            if !self.lanterns[i].active {
-                continue;
-            }
-            let mut w = wind;
-            if w == 0.0 {
-                w = 0.1;
-            }
-            let num2 = (self.lanterns[i].position.x / 120.0).sin() * 0.5;
-            self.lanterns[i].position.y += num2 * 0.5;
-            self.lanterns[i].position.y += self.lanterns[i].float_adjusted_speed() * 0.5;
-            self.lanterns[i].position.x += (0.1 + w)
-                * (3.0 - self.lanterns[i].speed)
-                * 0.5
-                * (i as f32 / len + 1.5)
-                / 2.5;
-            self.lanterns[i].rotation = num2 * if w < 0.0 { -1.0 } else { 1.0 } * 0.5;
-            self.lanterns[i].time_until_float =
-                (self.lanterns[i].time_until_float - 1).max(0);
-            if self.lanterns[i].position.y < 300.0 {
-                if !self.lantern_leaving {
-                    self.reset_lantern(i);
-                    let x = self.lantern_rng.next_range(0, ctx.max_tiles_x) * 16;
-                    self.lanterns[i].position =
-                        Vec2::new(x as f32, ctx.world_surface as f32 * 16.0 + 1600.0);
-                } else {
-                    self.lanterns[i].active = false;
-                    self.lanterns_drawing -= 1;
-                }
-            }
-        }
-        self.lantern_active = true;
     }
 
     /// `PartySky.Update` (`:125-169`), one iteration. The dayRate-0 skip
@@ -326,11 +187,6 @@ impl EventSkies {
         }
     }
 
-    /// The lantern draw gate (`LanternSky.cs:165`): below the surface line,
-    /// not in the menu, opacity > 0.
-    pub(crate) fn lantern_draw_visible(&self, screen_y: f32, world_surface_px: f32) -> bool {
-        screen_y <= world_surface_px && self.lantern_opacity > 0.0
-    }
     /// The balloon draw gate (`PartySky.cs:182`).
     pub(crate) fn party_draw_visible(&self, screen_y: f32, world_surface_px: f32) -> bool {
         screen_y <= world_surface_px && self.party_opacity > 0.0
@@ -354,6 +210,7 @@ pub(crate) struct SkyCtx {
 /// exec (research/114 §1b): the earlier form applied the tier to rgb
 /// twice plus an extra 120/255 factor — a colour bug; f40's
 /// byte-truncation form is canonical.
+#[allow(dead_code)] // the c39 witness pins this form (test-only after the fold)
 fn lantern_body_tint(tier: f32, opacity: f32) -> [f32; 4] {
     [
         (250.0 * tier) as u8 as f32 / 255.0 * opacity,
@@ -368,130 +225,10 @@ fn lantern_body_tint(tier: f32, opacity: f32) -> [f32; 4] {
 /// alpha-0 byte multiply lands the amount in rgb with alpha 0; the port's
 /// premultiplied-source convention carries it as `[a,a,a,0]` (the
 /// tile-flame note, `sprite.wgsl` — AlphaBlend's rgb factor One adds it).
+#[allow(dead_code)] // the c39 witness pins this form (test-only after the fold)
 fn lantern_glow_tint(opacity: f32, tier: f32, y: f32) -> [f32; 4] {
     let a = opacity * tier * (y * 0.2 + 0.8) * 0.4;
     [a, a, a, 0.0]
-}
-
-/// `LanternSky.Draw` + `DrawLantern` (`LanternSky.cs:154-251`): the
-/// depth-parallax lanterns with the 3-copy glow and the body. The port
-/// draws them in the sky pass's flush slot (the depth-sandwich interleave
-/// is the ambience pass's machinery — a recorded layering deviation; f40's
-/// `render/lantern_sky.rs` depth-band draw is the surviving form at the
-/// merge, research/114 §1b). The tint is the C# `:224` byte-truncation
-/// ladder × `_opacity` ONCE (the earlier double-tier rgb apply was a
-/// colour bug — fixed per research/114); the glow copies ride the
-/// premultiplied-source convention (`[a,a,a,0]` under AlphaBlend, the
-/// tile-flame note), the body the plain alpha; both about the view centre.
-pub(crate) fn draw_lanterns(
-    r: &mut tr_render::SpriteRenderer,
-    skies: &EventSkies,
-    lookups: &crate::assets::Lookups,
-    camera: Vec2,
-    zoom: f32,
-    screen: Vec2,
-    global_time: f32,
-    surface_px: f32,
-) {
-    let Some(rect) = lookups.extra_134.as_ref() else {
-        return;
-    };
-    if !skies.lantern_draw_visible(camera.y - screen.y * 0.5 / zoom, surface_px) {
-        return;
-    }
-    let (aw, ah) = (lookups.atlas_size.0 as f32, lookups.atlas_size.1 as f32);
-    let frame_w = rect.width / 3;
-    let frame_h = rect.height;
-    let centre = camera; // the view centre in world px
-    let top_left = camera - screen * 0.5 / zoom;
-    // `y = (GlobalTimeWrappedHourly % 6 / 6 * 2π).ToRotationVector2().Y`.
-    let y = (global_time % 6.0 / 6.0 * std::f32::consts::TAU).sin();
-    for l in skies.lanterns.iter() {
-        if !l.active {
-            continue;
-        }
-        // The depth colour ladder (`:194-224`): (250,120,60,120) scaled by
-        // the depth tier.
-        let tier = if l.depth > 5.0 {
-            0.3
-        } else if l.depth > 4.5 {
-            0.4
-        } else if l.depth > 4.0 {
-            0.5
-        } else if l.depth > 3.5 {
-            0.6
-        } else if l.depth > 3.0 {
-            0.7
-        } else if l.depth > 2.5 {
-            0.8
-        } else if l.depth > 2.0 {
-            0.9
-        } else {
-            1.0
-        };
-        let body = lantern_body_tint(tier, skies.lantern_opacity);
-        // `vector2 = (1/Depth, 0.9/Depth) * 1.2`.
-        let par = Vec2::new(1.0 / l.depth, 0.9 / l.depth) * 1.2;
-        let draw_pos = centre + (l.position - centre) * par;
-        let mut pos = (draw_pos - top_left) * zoom;
-        // The 4000-px X wrap (`:228-233`) — screen space, like the C#.
-        pos.x = (pos.x + 500.0) % 4000.0;
-        if pos.x < 0.0 {
-            pos.x += 4000.0;
-        }
-        pos.x -= 500.0;
-        // The cull rect (`:189`): (-1000, -1000, screen+1000).
-        if pos.x < -1000.0
-            || pos.x > screen.x + 1000.0
-            || pos.y < -1000.0
-            || pos.y > screen.y + 1000.0
-        {
-            continue;
-        }
-        let uv = [
-            (rect.x + l.variant * frame_w) as f32 / aw,
-            rect.y as f32 / ah,
-            (rect.x + (l.variant + 1) * frame_w) as f32 / aw,
-            (rect.y + frame_h) as f32 / ah,
-        ];
-        // The back range carries the world transform, so the size/origin are
-        // in world px (the C# `scale = vector2.X * 2`, no zoom — the batch
-        // transform applies it). The screen anchor maps back to world px.
-        let scale = par.x * 2.0;
-        let size = [frame_w as f32 * scale, frame_h as f32 * scale];
-        let origin = [size[0] * 0.5, size[1] * 0.5];
-        let anchor_world = top_left + pos / zoom;
-        // The glow: 3 additive copies offset by `(0,2).RotatedBy(2π·n + rot)·y`
-        // (`:246-249`). The C# colour is `Color(255,255,255,0) * opacity *
-        // num3 * (y*0.2+0.8) * 0.4` — the alpha-0 byte multiply lands the
-        // amount in rgb with alpha 0; the port's premultiplied-source
-        // convention (the tile-flame note, `sprite.wgsl`) carries the same
-        // product as `[a,a,a,0]` under AlphaBlend (rgb factor One — a pure
-        // add). f40's form is canonical (research/114 §1b).
-        let glow = lantern_glow_tint(skies.lantern_opacity, tier, y);
-        for n in 0..3u32 {
-            let ang = std::f32::consts::TAU * (n as f32 / 3.0) + l.rotation;
-            let off = crate::bow_launch::rotated_by(Vec2::new(0.0, 2.0), ang as f64) * y;
-            let gp = anchor_world + off;
-            let tl = [gp[0] - origin[0], gp[1] - origin[1]];
-            // AlphaBlend, NOT Additive: the premultiplied-source glow
-            // carries its amount in rgb with alpha 0, and AlphaBlend's rgb
-            // factor One adds it (the tile-flame convention). Additive's
-            // SourceAlpha factor would zero it (alpha 0).
-            r.push_back_sprite_origin_rot_blend(
-                tl,
-                size,
-                uv,
-                glow,
-                l.rotation,
-                origin,
-                tr_render::BlendMode::AlphaBlend,
-            );
-        }
-        // The body (`:250`): plain alpha, `opacity * _opacity`.
-        let tl = [anchor_world[0] - origin[0], anchor_world[1] - origin[1]];
-        r.push_back_sprite_origin_rot_blend(tl, size, uv, body, l.rotation, origin, tr_render::BlendMode::AlphaBlend);
-    }
 }
 
 /// `PartySky.Draw`'s depth-band index walk (`PartySky.cs:185-198`): the

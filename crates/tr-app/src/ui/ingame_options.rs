@@ -1726,9 +1726,10 @@ pub fn cycle_label(settings: &Settings, c: Cycle) -> String {
             })],
         ),
         // `Lang.menu[253]` Disabled / `[224]` Left Control / `[223]` Left Shift
-        // (`:841-862`): the C# `PreferenceSettings` switch.
+        // (`:841-862`): the C# `PreferenceSettings` switch reads the raw
+        // `DisableQuickTrash` / `DisableLeftShiftTrashCan` statics.
         Cycle::QuickTrash => {
-            let idx = if !settings.quick_trash {
+            let idx = if settings.quick_trash {
                 253
             } else if settings.disable_left_shift_trash {
                 224
@@ -1820,14 +1821,15 @@ pub fn advance_cycle(settings: &mut Settings, c: Cycle) {
         // `Main.WaveQuality = (Main.WaveQuality + 1) % 4` (`:1033`).
         Cycle::WaveQuality => settings.wave_quality = (settings.wave_quality + 1) % 4,
         Cycle::QuickTrash => {
-            // Disabled -> Left Control -> Left Shift -> Disabled (`:841-862`).
-            if !settings.quick_trash {
-                settings.quick_trash = true;
+            // Left Control -> Left Shift -> Disabled (`:846-859`; the
+            // `ItemSlot.cs:36-37` defaults are `(F,T)`).
+            if settings.quick_trash {
+                settings.quick_trash = false;
                 settings.disable_left_shift_trash = true;
             } else if settings.disable_left_shift_trash {
                 settings.disable_left_shift_trash = false;
             } else {
-                settings.quick_trash = false;
+                settings.quick_trash = true;
                 settings.disable_left_shift_trash = false;
             }
         }

@@ -159,7 +159,10 @@ pub fn bestiary_space(panel: &[f32; 4]) -> [f32; 4] {
 /// (`FillInfoForEntry(null)`, `:492-495`).
 pub fn info_page_rect(panel: &[f32; 4]) -> [f32; 4] {
     let mid = middle_rect(panel);
-    [mid[0] + mid[2] - 230.0, mid[1], 230.0, mid[3] + 12.0]
+    // `Height = (12, 1)` = parentH + 12, but `UIElement.MaxHeight` defaults
+    // to Fill and the layout pass clamps to the parent (`UIElement.cs:313-316`),
+    // so the source's real height is exactly `mid[3]` — the +12 is dead.
+    [mid[0] + mid[2] - 230.0, mid[1], 230.0, mid[3]]
 }
 
 /// `GetEntriesToShow` (`UIBestiaryEntryGrid.cs:79-85`): the space divided

@@ -261,7 +261,17 @@ pub(crate) fn pass_jungle(
     // out of scope), then `GenVars.mudWall = false` (`:59`).
     generate_tunnel_to_surface(world, rng, cx, cy, world_surface);
     generate_holes_in_mud_walls(world, rng, world_surface);
-    generate_finishing_touches(world, rng, ws, old_x, old_y, world_surface);
+    generate_finishing_touches(
+        world,
+        rng,
+        ws,
+        old_x,
+        old_y,
+        world_surface,
+        rock_layer,
+        water_line,
+        lava_line,
+    );
 }
 
 /// `JunglePass.ApplyRandomMovement` (`:85-90`): the +-walk with the
@@ -552,6 +562,7 @@ fn mud_wall_runner(world: &mut World, rng: &mut Rng, i: i32, j: i32, world_surfa
 /// mud runners wandering from the second blob's centre, (b) the `10*ws`
 /// pocket walks carving empty/liquid caves (types -1/-2) on mud spots,
 /// (c) the `300*ws` dirt pockets with their `Next(4)` gem tails.
+#[allow(clippy::too_many_arguments)]
 fn generate_finishing_touches(
     world: &mut World,
     rng: &mut Rng,
@@ -559,6 +570,9 @@ fn generate_finishing_touches(
     old_x: i32,
     old_y: i32,
     world_surface: f64,
+    rock_layer: f64,
+    water_line: f64,
+    lava_line: f64,
 ) {
     let (mut num, mut num2) = (old_x, old_y);
     // (a) `for i <= 20*ws` (`:213-219`).
@@ -576,7 +590,13 @@ fn generate_finishing_touches(
             steps,
             59,
             world_surface,
-            &TileRunnerOpts { flags: world.seeds, ..TileRunnerOpts::default() },
+            &TileRunnerOpts {
+                rock_layer,
+                water_line,
+                lava_line,
+                flags: world.seeds,
+                ..TileRunnerOpts::default()
+            },
         );
     }
     // (b) `for j <= 10*ws` (`:220-241`): re-pick the anchor on a mud 59 tile
@@ -603,7 +623,13 @@ fn generate_finishing_touches(
                 steps,
                 pocket_kind,
                 world_surface,
-                &TileRunnerOpts { flags: world.seeds, ..TileRunnerOpts::default() },
+                &TileRunnerOpts {
+                    rock_layer,
+                    water_line,
+                    lava_line,
+                    flags: world.seeds,
+                    ..TileRunnerOpts::default()
+                },
             );
         }
     }
@@ -621,7 +647,13 @@ fn generate_finishing_touches(
             steps,
             1,
             world_surface,
-            &TileRunnerOpts { flags: world.seeds, ..TileRunnerOpts::default() },
+            &TileRunnerOpts {
+                rock_layer,
+                water_line,
+                lava_line,
+                flags: world.seeds,
+                ..TileRunnerOpts::default()
+            },
         );
         if rng.range(0, 4) == 0 {
             // `:254`'s named arguments evaluate in source order — the gem
@@ -641,7 +673,13 @@ fn generate_finishing_touches(
                 g_steps,
                 g_kind,
                 world_surface,
-                &TileRunnerOpts { flags: world.seeds, ..TileRunnerOpts::default() },
+                &TileRunnerOpts {
+                    rock_layer,
+                    water_line,
+                    lava_line,
+                    flags: world.seeds,
+                    ..TileRunnerOpts::default()
+                },
             );
         }
     }

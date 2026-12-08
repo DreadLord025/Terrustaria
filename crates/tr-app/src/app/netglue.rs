@@ -6014,6 +6014,9 @@ impl App {
                 if let Some(d) = self.net_items.get_mut(&o.slot) {
                     d.grab_delay_player = o.grab_delay_player;
                     d.grab_delay_time = o.grab_delay as i32;
+                    // `MessageBuffer.cs:1560` — the `22` arm applies the
+                    // authoritative position (`NetMessage.cs:683` writes it).
+                    d.pos = Vec2::new(o.x, o.y);
                     self.net_items_dirty = true;
                 }
             }
@@ -7038,7 +7041,9 @@ impl App {
                             + crate::revenge::expiration_addon(coins),
                         unique_id: m.unique_id as u64,
                         force_expire: false,
-                        spawned_from_statue: false,
+                        // `CoinLossRevengeSystem.cs:323` — the wire bool is
+                        // stored and stamped onto the respawned NPC (`:191`).
+                        spawned_from_statue: m.spawned_from_statue,
                         respawn_locked: false,
                     });
                 }
@@ -7126,9 +7131,11 @@ impl App {
                     self.rngs.global(),
                 );
                 if self.npcs[target].hp <= 0 && !self.npcs[target].immortal {
-                    // `:91880-91887` тАФ life = 1 + StrikeNPCNoInteraction(9999);
-                    // the port's no-interaction instant kill is hp = 0.
-                    self.npcs[target].hp = 0;
+                    // `:91880-91887` — on a client the carrier is floored to
+                    // 1 hp; the server's `23` owns the death. The destructor
+                    // `StrikeNPCNoInteraction(9999)` is the `netMode != 1`
+                    // branch, which the client must not run.
+                    self.npcs[target].hp = 1;
                 }
             }
             // `case 158`'s client half (`MessageBuffer.cs:4450-4456`):
@@ -7592,6 +7599,13 @@ impl App {
         // before the flags block (`WorldInfo` writer `NetMessage.cs:241`); the
         // re-push must keep the client's world in sync (K5-1).
         w.game_mode = info.game_mode as i32;
+        // `MessageBuffer.cs:488`/`:491` — the world id/uuid ride the same
+        // header; the port's `World::new` starts them at zero.
+        w.world_id = info.world_id;
+        w.unique_id = info.unique_id;
+        // `MessageBuffer.cs:653-654` — the dungeon anchor (short pair).
+        w.dungeon_x = info.dungeon_x as i32;
+        w.dungeon_y = info.dungeon_y as i32;
         w.time = info.time as f64;
         w.day_time = info.day_time;
         w.blood_moon = info.blood_moon;
@@ -7901,6 +7915,13 @@ impl App {
         self.world_events.free_cake = info.world_flags[6].get(3);
         self.lantern_sky.reset();
         self.world = world;
+        // `MessageBuffer.cs:473-661`: the `7` reader applies the whole header
+        // at EVERY state, the join install included. Reuse the in-world
+        // re-push (eclipse / invasion / rain / wind / sandstorm / ids /
+        // dungeon) rather than re-listing it. `:655-658` the join also
+        // copies `windSpeedCurrent = windSpeedTarget`.
+        self.apply_world_info_repush(&info);
+        self.wind.speed_current = info.wind_speed_target;
         self.liquids = LiquidSystem::new(&self.world);
         self.map = Some(map::WorldMap::new(&self.world));
         self.npcs.clear();
@@ -8167,8 +8188,9 @@ impl App {
             lobby_id: 0,
             sandstorm_severity: self.sandstorm.intended_severity,
             extra_spawn_points: Vec::new(),
-            dungeon_x: 0,
-            dungeon_y: 0,
+            // `NetMessage.cs:410-411` writes the real anchor as a short pair.
+            dungeon_x: w.dungeon_x as i16,
+            dungeon_y: w.dungeon_y as i16,
         }
     }
 
