@@ -1,3 +1,12 @@
+//! **SUPERSEDED (audit 476 F2) — dead duplicate; do not wire from here.**
+//! The live aiStyle-125 machine is `Projectile::ai_wire_kite` in
+//! `projectile_ai_wire_kite.rs`, dispatched at `projectile.rs:42422-42440`;
+//! the 651 kill hook is inline at `projectile.rs:34807-34824`. The free
+//! `ai_wire_kite` and `kill_mass_wire_op` below have no caller outside this
+//! file's `mod tests`, so those 8 tests pin a dead copy. `KiteTick` is
+//! reachable only as the never-pushed `ProjectilePool::kite_ticks` element
+//! (`projectile.rs:22643`, drained empty at `world_sim/projectiles.rs:2189`).
+//!
 //! The Wire Kite's placement machine (S1-W4-g81 residuals) — aiStyle 125,
 //! the `else if (this.aiStyle == 125)` arm of `Projectile.AI()`
 //! (`Projectile.cs:35697-35833`) plus `Kill()`'s type-651 mass-wire arm
