@@ -11,15 +11,11 @@
 //! The payload shapes (`TEItemFrame.cs:47-56`, `TEHatRack.cs:59-80`,
 //! `TETrainingDummy.cs`, `TELogicSensor.cs`,
 //! `TELeashedEntityAnchorWithItem.cs:12-21`) are read and written here over the
-//! kinds the port models in `crate::tile_entities::TeData`. Two kinds are not
-//! modelled:
-//! - `TEDisplayDoll` (id 3) — three presence bitsBytes, a pose byte and up to
-//!   nineteen item triples behind the 307/308/311 gates (`:157-213`). The
-//!   record's bytes are consumed exactly (so a foreign file stays in step) but
-//!   the port keeps no state for them, so the entity leaves the books at load
-//!   rather than being written back as a record no vanilla reader could parse.
-//! - nothing else: the kite/critter anchors' single `short itemType` is carried
-//!   (`TeData::Anchor`), and the pylon has no extra data at all.
+//! kinds the port models in `crate::tile_entities::TeData`. Every kind is
+//! modelled: `TEDisplayDoll` (id 3) keeps its three presence bitsBytes, pose
+//! byte and up to nineteen item triples (the 307/308 gates are read-side only),
+//! the kite/critter anchors carry their single `short itemType`
+//! (`TeData::Anchor`), and the pylon has no extra data at all.
 //!
 //! The load half ([`apply_loaded`]) writes `World` directly — the section has
 //! no app-level glue — and the save half ([`from_world`]) reads it back.
@@ -29,9 +25,10 @@
 //! [`from_world`] before invoking `wld::to_bytes`/`wld::save`.
 //!
 //! The file is untrusted input: an unknown type byte (the C#'
-//! `GenerateInstance` returns null and the read dies), a short read anywhere in
-//! a payload, or a hostile count is refused rather than trusted, and nothing
-//! pre-allocates from the file's count.
+//! `GenerateInstance` returns null and the read dies) or a short read anywhere
+//! in a payload is refused rather than trusted, and nothing pre-allocates from
+//! the file's count. A negative count runs zero iterations, exactly like the
+//! C# `for (int i = 0; i < num; i++)`.
 
 use super::{SectionData, SectionPayload};
 use crate::binio::{Reader, Writer};
@@ -50,8 +47,8 @@ pub struct WldTeItem {
 }
 
 /// The extra payload of an entity kind, exactly the bytes `WriteExtraData`
-/// emits. The display doll carries its contents (S1-L-7a)
-/// on read and re-emitted empty on write, so a stream stays in step.
+/// emits. The display doll carries its contents (S1-L-7a): the read parses
+/// them and the write emits them back.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum WldTeExtra {
     /// No extra data at all — `TETeleportationPylon` overrides neither
@@ -112,11 +109,11 @@ pub fn read(r: &mut Reader, version: i32) -> Option<Vec<WldTileEntity>> {
         return read_dummies(r);
     }
     let count = r.i32()?;
-    if count < 0 {
-        return None; // a hostile count (the C# `ByID.Count` is never negative)
-    }
+    // `for (int i = 0; i < num; i++)` (`LoadTileEntities:3320`): a negative
+    // count runs zero iterations and the load continues (the C# then stores
+    // the negative value in `TileEntitiesNextID`).
     let mut entities: Vec<WldTileEntity> = Vec::new();
-    for _ in 0..count {
+    for _ in 0..count.max(0) {
         entities.push(read_entity(r, version)?);
     }
     Some(entities)
@@ -275,7 +272,7 @@ pub fn write(w: &mut Writer, data: &SectionData, version: i32) {
         w.i32(entity.id);
         w.i16(entity.x);
         w.i16(entity.y);
-        write_extra(w, &entity.extra, version);
+        write_extra(w, &entity.extra);
     }
 }
 
@@ -296,8 +293,14 @@ fn write_dummies(w: &mut Writer, data: &SectionData) {
     }
 }
 
+/// `Item.IsAir` (`Item.cs:385-395`) on a wire triple: `type > 0 ? stack <= 0
+/// : true`, i.e. a slot is empty when the kind or the stack is non-positive.
+fn wire_air(item: &WldTeItem) -> bool {
+    item.kind <= 0 || item.stack <= 0
+}
+
 /// The per-kind `WriteExtraData`, mirroring [`read_extra`] byte for byte.
-fn write_extra(w: &mut Writer, extra: &WldTeExtra, version: i32) {
+fn write_extra(w: &mut Writer, extra: &WldTeExtra) {
     match extra {
         WldTeExtra::None => {}
         WldTeExtra::Item { item } => {
@@ -307,15 +310,20 @@ fn write_extra(w: &mut Writer, extra: &WldTeExtra, version: i32) {
         }
         WldTeExtra::HatRack { items, dyes } => {
             // `TEHatRack.cs:59-63`: one presence byte over the four slots,
-            // then each present slot's triple.
+            // then each non-air slot's triple.
             let mut bits = 0u8;
             for (bit, item) in items.iter().chain(dyes.iter()).enumerate() {
-                if item.is_some() {
+                if item.as_ref().is_some_and(|item| !wire_air(item)) {
                     bits |= 1 << bit;
                 }
             }
             w.u8(bits);
-            for item in items.iter().chain(dyes.iter()).flatten() {
+            for item in items
+                .iter()
+                .chain(dyes.iter())
+                .flatten()
+                .filter(|item| !wire_air(*item))
+            {
                 w.i16(item.kind);
                 w.u8(item.prefix);
                 w.i16(item.stack);
@@ -329,9 +337,9 @@ fn write_extra(w: &mut Writer, extra: &WldTeExtra, version: i32) {
         WldTeExtra::Anchor { item_type } => w.i16(*item_type),
         // `TEDisplayDoll.WriteExtraData` (`TEDisplayDoll.cs:157-213`): the
         // two presence bitsBytes over the equip and dye rows, the pose byte
-        // (from 307 on) and the third bitsByte (from 308 on) over the misc
-        // slot and the ninth equip/dye slots; then the present items in the
-        // equip, dye and misc order.
+        // and the third bitsByte (the C# writer takes no gameVersion, so both
+        // are unconditional); then the non-air items in the equip, dye and
+        // misc order. The 307/308 gates exist only on the read side.
         WldTeExtra::DisplayDoll {
             equip,
             dye,
@@ -340,39 +348,36 @@ fn write_extra(w: &mut Writer, extra: &WldTeExtra, version: i32) {
         } => {
             let mut equip_bits = 0u8;
             for bit in 0..8 {
-                if equip[bit].is_some() {
+                if equip[bit].as_ref().is_some_and(|item| !wire_air(item)) {
                     equip_bits |= 1 << bit;
                 }
             }
             let mut dye_bits = 0u8;
             for bit in 0..8 {
-                if dye[bit].is_some() {
+                if dye[bit].as_ref().is_some_and(|item| !wire_air(item)) {
                     dye_bits |= 1 << bit;
                 }
             }
             let mut misc_bits = 0u8;
-            if misc.is_some() {
+            if misc.as_ref().is_some_and(|item| !wire_air(item)) {
                 misc_bits |= 1;
             }
-            if equip[8].is_some() {
+            if equip[8].as_ref().is_some_and(|item| !wire_air(item)) {
                 misc_bits |= 1 << 1;
             }
-            if dye[8].is_some() {
+            if dye[8].as_ref().is_some_and(|item| !wire_air(item)) {
                 misc_bits |= 1 << 2;
             }
             w.u8(equip_bits);
             w.u8(dye_bits);
-            if version >= 307 {
-                w.u8(*pose);
-            }
-            if version >= 308 {
-                w.u8(misc_bits);
-            }
+            w.u8(*pose);
+            w.u8(misc_bits);
             for item in equip
                 .iter()
                 .chain(dye.iter())
                 .chain(std::iter::once(misc))
                 .flatten()
+                .filter(|item| !wire_air(*item))
             {
                 w.i16(item.kind);
                 w.u8(item.prefix);
@@ -387,8 +392,7 @@ fn write_extra(w: &mut Writer, extra: &WldTeExtra, version: i32) {
 /// landing in them with the next sequential id and a same-position record
 /// replacing its predecessor; the removal pass then drops what the C#'s two
 /// reasons (`WorldGen.InWorld(x, y, 1)`, `TileEntitiesManager.CheckValidTile`)
-/// drop — plus the shapes this port cannot store — and the survivors get their
-/// `OnWorldLoaded` walk, in `ByID` order.
+/// drop, and the survivors get their `OnWorldLoaded` walk, in `ByID` order.
 pub fn apply_loaded(world: &mut World, records: &[WldTileEntity]) {
     let mut books = TileEntities::default(); // `TileEntity.Clear()` (`:3316`)
     for record in records {
@@ -407,18 +411,15 @@ pub fn apply_loaded(world: &mut World, records: &[WldTileEntity]) {
 }
 
 /// `LoadTileEntities:3335-3353`: the removal pass, in the C#'s order (the
-/// `ByPosition` walk, each failure collected before any removal), plus the
-/// port's third reason — a kind whose payload is not stored. The port walks
-/// the id book instead of `by_position` (a `HashMap` whose iteration order is
-/// not defined); the set removed is the same, because a position holds exactly
-/// one entity and a removal never renumbers a slot.
+/// `ByPosition` walk, each failure collected before any removal). The port
+/// walks the id book instead of `by_position` (a `HashMap` whose iteration
+/// order is not defined); the set removed is the same, because a position
+/// holds exactly one entity and a removal never renumbers a slot.
 fn drop_unstorable(world: &World, books: &mut TileEntities) {
     let doomed: Vec<(i16, i16)> = books
         .live_entities()
         .filter(|e| {
-            !in_world(world, e.x, e.y)
-                || !e.kind.is_tile_valid(world, e.x as i32, e.y as i32)
-                || !is_storable(e.kind)
+            !in_world(world, e.x, e.y) || !e.kind.is_tile_valid(world, e.x as i32, e.y as i32)
         })
         .map(|e| (e.x, e.y))
         .collect();
@@ -435,26 +436,14 @@ fn in_world(world: &World, x: i16, y: i16) -> bool {
     x >= 1 && y >= 1 && x < world.width - 1 && y < world.height - 1
 }
 
-/// Whether the port keeps the kind's payload, so a loaded entity can be
-/// written back as a record any reader can parse. Only the display doll says
-/// no: its `WriteExtraData` shape (three bitsBytes, a pose byte and up to
-/// nineteen triples) has no home in `TeData`, and a hollow record would
-/// desynchronise the vanilla reader.
-fn is_storable(kind: TeKind) -> bool {
-    // `TEDisplayDoll.WriteExtraData` (`:157-213`) writes the doll's contents,
-    // so the C# keeps it — the port dropped it (the "lossy" deviation D9).
-    let _ = kind;
-    true
-}
-
 /// The wire payload → the stored payload. The one-slot item holders' triple is
 /// unconditional on the wire, so an all-zero triple is the port's air
 /// (`TeData::Item(None)`) and every other triple is stored verbatim — a
-/// bijection, so any vanilla file round-trips byte-exactly. The one exception
-/// is the `FixAgainstExploit` banned-kind wipe in [`store_item`] (the C# runs
-/// it on load, so a port re-save drops a banned triple exactly as the C# would).
-/// The hat rack's presence is its bitsByte bit, so a set bit yields the triple
-/// exactly as read.
+/// bijection, so any vanilla file round-trips byte-exactly. The hat-rack and
+/// display-doll slots are presence-gated instead: the C# rebuilds each bit
+/// from `!Item.IsAir` (`Item.cs:385-395`), so [`store_slot`] folds an air
+/// triple to `None` even when the file carried its bytes. [`store_item`]'s
+/// banned-kind wipe (`FixAgainstExploit`) applies to every slot.
 fn store_data(extra: &WldTeExtra) -> TeData {
     match extra {
         WldTeExtra::None => TeData::None,
@@ -466,7 +455,7 @@ fn store_data(extra: &WldTeExtra) -> TeData {
         } => TeData::DisplayDoll {
             equip: store_slots(equip),
             dye: store_slots(dye),
-            misc: misc.as_ref().and_then(store_item),
+            misc: misc.as_ref().and_then(store_slot),
             pose: *pose,
         },
         WldTeExtra::Item { item } => TeData::Item(store_item(item)),
@@ -504,12 +493,24 @@ fn store_item(item: &WldTeItem) -> Option<TeItem> {
     })
 }
 
-/// The hat rack's two arrays, presence per slot (the bitsByte bit decides, so
-/// `and_then` keeps the wire's airness for the ported item kind).
+/// A presence-gated slot (hat rack, display doll). Unlike an item holder's
+/// unconditional triple, the C# decides both the bit and the triple with
+/// `Item.IsAir` — `type > 0 ? stack <= 0 : true` (`Item.cs:385-395`) — so a
+/// non-positive kind or stack is air even when the file carried its bytes.
+fn store_slot(item: &WldTeItem) -> Option<TeItem> {
+    if wire_air(item) {
+        return None;
+    }
+    store_item(item)
+}
+
+/// The hat rack's and display doll's arrays, presence per slot. The C# keeps a
+/// slot's bit only while `!Item.IsAir`, so an air triple folds to `None` here
+/// and the writer's rebuilt bit drops with it.
 fn store_slots<const N: usize>(slots: &[Option<WldTeItem>; N]) -> [Option<TeItem>; N] {
     let mut out = [None; N];
     for (i, slot) in slots.iter().enumerate() {
-        out[i] = slot.as_ref().and_then(store_item);
+        out[i] = slot.as_ref().and_then(store_slot);
     }
     out
 }
@@ -557,7 +558,7 @@ fn wire_data(data: &TeData) -> WldTeExtra {
         } => WldTeExtra::DisplayDoll {
             equip: wire_slots_from(equip),
             dye: wire_slots_from(dye),
-            misc: misc.as_ref().map(wire_item),
+            misc: misc.as_ref().filter(|item| !item.is_air()).map(wire_item),
             pose: *pose,
         },
     }
@@ -571,11 +572,13 @@ fn wire_item(item: &TeItem) -> WldTeItem {
     }
 }
 
-/// The store's hat-rack arrays → the wire's, one record per present slot.
+/// The store's hat-rack/doll arrays → the wire's, one record per non-air slot.
+/// `Item.IsAir` slots carry neither a presence bit nor a triple in the C#
+/// (`TEHatRack.cs:59-83`, `TEDisplayDoll.cs:157-213`), so they fold to `None`.
 fn wire_slots_from<const N: usize>(slots: &[Option<TeItem>; N]) -> [Option<WldTeItem>; N] {
     let mut out: [Option<WldTeItem>; N] = std::array::from_fn(|_| None);
     for (i, slot) in slots.iter().enumerate() {
-        out[i] = slot.as_ref().map(wire_item);
+        out[i] = slot.as_ref().filter(|item| !item.is_air()).map(wire_item);
     }
     out
 }
