@@ -3330,6 +3330,7 @@ mod tests {
             481,
             7,
             h,
+            &mut None,
             &mut r,
         );
         // The budget spent exactly the walk's distance: the first hall's
@@ -3369,6 +3370,7 @@ mod tests {
             481,
             7,
             h,
+            &mut None,
             &mut r,
         );
         assert_eq!(amount, 0);
@@ -3658,6 +3660,7 @@ mod tests {
             481,
             7,
             500,
+            &mut None,
             &mut pass,
         );
         assert_eq!(amount, 0);
