@@ -475,7 +475,7 @@ impl ItemDropDatabase {
         for id in net_ids {
             if let Some(list) = self.rules.get_mut(id) {
                 if let Some(pos) = list.iter().position(|rule| {
-                    let registered: *const dyn ItemDropRule = rule.as_ref();
+                    let registered: *const dyn ItemDropRule = &**rule;
                     let wanted: *const dyn ItemDropRule = entry;
                     std::ptr::eq(registered, wanted)
                 }) {
