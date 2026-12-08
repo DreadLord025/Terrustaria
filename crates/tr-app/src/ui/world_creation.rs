@@ -26,7 +26,10 @@ use super::char_creation::lerp_rgb;
 use super::color;
 use super::in_rect;
 use super::panel;
-use super::text::{border_string, hud_text, hud_text_width, large_text_width};
+use super::text::{
+    BORDER_STRING_SHADOW, BorderFont, border_string, draw_border_string, hud_text_width,
+    large_text_width,
+};
 use super::uistate;
 use crate::assets;
 
@@ -215,13 +218,85 @@ impl NewWorldDraft {
         }
     }
 
-    /// `OnFinishedSettingSeed`'s state write (`UIWorldCreation.cs:819-828`):
-    /// `_optionSeed = seed.Trim()` then `Utils.TrimUserString(..., 40)`. The
-    /// keyboard callers store the returned text through this, so the draft
-    /// itself (and a later keyboard reopen) carries the C#-trimmed value
-    /// (K5-11 review).
+    /// `OnFinishedSettingSeed`'s state write (`UIWorldCreation.cs:817-828`):
+    /// the trimmed text first goes through `TryApplyingCopiedSeed`
+    /// (`WorldFileData.cs:219-274`), which — on success — writes the world
+    /// size/game mode/evil/options and replaces the entered micro-seeds;
+    /// otherwise the C# stores `Utils.TrimUserString(..., 40)`. The keyboard
+    /// callers store the returned text through this, so the draft itself (and
+    /// a later keyboard reopen) carries the C#-trimmed value (K5-11 review).
     pub fn set_seed_text(&mut self, seed: &str) {
+        if self.try_applying_copied_seed(seed.trim()) {
+            return;
+        }
         self.seed = truncate_user_string(seed.trim(), MAX_USER_SEED_TEXT_LENGTH);
+    }
+
+    /// `WorldFileData.TryApplyingCopiedSeed` (`WorldFileData.cs:219-274`): the
+    /// world-select `size.difficulty.evil.seedOptionsSum[.seedText]` copy
+    /// string. Parses the three option values (`value - 1` for size and
+    /// difficulty; the evil value IS the UI enum, `_optionEvil`'s
+    /// `WorldGenParam_Evil + 1` getter, `UIWorldCreation.cs:133-143`), the
+    /// optional serialized-options bitmask, and the `|`-separated leading
+    /// micro-seed plaintexts; then `WorldGenerationOptions.Reset` +
+    /// `EnableSeedOptions` and a `SecretSeed.ClearAllSeeds` followed by the
+    /// parsed enables. Returns whether the text was a copied seed (the caller
+    /// then keeps it as the base text, `:822`).
+    fn try_applying_copied_seed(&mut self, input: &str) -> bool {
+        if input.trim().is_empty() {
+            return false; // `string.IsNullOrWhiteSpace` (`:224`)
+        }
+        let mut rest = input;
+        let Some(size) = take_seed_option_value(&mut rest) else {
+            return false;
+        };
+        let Some(difficulty) = take_seed_option_value(&mut rest) else {
+            return false;
+        };
+        let Some(evil) = take_seed_option_value(&mut rest) else {
+            return false;
+        };
+        // `value <= 0 || value > 3` / `> 4` / `> 2` (`:232-243`).
+        if !(1..=3).contains(&size) || !(1..=4).contains(&difficulty) || !(1..=2).contains(&evil) {
+            return false;
+        }
+        // The fourth value is optional: a missing dot leaves `rest` untouched
+        // and reads 0 (`:244-247`).
+        let option_sum = take_seed_option_value(&mut rest).unwrap_or(0);
+        // `while (TryParseSecretSeed(...))` (`:253-257`) — a non-secret
+        // segment stops the walk without consuming it.
+        let mut secret_texts = Vec::new();
+        while let Some(text) = take_secret_seed(&mut rest) {
+            secret_texts.push(text);
+        }
+        // `processedSeed.Length > MAX_USER_SEED_TEXT_LENGTH` (`:258-261`).
+        if rest.encode_utf16().count() > MAX_USER_SEED_TEXT_LENGTH {
+            return false;
+        }
+        // `WorldGen.SetWorldSize(value - 1)` (`:262`).
+        self.size = (size - 1) as u8;
+        // `Main.GameMode = value2 - 1` (`:263`).
+        self.difficulty = (difficulty - 1) as u8;
+        // `WorldGen.WorldGenParam_Evil = value3 - 1` (`:264`); the draft keeps
+        // the UI enum, whose getter adds the 1 back (`:137`).
+        self.evil = evil as u8;
+        // `WorldGenerationOptions.Reset()` (`:265`) — Normal on, the rest off.
+        self.set_option_enabled(0, true);
+        // `EnableSeedOptions(value4)` (`:208-217`, `:266`) over
+        // `seedOptionsInOrder` (`WorldFileData.cs:482-493`). The C# shifts a
+        // SIGNED int, so a negative sum sign-extends into every tested bit.
+        for (bit, id) in COPIED_SEED_OPTION_ORDER.iter().enumerate() {
+            if ((option_sum >> bit) & 1) == 1 {
+                self.set_option_enabled(Self::option_index(*id), true);
+            }
+        }
+        // `WorldGen.SecretSeed.ClearAllSeeds()` + the enables (`:267-272`).
+        self.secret_texts = secret_texts;
+        // `_disabledSecretSeedTextsEntered.Clear()` (`UIWorldCreation.cs:824`).
+        self.disabled_secret_texts.clear();
+        // `this._optionSeed = processedSeed` (`:822`).
+        self.seed = rest.to_string();
+        true
     }
 
     /// `AddSeedFromSeedmenu` (`:1363-1366`).
@@ -403,14 +478,13 @@ impl NewWorldDraft {
     /// the stream, so tests and any future shared UI RNG draw the exact
     /// `SelectRandom` order (`:1006-1016`).
     ///
+    /// `AssignRandomWorldName`'s `do/while` always assigns the formatted
+    /// string (`UIWorldCreation.cs:1010-1021`), even when the pools are empty
+    /// (the result is then `""`, whose length is not `> 27`).
+    ///
     /// [`assign_random_world_name`]: NewWorldDraft::assign_random_world_name
     pub fn assign_random_world_name_with(&mut self, rng: &mut UnifiedRandom) {
-        let name = random_world_name(rng);
-        // An empty result means the localization pools are not loaded (the
-        // port's `Lookups::default()` convention): keep the current name.
-        if !name.is_empty() {
-            self.name = name;
-        }
+        self.name = random_world_name(rng);
     }
 
     /// `SetDefaultOptions`'s `AssignRandomWorldName` (`:316`). A `TR_SHOT`
@@ -440,6 +514,42 @@ impl NewWorldDraft {
     }
 }
 
+/// `WorldFileData.seedOptionsInOrder` (`WorldFileData.cs:482-493`) — the
+/// `EnableSeedOptions` bit order. Registration indices differ (this list is
+/// Drunk first, Normal absent), so the enable goes through
+/// [`NewWorldDraft::option_index`].
+const COPIED_SEED_OPTION_ORDER: [tr_core::seeds::SeedOptionId; 9] = [
+    tr_core::seeds::SeedOptionId::Drunk,
+    tr_core::seeds::SeedOptionId::NotTheBees,
+    tr_core::seeds::SeedOptionId::ForTheWorthy,
+    tr_core::seeds::SeedOptionId::Anniversary,
+    tr_core::seeds::SeedOptionId::DontStarve,
+    tr_core::seeds::SeedOptionId::Remix,
+    tr_core::seeds::SeedOptionId::NoTraps,
+    tr_core::seeds::SeedOptionId::Everything,
+    tr_core::seeds::SeedOptionId::Skyblock,
+];
+
+/// `WorldFileData.TryParseSeedOptionValue` (`WorldFileData.cs:276-290`): the
+/// text before the first `.`, parsed as a C# `int` (`NumberStyles.Integer`
+/// tolerates surrounding whitespace; a failed parse must NOT consume the text).
+fn take_seed_option_value(rest: &mut &str) -> Option<i32> {
+    let (head, tail) = rest.split_once('.')?;
+    let value = head.trim().parse::<i32>().ok()?;
+    *rest = tail;
+    Some(value)
+}
+
+/// `WorldFileData.TryParseSecretSeed` (`WorldFileData.cs:292-308`): the text
+/// before the first `|`, kept only when `CheckInputForSecretSeed` accepts it —
+/// an invalid segment stops the walk without consuming it.
+fn take_secret_seed(rest: &mut &str) -> Option<String> {
+    let (head, tail) = rest.split_once('|')?;
+    tr_core::seeds::check_input_for_secret_seed(head)?;
+    *rest = tail;
+    Some(head.to_string())
+}
+
 /// `Lang.CreateDialogFilter` prefixes for `AssignRandomWorldName`
 /// (`UIWorldCreation.cs:1006-1009`).
 const RANDOM_NAME_COMPOSITION: &str = "RandomWorldName_Composition.";
@@ -452,13 +562,16 @@ const RANDOM_NAME_NOUN: &str = "RandomWorldName_Noun.";
 /// reverse-index row pick. The composition template is the C#
 /// `checkConditions: false` filter (`UIWorldCreation.cs:1006`) — its
 /// `{Adjective}`/`{Location}`/`{Noun}` placeholders are formatting
-/// substitutions, not dialog conditions — so the port enumerates the prefix
-/// keys directly (`dialog_prefix_keys`, conditions-free) and reads each value
-/// through `lang::text`, which leaves unresolved placeholders intact for
-/// [`format_world_name`]. `next_max(0)` pays the C# `Next(0)` draw on an
-/// empty category.
-fn select_random_text(rng: &mut UnifiedRandom, prefix: &str) -> String {
-    let keys = crate::lang::dialog_prefix_keys(prefix);
+/// substitutions, not dialog conditions — while the other three calls use the
+/// default `checkConditions: true` (`Lang.cs:422-425`), so conditional rows
+/// only join their pools while `ConditionsMet` holds. `lang::text` leaves
+/// unresolved placeholders intact for [`format_world_name`]. `next_max(0)`
+/// pays the C# `Next(0)` draw on an empty category.
+fn select_random_text(rng: &mut UnifiedRandom, prefix: &str, check_conditions: bool) -> String {
+    let mut keys = crate::lang::dialog_prefix_keys(prefix);
+    if check_conditions {
+        keys.retain(|key| crate::lang::conditions_met(key));
+    }
     let index = rng.next_max(keys.len() as i32);
     // `Language.SelectRandom`'s `--num == index` walk returns the row at the
     // REVERSE position (`LanguageManager.cs:403-409`).
@@ -480,10 +593,10 @@ fn format_world_name(composition: &str, adjective: &str, location: &str, noun: &
 /// separated so the draw order is testable without the localization manager.
 fn random_world_name(rng: &mut UnifiedRandom) -> String {
     loop {
-        let composition = select_random_text(rng, RANDOM_NAME_COMPOSITION);
-        let adjective = select_random_text(rng, RANDOM_NAME_ADJECTIVE);
-        let location = select_random_text(rng, RANDOM_NAME_LOCATION);
-        let noun = select_random_text(rng, RANDOM_NAME_NOUN);
+        let composition = select_random_text(rng, RANDOM_NAME_COMPOSITION, false);
+        let adjective = select_random_text(rng, RANDOM_NAME_ADJECTIVE, true);
+        let location = select_random_text(rng, RANDOM_NAME_LOCATION, true);
+        let noun = select_random_text(rng, RANDOM_NAME_NOUN, true);
         let mut name = format_world_name(&composition, &adjective, &location, &noun);
         // `if (Main.rand.Next(10000) == 0)` (`:1016-1019`) — the draw happens
         // on every iteration, before the override.
@@ -1593,7 +1706,9 @@ pub(crate) fn draw_option_button(
         [32.0, 32.0],
         color::tint(icon_tint),
     );
-    // The title `UIText` (`:136-144`): scale 1, V-centred. The rows build it
+    // The title `UIText` (`:136-144`): scale 1, V-centred, with `UIText`'s
+    // 4x1.5 black shadow pass before the colour (`UIText.cs:156-159`,
+    // `ChatManager.DrawColorCodedStringShadow` spread 1.5). The rows build it
     // `titleAlignmentX = 1f, titleWidthReduction = 16f` (`UIWorldCreation.cs:
     // 388, 437, 482`) — `Width (-16, 1)`, `HAlign 1` — so the box ends 16px
     // short of the button's right edge and `UIText` centres the text on it
@@ -1602,12 +1717,11 @@ pub(crate) fn draw_option_button(
     // `position.Y -= 2*scale` (`UIText.cs:130-139`, `:186`) puts the glyph
     // top at `rect.y + (34-16)/2 - 2 = +7` (K5-3).
     let w = mouse_text_width(r, lookups, title);
-    hud_text(
+    border_string(
         r,
         lookups,
         rect[0] + (rect[2] - w) * 0.5 + 8.0,
         rect[1] + (rect[3] - 16.0) * 0.5 - 2.0,
-        1.0,
         color::tint(title_color),
         title,
     );
@@ -1615,10 +1729,13 @@ pub(crate) fn draw_option_button(
 
 /// The 40x40 `GroupOptionButton<bool>` icon pair (`:223-234`, `:250-263`):
 /// the same `GroupOptionButton` chrome with `ShowHighlightWhenSelected =
-/// false` (no rim even selected, `:229`/`:256`) and a 38x38 icon. Both
-/// construct `option: true` (`:223`, `:250`) and are never re-optioned, so
-/// `IsSelected` always holds (`GroupOptionButton.cs:68`) and the icon keeps
-/// `IconColor` = White in every state.
+/// false` (no rim even selected, `:229`/`:256`) and the icon drawn at the
+/// texture's natural size (`GroupOptionButton.cs:249` draws with
+/// `_iconScale = 1` and no source frame; the retail
+/// `IconRandomName`/`IconRandomSeed` sheets are 38x38). Both construct
+/// `option: true` (`:223`, `:250`) and are never re-optioned, so `IsSelected`
+/// always holds (`GroupOptionButton.cs:68`) and the icon keeps `IconColor` =
+/// White in every state.
 pub(crate) fn draw_icon_button(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -1659,12 +1776,17 @@ pub(crate) fn draw_icon_button(
     // `!hovered && !isSelected` recolour (`:245-247`) never fires;
     // `ShowHighlightWhenSelected = false` mutes only the rim.
     let icon_tint = [255, 255, 255, 255];
+    // `GroupOptionButton.cs:249`: scale 1, no source frame, so the sprite
+    // draws at its own size (the 38x38 retail sheets, not the 40x40 element).
+    let icon_size = icon
+        .map(|sheet| [sheet.width as f32, sheet.height as f32])
+        .unwrap_or([38.0, 38.0]);
     push_whole(
         r,
         lookups,
         icon,
         [rect[0] + 1.0, rect[1] + 1.0],
-        [38.0, 38.0], // decoded 38x38 (`UIWorldCreation.cs:223, 250`)
+        icon_size,
         color::tint(icon_tint),
     );
 }
@@ -1729,20 +1851,22 @@ fn hover_description(l: &Layout, mouse: Vec2) -> String {
 /// `UIText`'s description box (`AddDescriptionPanel`, `UIWorldCreation.cs:
 /// 328-356`): scale 0.82 (`:343`), `PaddingLeft/Right 20` and the
 /// `Top 5 + PaddingTop 6` text origin (`:347-353`). The C# `UIText` leaves
-/// `IsWrapped = false` (`UIText.cs:82-90`), so vanilla relies on the
-/// localized rows fitting the 440 px inner width; the port's longer rows
-/// draw past the sliced panel (bug 13). Wrapping through the faithful
-/// `DynamicSpriteFont.CreateWrappedText` (`text_wrap.rs`, the achievements'
-/// `description_layout` pattern) plus the draw-side scissor keeps every glyph
-/// inside [`Layout::description`].
+/// `IsWrapped = false` (`UIText.cs:82-90`), so the draw is one unwrapped line
+/// (`UIText.cs:178`), centred over the 440 px inner width (`:154`) and
+/// overflowing the panel on both sides when the localized row is wider — no
+/// clamp and no scissor (F2).
 pub const DESCRIPTION_TEXT_SCALE: f32 = 0.82;
 
-/// The wrapped description rows that fit the 40 px panel. Width:
-/// `480 - PaddingLeft 20 - PaddingRight 20` (`:351-352`) divided by the
-/// 0.82 scale because `CreateWrappedText` measures unscaled font metrics.
-/// Height: the `Top 5 + PaddingTop 6` origin (`:347-353`, `:349`) leaves
-/// `40 - 11 = 29` px; rows step by `MouseText.LineSpacing * 0.82`
-/// (`UIText.DrawSelf`'s newline advance, `UIText.cs:50-52`).
+/// The wrapped description rows the 40 px panel could fit — the port's old
+/// bug-13 clamp, now kept only for the pinned wrap test: the live draw is the
+/// C# `UIText`'s single unwrapped centred line (F2, see `draw`), so nothing
+/// calls this in production. Width: `480 - PaddingLeft 20 - PaddingRight 20`
+/// (`:351-352`) divided by the 0.82 scale because `CreateWrappedText`
+/// measures unscaled font metrics. Height: the `Top 5 + PaddingTop 6` origin
+/// (`:347-353`, `:349`) leaves `40 - 11 = 29` px; rows step by
+/// `MouseText.LineSpacing * 0.82` (`UIText.DrawSelf`'s newline advance,
+/// `UIText.cs:50-52`).
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn description_lines(lookups: &assets::Lookups, rect: [f32; 4], text: &str) -> Vec<String> {
     let max_w = rect[2] - 40.0; // `:351-352`
     let wrap_w = max_w / DESCRIPTION_TEXT_SCALE;
@@ -1895,9 +2019,12 @@ pub fn draw(
     // The description panel (`AddDescriptionPanel`, `:328-356`): the
     // `CategoryPanelHighlight` sliced panel at `LightGray * 0.7` with the
     // hovered description at 0.82 (`:343`), the 20 px side padding and
-    // `Top 5 + PaddingTop 6` inside (`:347-353`). The wrapped rows stay inside
-    // the panel's scissor (bug 13) — the C# `UIText` is unwrapped
-    // (`UIText.cs:82-90`), so this is the port's clamp for the longer rows.
+    // `Top 5 + PaddingTop 6` inside (`:347-353`). The description is a plain
+    // `UIText`: `IsWrapped = false` (`UIText.cs:86`), so vanilla lays out ONE
+    // run (`:178`) and centres it via `TextOriginX = 0.5` (`:154`); an
+    // over-long string overflows both sides of the panel (F2 — no clamp, no
+    // scissor), and the glyphs get the `UIText` 4x1.5 black shadow pass
+    // before the white colour (`:156-159`).
     uistate::draw_spliced_panel(
         r,
         lookups,
@@ -1910,33 +2037,23 @@ pub fn draw(
         color::tint(color::mul([211, 211, 211, 255], 0.7)), // `Color.LightGray * 0.7f` (`:341`)
     );
     let desc = hover_description(&l, mouse);
-    let lines = description_lines(lookups, l.description, &desc);
-    let line_step = super::text::line_height(lookups) * DESCRIPTION_TEXT_SCALE;
-    // `UIText`'s `TextOriginX` defaults to 0.5 (`UIText.cs:84/93`) and the
-    // description text is not wrapped in C# (`:82-90`), so vanilla centres
-    // the text inside the padded inner box (`:154`). The port wraps (bug 13);
-    // each wrapped row centres over the same `PaddingLeft/Right 20` inner
-    // width instead of hugging the left edge (K5-4).
-    let inner_left = l.description[0] + 20.0; // `PaddingLeft = 20` (`:351`)
+    // `UIText` centres over the `PaddingLeft/Right 20` inner box (`:351-352`,
+    // `:154`); the `Top 5 + PaddingTop 6` origin (`:349`) then `DrawSelf`'s
+    // `position.Y -= 2*scale` (`UIText.cs:130-139`) — K5-4r's 2*0.82 px lift.
+    let inner_left = l.description[0] + 20.0;
     let inner_w = l.description[2] - 40.0;
-    r.push_clip(l.description);
-    for (i, line) in lines.iter().enumerate() {
-        let w = hud_text_width(r, lookups, line, DESCRIPTION_TEXT_SCALE);
-        hud_text(
-            r,
-            lookups,
-            inner_left + (inner_w - w) * 0.5,
-            // `Top 5` (`:349`) + `PaddingTop 6` (`:353`), then `UIText`'s
-            // `position.Y -= 2f * scale` (`UIText.cs:130-139`) — K5-4r's
-            // remaining 2*0.82 px lift (the info panels already carry it).
-            l.description[1] + 11.0 - 2.0 * DESCRIPTION_TEXT_SCALE
-                + i as f32 * line_step,
-            DESCRIPTION_TEXT_SCALE,  // the `UIText` scale (`:343`)
-            [1.0; 4],
-            line,
-        );
-    }
-    r.pop_clip();
+    let w = hud_text_width(r, lookups, &desc, DESCRIPTION_TEXT_SCALE);
+    draw_border_string(
+        r,
+        lookups,
+        BorderFont::Ui,
+        inner_left + (inner_w - w) * 0.5,
+        l.description[1] + 11.0 - 2.0 * DESCRIPTION_TEXT_SCALE,
+        DESCRIPTION_TEXT_SCALE,
+        &BORDER_STRING_SHADOW,
+        [1.0; 4],
+        &desc,
+    );
 
     // Back / Create (`:635-663`): the hover pair swaps inside
     // `uistate::draw_text_panel` (`FadedMouseOver`, `:676-687`). The panels are
