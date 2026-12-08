@@ -158,8 +158,14 @@ fn next_vector2_circular(rng: &mut dyn DropRng, half_w: f32, half_h: f32) -> Vec
 }
 
 /// `Utils.NextVector2FromRectangle` (`Utils.cs:1256-1259`): TWO `NextFloat`
-/// draws, X then Y — `(rect.X + r*rect.Width, rect.Y + r*rect.Height)`.
+/// draws, X then Y — `(rect.X + r*rect.Width, rect.Y + r*rect.Height)` on the
+/// int-truncated `Hitbox` (`(int)position.X` etc.).
 fn next_vector2_from_rect(rng: &mut dyn DropRng, x: f32, y: f32, w: f32, h: f32) -> Vec2 {
+    // `Entity.Hitbox` truncates with `(int)`; the C# seed reads that box.
+    let x = (x as i32) as f32;
+    let y = (y as i32) as f32;
+    let w = (w as i32) as f32;
+    let h = (h as i32) as f32;
     Vec2::new(x + rng.next_float() * w, y + rng.next_float() * h)
 }
 
@@ -254,8 +260,13 @@ fn centered_rect(c: Vec2, size: Vec2) -> (i32, i32, i32, i32) {
 }
 
 /// `Rectangle.Intersects` — the strict XNA overlap (touching edges do not
-/// intersect), on the `(left, top, right, bottom)` form above.
+/// intersect), on the `(left, top, right, bottom)` form above. The entity
+/// box is int-truncated (`Entity.Hitbox` = `(int)position.X`, width, height).
 fn rect_hits_box(r: (i32, i32, i32, i32), x: f32, y: f32, w: f32, h: f32) -> bool {
+    let x = (x as i32) as f32;
+    let y = (y as i32) as f32;
+    let w = (w as i32) as f32;
+    let h = (h as i32) as f32;
     (r.0 as f32) < x + w && (r.2 as f32) > x && (r.1 as f32) < y + h && (r.3 as f32) > y
 }
 
@@ -1338,12 +1349,15 @@ fn boulder_movement(
     rng: &mut dyn DropRng,
     local_owner: u8,
     spam_survives: bool,
+    wet_vel_start: Vec2,
     dust: &mut DustPool,
     dust_ctx: &SpawnCtx,
 ) -> Vec<SpikeSpawn> {
     let mut spikes = Vec::new();
-    // `:16765` — wetVelocity starts at the velocity.
-    let mut wet_vel = p.vel;
+    // `:16765` — wetVelocity starts at the PRE-AI velocity snapshot. The
+    // `tileCollide` wet branch below still rewrites it; a wet, non-colliding
+    // boulder integrates this snapshot (`:20439-20445`).
+    let mut wet_vel = wet_vel_start;
     let mut hoik_ran = false;
     if p.tile_collide {
         let last = p.vel;
@@ -1599,6 +1613,9 @@ pub(crate) fn boulder_step(
     if !p.ignore_water {
         crate::projectile_bobber::probe_wet(p, world);
     }
+    // `:16765` — wetVelocity is snapshotted BEFORE the AI; a wet,
+    // non-colliding boulder integrates this pre-AI velocity (`:20439-20445`).
+    let wet_vel_start = p.vel;
     ai_boulder(p, world, npcs, player, rng, local_owner, tile_frame_665, spam_survives, dust, dust_ctx);
     // `:17009-17012` — the Shimmer float (the AI may have killed the slot;
     // the C# runs Shimmer on the dead slot too — its writes land on a corpse
@@ -1606,17 +1623,21 @@ pub(crate) fn boulder_step(
     if p.shimmer_wet {
         shimmer_step(p);
     }
+    // `:17013` — the oldPosition latch between the AI and HandleMovement.
+    p.old_position = p.pos;
+    let spikes = boulder_movement(
+        p, world, npcs, player, rng, local_owner, spam_survives, wet_vel_start, dust, dust_ctx,
+    );
     // `:17087-17090` — the objType-3 plate scan (netMode != 1 folds true),
-    // reading LAST sub-step's oldPosition latch. Parked for the world sim.
-    if plate_scan_kind(p.kind) {
+    // emitted AFTER the move with this tick's (position, oldPosition) pair;
+    // the C# returns at `:17027` when the movement killed the slot. Parked
+    // for the world sim.
+    if p.active && plate_scan_kind(p.kind) {
         p.wants_boulder_switches.push((
             p.pos.x, p.pos.y, p.old_position.x, p.old_position.y,
             p.w as i32, p.h as i32, 3,
         ));
     }
-    // `:17013` — the oldPosition latch between the AI and HandleMovement.
-    p.old_position = p.pos;
-    let spikes = boulder_movement(p, world, npcs, player, rng, local_owner, spam_survives, dust, dust_ctx);
     // `:17016-17026` + `AutomaticallyChangesDirection` (`:17281-17288`,
     // true for aiStyle 25): the direction follows velocity.X's sign.
     p.direction = if p.vel.x < 0.0 { -1 } else { 1 };
@@ -1637,10 +1658,18 @@ pub(crate) fn player_contact(
     if p.damage <= 0 || player.dead {
         return;
     }
-    let hit = p.pos.x < player.x + player.width
-        && p.pos.x + p.w > player.x
-        && p.pos.y < player.y + player.height
-        && p.pos.y + p.h > player.y;
+    // `:14816` — `Colliding(projRectangle, getRect())` on int `Rectangle`s:
+    // both boxes truncate position/width with `(int)` (`Damage_GetHitbox`
+    // `:14959-14961`).
+    let ql = p.pos.x as i32;
+    let qt = p.pos.y as i32;
+    let qr = ql + p.w as i32;
+    let qb = qt + p.h as i32;
+    let pl = player.x as i32;
+    let pt = player.y as i32;
+    let pr = pl + player.width as i32;
+    let pb = pt + player.height as i32;
+    let hit = ql < pr && qr > pl && qt < pb && qb > pt;
     if !hit {
         return;
     }
@@ -1673,7 +1702,11 @@ pub(crate) fn boulder_explosion(p: &Projectile, rng: &mut dyn DropRng) -> Vec<(f
     let mut out = Vec::new();
     for _ in 0..count {
         let v = Vec2::new(rng.next_float() - 0.5, -rng.next_float() / 2.0);
-        let v = v.normalize_or_zero() * 8.0;
+        // `:70570` — `Vector2.Normalize()` scales by `1/length`, so the exact
+        // zero vector yields NaN (not `(0,0)`); the reciprocal keeps the
+        // non-degenerate shards bit-identical too.
+        let inv = 1.0 / v.length();
+        let v = Vec2::new(v.x * inv, v.y * inv) * 8.0;
         out.push((c.x, c.y, v.x, v.y, damage));
     }
     out
@@ -1777,8 +1810,9 @@ pub(crate) fn rainbow_boulder_death(
 /// LavaBoulderExplosion's flood. The full-box solid refusal, the
 /// same-type/empty fill (saturating at 255) and the merge tiles (lava over
 /// water → 56 obsidian, over honey → 230, over shimmer → 659 —
-/// `Liquid.GetLiquidMergeTypes`, `Liquid.cs:1375`). The SquareTileFrame
-/// refresh rides `edit::place_tile`/the framing seam; the net sends skip.
+/// `Liquid.GetLiquidMergeTypes`, `Liquid.cs:1375`). The add branch calls the
+/// `SquareTileFrame` equivalent itself (`:4602`); the merge branch frames via
+/// `edit::place_tile`. The net sends skip.
 fn place_lava(world: &mut World, x: i32, y: i32) {
     let Some(t) = world.tile(x, y).copied() else { return };
     if t.active()
@@ -1802,6 +1836,9 @@ fn place_lava(world: &mut World, x: i32, y: i32) {
             tile.set_liquid_kind(tr_core::tile::LiquidKind::Lava);
             tile.liquid = tile.liquid.saturating_add(255);
         }
+        // `:4602` — `WorldGen.SquareTileFrame(x, y)` (resetFrame default true):
+        // the 3×3 ring refresh the add branch owes the tile frame.
+        let _ = tr_core::framing::reframe_tiles_area(world, x, y, 1, true);
         return;
     }
     // The merge: clear the liquid, place the merge tile.
