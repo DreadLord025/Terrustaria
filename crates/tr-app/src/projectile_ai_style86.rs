@@ -32,9 +32,10 @@
 //! `return`, `:16775` -> `:17015`/`:20445`), so it flies.
 //!
 //! RNG contract (the `UpdateProjectiles` stream): the mist's per-spoke dust
-//! draws two `RandomVector2(-8,8)` floats ×2 dusts ×6 spokes = 24 NextDouble
-//! per tick (`:31896`, `Utils.cs:2431-2434`). Dust-only, consumed in order.
-//! The spawner form draws nothing.
+//! draws `RandomVector2(-8,8)` (two NextDouble) + the `NewDust` body (six
+//! range draws) ×2 dusts ×6 spokes = 24 NextDouble + 72 range draws per tick
+//! (`:31896-31898`, `Utils.cs:2431-2434`, `Dust.cs:170-190`). Dust-only,
+//! consumed in order. The spawner form draws nothing.
 //!
 //! Code-only round (W4-d9): the witness tests below are WRITTEN NOT RUN.
 
@@ -58,6 +59,23 @@ fn kill(p: &mut Projectile) {
 /// `Entity.Center` for the pool's slots (`pos + size/2`).
 fn center(p: &Projectile) -> Vec2 {
     Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5)
+}
+
+/// `Dust.NewDust`'s six default-block draws (`Dust.cs:170-175`, `:190`) — the
+/// `npc_transform_visuals.rs::new_dust_draws` shape. `Width`/`Height` clamp to
+/// ≥ 5 (`Dust.cs:155-162`); `ChildSafety.Disabled` is true
+/// (`ChildSafety.cs:33`), so the dangerous-dust re-roll draws nothing. The
+/// pool-pressure band rolls (`Dust.cs:114-152`) are not modelled (the
+/// documented pool assumption).
+fn new_dust_draws(rng: &mut dyn DropRng, width: i32, height: i32) {
+    let w = width.max(5);
+    let h = height.max(5);
+    let _ = rng.next_max(w - 4); // `:170` position.X
+    let _ = rng.next_max(h - 4); // `:171` position.Y
+    let _ = rng.next_range(-20, 21); // `:172` velocity.X
+    let _ = rng.next_range(-20, 21); // `:173` velocity.Y
+    let _ = rng.next_max(3); // `:175` frame.Y
+    let _ = rng.next_range(-20, 21); // `:190` scale
 }
 
 /// `AI()`'s aiStyle-86 arm (`Projectile.cs:31827-31900`). The child 464
@@ -87,6 +105,12 @@ pub(crate) fn ai_ice_mist(p: &mut Projectile, rng: &mut dyn DropRng) -> bool {
         // form). The C# spawns at the centre with the rotation's unit
         // vector; NewProjectile re-centres the box (`:10876-10877`), so the
         // spawn site subtracts the 60×60 child's half-box.
+        // `:31858` — `ai[0] % 30 == 0 && Main.netMode != 1`. The client
+        // guard is structural: the boss-fired spawner carries the authority's
+        // `Main.myPlayer` owner, so a multiplayer client (whose `local_owner`
+        // differs) never simulates it — the `owner == local_owner ||
+        // hostile_local` gate (`projectile.rs:37142`) — and only the host/SP
+        // reaches this push.
         if p.ai[0] % 30.0 == 0.0 {
             let dir = Vec2::new(p.rot.cos(), p.rot.sin());
             let c = center(p);
@@ -121,16 +145,22 @@ pub(crate) fn ai_ice_mist(p: &mut Projectile, rng: &mut dyn DropRng) -> bool {
         return false;
     }
     // `:31889-31899` — the six spokes' dust (skipped bodies, consumed
-    // draws: two RandomVector2 floats per dust, two dusts per spoke).
+    // draws: `RandomVector2` (two NextDouble) then the `NewDust` body (six
+    // range draws), two dusts per spoke).
     let spinningpoint = rotate(Vec2::new(0.0, -720.0), p.vel.to_angle()) * (p.ai[0] % 45.0 / 45.0);
     for num706 in 0..6 {
         let _spoke = center(p) + rotate(spinningpoint, num706 as f32 * (PI * 2.0) / 6.0);
         for _ in 0..2 {
-            // `Utils.RandomVector2` (`Utils.cs:2431-2433`) draws
-            // `NextDouble` twice, not `NextFloat` (D4-#11; the same Sample
-            // step, the values are discarded).
+            // `Dust.NewDust(vector89 + Utils.RandomVector2(Main.rand, -8f,
+            // 8f) / 2f, 8, 8, 197, 0f, 0f, 100, Color.Transparent)`
+            // (`:31896-31898`): the position argument's `RandomVector2`
+            // (`Utils.cs:2431-2433`) draws `NextDouble` twice, not `NextFloat`
+            // (D4-#11; the same Sample step, the values are discarded), THEN
+            // the `NewDust` body draws six (`Dust.cs:170-175`, `:190`). The
+            // dust bodies are skipped; only the stream steps are consumed.
             let _ = rng.next_double();
             let _ = rng.next_double();
+            new_dust_draws(rng, 8, 8);
         }
     }
     false
