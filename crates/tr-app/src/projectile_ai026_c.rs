@@ -82,18 +82,23 @@
 //! * `Collision.TileCollision(..., ignoreDoors: Main.projPet[266] =
 //!   true, Main.cs:8739)` -> the port's `tile_collision` carries the
 //!   fall pair only - doors block it (the `pirate_movement` precedent).
-//! * `base.wet` -> the slot carries no liquid-wet flags (the slice A
-//!   precedent), so the 266's wet-swim branch (`:64475-64485`) folds to
-//!   the dry `velocity.Y += 0.4f` always.
+//! * `base.wet` is LIVE on the projectile row (`Projectile.wet`, written
+//!   by the generic wet machine; the 266 is not `ignoreWater`), so the
+//!   wet-swim branch (`:64475-64489`) runs: owner feet above the pet's
+//!   bottom with `localAI[0] == 0` gives the buoyant `-0.2` / `*0.95`
+//!   arm, otherwise the dry `velocity.Y += 0.4f`.
 //! * The `UpdatePosition` slope pass (`:20447-20474`,
-//!   `correctSlopeCollision = Main.projPet[266] = true`, `:707`) is
-//!   DEFERRED (the twins/pirate precedent - the port's `slope_collision`
-//!   is the non-correcting variant).
+//!   `correctSlopeCollision = Main.projPet[266] = true`, `:707`) runs
+//!   after the integrate with `fall = false` (the 266 is not in the
+//!   `:20454-20463` fall list) and the full box (`GetCollisionParams`
+//!   anchor 0.5/0.5, `:19869-19871`).
 //! * `netUpdate` -> the single-player no-op (the pool's convention).
-//! * The petting flag (`flag9`, `:58118`) reads `player.petting` -
-//!   unported (the sleep/sit precedent), folds false: the
-//!   `(ai[1] != 0) | flag9` direction clear (`:62005-62009`) keeps its
-//!   `ai[1]` half.
+//! * The petting flag (`flag9`, `:58118`) is
+//!   `player.petting.is_petting && player.petting.proj == whoAmI`; the
+//!   `ai026_c_tick` seam carries no pool index (no `who_am_i` field on
+//!   the slot), so it folds false and the `(ai[1] != 0) | flag9`
+//!   direction clear (`:62005-62009`) keeps its `ai[1]` half (threading
+//!   the index is a call-site signature change; see the audit report).
 //! * `Main.player[owner].slime` IS live (`player.rs:505` - the buff-216
 //!   grant side); the keep-alive clear/pin is exact.
 //! * A blocked move only STOPS the minion: the default
@@ -266,8 +271,9 @@ fn center(p: &Projectile) -> Vec2 {
 /// The ground machine (`Projectile.cs:60254-65015`) with every
 /// non-266 arm folded out - the folds are cited at each site. The
 /// `flag6`/`flag7`/`flag8`/`flag10` type groups are all false for the
-/// 266 (`:58115-58119`), `flag9` (petting) folds false (unported), and
-/// `flag` (the Chester interactable pin, `:58182-58186`) is 960-only.
+/// 266 (`:58115-58119`), `flag9` (petting) folds false (the seam has no
+/// `whoAmI`), and `flag` (the Chester interactable pin, `:58182-58186`)
+/// is 960-only.
 #[allow(clippy::too_many_arguments)]
 fn ground_machine(
     p: &mut Projectile,
@@ -671,9 +677,11 @@ fn ground_machine(
                     .tile(num177, num178)
                     .is_some_and(|t| t.half_brick() || t.slope() > 0);
             if stands {
-                // `:62226-62263` - the try/catch ladder (the 067_b
-                // precedent: null probe tiles throw into the catch's
-                // -9.1; `SolidTile` reads null as solid).
+                // `:62226-62263` - the ladder. `WorldGen.SolidTile`
+                // (`WorldGen.cs:70111-70132`) catches its own
+                // out-of-range read and returns `false`, so the C#
+                // outer `catch` is unreachable for these probes; the
+                // local `ladder_solid_tile` mirrors that `false`.
                 let mut num177 = (p.pos.x + p.w * 0.5) as i32 / 16;
                 let num178 = (p.pos.y + p.h * 0.5) as i32 / 16;
                 if flag2 {
@@ -683,19 +691,15 @@ fn ground_machine(
                     num177 += 1;
                 }
                 num177 += p.vel.x as i32;
-                if world.tile(num177, num178 - 1).is_none()
-                    || world.tile(num177, num178 - 2).is_none()
-                {
-                    p.vel.y = -9.1;
-                } else if !solid_tile(world, num177, num178 - 1)
-                    && !solid_tile(world, num177, num178 - 2)
+                if !ladder_solid_tile(world, num177, num178 - 1)
+                    && !ladder_solid_tile(world, num177, num178 - 2)
                 {
                     p.vel.y = -5.1;
-                } else if !solid_tile(world, num177, num178 - 2) {
+                } else if !ladder_solid_tile(world, num177, num178 - 2) {
                     p.vel.y = -7.1;
-                } else if solid_tile(world, num177, num178 - 5) {
+                } else if ladder_solid_tile(world, num177, num178 - 5) {
                     p.vel.y = -11.1;
-                } else if solid_tile(world, num177, num178 - 4) {
+                } else if ladder_solid_tile(world, num177, num178 - 4) {
                     p.vel.y = -10.1;
                 } else {
                     p.vel.y = -9.1;
@@ -780,9 +784,21 @@ fn ground_machine(
             p.frame = 0;
         }
     }
-    // `:64475-64489` - the wet swim folds to the dry gravity (the slot
-    // carries no wet flags, module doc).
-    p.vel.y += 0.4;
+    // `:64475-64489` - the wet swim: when the pet is wet, the owner's
+    // feet are above its bottom and it is not attacking
+    // (`localAI[0] == 0`), the buoyant `-0.2` / `*0.95` arm; otherwise
+    // the dry `+0.4` gravity (the 266 is not `ignoreWater`, so `p.wet`
+    // is live).
+    if p.wet && owner.bottom < p.pos.y + p.h && p.local_ai[0] == 0.0 {
+        if p.vel.y > -4.0 {
+            p.vel.y -= 0.2;
+        }
+        if p.vel.y > 0.0 {
+            p.vel.y *= 0.95;
+        }
+    } else {
+        p.vel.y += 0.4;
+    }
     // `:64490-64493` - the fall clamp.
     if p.vel.y > 10.0 {
         p.vel.y = 10.0;
@@ -829,6 +845,20 @@ fn platform_proper_top_frame(frame_x: i16) -> bool {
     true
 }
 
+/// `WorldGen.SolidTile` (`WorldGen.cs:70111-70132`) for the hop
+/// ladder: the C# `try/catch` makes an out-of-range read answer
+/// `false`, while an in-bounds missing tile answers `true`. The shared
+/// [`solid_tile`] keeps the missing-as-solid convention for its
+/// `InWorld`-guarded callers, so the ladder needs this variant - the
+/// `false` out-of-world is what sends the C# ladder to `-5.1`/`-7.1`
+/// instead of the port's old `-9.1` catch emulation.
+fn ladder_solid_tile(world: &World, x: i32, y: i32) -> bool {
+    if x < 0 || x >= world.width || y < 0 || y >= world.height {
+        return false;
+    }
+    solid_tile(world, x, y)
+}
+
 /// `HandleMovement`'s half for the 266 (`Projectile.cs:17469-19865`):
 /// the `Main.projPet[266]` fall-through decision (`:17479-17487` -
 /// false unless the owner's feet are 12+ px below the pet's), the dry
@@ -839,14 +869,14 @@ fn platform_proper_top_frame(frame_x: i16) -> bool {
 /// `position += velocity; Kill()` (`:19851-19852`) sits inside the
 /// `!correctSlopeCollision` gate (`:18398`), which the 266's
 /// `Main.projPet` true closes: a blocked move only stops it (the
-/// `pirate_movement` precedent). Then `UpdatePosition`'s dry integrate
-/// (`:20445`). SKIPPED (ANALYSIS): the inner `SlopeCollision` passes
-/// (`correctSlopeCollision` true), the `UpdatePosition` slope pass
-/// (`:20447-20474`), the `SwitchTiles` plate presses
-/// (`:17788-17791`/`:19859-19864`, no plate layer), the tile-cut bodies
-/// (`:17910-17985`, no cutting layer - the ROLL stays) and the
-/// `ignoreDoors` parameter (the port's `tile_collision` carries the
-/// fall pair only).
+/// `pirate_movement` precedent). Then `UpdatePosition`'s integrate
+/// (`:20445`) and its slope pass (`:20447-20474`, full box,
+/// `fall = false`). SKIPPED (ANALYSIS): the inner `SlopeCollision`
+/// passes (`correctSlopeCollision` true), the `SwitchTiles` plate
+/// presses (`:17788-17791`/`:19859-19864`, no plate layer), the
+/// tile-cut bodies (`:17910-17985`, no cutting layer - the ROLL stays)
+/// and the `ignoreDoors` parameter (the port's `tile_collision` carries
+/// the fall pair only).
 fn ground_movement(p: &mut Projectile, world: &World, owner_bottom: f32, rng: &mut dyn DropRng) {
     if !p.tile_collide {
         // `:17476`'s gate - no tile pass, just the integrate (the
@@ -941,8 +971,25 @@ fn ground_movement(p: &mut Projectile, world: &World, owner_bottom: f32, rng: &m
     // `UpdatePosition` (`:20439-20446`) - `wet ? wetVelocity : velocity`.
     // S1-P-i57: the wet branch rides `wet_velocity` (the `:17612-17655`
     // factor on the POST-collision velocity — the collision pass above
-    // already resolved `p.vel`; the slope pass is deferred).
+    // already resolved `p.vel`).
     p.pos += crate::projectile_wet::wet_velocity(p, world);
+    // `:20447-20474` - the slope pass: `correctSlopeCollision` is true
+    // for the 266 via `Main.projPet` (`Main.cs:8739` -> `:707`) and the
+    // tile pass above only reaches here with `tileCollide`; the `fall`
+    // flag is false (the 266 is not in the `:20454-20463` list, and its
+    // aiStyle 26 is not 62) and `GetCollisionParams` keeps the full box
+    // at the 0.5/0.5 anchor, so the resize offset is zero. Runs on the
+    // post-integrate position/velocity, exactly the C# order.
+    let sc = crate::collision::slope_collision(
+        world,
+        [p.pos.x, p.pos.y],
+        [p.vel.x, p.vel.y],
+        p.w,
+        p.h,
+        false,
+    );
+    p.pos = Vec2::new(sc.pos[0], sc.pos[1]);
+    p.vel = Vec2::new(sc.vel[0], sc.vel[1]);
 }
 
 /// The follow-up slices' map of the remaining block - every per-type
