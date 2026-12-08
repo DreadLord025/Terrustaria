@@ -2392,9 +2392,10 @@ pub fn town_npc_ai(
     // entry values, verbatim).
 
     // `:52967` — ShimmeredTownNPCs[type] = IsShimmerVariant. The
-    // bitmap lives in town.rs (the save seam); the caller applies it
-    // from variation_index + shimmer_town_transform. Recorded here as
-    // a read-only note: no draw, no state the arm reads back.
+    // bitmap (`App.shimmered_npcs`) is read at spawn (`town_spawn.rs:738`)
+    // but this arm emits no write - it is only initialised on `.wld` load,
+    // never refreshed from a live shimmer. No draw, no state the arm reads
+    // back.
 
     // `:52968-52976` — the Andrew/Slimefors easter eggs. The C# writes
     // `defDefense` (the BASE the stat ladder below reads), so the port
