@@ -463,7 +463,11 @@ pub fn draw_screen(
     );
 
     // The header: `UIText("UI.ReportsPage", 0.7, large)`, HAlign 0.5
-    // (`:77-80`) — centred in the 28 px strip, lifted 10*0.7 (large).
+    // (`:77-80`) — centred in the 28 px strip, lifted 10*0.7 (large). A
+    // large `UIText`'s shadow is `ChatManager.DrawColorCodedStringShadow`
+    // at spread 1.5 (`UIText.cs:158`): four ±1.5 px passes along the axes
+    // (`ChatManager.ShadowDirections`, `ChatManager.cs:376-382`), not one
+    // `(+1,+1)` corner.
     let header = header_rect(&panel);
     let label = lang::text("UI.ReportsPage");
     let w = match &lookups.death_font {
@@ -477,7 +481,7 @@ pub fn draw_screen(
         header[0] + (header[2] - w) * 0.5,
         header[1] - 10.0 * 0.7,
         0.7,
-        &[[1.0, 1.0]],
+        &text::BORDER_STRING_SHADOW,
         [1.0; 4],
         &label,
     );
@@ -596,7 +600,11 @@ pub fn draw_screen(
 /// content-height read (the retail font's metrics when loaded, the
 /// built-in bitmap's 8 px-per-char advance otherwise — the
 /// `SpriteRenderer::text_width` fallback at `font_glyph_px = 8`,
-/// `app/loop.rs:71`).
+/// `app/loop.rs:71`). Explicit `\n` is a hard line break: the C#
+/// `WrappedTextBuilder.Build` commits the working line on `\n`
+/// (`WrappedTextBuilder.cs:155-167`) and `ChatManager.LayoutSnippets`
+/// re-splits the result on it (`ChatManager.cs:151-172`), so a newline
+/// starts a new visual line instead of vanishing into the previous word.
 pub(crate) fn wrap_line_count(text_in: &str, max_w: f32, lookups: &Lookups) -> usize {
     let width = |s: &str| -> f32 {
         match &lookups.ui_font {
@@ -604,25 +612,43 @@ pub(crate) fn wrap_line_count(text_in: &str, max_w: f32, lookups: &Lookups) -> u
             None => s.chars().count() as f32 * 8.0,
         }
     };
+    // A paragraph is the run between two explicit newlines. Trailing
+    // empty paragraphs produce no positioned snippet in `LayoutSnippets`
+    // (`:153-172`), so they add no line to `GetStringSize`'s height.
+    let paragraphs: Vec<&str> = text_in.split('\n').collect();
+    let effective = paragraphs
+        .iter()
+        .rposition(|p| !p.is_empty())
+        .map_or(0, |i| i + 1);
     let mut lines = 0usize;
-    let mut current_w = 0.0f32;
-    let mut has_word = false;
-    for word in text_in.split_whitespace() {
-        let ww = width(word);
-        let space = if has_word { width(" ") } else { 0.0 };
-        if has_word && current_w + space + ww > max_w {
-            lines += 1;
-            current_w = ww;
-        } else {
-            current_w += space + ww;
+    for paragraph in &paragraphs[..effective] {
+        let mut current_w = 0.0f32;
+        let mut has_word = false;
+        let mut wrapped = 0usize;
+        for word in paragraph.split_whitespace() {
+            let ww = width(word);
+            let space = if has_word { width(" ") } else { 0.0 };
+            if has_word && current_w + space + ww > max_w {
+                wrapped += 1;
+                current_w = ww;
+            } else {
+                current_w += space + ww;
+            }
+            has_word = true;
         }
-        has_word = true;
+        // Every paragraph, including an interior empty one, occupies one
+        // line; the greedy wrap may add more.
+        lines += wrapped + 1;
     }
-    lines + 1
+    lines.max(1)
 }
 
 /// `UIText.IsWrapped`'s word wrap (`ChatManager.LayoutSnippets` at the
-/// inner width) — the bestiary's greedy word wrap shape.
+/// inner width) — the bestiary's greedy word wrap shape. Explicit `\n`
+/// is a hard break, exactly as `WrappedTextBuilder.Build` commits the
+/// line on it and `LayoutSnippets` re-splits the wrapped text
+/// (`WrappedTextBuilder.cs:155-167`, `ChatManager.cs:151-172`); the
+/// greedy wrap only applies inside each paragraph.
 fn wrap_lines(
     r: &SpriteRenderer,
     lookups: &Lookups,
@@ -631,22 +657,30 @@ fn wrap_lines(
     max_w: f32,
 ) -> Vec<String> {
     let mut lines = Vec::new();
-    let mut current = String::new();
-    for word in text_in.split_whitespace() {
-        let candidate = if current.is_empty() {
-            word.to_string()
-        } else {
-            format!("{current} {word}")
-        };
-        if !current.is_empty() && text::hud_text_width(r, lookups, &candidate, scale) > max_w {
-            lines.push(std::mem::take(&mut current));
-            current = word.to_string();
-        } else {
-            current = candidate;
+    let paragraphs: Vec<&str> = text_in.split('\n').collect();
+    let effective = paragraphs
+        .iter()
+        .rposition(|p| !p.is_empty())
+        .map_or(0, |i| i + 1);
+    for paragraph in &paragraphs[..effective] {
+        let mut current = String::new();
+        for word in paragraph.split_whitespace() {
+            let candidate = if current.is_empty() {
+                word.to_string()
+            } else {
+                format!("{current} {word}")
+            };
+            if !current.is_empty() && text::hud_text_width(r, lookups, &candidate, scale) > max_w {
+                lines.push(std::mem::take(&mut current));
+                current = word.to_string();
+            } else {
+                current = candidate;
+            }
         }
-    }
-    if !current.is_empty() || lines.is_empty() {
         lines.push(current);
+    }
+    if lines.is_empty() {
+        lines.push(String::new());
     }
     lines
 }
