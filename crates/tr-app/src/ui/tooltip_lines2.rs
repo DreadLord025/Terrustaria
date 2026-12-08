@@ -82,7 +82,7 @@ impl TooltipWorld {
 /// favourite flag. The kind defaults ride the `ItemDef`; a prefixed hover's
 /// stat deltas ride `prefix::prefixed_stats_of` through [`hover_stats`].
 #[derive(Clone, Copy, Debug)]
-pub struct HoverFlags {
+pub struct HoverFlags<'a> {
     /// `Item.tooltipContext` (`ItemSlot.cs:3184`): the hovered slot's
     /// `ItemSlot.Draw` context — 0 grid / 1 coin / 2 ammo / 8,10 worn
     /// armour / 9,11 social vanity / 12 dye / 16-20 misc equips / 33 misc
@@ -102,14 +102,15 @@ pub struct HoverFlags {
     /// `Option<usize>`); until then `None` — the SharedFrom row
     /// (`Main.cs:20641-20644`) stays unreachable (docs/ANALYSIS.md).
     pub shared_from_loadout: Option<usize>,
-    /// `Item.BestiaryNotes` - the bestiary hover line's cache
-    /// (`UIBestiaryInfoItemLine.cs:155`); the e23 writer
-    /// (`ui::bestiary::bestiary_notes`) exists on its branch — the hover
-    /// WIRE fills this field when that port lands (docs/ANALYSIS.md).
-    pub bestiary_notes: Option<&'static str>,
+    /// `Item.BestiaryNotes` — the bestiary hover line's cache
+    /// (`UIBestiaryInfoItemLine.cs:155`, printed `Main.cs:21334-21342`).
+    /// The row-set head (`item_tooltip_rows`) folds the context's
+    /// `bestiary_notes` field into this one here, so the C# block is emitted
+    /// from a single sink at its C# slot (before `AddShopLines`).
+    pub bestiary_notes: Option<&'a str>,
 }
 
-impl Default for HoverFlags {
+impl<'a> Default for HoverFlags<'a> {
     fn default() -> Self {
         Self {
             context: -1,
@@ -449,7 +450,7 @@ pub fn append_second_half(
     old_kb: f32,
     share_hint_flag: bool,
     show_loadout_share_hint: bool,
-    flags: HoverFlags,
+    flags: HoverFlags<'_>,
     world: &TooltipWorld,
     player: Option<&crate::player::Player>,
     // W4-f28 — the Journey research rows' inputs (`Main.cs:21318`): the
@@ -633,17 +634,13 @@ pub fn append_second_half(
             lines,
         );
     }
-    // `:21334-21342` — the bestiary notes: the e23 writer
-    // (`ui::bestiary::bestiary_notes`, `UIBestiaryInfoItemLine.cs:137-156`)
-    // exists on its branch; the hover WIRE fills `HoverFlags.bestiary_notes`
-    // when that port lands (the W4-f28 contract, docs/ANALYSIS.md).
-    if let Some(notes) = flags.bestiary_notes {
-        if !notes.trim().is_empty() {
-            for line in notes.split('\n') {
-                lines.push((line.to_string(), white));
-            }
-        }
-    }
+    // `:21334-21342` — the bestiary notes: the block closes `GetLinesInfo`,
+    // so it prints BEFORE `AddShopLines` (`:20361-20362`) and the crafting
+    // rows (`:20363-20366`), exactly as the C# does. This is the single
+    // sink: the row-set head folds `TooltipContext.bestiary_notes` into
+    // `flags.bestiary_notes` (`item_tooltip_rows`), so the notes can never
+    // be emitted twice.
+    lines.extend(super::tooltip::bestiary_note_rows(flags.bestiary_notes));
     yoyo_logo
 }
 
@@ -915,7 +912,7 @@ pub fn consumable_row_active(d: &ItemDef, kind: u16) -> bool {
 
 /// The social row (`Main.cs:20664-20668`): a context-9/11 hover whose item
 /// is neither vanity nor an info accessory prints tip[61].
-pub fn social_row(flags: HoverFlags, d: &ItemDef) -> Option<String> {
+pub fn social_row(flags: HoverFlags<'_>, d: &ItemDef) -> Option<String> {
     (flags.social && !d.vanity && !d.has_vanity_effects).then(|| crate::lang::tip(61))
 }
 
