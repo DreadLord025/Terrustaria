@@ -186,8 +186,12 @@ pub fn shield_raise_lift(grav_dir: f32) -> f32 {
 /// to the cache (`:3001-3003`) — vanilla draws nothing there, and the
 /// live `render/player_layers::shield_layers` skips it as dead code.
 pub fn shield_raise_pulses(global_time: f32) -> (f32, f32, f32) {
-    let num = (global_time * std::f32::consts::PI * 2.0).sin();
-    let num3 = (global_time * std::f32::consts::PI).sin();
+    // `Main.GlobalTimeWrappedHourly * ((float)Math.PI * 2f)` is an f32
+    // product, but C#'s `Math.Sin` takes it as a double and the result is
+    // cast back to float (`PlayerDrawLayers.cs:2980,2998`) — widen before
+    // the sine, not an f32 `sin`.
+    let num = ((global_time * std::f32::consts::PI * 2.0) as f64).sin() as f32;
+    let num3 = ((global_time * std::f32::consts::PI) as f64).sin() as f32;
     (2.5 + 1.5 * num, 0.45 - num * 0.15, 0.5 + 0.5 * num3)
 }
 
