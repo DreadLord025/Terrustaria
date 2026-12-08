@@ -23,10 +23,13 @@
 //!   positions (the S1-F-13c/d52 precedent). Each re-arm is cited at its
 //!   machine in `projectile.rs`.
 //!
-//! The emitters are pure fns over the slot snapshot + the pool, so the
-//! machines call them at the exact C# statement position (the
-//! `npc_dust.rs` shared-emitter shape, W4-e2). `DustRng` is the pool's
-//! draw seam; the machines' `DropRng` stream adapts through [`DustDraw`]
+//! The emitters are pure fns over the slot snapshot + the pool: each is
+//! called by its machine at the exact C# statement position once that
+//! machine's row is wired (the `npc_dust.rs` shared-emitter shape,
+//! W4-e2); the batch 1-5 emitters still without a caller are staged
+//! (`#[allow(dead_code)]`, written-not-run) until their rows land, and
+//! the batch 6/7 set is likewise declared UNWIRED. `DustRng` is the
+//! pool's draw seam; the machines' `DropRng` stream adapts through [`DustDraw`]
 //! (one `Next(max)` = one `Next(0, max)` — the same `Sample()` step,
 //! `UnifiedRandom.cs:120-141`).
 //!
@@ -128,6 +131,7 @@ impl TrailSlot {
 /// `NewDust(position, w, h, 40, vx*0.1, vy*0.1, 0, default, 0.75)`.
 /// The gate draw runs EVERY tick (the C# `&&` left operand); the dust
 /// body rolls only on the taken branch. Re-arms the i4b-8 skip.
+#[allow(dead_code)]
 pub(crate) fn poisoned_knife_drip(
     p: &TrailSlot,
     rng: &mut dyn DropRng,
@@ -164,6 +168,7 @@ pub(crate) fn poisoned_knife_drip(
 /// Sites 23386/23392/23396 — the Dutchman shell 240's `ai[0] == 3f`
 /// burst (`Projectile.cs:23379-23408`): 7× dust 31, 3× the dust-6 pair,
 /// the gore `Next(61,64)` argument (scale 1.25 — the 162/281's is 1.5).
+#[allow(dead_code)]
 pub(crate) fn dutchman_shell_burst(
     p: &TrailSlot,
     rng: &mut dyn DropRng,
@@ -207,6 +212,7 @@ pub(crate) fn dutchman_shell_burst(
 /// (`Projectile.cs:23610-23624`): while `alpha <= 200`, four dust 184
 /// at `Center - velocity/4 * i`, velocity zeroed, scale pinned 0.7.
 /// NO gate draws — the loop is unconditional inside the alpha gate.
+#[allow(dead_code)]
 pub(crate) fn terra_beam_trail(
     p: &TrailSlot,
     rng: &mut dyn DropRng,
@@ -247,6 +253,7 @@ pub(crate) fn terra_beam_trail(
 /// (3 for the Nettle pair, 5 for the Vilethorn — the C# gate reads the
 /// literal 5, so only the +5 families ever cross; kept as the parameter
 /// to mirror the read).
+#[allow(dead_code)]
 pub(crate) fn thorn_fade_burst(
     p: &TrailSlot,
     nettle: bool,
@@ -300,6 +307,7 @@ pub(crate) fn thorn_fade_burst(
 /// position pull-back `-= v*4`. The gate draw runs every tick; the
 /// pull-back roll only on a landed spawn (the C# writes through the
 /// sentinel too — the roll is INSIDE the gate, after the call).
+#[allow(dead_code)]
 pub(crate) fn starfury_spark(
     p: &TrailSlot,
     rng: &mut dyn DropRng,
@@ -371,6 +379,7 @@ pub(crate) fn falling_star_sparkle(
 /// noLight write folds false — the classic port, `Main.cs:66841`).
 /// Both: speeds v×0.2, alpha 100, scale 2, noGravity, velocity ×0.3
 /// per axis. `frost` picks the 135 arm.
+#[allow(dead_code)]
 pub(crate) fn caster_default_trail(
     p: &TrailSlot,
     frost: bool,
@@ -402,6 +411,7 @@ pub(crate) fn caster_default_trail(
 /// (`Projectile.cs:24575-24587`): 4× dust 31 (×0.6, Y −2) + the
 /// `Next(3)` gore gate (`Next(61,64)` argument). The LCG bounce itself
 /// is the machine's (seeded off `ai[2]`, NOT the pass stream).
+#[allow(dead_code)]
 pub(crate) fn aqua_lava_burst(
     p: &TrailSlot,
     rng: &mut dyn DropRng,
@@ -432,6 +442,7 @@ pub(crate) fn aqua_lava_burst(
 /// the velocity/3 offsets) + the nested `Next(8)==0` sixth at 0.75
 /// (×0.5 + v×0.5). Returns TRUE when the C# `return` fires (the
 /// machine skips the trail but keeps the movement).
+#[allow(dead_code)]
 pub(crate) fn aqua_gravity_trail(
     p: &TrailSlot,
     bounced: bool,
@@ -490,6 +501,7 @@ pub(crate) fn aqua_gravity_trail(
 /// 14-px inset box, ×0.1 + v×0.5, the velocity/3 offsets) + the
 /// `Next(8)==0` sixth at the 16-px inset, scale 0.5 (×0.25 + v×0.5).
 /// The 288 hostile twin shares the block (kind ≤ 400).
+#[allow(dead_code)]
 pub(crate) fn golden_shower_trail(
     p: &TrailSlot,
     rng: &mut dyn DropRng,
@@ -534,6 +546,7 @@ pub(crate) fn golden_shower_trail(
 /// Site 25596 — the note's 1-in-3 sparkle (`Projectile.cs:25594-25599`):
 /// dust 27, alpha 80, noGravity, velocity ×0.2. The gate draw runs
 /// every tick. All three notes (76/77/78) share the arm.
+#[allow(dead_code)]
 pub(crate) fn music_note_sparkle(
     p: &TrailSlot,
     rng: &mut dyn DropRng,
@@ -561,6 +574,7 @@ pub(crate) fn music_note_sparkle(
 /// 25665-25668`): dust 67, noGravity, velocity ×0.3. Runs AFTER the
 /// kill scan (the C# spawns even on the kill tick — the scan's `Kill()`
 /// does not return), BEFORE the phase `return`.
+#[allow(dead_code)]
 pub(crate) fn ice_block_standing_puff(
     p: &TrailSlot,
     rng: &mut dyn DropRng,
@@ -582,6 +596,7 @@ pub(crate) fn ice_block_standing_puff(
 /// (scale 1.1, noGravity, ×1.3); afterwards the `Next(30)==0` single
 /// puff (alpha 100, ×0.2). The gate draw runs every placed tick EXCEPT
 /// the -1 tick (the C# else-if).
+#[allow(dead_code)]
 pub(crate) fn ice_block_placed_dust(
     p: &TrailSlot,
     placement_tick: bool,
@@ -614,6 +629,7 @@ pub(crate) fn ice_block_placed_dust(
 /// Site 25756 — the flying block's per-tick puff (`Projectile.cs:
 /// 25756-25758`): dust 67, noGravity, ×0.3 — AFTER the kill/lava/
 /// shimmer probes' `!active` return, BEFORE the target-tile walk.
+#[allow(dead_code)]
 pub(crate) fn ice_block_flying_puff(
     p: &TrailSlot,
     rng: &mut dyn DropRng,
@@ -638,6 +654,7 @@ pub(crate) fn ice_block_flying_puff(
 /// 25956-25964`): dust 70, noGravity, velocity ×0.5, scale ×0.9. The
 /// gate draw runs every tick inside the 94 arm (before the ×0.985
 /// drag). The 1114/1134 variants are kinds > 400 — W4-g64's.
+#[allow(dead_code)]
 pub(crate) fn crystal_shard_sparkle(
     p: &TrailSlot,
     rng: &mut dyn DropRng,
@@ -737,6 +754,7 @@ pub(crate) fn bunny_burst_dust(
 /// position += NextVector2Circular(16,16), velocity ×−1. The C# draw
 /// order: the Next(2) gate, the NextFloat gate, the scale NextFloat
 /// ARGUMENT, the NewDust internals, then the circular pair (TWO floats).
+#[allow(dead_code)]
 pub(crate) fn trident_trail(
     p: &TrailSlot,
     cached_speed_remap: f32,
@@ -773,6 +791,7 @@ pub(crate) fn trident_trail(
 /// 20 dusts 27 at `position - velocity*(30/i)*80` (i = 5..24), box 8×8,
 /// speeds = oldVelocity, scale 0.9; velocity ×0.25 then −= velocity×5.
 /// No gate draws — the loop is unconditional inside the latch.
+#[allow(dead_code)]
 pub(crate) fn trident_hostile_latch_trail(
     p: &TrailSlot,
     rng: &mut dyn DropRng,
@@ -800,6 +819,7 @@ pub(crate) fn trident_hostile_latch_trail(
 /// else 58) draws FIRST (the C# named-argument `Type:` evaluates before
 /// the call), then one dust at `position - velocity*4 + (2,2)`, box
 /// 8×8, speeds 0, alpha 100, scale 1.25; velocity ×0.1.
+#[allow(dead_code)]
 pub(crate) fn enchanted_beam_sparkle(
     p: &TrailSlot,
     rng: &mut dyn DropRng,
@@ -825,6 +845,7 @@ pub(crate) fn enchanted_beam_sparkle(
 /// (`Projectile.cs:26480-26487`): two dusts 107 at the same
 /// `position - velocity*4 + (2,2)` point, box 8×8, speeds = oldVelocity,
 /// scale 1.25; both velocity ×−0.25, the second position −= velocity×0.5.
+#[allow(dead_code)]
 pub(crate) fn terra_beam_pulse(
     p: &TrailSlot,
     rng: &mut dyn DropRng,
@@ -852,6 +873,7 @@ pub(crate) fn terra_beam_pulse(
 /// velocity ×−0.25); the 116 Sword Beam one dust 64 at
 /// `position - velocity*5 + (2,2)` (scale 1.5, ×−0.25, noGravity).
 /// `kind` picks the arm (the C# if/else-if). No gate draws.
+#[allow(dead_code)]
 pub(crate) fn trident_pulse_dust(
     p: &TrailSlot,
     kind: u16,
@@ -889,6 +911,7 @@ pub(crate) fn trident_pulse_dust(
 /// (`Projectile.cs:26629-26637`): speeds = velocity, alpha 50, scale
 /// 1.2, noGravity, velocity ×0.3. The 118/119/128/129/177 variants
 /// (`:26602-26647`) are unrowed — their emitters land with their rows.
+#[allow(dead_code)]
 pub(crate) fn frost_blast_trail(
     p: &TrailSlot,
     rng: &mut dyn DropRng,
@@ -914,6 +937,7 @@ pub(crate) fn frost_blast_trail(
 /// Site 28354 — the Inferno bolt 295's whole AI arm: 8× dust 174
 /// (`Projectile.cs:28350-28359`), alpha 100, scale 1.2, noGravity,
 /// velocity ×0.5 + v×0.1. No gate draws.
+#[allow(dead_code)]
 pub(crate) fn inferno_bolt_trail(
     p: &TrailSlot,
     rng: &mut dyn DropRng,
@@ -980,6 +1004,7 @@ pub(crate) fn inferno_blast_burst(
 /// Site 28411 — the friendly Lost Soul 297's post-4 burst
 /// (`Projectile.cs:28404-28415`): once `localAI[0] > 4`, 5× dust 175
 /// (scale 2, noGravity, velocity zeroed). No gate draws.
+#[allow(dead_code)]
 pub(crate) fn spectre_soul_burst(
     p: &TrailSlot,
     rng: &mut dyn DropRng,
@@ -1001,6 +1026,7 @@ pub(crate) fn spectre_soul_burst(
 /// Site 28426 — the hostile Lost Soul 293's per-tick 9× dust 175
 /// (`Projectile.cs:28424-28429`): scale 1.3, noGravity, velocity zeroed.
 /// No gate draws (the sound latch is the machine's).
+#[allow(dead_code)]
 pub(crate) fn spectre_hostile_trail(
     p: &TrailSlot,
     rng: &mut dyn DropRng,
@@ -1033,6 +1059,7 @@ pub(crate) fn spectre_hostile_trail(
 /// velocity, the ×num191 scale, and the 75's velocity += v (+ the
 /// !noGravity ×0.5). `ramp` is the PRE-increment ai[0] (the ladder
 /// read); the machine increments after.
+#[allow(dead_code)]
 pub(crate) fn eye_fire_ramp_dust(
     p: &TrailSlot,
     kind: u16,
@@ -1101,6 +1128,7 @@ pub(crate) fn eye_fire_ramp_dust(
 /// offset subtracts `vx*0.2*i`, the Y subtracts `(0 - vy*0.2)*i` (so
 /// the Y trail rides +vy). No gate draws; the ring runs every tick
 /// (the C# block sits after the steering, before the arm's end).
+#[allow(dead_code)]
 pub(crate) fn spectre_wrath_ring(
     p: &TrailSlot,
     rng: &mut dyn DropRng,
@@ -1135,6 +1163,7 @@ pub(crate) fn spectre_wrath_ring(
 /// the f64 literal π (3.1415927410125732) for the angle and the f32
 /// `Math.PI / num503` for the per-dust rotation. `center` is the bolt's
 /// Centre; the machine passes the live velocity.
+#[allow(dead_code)]
 pub(crate) fn sharknado_bolt_ring(
     p: &TrailSlot,
     rng: &mut dyn DropRng,
@@ -1628,14 +1657,28 @@ pub(crate) fn natural_falling_star_sparkle(
     ctx: &SpawnCtx,
     world: &World,
 ) {
-    // `:23973-23981` — the screen-gated gore: the screen-intersect gate
-    // folds true (the single-player view, the d52 convention), the
-    // `Next(6)` gate draws, the taken branch draws the SelectRandom type
-    // (one `Next(4)` — `Utils.SelectRandom` over 4 entries). On an
-    // anniversary world the C# RE-PICKS (`:23976-23978`) — BOTH `Next(4)`
-    // draws stay on the stream, the second value wins (the g16
-    // `falling_star_trail` pin).
-    if rng.next_range(0, 6) == 0 {
+    // `:23973-23981` — the screen-gated gore: the `Next(6)` gate draws
+    // ONLY when `base.Hitbox` intersects `Utils.CenteredRectangle(
+    // Main.screenPosition + screen/2, screen + (400,400))` (the C# `&&`
+    // short-circuit; XNA `Rectangle.Intersects` strict `<`). The taken
+    // branch draws the SelectRandom type (one `Next(4)` —
+    // `Utils.SelectRandom` over 4 entries). On an anniversary world the C#
+    // RE-PICKS (`:23976-23978`) — BOTH `Next(4)` draws stay on the
+    // stream, the second value wins (the g16 `falling_star_trail` pin).
+    let on_screen = {
+        let sw = ctx.screen_size.x;
+        let sh = ctx.screen_size.y;
+        let rx = (ctx.screen_position.x + sw / 2.0 - (sw + 400.0) / 2.0) as i32;
+        let ry = (ctx.screen_position.y + sh / 2.0 - (sh + 400.0) / 2.0) as i32;
+        let rw = (sw + 400.0) as i32;
+        let rh = (sh + 400.0) as i32;
+        let sx = p.pos.x as i32;
+        let sy = p.pos.y as i32;
+        let pw = p.w as i32;
+        let ph = p.h as i32;
+        rx < sx + pw && sx < rx + rw && ry < sy + ph && sy < ry + rh
+    };
+    if on_screen && rng.next_range(0, 6) == 0 {
         let _ = rng.next_range(0, 4); // SelectRandom(16,17,17,17)
         if tenth_anniversary {
             let _ = rng.next_range(0, 4); // SelectRandom(16,16,16,17)
@@ -1810,7 +1853,8 @@ pub(crate) fn boulder_staff_dust(
     if rng.next_range(0, max_value) == 0 {
         // The circular point: TWO NextFloat draws (the unit angle + the
         // radius scale), consumed as the position ARGUMENT before the spawn.
-        let point = center + next_vector2_circular(rng, p.w / 2.0, p.h / 2.0);
+        let point = center
+            + next_vector2_circular(rng, (p.w as i32 / 2) as f32, (p.h as i32 / 2) as f32);
         let idx = dust.new_dust(
             &mut DustDraw(rng), ctx, world, point, 0, 0,
             31, 0.0, 0.0, 0, Color::default(), 1.0,
@@ -1822,7 +1866,8 @@ pub(crate) fn boulder_staff_dust(
     }
     // `:25036-25041` — the second gate + the dust 228 Perfect.
     if rng.next_range(0, max_value) == 0 {
-        let point = center + next_vector2_circular(rng, p.w / 2.0, p.h / 2.0);
+        let point = center
+            + next_vector2_circular(rng, (p.w as i32 / 2) as f32, (p.h as i32 / 2) as f32);
         // The velocity argument: NextVector2Circular(3,3) — TWO NextFloat.
         let vel = next_vector2_circular(rng, 3.0, 3.0);
         let idx = dust.new_dust(
