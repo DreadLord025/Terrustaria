@@ -769,14 +769,26 @@ impl ItemDropRule for DropNothing {
     fn chained_rules(&self) -> &[ChainRule] {
         &self.chains
     }
+    /// `DropNothing.CanDrop` (`DropNothing.cs:14-17`): never.
+    fn can_drop(&self, _info: &mut DropAttemptInfo) -> bool {
+        false
+    }
     fn try_dropping_item(
         &self,
         _info: &mut DropAttemptInfo,
         _out: &mut Vec<DropRequest>,
     ) -> DropAttemptResult {
+        // `DropNothing.TryDroppingItem` (`DropNothing.cs:19-25`) reports
+        // `DoesntFillConditions`, not `FailedRandomRoll` (the resolver reaches
+        // this state directly via the `can_drop` override too).
         DropAttemptResult {
-            state: DropResultState::FailedRandomRoll,
+            state: DropResultState::DoesntFillConditions,
         }
+    }
+    /// `DropNothing.ReportDroprates` (`DropNothing.cs:27-30`): the chains
+    /// report at rate 1.
+    fn report_droprates(&self, drops: &mut Vec<DropRateInfo>, feed: &DropRateInfoChainFeed) {
+        report_chained_rules(self.chained_rules(), 1.0, drops, feed);
     }
 }
 impl_chains!(DropNothing);
@@ -1854,7 +1866,7 @@ impl DropCondition for Cond {
             Cond::LegacyHack_IsBossAndExpert => n.is_boss && info.is_expert,
             Cond::LegacyHack_IsBossAndNotExpert => n.is_boss && !info.is_expert,
             Cond::IsBloodMoonAndNotFromStatue => {
-                !f.day_time && f.blood_moon && !n.spawned_from_statue
+                !f.day_time && f.blood_moon && !n.spawned_from_statue && !info.is_in_simulation
             }
             Cond::IsCrimsonAndNotExpert => f.crimson_world && !info.is_expert,
             Cond::IsCorruptionAndNotExpert => !f.crimson_world && !info.is_expert,
@@ -1883,6 +1895,7 @@ impl DropCondition for Cond {
                     && n.value < f.halloween_value_cap
                     && (n.damage as f32) < f.halloween_damage_cap
                     && (n.defense as f32) < 20.0
+                    && !info.is_in_simulation
             }
             Cond::HalloweenGoodieBagDrop => {
                 f.halloween
@@ -1892,6 +1905,7 @@ impl DropCondition for Cond {
                     && n.kind != 121
                     && n.kind != 23
                     && n.value > 0.0
+                    && !info.is_in_simulation
             }
             Cond::XmasPresentDrop => {
                 f.xmas
@@ -1901,37 +1915,45 @@ impl DropCondition for Cond {
                     && n.kind != 121
                     && n.kind != 23
                     && n.value > 0.0
+                    && !info.is_in_simulation
             }
             // `LivingFlames` (`Conditions.cs:940-955`): lifeMax > 5 + value +
             // !friendly + hardmode + the underworld depth.
             Cond::LivingFlames => {
-                n.life_max > 5 && n.value > 0.0 && !n.friendly && f.hard_mode && f.underworld
+                n.life_max > 5
+                    && n.value > 0.0
+                    && !n.friendly
+                    && f.hard_mode
+                    && f.underworld
+                    && !info.is_in_simulation
             }
             Cond::SoulOfLight => soul_of_whatever_can_drop(info) && f.zone_hallow,
             Cond::SoulOfNight => {
                 soul_of_whatever_can_drop(info) && (f.zone_corrupt || f.zone_crimson)
             }
             Cond::NotFromStatue => !n.spawned_from_statue,
-            Cond::PirateMap => n.value > 0.0 && f.hard_mode && f.pirate_map_band,
+            Cond::PirateMap => {
+                n.value > 0.0 && f.hard_mode && f.pirate_map_band && !info.is_in_simulation
+            }
             Cond::JungleKeyCondition => {
-                n.value > 0.0 && !n.dont_drop_keys && f.hard_mode && f.zone_jungle
+                n.value > 0.0 && !n.dont_drop_keys && f.hard_mode && f.zone_jungle && !info.is_in_simulation
             }
             Cond::CorruptKeyCondition => {
-                n.value > 0.0 && !n.dont_drop_keys && f.hard_mode && f.zone_corrupt
+                n.value > 0.0 && !n.dont_drop_keys && f.hard_mode && f.zone_corrupt && !info.is_in_simulation
             }
             Cond::CrimsonKeyCondition => {
-                n.value > 0.0 && !n.dont_drop_keys && f.hard_mode && f.zone_crimson
+                n.value > 0.0 && !n.dont_drop_keys && f.hard_mode && f.zone_crimson && !info.is_in_simulation
             }
             Cond::HallowKeyCondition => {
-                n.value > 0.0 && !n.dont_drop_keys && f.hard_mode && f.zone_hallow
+                n.value > 0.0 && !n.dont_drop_keys && f.hard_mode && f.zone_hallow && !info.is_in_simulation
             }
             Cond::FrozenKeyCondition => {
-                n.value > 0.0 && !n.dont_drop_keys && f.hard_mode && f.zone_snow
+                n.value > 0.0 && !n.dont_drop_keys && f.hard_mode && f.zone_snow && !info.is_in_simulation
             }
             // `DesertKeyCondition` adds `!player.ZoneBeach` — folded into the
             // zone_desert snapshot (the caller excludes the beach).
             Cond::DesertKeyCondition => {
-                n.value > 0.0 && !n.dont_drop_keys && f.hard_mode && f.zone_desert
+                n.value > 0.0 && !n.dont_drop_keys && f.hard_mode && f.zone_desert && !info.is_in_simulation
             }
             Cond::EyeOfCthulhuDefeatedAndNoAltarsInWorld => f.eoc_defeated_no_altars,
             Cond::EmpressOfLightIsGenuinelyEnraged => f.empress_enraged,
@@ -1946,6 +1968,7 @@ impl DropCondition for Cond {
                     && n.value > 0.0
                     && f.deep_yoyo_band
                     && f.downed_boss3
+                    && !info.is_in_simulation
             }
             Cond::YoyosAmarok => {
                 f.hard_mode
@@ -1954,6 +1977,7 @@ impl DropCondition for Cond {
                     && n.life_max > 5
                     && !n.friendly
                     && n.value > 0.0
+                    && !info.is_in_simulation
             }
             Cond::YoyosYelets => {
                 f.hard_mode
@@ -1963,6 +1987,7 @@ impl DropCondition for Cond {
                     && n.has_player_target
                     && !n.friendly
                     && n.value > 0.0
+                    && !info.is_in_simulation
             }
             Cond::YoyosHelFire => {
                 f.hard_mode
@@ -1972,6 +1997,7 @@ impl DropCondition for Cond {
                     && n.has_player_target
                     && !n.friendly
                     && n.value > 0.0
+                    && !info.is_in_simulation
             }
             Cond::NeverTrue => false,
             // `Conditions.RedHatSkeletron` (`Conditions.cs:543-548`) →
@@ -2402,6 +2428,24 @@ impl ItemDropRule for MechBossSpawnersDropRule {
             state: DropResultState::FailedRandomRoll,
         }
     }
+
+    /// `MechBossSpawnersDropRule.ReportDroprates` (`:57-66`): the three
+    /// spawner items at `0.0004 * the parent's rate`, then the chains at the
+    /// rule's own rate. The C# also adds its `dummyCondition`; the port's rows
+    /// don't model condition objects (see [`DropRateInfoChainFeed`]).
+    fn report_droprates(&self, drops: &mut Vec<DropRateInfo>, feed: &DropRateInfoChainFeed) {
+        let num = 0.0004f32;
+        let drop_rate = num * feed.parent_droprate_chance;
+        for item_id in [556, 544, 557] {
+            drops.push(DropRateInfo {
+                item_id,
+                stack_min: 1,
+                stack_max: 1,
+                drop_rate,
+            });
+        }
+        report_chained_rules(self.chained_rules(), num, drops, feed);
+    }
 }
 impl_chains!(MechBossSpawnersDropRule);
 
@@ -2459,6 +2503,31 @@ impl ItemDropRule for FromOptionsWithoutRepeatsDropRule {
         DropAttemptResult {
             state: DropResultState::Success,
         }
+    }
+
+    /// `FromOptionsWithoutRepeatsDropRule.ReportDroprates` (`:47-65`): the
+    /// chance that at least one of the `dropCount` distinct picks lands is
+    /// `1 - product((n-1)/n)` over the shrinking option count; every option
+    /// is reported at that rate (stack 1). The chains report at rate 1.
+    fn report_droprates(&self, drops: &mut Vec<DropRateInfo>, feed: &DropRateInfoChainFeed) {
+        let mut num = self.drop_ids.len();
+        let mut num2 = 1.0f32;
+        let mut num3 = 0;
+        while num3 < self.drop_count && num > 0 {
+            num2 *= (num as f32 - 1.0) / num as f32;
+            num3 += 1;
+            num -= 1;
+        }
+        let drop_rate = (1.0 - num2) * feed.parent_droprate_chance;
+        for &item_id in &self.drop_ids {
+            drops.push(DropRateInfo {
+                item_id,
+                stack_min: 1,
+                stack_max: 1,
+                drop_rate,
+            });
+        }
+        report_chained_rules(self.chained_rules(), 1.0, drops, feed);
     }
 }
 impl_chains!(FromOptionsWithoutRepeatsDropRule);

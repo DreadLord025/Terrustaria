@@ -709,10 +709,17 @@ pub fn decode_tiles(
             } else {
                 255
             };
+            // `3968-3974`: `(byte)((b3 & 0xC0) >> 6)` switch — value 3 is the
+            // `_ => 0` arm (reads no bytes), and value 2 is a *signed*
+            // `ReadInt16`, so a negative run copies nothing instead of looping.
             let run = match (b3 & 0xC0) >> 6 {
                 0 => 0usize,
                 1 => reader.u8().ok_or_else(eof)? as usize,
-                _ => reader.u16().ok_or_else(eof)? as usize,
+                2 => {
+                    let n = reader.i16().ok_or_else(eof)?;
+                    if n > 0 { n as usize } else { 0 }
+                }
+                _ => 0usize,
             };
 
             match category {
@@ -846,10 +853,12 @@ pub fn decode_tiles_v1(
                 } else {
                     0
                 };
-                // `OldMapHelper.option()` (`MapHelper.cs:77-93`).
+                // `OldMapHelper.option()` (`MapHelper.cs:77-97`): the fourth
+                // bit is `misc2 & 1`, the V1 records' option high bit.
                 let option = u16::from(misc & 0x20 != 0)
                     + if misc & 0x40 != 0 { 2 } else { 0 }
-                    + if misc & 0x80 != 0 { 4 } else { 0 };
+                    + if misc & 0x80 != 0 { 4 } else { 0 }
+                    + if misc2 & 1 != 0 { 8 } else { 0 };
                 let mut flag = false;
                 let mut num7 = if misc & 1 != 0 {
                     // active
@@ -966,9 +975,12 @@ fn v1_background(
     if (j as f64) < world_surface {
         super::colors::calc_sky_gradient(j, world_surface)
     } else if (j as f64) < rock_layer {
-        table.dirt_position + num5
+        // C# adds in `int` and truncates at the `(ushort)` store
+        // (`3686,3698`), so an unclamped hostile `num5` wraps to the same
+        // low 16 bits instead of panicking in debug builds.
+        table.dirt_position.wrapping_add(num5)
     } else if j < underworld {
-        table.rock_position + num5
+        table.rock_position.wrapping_add(num5)
     } else {
         table.hell_position
     }

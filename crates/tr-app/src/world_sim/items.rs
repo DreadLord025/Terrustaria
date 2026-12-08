@@ -789,10 +789,13 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                 continue;
             }
             // `ItemSpace` + `CanPullItem` (`:34930-34934`): no room, no pull.
+            // The coin-aware scan feeds the four coin rows so an `IsACoin`
+            // drop is pullable with a full grid (`:39163-39174`).
             let vault = player.as_ref().unwrap();
-            let status = crate::item::item_space(
+            let status = crate::item::item_space_with_coins(
                 inventory,
                 &app.equip.ammo,
+                &app.equip.coins,
                 kind,
                 items[i].prefix,
                 |idx| app.favorite_slots.contains(&idx),
@@ -1469,6 +1472,19 @@ pub(crate) fn spawn_item_drop_px(
     spawn_item_drop_at(items, rng, kind, count, pos, 1.0);
 }
 
+/// `ItemID.Sets.OverflowProtectionTimeOffset` (`ItemID.cs:357`) — the
+/// `timeSinceItemSpawned` seed `Item.NewItem` writes at spawn
+/// (`Item.cs:49752`). Kinds outside the set keep 0.
+fn overflow_protection_offset(kind: u16) -> i32 {
+    match kind {
+        2 | 172 | 593 => 200,
+        3 | 61 | 836 | 409 | 3271 | 3277 | 3339 | 3276 | 3272 | 3274 | 3275 | 3338 => 150,
+        664 | 834 | 833 | 835 | 169 | 370 | 1246 | 408 | 176 | 3087 | 3066 => 100,
+        424 | 1103 => 50,
+        _ => 0,
+    }
+}
+
 /// The shared spawn body. `x_bias` is the +1 px the tile-cell entry applies
 /// (the C# rect overload's left edge); the CENTRE entry passes 0 so the box
 /// lands exactly on `centre - SIZE/2` (W4-g78).
@@ -1491,7 +1507,7 @@ fn spawn_item_drop_at(
     // triplet (r1/r2/r3 + a phantom `phase`) is superseded.
     let vel_x = rng.next_range(-30, 31) as f32 * 0.1;
     let vel_y = rng.next_range(-40, -15) as f32 * 0.1;
-    let drop = ItemDrop::new(
+    let mut drop = ItemDrop::new(
         kind,
         count.max(1),
         prefix,
@@ -1501,6 +1517,10 @@ fn spawn_item_drop_at(
         vel_y,
         0.0,
     );
+    // `Item.cs:49752` — `timeSinceItemSpawned = OverflowProtectionTimeOffset`.
+    // The `:49737` `wet` seed needs the world (not available in this spawn
+    // seam); the first update's `wet_probe` re-derives it.
+    drop.age_ticks = overflow_protection_offset(kind);
     items.push(drop);
     if items.len() > 300 {
         items.remove(0);
@@ -1728,6 +1748,7 @@ fn drop_selected_item_slot(app: &mut App, cursor: bool, right_click_drop: bool) 
     };
     spawn_player_drop(
         &mut app.items,
+        &app.world,
         item.kind,
         item.count,
         item.prefix,
@@ -1808,6 +1829,7 @@ fn drop_interrupt_actions(app: &mut App) {
 /// arm sets it, the all-players 255 arm does not).
 fn spawn_player_drop(
     items: &mut Vec<ItemDrop>,
+    world: &tr_core::World,
     kind: u16,
     count: u32,
     prefix: u16,
@@ -1829,7 +1851,18 @@ fn spawn_player_drop(
         velocity.y,
         0.0,
     );
+    // `Item.cs:49737` — `wet = Collision.WetCollision(position, width, height)`
+    // (the C# runs it right after `Center` is assigned).
+    drop.wet = crate::player::wet_collision(
+        world,
+        drop.pos.x,
+        drop.pos.y,
+        crate::item::SIZE,
+        crate::item::SIZE,
+    );
     drop.apply_grab_delay(grab_delay_player);
+    // `Item.cs:49752` — `timeSinceItemSpawned = OverflowProtectionTimeOffset`.
+    drop.age_ticks = overflow_protection_offset(kind);
     // `Item.cs:49757-49760` — the named-player ownership arm also sets the
     // monster-grab clock (the all-players 255 arm does not). W4-g15 lane 5.
     if grab_delay_player != 255 {

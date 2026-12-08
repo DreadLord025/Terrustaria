@@ -282,30 +282,16 @@ pub fn grow_cactus(world: &mut World, i: i32, j: i32, rng: &mut UnifiedRandom) {
         }
         // `:56652` — the plant gate: >10 sand in the box.
         if num5 > 10 {
-            // `:56658-56665` — `tile2.active = true; tile2.type = 80;
-            // CopyPaintAndCoating(tile); SquareTileFrame(num, num2 - 1)`. The
-            // paint/coating rides from the sand cell below (the port's `meta`
-            // + `extras`, the spike-arm convention `:45481`). The
-            // isGeneratingOrLoadingWorld slope(0) Next(2) arm (`:56654`) is
+            // `:56658-56665` — `tile2.active(true); tile2.type = 80;
+            // CopyPaintAndCoating(tile); SquareTileFrame(...)`; the cell's
+            // wall/liquid/slope survive (B7), and `frame_important[80]` is not
+            // a C# census entry (B8). The paint/coating rides from the sand
+            // cell below. The isGenerating slope(0) Next(2) arm (`:56654`) is
             // worldgen-only — the runtime pass skips it.
-            let (src_meta, src_extras) = {
-                let si = world.index(i, j);
-                (world.tiles[si].meta, world.extras_at(si))
-            };
             let di = world.index(i, j - 1);
-            world.tiles[di] = crate::tile::Tile {
-                kind: 80,
-                frame_x: 0,
-                frame_y: 0,
-                flags: FLAG_ACTIVE,
-                ..Default::default()
-            };
-            world.tiles[di].meta = src_meta;
-            world.set_extras_at(di, src_extras);
-            if world.frame_important.len() <= 80 {
-                world.frame_important.resize(crate::tiledata::TILE_COUNT, false);
-            }
-            world.frame_important[80] = true;
+            world.tiles[di].kind = 80;
+            world.tiles[di].flags |= FLAG_ACTIVE;
+            copy_paint_and_coating(world, di, src_idx);
             // `WorldGen.SquareTileFrame(num, num2 - 1)` (`:56665`, num=i,
             // num2=j) — the 3×3 reframe around the new cactus cell.
             crate::edit::square_tile_frame_gen_legacy(world, i, j - 1);
@@ -384,13 +370,10 @@ pub fn grow_cactus(world: &mut World, i: i32, j: i32, rng: &mut UnifiedRandom) {
                 .is_some_and(|t| t.active() && t.kind == 80)
         {
             let idx = world.index(num, num2 - 1);
-            world.tiles[idx] = crate::tile::Tile {
-                kind: 80,
-                frame_x: 0,
-                frame_y: 0,
-                flags: FLAG_ACTIVE,
-                ..Default::default()
-            };
+            // `:56788-56792` — merge the active bit + type onto the existing
+            // cell (wall/liquid/slope survive), not a whole-`Tile` replace (B7).
+            world.tiles[idx].kind = 80;
+            world.tiles[idx].flags |= FLAG_ACTIVE;
             copy_paint_and_coating(world, idx, src_idx);
             // `WorldGen.SquareTileFrame(num, num2 - 1)` (`:56789-56791`).
             crate::edit::square_tile_frame_gen_legacy(world, num, num2 - 1);
@@ -400,13 +383,9 @@ pub fn grow_cactus(world: &mut World, i: i32, j: i32, rng: &mut UnifiedRandom) {
     if num6 == 0 {
         if world.tile(num, num2 - 1).is_none_or(|t| !t.active()) {
             let idx = world.index(num, num2 - 1);
-            world.tiles[idx] = crate::tile::Tile {
-                kind: 80,
-                frame_x: 0,
-                frame_y: 0,
-                flags: FLAG_ACTIVE,
-                ..Default::default()
-            };
+            // `:56724-56727` — merge the active bit + type (B7).
+            world.tiles[idx].kind = 80;
+            world.tiles[idx].flags |= FLAG_ACTIVE;
             copy_paint_and_coating(world, idx, src_idx);
             // `WorldGen.SquareTileFrame(num, num2 - 1)` (`:56710-56712`).
             crate::edit::square_tile_frame_gen_legacy(world, num, num2 - 1);
@@ -440,25 +419,17 @@ pub fn grow_cactus(world: &mut World, i: i32, j: i32, rng: &mut UnifiedRandom) {
     let num12 = rng.next_max(3);
     if num12 == 0 && flag {
         let idx = world.index(num - 1, num2);
-        world.tiles[idx] = crate::tile::Tile {
-            kind: 80,
-            frame_x: 0,
-            frame_y: 0,
-            flags: FLAG_ACTIVE,
-            ..Default::default()
-        };
+        // `:56751-56754` — merge the active bit + type (B7).
+        world.tiles[idx].kind = 80;
+        world.tiles[idx].flags |= FLAG_ACTIVE;
         copy_paint_and_coating(world, idx, src_idx);
         // `WorldGen.SquareTileFrame(num - 1, num2)` (`:56752-56754`).
         crate::edit::square_tile_frame_gen_legacy(world, num - 1, num2);
     } else if num12 == 1 && flag2 {
         let idx = world.index(num + 1, num2);
-        world.tiles[idx] = crate::tile::Tile {
-            kind: 80,
-            frame_x: 0,
-            frame_y: 0,
-            flags: FLAG_ACTIVE,
-            ..Default::default()
-        };
+        // `:56762-56765` — merge the active bit + type (B7).
+        world.tiles[idx].kind = 80;
+        world.tiles[idx].flags |= FLAG_ACTIVE;
         copy_paint_and_coating(world, idx, src_idx);
         // `WorldGen.SquareTileFrame(num + 1, num2)` (`:56762-56764`).
         crate::edit::square_tile_frame_gen_legacy(world, num + 1, num2);
@@ -472,13 +443,9 @@ pub fn grow_cactus(world: &mut World, i: i32, j: i32, rng: &mut UnifiedRandom) {
         && world.tile(num, num2 - 1).is_none_or(|t| !t.active())
     {
         let idx = world.index(num, num2 - 1);
-        world.tiles[idx] = crate::tile::Tile {
-            kind: 80,
-            frame_x: 0,
-            frame_y: 0,
-            flags: FLAG_ACTIVE,
-            ..Default::default()
-        };
+        // `:56773-56776` — merge the active bit + type (B7).
+        world.tiles[idx].kind = 80;
+        world.tiles[idx].flags |= FLAG_ACTIVE;
         copy_paint_and_coating(world, idx, src_idx);
         // `WorldGen.SquareTileFrame(num, num2 - 1)` (`:56772-56774`).
         crate::edit::square_tile_frame_gen_legacy(world, num, num2 - 1);
@@ -496,6 +463,7 @@ fn growth_solid(world: &World, x: i32, y: i32) -> bool {
                 && !crate::tiledata::TILE_SOLID_TOP.has(t.kind)
                 && !t.half_brick()
                 && t.slope() == 0
+                && !t.inactive()
         }
         None => false,
     }
@@ -900,10 +868,10 @@ pub fn grow_spike(
     // stream (W4-g83 contract §2: the growth tick's UpdateWorldGen stream;
     // the framing dispatch's seaweed tip re-rolls draw it).
     crate::edit::square_tile_frame_gen(world, num2, num3, rng);
-    if world.frame_important.len() <= spike_type as usize {
-        world.frame_important.resize(crate::tiledata::TILE_COUNT, false);
-    }
-    world.frame_important[spike_type as usize] = true;
+    // No `frame_important[32]/[352]` write: C#'s `Main.tileFrameImportant`
+    // census never marks thorns (`Main.cs:7366-7730`), and the write made the
+    // kind frame-important world-wide for the session (B8). The port's
+    // `square_tile_frame` already special-cases the spike/vine kinds.
 }
 
 fn overworld_mushroom_growth(
@@ -1063,8 +1031,10 @@ pub fn update_world_overground_tile_ts(
         let above_free = world
             .tile(x, y - 1)
             .is_some_and(|t| !t.active() || matches!(t.kind, 61 | 74 | 518));
-        let gate = if kind == 60 { rng.next_max(30) == 0 } else { true };
-        if above_free && gate {
+        // `:72154` — the `Next(30)` is only evaluated after the "above is
+        // free" clause passes (C# short-circuit); drawing it first consumed an
+        // extra roll on an occupied cell (B4).
+        if above_free && (kind != 60 || rng.next_max(30) == 0) {
             place_bamboo(world, x, y - 1, rng);
         }
     }
@@ -1575,6 +1545,67 @@ pub fn update_world_ts(
             }
             let x = rng.next_range(10, world.width - 10);
             let y = rng.next_range(10, max_y);
+            // `:71576-71600` — the Don't-Starve + For-the-Worthy rain fill.
+            // The `Main.rand.Next(300000)` is drawn only once the whole guard
+            // set passes (C# short-circuit), then a dry pocket near the surface
+            // takes `Next(127, 255)` water (`liquidType(0)` + `TileFrame`).
+            if world.seeds.contains(crate::seeds::SeedFlags::DONT_STARVE)
+                && world.seeds.contains(crate::seeds::SeedFlags::FOR_THE_WORTHY)
+                && !remix
+                && x > BEACH_DISTANCE
+                && x < world.width - BEACH_DISTANCE
+                && world.tile(x, y).is_some_and(|t| t.wall == 0)
+                && raining
+            {
+                let roll = rng.next_max(300000) as f32;
+                if roll < 100.0 * max_raining {
+                    let surface = world.world_surface;
+                    let lo = 50;
+                    let hi = surface as i32 - 50;
+                    // The C# `Next(50, (int)worldSurface - 50)` throws when
+                    // `hi < lo`; skip that degenerate world rather than panic.
+                    if hi >= lo {
+                        let mut j = rng.next_range(lo, hi);
+                        while !crate::stray::solid_tile3(world, x, j)
+                            && world.tile(x, j).is_some_and(|t| t.liquid == 0)
+                            && (j as f64) < surface
+                        {
+                            j += 1;
+                        }
+                        if (j as f64) < surface {
+                            if crate::stray::solid_tile3(world, x, j)
+                                || world.tile(x, j).is_some_and(|t| t.liquid == 255)
+                            {
+                                j -= 1;
+                            }
+                            let below_ok = world.tile(x, j + 1).is_some_and(|t| {
+                                !crate::tiledata::SET_IS_DESERT_BIOME_SAND.has(t.kind)
+                                    && t.kind != 112
+                                    && t.kind != 234
+                                    && t.kind != 147
+                                    && t.kind != 161
+                                    && (t.liquid == 0
+                                        || t.liquid_kind() == crate::tile::LiquidKind::Water)
+                            });
+                            if below_ok
+                                && !crate::stray::solid_tile3(world, x, j)
+                                && world.tile(x, j).is_some_and(|t| t.liquid < 255)
+                            {
+                                let cur = world.tile(x, j).map(|t| t.liquid).unwrap_or(0) as i32;
+                                let mut num10 = cur + rng.next_range(127, 255);
+                                if num10 > 255 {
+                                    num10 = 255;
+                                }
+                                if let Some(t) = world.tile_mut(x, j) {
+                                    t.liquid = num10 as u8;
+                                    t.set_liquid_kind(crate::tile::LiquidKind::Water);
+                                }
+                                let _ = crate::framing::reframe_area(world, x, j, 1, false);
+                            }
+                        }
+                    }
+                }
+            }
             update_world_overground_tile_ts(
                 world,
                 x,
@@ -1969,13 +2000,22 @@ pub fn grow_shell_pile(
     }
     // The coral on the deep water, the seashell otherwise (`:72111-72130`).
     let coral = rng.next_max(2) == 0 && world.tile(i, k).is_some_and(|t| t.liquid >= 230);
-    let style = if coral { 0 } else { roll_sea_shell_style(rng) };
     let idx = world.index(i, k);
     let t = &mut world.tiles[idx];
     t.flags |= crate::tile::FLAG_ACTIVE;
-    t.kind = if coral { 81 } else { 324 };
-    if !coral {
-        t.frame_x = (22 * style) as i16;
+    if coral {
+        // `PlaceTile(..., 81)` (`:60217`): `frameX = 26 ? Next(6)`, then the
+        // active/type write. The port set no frame (B3).
+        t.kind = 81;
+        t.frame_x = (26 * rng.next_max(6)) as i16;
+    } else {
+        // `PlaceTile(..., 324, ..., RollRandomSeaShellStyle())` → `Place1x1`
+        // (`:45210-45211`): `frameX = 22 ? Next(3)` and the rolled style goes in
+        // `frameY`, not `frameX` (B3).
+        let style = roll_sea_shell_style(rng);
+        t.kind = 324;
+        t.frame_x = (22 * rng.next_max(3)) as i16;
+        t.frame_y = (22 * style) as i16;
     }
     // `:72119`/`:72134` — `CopyPaintAndCoating(other)` with `other` = the sand
     // cell the scan stopped on (both branches).

@@ -294,12 +294,12 @@ pub fn score_room_report(
     // `:5897-5899`: the room's own area.
     for i in (scan.x1 + 1)..scan.x2 {
         for j in (scan.y1 + 2)..(scan.y2 + 2) {
-            // `:5901-5904`: the candidate must be an active, solid, framed
-            // tile with solid neighbours.
+            // `:5901-5904`: the candidate must be an nactive (active, not
+            // actuated), solid, framed tile with nactive solid neighbours.
             let Some(tile) = world.tile(i, j) else {
                 continue;
             };
-            if !tile.active()
+            if !crate::tileobject::nactive(&tile)
                 || !can_be_home_spot(&tile)
                 || !TILE_SOLID.has(tile.kind)
                 || solid_tiles_in_box(world, i - 1, i + 1, j - 3, j - 1)
@@ -309,7 +309,7 @@ pub fn score_room_report(
             let framed = |x: i32, y: i32| {
                 world
                     .tile(x, y)
-                    .is_some_and(|t| t.active() && TILE_SOLID.has(t.kind))
+                    .is_some_and(|t| crate::tileobject::nactive(&t) && TILE_SOLID.has(t.kind))
             };
             if !framed(i - 1, j) || !framed(i + 1, j) {
                 continue;
@@ -323,7 +323,7 @@ pub fn score_room_report(
                     let Some(t) = world.tile(k, l) else {
                         continue;
                     };
-                    if !t.active() || IGNORED_IN_HOUSE_SCORE.contains(&t.kind) {
+                    if !crate::tileobject::nactive(&t) || IGNORED_IN_HOUSE_SCORE.contains(&t.kind) {
                         continue;
                     }
                     if t.kind == 11 && !is_open_door_anchor_frame(&t) {
@@ -501,7 +501,7 @@ pub fn check_room(world: &World, x: i32, y: i32) -> Result<RoomScan, RoomFailure
     }
     if world
         .tile(x, y)
-        .is_some_and(|t| t.active() && TILE_SOLID.has(t.kind))
+        .is_some_and(|t| crate::tileobject::nactive(&t) && TILE_SOLID.has(t.kind))
     {
         return Err(RoomFailure::StartedInASolidTile);
     }
@@ -584,7 +584,7 @@ fn check_tile(
         return Err(RoomFailure::RoomIsTooBig);
     }
     if let Some(t) = world.tile(x, y) {
-        if t.active() {
+        if crate::tileobject::nactive(&t) {
             if !scan.house_tiles.contains(&t.kind) {
                 scan.house_tiles.push(t.kind);
             }
@@ -625,7 +625,9 @@ fn check_tile(
             if is_house_wall(t.wall) {
                 flag_h = true;
             }
-            if t.active() && (TILE_SOLID.has(t.kind) || is_housing_tile(t.kind)) {
+            if crate::tileobject::nactive(&t)
+                && (TILE_SOLID.has(t.kind) || is_housing_tile(t.kind))
+            {
                 flag_h = true;
             }
         }
@@ -633,7 +635,9 @@ fn check_tile(
             if is_house_wall(t.wall) {
                 flag_v = true;
             }
-            if t.active() && (TILE_SOLID.has(t.kind) || is_housing_tile(t.kind)) {
+            if crate::tileobject::nactive(&t)
+                && (TILE_SOLID.has(t.kind) || is_housing_tile(t.kind))
+            {
                 flag_v = true;
             }
         }

@@ -9,6 +9,11 @@
 //! the ragged rim, the grass cap, the rain-cloud 196 lake bowl. The one
 //! CloudIsland slice the house pass consumes — the wall-73 interior flood
 //! (`:78421-78442`) — lands verbatim here (`flood_cloud_walls`).
+//! NOT ported with that stand-in: the `extraFloatingIslands` StarCloud
+//! variant (`num8 = 189; if (extraFloatingIslands && Next(3) == 0) num8 =
+//! 718;`, `:78141-78145` / `:78558-78562`) — the compact disc is always
+//! cloud 189. Adding the `Next(3)` draw would also shift the pass stream
+//! on extra worlds, so it is deferred with the body re-port.
 //!
 //! The pass mechanics are verbatim: the count `(int)(maxTilesX * 0.0008)`
 //! with the errorWorld triple, the `skyLakes` budget (Reset,
@@ -175,26 +180,17 @@ fn build_island(world: &mut World, cx: i32, cy: i32, radius: i32, lake: bool, rn
     flood_cloud_walls(world, cx, cy, radius);
 }
 
-/// `WorldGen.SolidTile` (`WorldGen.cs:70111-70131`) — the variant-blob
-/// predicate: active, solid, NOT solid-top, no half/slope/actuation
-/// (the `WillWaterPlacedHereStayPut` floor test).
-fn solid_block(world: &World, x: i32, y: i32) -> bool {
-    world.tile(x, y).is_some_and(|t| {
-        t.active()
-            && !t.inactive()
-            && td::TILE_SOLID.has(t.kind)
-            && !td::TILE_SOLID_TOP.has(t.kind)
-            && !t.half_brick()
-            && t.slope() == 0
-    })
-}
-
 /// `WorldGen.WillWaterPlacedHereStayPut` (`WorldGen.cs:78530-78537`):
-/// the cell below AND both side cells are solid non-top tiles or already
-/// hold full liquid.
+/// the cell below AND both side cells are `active && tileSolid &&
+/// !tileSolidTop`, or already hold full liquid. The C# inlines this
+/// looser test (`:78532`) — it does NOT call `WorldGen.SolidTile`, so a
+/// sloped / half-brick / actuated solid still holds the water.
 fn will_water_placed_here_stay_put(world: &World, x: i32, y: i32) -> bool {
     let held = |px: i32, py: i32| {
-        solid_block(world, px, py) || world.tile(px, py).is_some_and(|t| t.liquid == 255)
+        world.tile(px, py).is_some_and(|t| {
+            (t.active() && td::TILE_SOLID.has(t.kind) && !td::TILE_SOLID_TOP.has(t.kind))
+                || t.liquid == 255
+        })
     };
     held(x, y + 1) && held(x - 1, y) && held(x + 1, y)
 }
@@ -820,8 +816,9 @@ pub(crate) fn pass_floating_islands(
                 continue;
             }
             // `:13022-13023`: `num11 = Next(90, num6 - 100)` — the empty
-            // band skips (the sub-vanilla valve; `Next(90, 90)` returns 90
-            // without a draw, the port's `range` mirrors it).
+            // band skips (the sub-vanilla valve). `Next(90, 90)` still
+            // draws one `Sample()` (`UnifiedRandom.cs:120-132`); the
+            // port's `range(90, 90)` mirrors that.
             if num6 - 100 < 90 {
                 continue;
             }
@@ -840,6 +837,10 @@ pub(crate) fn pass_floating_islands(
                     continue;
                 }
             }
+            // `:13041`: `num5 = -1` — the site succeeded, leave the budget
+            // loop (the `while (--num5 > 0)` test fails on the next turn).
+            // The C# sets it HERE, before the surface-low clamp.
+            num5 = -1;
             // `:13042-13049`: the surface-low clamp + the errorWorld
             // deep re-roll (`Next(4) != 0`).
             if !no_surface {
@@ -938,9 +939,6 @@ pub(crate) fn pass_floating_islands(
             gv.island_style.push(num10);
             gv.num_island_houses += 1;
             num2 += 1;
-            // `:13041`: `num5 = -1` — the site succeeded, leave the budget
-            // loop (the `while (--num5 > 0)` test fails on the next turn).
-            num5 = -1;
         }
     }
     // `:13117-13120`: the house cap on the PRE-multiplier count — the
@@ -1231,13 +1229,12 @@ fn island_house(
             }
         }
     }
-    // The C# leaves `vector2D.Y` at 0 when the scan finds nothing (the
-    // house builds at the world top — a degenerate case the port's
-    // discs never produce: the wall flood guarantees a hit). The port
-    // skips instead of building at row 0 (the sub-vanilla valve).
-    let Some(vy) = ground_y else {
-        return;
-    };
+    // `:79223`/`:79232-79247`: on a scan miss the C# leaves
+    // `vector2D.Y` at the incoming `j` (initialised `new Vector2D(i, j)`)
+    // and still builds the house — `skyIslandHouseCount++` runs. The port
+    // builds at `j` too; the wall flood guarantees a hit on the discs, so
+    // this only fires on a degenerate body.
+    let vy = ground_y.unwrap_or(j);
     // `:79249-79283`: the outer sunplate shell (the top corners skipped).
     let (num5, num6) = (i - num3 - 1, i + num3 + 1);
     let (num7, num8) = (vy - num4 - 1, vy + 2);

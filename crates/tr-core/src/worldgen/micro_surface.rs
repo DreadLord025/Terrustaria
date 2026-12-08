@@ -133,6 +133,13 @@ fn solid_tile3(world: &World, x: i32, y: i32) -> bool {
 const FENCE_WALLS: [u16; 12] =
     [150, 138, 145, 107, 152, 140, 139, 141, 106, 245, 315, 317];
 
+/// `Main.tileDungeon` (`Main.cs:7992-7997`): the dungeon brick types the
+/// `DoPooEverywhere` guard excludes (`WorldGen.cs:2988`).
+const TILE_DUNGEON: [u16; 6] = [41, 43, 44, 677, 678, 679];
+/// `Main.wallDungeon` (`Main.cs:10598-10606`): the dungeon wall types the
+/// same guard excludes.
+const WALL_DUNGEON: [u16; 9] = [7, 8, 9, 94, 95, 96, 97, 98, 99];
+
 /// `WorldGen.FindLowestCloud` (`WorldGen.cs:25362-25386`): the lowest row
 /// (`20..worldSurface`) holding an active cloud tile; 0 when none. `noSurface`
 /// pins 150 (`:25364-25367`). The C# caches it in `GenVars.lowestCloud`; the
@@ -175,6 +182,10 @@ fn find_lowest_cloud(world: &World, no_surface: bool) -> i32 {
 /// neighbourhood to 112/234/116 (`:2545-2583`), and the wall clear is gated
 /// on `active && type == 53` (`:2585`).
 pub(crate) fn surface_is_desert(world: &mut World, rng: &mut super::Rng, ws: f64, _micro: MicroSeedFlags, _active: u32) {
+    // `:2357-2360` — the skyblock early-out.
+    if world.seeds.contains(SeedFlags::SKYBLOCK) {
+        return;
+    }
     for x in 0..world.width {
         let mut y = 0i32;
         while (y as f64) < ws + rng.range(0, 3) as f64 && y < world.height {
@@ -328,6 +339,10 @@ fn surface_is_desert_finish(world: &mut World, _rng: &mut super::Rng, micro: Mic
 /// `DoSurfaceIsInSpace` (`WorldGen.cs:2069-2085`): the cloud wall 73 clears
 /// above the surface where the tile is inactive or sand.
 fn surface_is_in_space(world: &mut World) {
+    // `:2071-2074` — the skyblock early-out.
+    if world.seeds.contains(SeedFlags::SKYBLOCK) {
+        return;
+    }
     let surface = world.world_surface as i32;
     for x in 0..world.width {
         for y in 0..surface.min(world.height) {
@@ -410,6 +425,11 @@ fn surface_is_mushrooms(world: &mut World, rng: &mut super::Rng) {
 /// Called a second time from the FragileIce pass when `worldIsFrozen`
 /// (`WorldGen.cs:16677-16681`); `pub(crate)` for that hook.
 pub(crate) fn world_is_frozen(world: &mut World, rng: &mut super::Rng, _micro: MicroSeedFlags, active: u32) {
+    // `:2218-2221` — the skyblock early-out (the FragileIce second call hits
+    // `DoWorldIsFrozen` too, so it is guarded here as well).
+    if world.seeds.contains(SeedFlags::SKYBLOCK) {
+        return;
+    }
     let mut top = (world.height as i32 - 200) - world.height / 10;
     if active >= 6 {
         top = world.rock_layer as i32;
@@ -494,6 +514,10 @@ fn no_infection(world: &mut World, rng: &mut super::Rng, micro: MicroSeedFlags) 
 /// `worldIsInfected` and `noInfection` are enabled; otherwise the full
 /// `rockLayer` (`(!worldIsInfected || !noInfection) ? rockLayer : rockLayer/2`).
 fn hallow_on_the_surface(world: &mut World, rng: &mut super::Rng, micro: MicroSeedFlags) {
+    // `:1952-1955` — the skyblock early-out.
+    if world.seeds.contains(SeedFlags::SKYBLOCK) {
+        return;
+    }
     let mut top = world.world_surface as i32;
     // The noSurface arm's depth: the rock layer, halved only when the
     // worldIsInfected + noInfection pair is both on.
@@ -534,6 +558,10 @@ fn hallow_on_the_surface(world: &mut World, rng: &mut super::Rng, micro: MicroSe
 /// (the drunk half split rides `GenVars.crimsonLeft`; the plain world rides
 /// `WorldGen.crimson`).
 fn world_is_infected(world: &mut World, rng: &mut super::Rng, micro: MicroSeedFlags, opts: &GenOptions) {
+    // `:2019-2022` — the skyblock early-out.
+    if world.seeds.contains(SeedFlags::SKYBLOCK) {
+        return;
+    }
     let mut start = 0i32;
     if micro.contains(MicroSeedFlags::NO_INFECTION) {
         start = if micro.contains(MicroSeedFlags::NO_SURFACE) {
@@ -614,7 +642,8 @@ fn start_in_hardmode(world: &mut World, rng: &mut Rng) {
 fn poo_everywhere(world: &mut World, rng: &mut super::Rng, _micro: MicroSeedFlags, active: u32) {
     let mut count = ((world.width as f64 * world.height as f64) * 0.0002) as i32;
     let divisor = (((2 + active as i32) / 3).max(1)) as i32;
-    count = (count / divisor).max(1);
+    // `:2975` — `num2 /= num3;` with no floor: a small world can place 0 blobs.
+    count /= divisor;
     let border = 40;
     for _ in 0..count {
         let x = rng.range(border, (world.width - border).max(border + 1));
@@ -626,13 +655,28 @@ fn poo_everywhere(world: &mut World, rng: &mut super::Rng, _micro: MicroSeedFlag
             }
             y += 1;
         }
-        let ok = (!active_at(world, x, y)
-            || true) // the port carries no dungeon/cloud tile sets
+        let kind = kind_at(world, x, y);
+        let wall = wall_at(world, x, y);
+        // `:2988` — `skyblockWorldGen || !active || (!tileDungeon[type] &&
+        // !wallDungeon[wall] && !Clouds[type] && wall != 73)`, then `SolidTile`.
+        let ok = (world.seeds.contains(SeedFlags::SKYBLOCK)
+            || !active_at(world, x, y)
+            || (!TILE_DUNGEON.contains(&kind)
+                && !WALL_DUNGEON.contains(&wall)
+                && !crate::tiledata::SET_CLOUDS.has(kind)
+                && wall != 73))
             && solid(world, x, y)
             && y < world.height - 1;
         if ok {
             let strength = rng.range(5, 12);
             let steps = rng.range(10, 31);
+            // Build the opts before the mutable borrow so `for_world` can read
+            // the world's seed flags.
+            let runner_opts = super::tile_runner::TileRunnerOpts {
+                // `:2990` — `TileRunner(..., addTile: true)`.
+                add_tile: true,
+                ..super::tile_runner::TileRunnerOpts::for_world(world)
+            };
             super::tile_runner::tile_runner(
                 world,
                 rng,
@@ -642,7 +686,7 @@ fn poo_everywhere(world: &mut World, rng: &mut super::Rng, _micro: MicroSeedFlag
                 steps,
                 666,
                 world.world_surface,
-                &super::tile_runner::TileRunnerOpts::default(),
+                &runner_opts,
             );
         }
     }

@@ -59,7 +59,18 @@ impl MapOverlayContext<'_> {
             (position[1] - self.map_position[1]) * self.map_scale + self.map_offset[1],
         ];
         if let Some(c) = self.clip {
-            if pos[0] < c[0] || pos[1] < c[1] || pos[0] > c[2] || pos[1] > c[3] {
+            // `:46`: `_clippingRect.Contains(position.ToPoint())` — a HALF-OPEN
+            // integer test, not a float compare: `position.ToPoint()` truncates
+            // toward zero and the far edge `x+w`/`y+h` is excluded. Same
+            // `Rectangle.Contains(Point)` as the hover rects (`rect_contains_int`).
+            if !rect_contains_int(
+                pos[0] as i32,
+                pos[1] as i32,
+                c[0] as i32,
+                c[1] as i32,
+                c[2] as i32 - c[0] as i32,
+                c[3] as i32 - c[1] as i32,
+            ) {
                 return false; // `:45-48`: `DrawResult.Culled`
             }
         }
@@ -127,7 +138,16 @@ impl MapOverlayContext<'_> {
             (position[1] - self.map_position[1]) * self.map_scale + self.map_offset[1],
         ];
         if let Some(c) = self.clip {
-            if pos[0] < c[0] || pos[1] < c[1] || pos[0] > c[2] || pos[1] > c[3] {
+            // `:225`: same `Rectangle.Contains(position.ToPoint())` half-open
+            // integer clip as the plain `Draw` (`:46`) — truncate, far edge out.
+            if !rect_contains_int(
+                pos[0] as i32,
+                pos[1] as i32,
+                c[0] as i32,
+                c[1] as i32,
+                c[2] as i32 - c[0] as i32,
+                c[3] as i32 - c[1] as i32,
+            ) {
                 return false; // `:225-228`
             }
         }
@@ -234,9 +254,10 @@ impl MapOverlayContext<'_> {
                 center[0] + dir[0] * reach,
                 center[1] + dir[1] * reach,
             ];
-            // Origin `(0, height/2)`; the arrow rotates about that anchor.
+            // Origin `(0, height/2)`; XNA scales the origin by `num2`, so the
+            // anchor offset is `(height/2) * num2`, not the raw half height.
             let (s, c) = rotation.sin_cos();
-            let oy = offscreen_size[1] * 0.5;
+            let oy = offscreen_size[1] * 0.5 * num2;
             let tl = [arrow_pos[0] + oy * s, arrow_pos[1] - oy * c];
             let a = self.opacity;
             self.r.push_ui_sprite_rot(
@@ -412,8 +433,10 @@ pub(crate) fn pylon_line(
     let dy = end[1] - start[1];
     let fw = tex.width as f32;
     let fh = tex.height as f32;
-    // Origin `(0, value.Width * 0.5)` — the rotation anchor.
-    let oy = fw * 0.5;
+    // Origin `(0, value.Width * 0.5)` — the rotation anchor. XNA scales the
+    // origin by the sprite scale, so the perpendicular offset is
+    // `(width/2) * sy` (`value.Width*0.5 * width/16`), not the raw width/2.
+    let oy = fw * 0.5 * sy;
     let (s, c) = rotation.sin_cos();
     for i in 0..num2 {
         let t = i as f32 / num2 as f32;
@@ -518,14 +541,18 @@ pub(crate) fn map_layers_draw(
     if let Some((bottom, dir)) = inputs.digtoise {
         if let Some(tex) = lookups.extra_305 {
             if let Some(uv) = lookups.hud_uv(Some(&tex)) {
-                let fw = tex.width as f32 / 2.0;
+                // `SpriteFrame(2, 1, col, 0)` (`SpriteFrame.cs:76`): cell
+                // width is `W/2 - PaddingX(2)`, height is the full `H`
+                // (RowCount 1 → no Y padding); the column step is the raw `W/2`.
+                let num = (tex.width / 2) as f32;
+                let fw = num - 2.0;
                 let fh = tex.height as f32;
                 let col = if dir <= 0 { 1.0 } else { 0.0 };
-                let uw = uv[2] - uv[0];
+                let du = (uv[2] - uv[0]) / tex.width as f32;
                 let uv = [
-                    uv[0] + uw * 0.5 * col,
+                    uv[0] + col * num * du,
                     uv[1],
-                    uv[0] + uw * 0.5 * (col + 1.0),
+                    uv[0] + (col * num + fw) * du,
                     uv[3],
                 ];
                 let pos = [bottom[0] / 16.0 + 0.5, bottom[1] / 16.0];
@@ -738,16 +765,20 @@ pub(crate) fn map_layers_draw(
     // cycles `CurrentRow = seconds * 10 % 5` over the pool.
     if let Some(tex) = lookups.map_ping {
         if let Some(full_uv) = lookups.hud_uv(Some(&tex)) {
+            // `SpriteFrame(1, 5)` (`SpriteFrame.cs:76`): cell height is
+            // `H/5 - PaddingY(2)`, width is the full `W` (ColumnCount 1 → no
+            // X padding); the row step is the raw `H/5`.
             let fw = tex.width as f32;
-            let fh = tex.height as f32 / 5.0;
+            let num2 = (tex.height / 5) as f32;
+            let fh = num2 - 2.0;
+            let dv = (full_uv[3] - full_uv[1]) / tex.height as f32;
             for (pos, age) in inputs.pings {
                 let row = ((age * 10.0) as usize) % 5;
-                let row_h = (full_uv[3] - full_uv[1]) / 5.0;
                 let uv = [
                     full_uv[0],
-                    full_uv[1] + row as f32 * row_h,
+                    full_uv[1] + row as f32 * num2 * dv,
                     full_uv[2],
-                    full_uv[1] + (row as f32 + 1.0) * row_h,
+                    full_uv[1] + (row as f32 * num2 + fh) * dv,
                 ];
                 ctx.draw(uv, [fw, fh], *pos, ALIGN_CENTER);
             }

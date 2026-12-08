@@ -275,7 +275,8 @@ fn stream_updates_to_nearby_players(
         return;
     }
     st.net_stream = 0; // NPC.cs:90644
-    for (i, p) in players.iter().enumerate() {
+    // NPC.cs:90645 walks `i < 255` (slot 255 is vanilla's "no player" slot).
+    for (i, p) in players.iter().take(255).enumerate() {
         if !p.active {
             continue; // NPC.cs:90647
         }
@@ -409,7 +410,7 @@ pub(crate) fn client_strike(
     if !view.active || view.life <= 0 {
         return; // NPC.cs:81199-81202
     }
-    if net_mode != 0 {
+    if net_mode == 1 {
         out.push(NpcSend::Strike { slot, to: None }); // NPC.cs:81218
     }
 }
@@ -440,8 +441,10 @@ pub(crate) fn server_relay_strike(
 
 /// `NPC.AddBuff`'s send sites (`NPC.cs:89926-89983`). `apply` runs the buff
 /// mutation between the two sends and returns whether the buff was actually
-/// written (the C# early-returns on immunity / a longer existing time
-/// BEFORE the server's `54`, but AFTER the client's `53`).
+/// written. NOTE: C# returns on `buffImmune` BEFORE the client's `53`
+/// (`NPC.cs:89928-89935`) and on a longer existing time after it
+/// (`:89941-89944`); the port's `apply` covers both after the `53`, so an
+/// immune buff still queues a `53` — a known divergence from the C#.
 pub(crate) fn add_buff(
     slot: i16,
     buff: u16,

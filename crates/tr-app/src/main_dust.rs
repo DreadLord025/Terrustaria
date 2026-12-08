@@ -1802,12 +1802,15 @@ pub(crate) struct SnowingEnv {
 /// global `UnifiedRandom` stream — the splitmix retired, the g11 §-
 /// adjudication confirmed and folded; §-receipt in research/83).**
 ///
-/// `Main.snowDust` (`Main.cs:621`) is a Main static the pool does not carry
-/// (d50's note: the 76 arm's `snowDust++` is cited and skipped); the budget
-/// reads the live type-76 population instead — the `SandStormCount`
-/// stand-in pattern (`sand.rs:115`, `Sandstorm.cs:166`). The per-iteration
-/// `try/catch` (`:13055`/`:13112-13114`) has no port equivalent (no
-/// exceptions); dropped with this note.
+/// `Main.snowDust` (`Main.cs:621`) is the type-76 processed counter: the
+/// `Dust.UpdateDust` head zeroes it (`Dust.cs:428`) and the 76 arm increments
+/// it (`:1747`), so within one `snowing` call it is CONSTANT across every
+/// attempt. `DustPool::snow_dust` carries that same counter
+/// (`dust_physics.rs:684`), so the budget reads it ONCE before the loop — the
+/// frozen C# shape. (The old live type-76 population re-read per attempt let
+/// this call's own spawns shorten the loop, i.e. fewer `Main.rand` draws and
+/// flakes than C#.) The per-iteration `try/catch` (`:13055`/`:13112-13114`)
+/// has no port equivalent (no exceptions); dropped with this note.
 pub(crate) fn snowing(
     env: &SnowingEnv,
     rng: &mut UnifiedRandom,
@@ -1839,12 +1842,16 @@ pub(crate) fn snowing(
         num /= 20.0;
         num2 /= 3;
     }
+    // `:13057` — the budget reads `Main.snowDust`, which is CONSTANT across
+    // the attempt loop (the `UpdateDust` pass that zeroes/increments it runs
+    // outside `snowing`); snapshot `DustPool::snow_dust` once so this call's
+    // own spawns cannot shorten the loop.
+    let snow_dust = pool.snow_dust as f32;
     let mut i = 0;
     // `:13053` — `(float)i < num3`.
     while (i as f32) < num3 {
         i += 1;
         // `:13057-13060` — the budget gate BREAKS the loop (not continue).
-        let snow_dust = crate::minecart::live_type(pool, 76) as f32;
         if !(snow_dust < num2 as f32 * (env.gfx_quality / 2.0 + 0.5) + num2 as f32 * 0.1) {
             break;
         }

@@ -1986,6 +1986,14 @@ pub fn row_label(
     }
 }
 
+/// `:163-170`'s two independent hover-change tests: `(left, right)`.
+fn hover_ticks(state: &IngameOptions) -> (bool, bool) {
+    (
+        state.old_left_hover != state.left_hover && state.left_hover != -1,
+        state.old_right_hover != state.right_hover && state.right_hover != -1,
+    )
+}
+
 /// The per-frame hover/animation pass — the state half of `IngameOptions.Draw`
 /// (`:150-210` left, `:371-395` right), split out so `frame()` can run it
 /// before the HUD borrows the state. Returns the sound cue the frame should
@@ -2007,14 +2015,12 @@ pub fn tick_hover(
         return None;
     }
     let display = state.display;
-    let mut cue = None;
-    // `:163-170`: the tick cues fire off the previous frame's hover change.
-    if state.old_left_hover != state.left_hover && state.left_hover != -1 {
-        cue = Some(Cue::Tick);
-    }
-    if state.old_right_hover != state.right_hover && state.right_hover != -1 {
-        cue = Some(Cue::Tick);
-    }
+    // `:163-170`: the tick cues fire off the previous frame's hover change,
+    // and the left/right tests are independent — both can fire in one frame.
+    // The single return value carries one `Tick`; `update` re-reads the same
+    // pair to sound the second (`B5`).
+    let (left_tick, right_tick) = hover_ticks(state);
+    let cue = (left_tick || right_tick).then_some(Cue::Tick);
     state.old_left_hover = state.left_hover;
     state.old_right_hover = state.right_hover;
     // The left column's scale steps (`:187-210`): hovered **or selected**
@@ -2069,21 +2075,27 @@ pub fn tick_hover(
     let band_left = panel_origin(screen)[0] + PANEL_W * 2.0 / 3.0 + PAD;
     for (i, row) in page.iter().enumerate() {
         let scale = state.right_scale[i];
-        // `DrawRightSide` returns early for header rows too: the ignored return
-        // means `rightHover` is never assigned for them (`:403-405` etc.).
+        // `DrawRightSide` latches `_canConsumeHover = false` for **every** row
+        // whose measured box holds the mouse, header captions included
+        // (`:1483-1502`); their callers ignore the return so `rightHover` stays
+        // unset, but later rows' label boxes can no longer latch (`B6`).
         if !consumed
-            && !matches!(row.act, RowAct::Header)
             && contains(
                 mouse,
                 right_row_rect(screen, lookups, settings, display, category, i, scale),
             )
         {
             consumed = true;
-            hover = i as i32;
-            // A bar row's label hover arms `notBar` while no grab is held
-            // (`:409-412`): the label must not drag the bar.
-            if matches!(row.act, RowAct::Bar(_) | RowAct::ColorBar(_)) && state.right_lock == -1 {
-                state.not_bar = true;
+            // Header rows consume the hover without becoming hoverable
+            // (`:403-405`, `:510`, `:605` discard the return).
+            if !matches!(row.act, RowAct::Header) {
+                hover = i as i32;
+                // A bar row's label hover arms `notBar` while no grab is held
+                // (`:409-412`): the label must not drag the bar.
+                if matches!(row.act, RowAct::Bar(_) | RowAct::ColorBar(_)) && state.right_lock == -1
+                {
+                    state.not_bar = true;
+                }
             }
         }
         let (right_x, cy) = match row.act {
@@ -2180,6 +2192,10 @@ pub fn update(app: &mut crate::app::App, mouse_down: bool) -> Option<&'static st
     let (sw, sh) = app.screen_size();
     let screen = Vec2::new(sw, sh);
     let mouse = app.mouse_pos;
+    // `:163-170` sounds the left and right hover ticks independently;
+    // `tick_hover` returns at most one, so re-read the pair and play the
+    // second here when both changed in the same frame (`B5`).
+    let (left_tick, right_tick) = hover_ticks(&app.ingame_options);
     let cue = tick_hover(
         &mut app.ingame_options,
         &app.lookups,
@@ -2188,6 +2204,9 @@ pub fn update(app: &mut crate::app::App, mouse_down: bool) -> Option<&'static st
         mouse,
         mouse_down,
     );
+    if left_tick && right_tick {
+        app.audio.play_menu("Menu_Tick");
+    }
     let category = app.ingame_options.category;
     // `(inBar || rightLock == i) && !notBar` gates the write (`:419-425`);
     // with the lock held the `inBar` half is redundant, so the port's
@@ -2354,7 +2373,23 @@ pub fn click(app: &mut crate::app::App, screen: Vec2, mouse: Vec2) -> bool {
                     && mouse.y > cy - 10.0
                     && mouse.y <= cy + 10.0;
                 if label_hit || band_hit {
-                    app.audio.play_menu("Menu_Tick");
+                    // Only the Music/Sound/Ambient/Parallax label arms set
+                    // `noSound = true` (`:413`, `:457`, `:490`, `:917`), and the
+                    // press cue is gated on `!noSound` (`:171-174`), so those
+                    // labels are silent. The zoom / UI-scale / map-scale labels
+                    // have no such arm and still tick (`:519-527`, `:561-568`,
+                    // `:766-773`) (`B4`).
+                    let label_silent = match row.act {
+                        RowAct::Bar(bar) => {
+                            matches!(bar, Bar::Music | Bar::Sound | Bar::Ambient | Bar::Parallax)
+                        }
+                        // A colour bar's label is the empty string (`:1079`),
+                        // so its `noSound` arm is unreachable from a click.
+                        _ => false,
+                    };
+                    if !(label_hit && label_silent) {
+                        app.audio.play_menu("Menu_Tick");
+                    }
                     app.ingame_options.right_lock = i as i32;
                     app.ingame_options.not_bar = true;
                     return true;
