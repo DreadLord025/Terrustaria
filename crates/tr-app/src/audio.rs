@@ -2215,21 +2215,16 @@ impl Audio {
     ) -> Option<&'static str> {
         let style = &crate::soundid::SOUND_STYLES[style_index as usize];
         // The attenuation gate first — the C# walks the position/volume
-        // checks (`:369-436`) before the type switch draws anything. The
-        // returned volume is the C# `num2` (attenuation × soundVolume); the
-        // caller's `volumeScale` is folded in ONCE at `:1411` below, so it
-        // must not ride this probe.
-        let Some(base) = sound::play_sound(
-            u32::from(style.sound_id),
-            x,
-            y,
-            self.listener,
-            1.0,
-        )
-        else {
+        // checks (`:369-436`) before the type switch draws anything, and the
+        // refusal order gates the RNG draws. The probe's return value is the
+        // C# `num2` (attenuation × soundVolume); the actual playback
+        // attenuation is applied EXACTLY ONCE downstream by `emit` →
+        // `prepare` → `play_sound`, so the gain built here must NOT include
+        // it (folding `num2` into the gain squares the attenuation). Only the
+        // caller's `volumeScale` multiplies the case gain, once, at `:1411`.
+        if sound::play_sound(u32::from(style.sound_id), x, y, self.listener, 1.0).is_none() {
             return None;
-        };
-        let num2 = base.volume;
+        }
         let (cue, mut gain, pitch) = if style.sound_id == 42 {
             // Case 42 (`:1376-1381`): no volume tweak, no pitch switch —
             // only the caller's offset, clamped at `:1410`.
@@ -2239,7 +2234,9 @@ impl Audio {
             } else {
                 format!("{base}_0")
             };
-            (cue, num2, pitch_offset.clamp(-1.0, 1.0))
+            // No case tweak (`:1376-1381`): the gain is the attenuation
+            // applied once downstream × the caller scale at `:1411`.
+            (cue, 1.0, pitch_offset.clamp(-1.0, 1.0))
         } else {
             debug_assert_eq!(style.sound_id, 2, "item-use styles are the id-2 family");
             // W4-c14 doc-sweep — the 53/55/159 playing guards
@@ -2268,9 +2265,10 @@ impl Audio {
             let cue = format!("Item_{num}");
             (
                 cue,
-                // `:606-608` — the case tweak rides `num2`; the caller's
+                // `:606-608` — only the case tweak rides the instance; the
+                // attenuation is applied once downstream and the caller's
                 // `volumeScale` multiplies AFTER, once (`:1411`).
-                num2 * tweak,
+                tweak,
                 (pitch + pitch_offset).clamp(-1.0, 1.0),
             )
         };
