@@ -9,7 +9,8 @@
 //!
 //! Ported steps, in the C# dispatch order (`:118-156`): `Step_PumpkinSeeds`
 //! (:1027-1098), `Step_GrassSeeds` (:266-332), `Step_Moss` (:334-379),
-//! `Step_Pigronata` (:969-1025), `Step_Torch` (:2795-2866 +
+//! `Step_Pigronata` (:969-1025), `Step_Boulders` (:890-967),
+//! `Step_Torch` (:2795-2866 +
 //! `IsValidSpotForTorch` :2867-2936), `Step_LawnMower` (:2895-2939),
 //! `Step_PaintRoller` (:772-812), `Step_PaintBrush` (:727-770),
 //! `Step_PaintScrapper` (:678-725), `Step_Acorns` (:2032-2157),
@@ -347,25 +348,42 @@ pub fn is_valid_spot_for_torch(w: &crate::World, x: i32, y: i32, cache: Option<&
     // `TileID.Sets.NotReallySolid` (`TileID.cs:592` — {387, 388, 10}) via
     // the shared membership test.
     let not_really_solid = crate::tileobject::not_really_solid;
-    let attachable = |t: &Tile, allow_slopes: bool| -> bool {
+    let attachable = |t: &Tile, left: bool| -> bool {
         if !t.active() {
             return false;
         }
-        let slope_ok = allow_slopes || t.slope() == 0;
+        // `:2878`/`:2883` — the slope arms differ by side: the left anchor
+        // takes `slope() == 0 || slope() % 2 != 1`, the right
+        // `slope() == 0 || slope() % 2 != 0`.
+        let slope = t.slope();
+        let slope_ok = if left {
+            slope == 0 || slope % 2 != 1
+        } else {
+            slope == 0 || slope % 2 != 0
+        };
         if !slope_ok {
             return false;
         }
+        let col = if left { x - 1 } else { x + 1 };
         (crate::tiledata::TILE_SOLID.has(t.kind)
+            && !crate::torch::no_attach_pub(t.kind)
             && !crate::tiledata::TILE_SOLID_TOP.has(t.kind)
             && !not_really_solid(t.kind))
-            || t.kind == 5 // the beam family tile
+            // `TileID.Sets.IsBeam` (`TileID.cs:532`), not the tree trunk 5.
+            || crate::tiledata::SET_IS_BEAM.has(t.kind)
+            // `WorldGen.IsTreeType` on the anchor and its three-column
+            // neighbours (`:2878`'s third arm) — a lone trunk cell is not a
+            // beam.
+            || (crate::torch::is_tree_type_pub(t.kind as i32)
+                && w.tile(col, y - 1)
+                    .is_some_and(|n| crate::torch::is_tree_type_pub(n.kind as i32))
+                && w.tile(col, y + 1)
+                    .is_some_and(|n| crate::torch::is_tree_type_pub(n.kind as i32)))
     };
     // The side anchors: the C#'s `slope() == 0 || slope() % 2 != X` split
-    // (left: even, right: odd) — the slope-0 default covers the port's
-    // flat tiles; the tree column's `IsTreeType` triple arm is dropped
-    // (worldgen shrinks trees to trunks in this slice).
+    // (left: even, right: odd) and its `IsTreeType` triple arm.
     if let Some(t) = w.tile(x - 1, y) {
-        if attachable(t, false) {
+        if attachable(t, true) {
             return true;
         }
     }
@@ -414,11 +432,12 @@ pub fn step_torch(w: &crate::World, l: &Lookup, fx: i32, fy: i32) -> Option<(i32
                 continue;
             };
             // `:2832-2835`: the water-torch gate / the occupied non-cut skip
-            // (`Main.tileCut` via the shared 41-id membership).
+            // (`Main.tileCut` via the shared 41-id membership; the C# still
+            // refuses the herb tiles 82/83 even though they are cut).
             if (water_flag && t.liquid > 0)
                 || (t.active()
                     && !crate::tileobject::breakable_when_placing(t.kind)
-                    && !crate::tileobject::tile_cut(t.kind))
+                    && (!crate::tileobject::tile_cut(t.kind) || t.kind == 82 || t.kind == 83))
             {
                 continue;
             }
@@ -677,10 +696,10 @@ pub fn step_alchemy_seeds(w: &crate::World, l: &Lookup, fx: i32, fy: i32) -> Opt
             if !plantable || !ground_ok {
                 continue;
             }
-            // `:509-556` — per-style ground clause: a matching reject-set
-            // grounds the candidate unless the cell's liquid overrides it
-            // (the C# `continue`s the column there).
-            let rejected = match style {
+            // `:509-556` — per-style ground clause: the listed tile set is
+            // the *required* ground; the C# `continue`s when the ground is
+            // outside it or the style's liquid clause fires.
+            let accepted = match style {
                 0 => matches!(t2.kind, 78 | 380 | 2 | 477 | 109 | 492) && t.liquid == 0,
                 1 => matches!(t2.kind, 78 | 380 | 60) && t.liquid == 0,
                 2 => matches!(t2.kind, 78 | 380 | 0 | 59) && t.liquid == 0,
@@ -691,9 +710,9 @@ pub fn step_alchemy_seeds(w: &crate::World, l: &Lookup, fx: i32, fy: i32) -> Opt
                     matches!(t2.kind, 78 | 380 | 147 | 161 | 163 | 164 | 200)
                         && !(t.liquid > 0 && is_lava(t))
                 }
-                _ => false,
+                _ => true, // no C# case matches → the target is added
             };
-            if rejected {
+            if !accepted {
                 continue;
             }
             cands.push((i, j));
@@ -739,6 +758,73 @@ pub fn step_pigronata(w: &crate::World, l: &Lookup, fx: i32, fy: i32) -> Option<
                 }
             }
             if clear {
+                cands.push((i, j));
+            }
+        }
+    }
+    let p = pick_closest(&cands, l.mouse)?;
+    in_tile_bounds(p.0, p.1, l.start_x, l.start_y, l.end_x, l.end_y).then_some(p)
+}
+
+/// `SmartCursorHelper.Step_Boulders` (`:890-967`): the held boulder item
+/// (`createTile ∈ TileID.Sets.Boulders`) re-points at the closest spot whose
+/// 2-wide base row is flat solid-or-table and whose 2x2 box above it is
+/// clear. The C# also refuses a spot whose 2x2 box intersects any active
+/// player's hitbox; the port tests the holding player from [`Lookup`] (the
+/// app is single-player, so that is the same set).
+pub fn step_boulders(w: &crate::World, l: &Lookup, fx: i32, fy: i32) -> Option<(i32, i32)> {
+    // `:892` — the placement-tile gate (`TileID.Sets.Boulders`).
+    let create = l.item.create_tile;
+    if create < 0
+        || create >= crate::tiledata::TILE_COUNT as i32
+        || !crate::tiledata::SET_BOULDERS.has(create as u16)
+        || fx != -1
+        || fy != -1
+    {
+        return None;
+    }
+    let mut cands: Vec<(i32, i32)> = Vec::new();
+    for i in l.start_x..=l.end_x {
+        for j in l.start_y..=l.end_y {
+            // `:901-902` — the 2-wide base row below the footprint.
+            let (Some(base), Some(base2)) = (w.tile(i, j + 1), w.tile(i + 1, j + 1)) else {
+                continue;
+            };
+            let mut ok = crate::tileobject::nactive(base) && crate::tileobject::nactive(base2);
+            if base.slope() > 0 || base2.slope() > 0 || base.half_brick() || base2.half_brick() {
+                ok = false;
+            }
+            // `:912` — solid or tileTable on both base cells.
+            if (!crate::tiledata::TILE_SOLID.has(base.kind)
+                && !crate::tileobject::is_tile_table(base.kind))
+                || (!crate::tiledata::TILE_SOLID.has(base2.kind)
+                    && !crate::tileobject::is_tile_table(base2.kind))
+            {
+                ok = false;
+            }
+            // `:916` — `Main.tileNoAttach` on either base cell.
+            if crate::torch::no_attach_pub(base.kind) || crate::torch::no_attach_pub(base2.kind) {
+                ok = false;
+            }
+            // `:920-930` — the 2x2 box above must be empty or cut.
+            for k in i..=i + 1 {
+                for m in (j - 1)..=j {
+                    if let Some(t) = w.tile(k, m) {
+                        if t.active() && !crate::tileobject::tile_cut(t.kind) {
+                            ok = false;
+                        }
+                    }
+                }
+            }
+            // `:931-940` — the player-hitbox veto
+            // (`Rectangle(i * 16, j * 16 - 16, 32, 32)` vs `player.Hitbox`).
+            let (px, py) = (l.player_position.0 as i32, l.player_position.1 as i32);
+            let (rx, ry) = (i * 16, j * 16 - 16);
+            if px < rx + 32 && rx < px + l.player_width && py < ry + 32 && ry < py + l.player_height
+            {
+                ok = false;
+            }
+            if ok {
                 cands.push((i, j));
             }
         }
@@ -3169,7 +3255,7 @@ pub fn smart_cursor_lookup(
     if let Some(p) = step_platforms(w, l, focus.0, focus.1, state) {
         focus = p;
     }
-    let steps: [fn(&crate::World, &Lookup, i32, i32) -> Option<(i32, i32)>; 28] = [
+    let steps: [fn(&crate::World, &Lookup, i32, i32) -> Option<(i32, i32)>; 29] = [
         step_force_cursor,
         step_pickaxe_mine_shinies,
         step_pickaxe_mine_solids,
@@ -3184,6 +3270,7 @@ pub fn smart_cursor_lookup(
         step_grass_seeds,
         step_moss,
         step_pigronata,
+        step_boulders,
         step_torch,
         step_lawn_mower,
         step_blocks_lines,
