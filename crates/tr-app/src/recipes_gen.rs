@@ -466,6 +466,7 @@ Recipe {
 Recipe {
     create: (4909, 1),
     required: &[Requirement::item(235, 1), Requirement::item(2, 25)],
+    not_decraftable: true,
     ..BASE
 },
 // 76: SuperBomb x5
@@ -545,6 +546,7 @@ Recipe {
     create: (357, 1),
     required: &[Requirement::item(5, 1), Requirement::item(261, 1)],
     stations: &[96],
+    not_decraftable: true,
     ..BASE
 },
 // 88: GrubSoup x1
@@ -552,6 +554,7 @@ Recipe {
     create: (3195, 1),
     required: &[Requirement::item(3192, 1), Requirement::item(3193, 1), Requirement::item(3194, 1)],
     stations: &[96],
+    not_decraftable: true,
     ..BASE
 },
 // 89: PumpkinPie x1
@@ -582,6 +585,7 @@ Recipe {
     create: (5093, 1),
     required: &[Requirement::item(2121, 2)],
     stations: &[96],
+    not_decraftable: true,
     ..BASE
 },
 // 93: SauteedFrogLegs x1
@@ -589,6 +593,7 @@ Recipe {
     create: (4033, 1),
     required: &[Requirement::item(2121, 1)],
     stations: &[96],
+    not_decraftable: true,
     ..BASE
 },
 // 94: RoastedDuck x1
@@ -596,6 +601,7 @@ Recipe {
     create: (4032, 1),
     required: &[Requirement::item(2123, 1)],
     stations: &[96],
+    not_decraftable: true,
     ..BASE
 },
 // 95: RoastedDuck x1
@@ -603,6 +609,7 @@ Recipe {
     create: (4032, 1),
     required: &[Requirement::item(2122, 1)],
     stations: &[96],
+    not_decraftable: true,
     ..BASE
 },
 // 96: RoastedDuck x1
@@ -610,6 +617,7 @@ Recipe {
     create: (4032, 1),
     required: &[Requirement::item(4374, 1)],
     stations: &[96],
+    not_decraftable: true,
     ..BASE
 },
 // 97: RoastedBird x1
@@ -617,6 +625,7 @@ Recipe {
     create: (4031, 1),
     required: &[Requirement::item(2015, 1)],
     stations: &[96],
+    not_decraftable: true,
     ..BASE
 },
 // 98: RoastedBird x1
@@ -624,6 +633,7 @@ Recipe {
     create: (4031, 1),
     required: &[Requirement::item(2017, 1)],
     stations: &[96],
+    not_decraftable: true,
     ..BASE
 },
 // 99: RoastedBird x1
@@ -631,6 +641,7 @@ Recipe {
     create: (4031, 1),
     required: &[Requirement::item(2016, 1)],
     stations: &[96],
+    not_decraftable: true,
     ..BASE
 },
 // 100: RoastedBird x1
@@ -638,6 +649,7 @@ Recipe {
     create: (4031, 1),
     required: &[Requirement::item(2205, 1)],
     stations: &[96],
+    not_decraftable: true,
     ..BASE
 },
 // 101: RoastedBird x1
@@ -645,6 +657,7 @@ Recipe {
     create: (4031, 1),
     required: &[Requirement::item(4359, 1)],
     stations: &[96],
+    not_decraftable: true,
     ..BASE
 },
 // 102: RoastedBird x1
@@ -652,6 +665,7 @@ Recipe {
     create: (4031, 1),
     required: &[Requirement::item(4395, 1)],
     stations: &[96],
+    not_decraftable: true,
     ..BASE
 },
 // 103: GrilledSquirrel x1
@@ -659,6 +673,7 @@ Recipe {
     create: (4024, 1),
     required: &[Requirement::item(2018, 1)],
     stations: &[96],
+    not_decraftable: true,
     ..BASE
 },
 // 104: GrilledSquirrel x1
@@ -666,6 +681,7 @@ Recipe {
     create: (4024, 1),
     required: &[Requirement::item(3563, 1)],
     stations: &[96],
+    not_decraftable: true,
     ..BASE
 },
 // 105: BunnyStew x1
@@ -673,6 +689,7 @@ Recipe {
     create: (4014, 1),
     required: &[Requirement::item(2019, 1)],
     stations: &[96],
+    not_decraftable: true,
     ..BASE
 },
 // 106: RockCandy x1
@@ -680,6 +697,7 @@ Recipe {
     create: (5645, 1),
     required: &[Requirement::group(4838, RecipeGroups::GEM_CRITTER, 1)],
     stations: &[96],
+    not_decraftable: true,
     ..BASE
 },
 // 107: Escargot x1
@@ -687,6 +705,7 @@ Recipe {
     create: (4019, 1),
     required: &[Requirement::item(2006, 1)],
     stations: &[96],
+    not_decraftable: true,
     ..BASE
 },
 // 108: GoldenDelight x1
@@ -694,6 +713,7 @@ Recipe {
     create: (4022, 1),
     required: &[Requirement::item(2308, 1)],
     stations: &[96],
+    not_decraftable: true,
     ..BASE
 },
 // 109: GoldenDelight x1
@@ -701,6 +721,7 @@ Recipe {
     create: (4022, 1),
     required: &[Requirement::item(2889, 1)],
     stations: &[96],
+    not_decraftable: true,
     ..BASE
 },
 // 110: GoldenDelight x1
@@ -708,6 +729,7 @@ Recipe {
     create: (4022, 1),
     required: &[Requirement::item(2890, 1)],
     stations: &[96],
+    not_decraftable: true,
     ..BASE
 },
 // 111: GoldenDelight x1
@@ -715,6 +737,7 @@ Recipe {
     create: (4022, 1),
     required: &[Requirement::item(2892, 1)],
     stations: &[96],
+    not_decraftable: true,
     ..BASE
 },
 // 112: GoldenDelight x1
@@ -722,6 +745,7 @@ Recipe {
     create: (4022, 1),
     required: &[Requirement::item(2894, 1)],
     stations: &[96],
+    not_decraftable: true,
     ..BASE
 },
 // 113: GoldenDelight x1
@@ -729,6 +753,7 @@ Recipe {
     create: (4022, 1),
     required: &[Requirement::item(3564, 1)],
     stations: &[96],
+    not_decraftable: true,
     ..BASE
 },
 // 114: GoldenDelight x1
@@ -736,6 +761,7 @@ Recipe {
     create: (4022, 1),
     required: &[Requirement::item(2893, 1)],
     stations: &[96],
+    not_decraftable: true,
     ..BASE
 },
 // 115: GoldenDelight x1
@@ -743,6 +769,7 @@ Recipe {
     create: (4022, 1),
     required: &[Requirement::item(2895, 1)],
     stations: &[96],
+    not_decraftable: true,
     ..BASE
 },
 // 116: GoldenDelight x1
@@ -750,6 +777,7 @@ Recipe {
     create: (4022, 1),
     required: &[Requirement::item(2891, 1)],
     stations: &[96],
+    not_decraftable: true,
     ..BASE
 },
 // 117: GoldenDelight x1
@@ -757,6 +785,7 @@ Recipe {
     create: (4022, 1),
     required: &[Requirement::item(4274, 1)],
     stations: &[96],
+    not_decraftable: true,
     ..BASE
 },
 // 118: GoldenDelight x1
@@ -764,6 +793,7 @@ Recipe {
     create: (4022, 1),
     required: &[Requirement::item(4340, 1)],
     stations: &[96],
+    not_decraftable: true,
     ..BASE
 },
 // 119: GoldenDelight x1
@@ -771,6 +801,7 @@ Recipe {
     create: (4022, 1),
     required: &[Requirement::item(4362, 1)],
     stations: &[96],
+    not_decraftable: true,
     ..BASE
 },
 // 120: GoldenDelight x1
@@ -778,6 +809,7 @@ Recipe {
     create: (4022, 1),
     required: &[Requirement::item(4482, 1)],
     stations: &[96],
+    not_decraftable: true,
     ..BASE
 },
 // 121: GoldenDelight x1
@@ -785,6 +817,7 @@ Recipe {
     create: (4022, 1),
     required: &[Requirement::item(4419, 1)],
     stations: &[96],
+    not_decraftable: true,
     ..BASE
 },
 // 122: CookedFish x1
@@ -792,6 +825,7 @@ Recipe {
     create: (2425, 1),
     required: &[Requirement::item(2290, 1)],
     stations: &[96],
+    not_decraftable: true,
     ..BASE
 },
 // 123: CookedFish x1
@@ -799,6 +833,7 @@ Recipe {
     create: (2425, 1),
     required: &[Requirement::item(2297, 1)],
     stations: &[96],
+    not_decraftable: true,
     ..BASE
 },
 // 124: CookedFish x1
@@ -806,6 +841,7 @@ Recipe {
     create: (2425, 1),
     required: &[Requirement::item(2299, 1)],
     stations: &[96],
+    not_decraftable: true,
     ..BASE
 },
 // 125: Sashimi x1
@@ -813,6 +849,7 @@ Recipe {
     create: (2427, 1),
     required: &[Requirement::item(2300, 1)],
     stations: &[18],
+    not_decraftable: true,
     ..BASE
 },
 // 126: Sashimi x1
@@ -820,6 +857,7 @@ Recipe {
     create: (2427, 1),
     required: &[Requirement::item(2298, 1)],
     stations: &[18],
+    not_decraftable: true,
     ..BASE
 },
 // 127: Sashimi x1
@@ -827,6 +865,7 @@ Recipe {
     create: (2427, 1),
     required: &[Requirement::item(2301, 1)],
     stations: &[18],
+    not_decraftable: true,
     ..BASE
 },
 // 128: Sashimi x1
@@ -834,6 +873,7 @@ Recipe {
     create: (2427, 1),
     required: &[Requirement::item(4401, 1)],
     stations: &[18],
+    not_decraftable: true,
     ..BASE
 },
 // 129: CookedShrimp x1
@@ -841,6 +881,7 @@ Recipe {
     create: (2426, 1),
     required: &[Requirement::item(2316, 1)],
     stations: &[96],
+    not_decraftable: true,
     ..BASE
 },
 // 130: LobsterTail x1
@@ -848,6 +889,7 @@ Recipe {
     create: (4403, 1),
     required: &[Requirement::item(4402, 1)],
     stations: &[96],
+    not_decraftable: true,
     ..BASE
 },
 // 131: Teacup x1
@@ -946,6 +988,7 @@ Recipe {
     create: (4034, 1),
     required: &[Requirement::item(2303, 2)],
     stations: &[96],
+    not_decraftable: true,
     ..BASE
 },
 // 145: SeafoodDinner x1
@@ -953,6 +996,7 @@ Recipe {
     create: (4034, 1),
     required: &[Requirement::item(2317, 2)],
     stations: &[96],
+    not_decraftable: true,
     ..BASE
 },
 // 146: SeafoodDinner x1
@@ -960,6 +1004,7 @@ Recipe {
     create: (4034, 1),
     required: &[Requirement::item(2305, 2)],
     stations: &[96],
+    not_decraftable: true,
     ..BASE
 },
 // 147: SeafoodDinner x1
@@ -967,6 +1012,7 @@ Recipe {
     create: (4034, 1),
     required: &[Requirement::item(2304, 2)],
     stations: &[96],
+    not_decraftable: true,
     ..BASE
 },
 // 148: SeafoodDinner x1
@@ -974,6 +1020,7 @@ Recipe {
     create: (4034, 1),
     required: &[Requirement::item(2313, 2)],
     stations: &[96],
+    not_decraftable: true,
     ..BASE
 },
 // 149: SeafoodDinner x1
@@ -981,6 +1028,7 @@ Recipe {
     create: (4034, 1),
     required: &[Requirement::item(2318, 2)],
     stations: &[96],
+    not_decraftable: true,
     ..BASE
 },
 // 150: SeafoodDinner x1
@@ -988,6 +1036,7 @@ Recipe {
     create: (4034, 1),
     required: &[Requirement::item(2312, 2)],
     stations: &[96],
+    not_decraftable: true,
     ..BASE
 },
 // 151: SeafoodDinner x1
@@ -995,6 +1044,7 @@ Recipe {
     create: (4034, 1),
     required: &[Requirement::item(2306, 2)],
     stations: &[96],
+    not_decraftable: true,
     ..BASE
 },
 // 152: SeafoodDinner x1
@@ -1002,6 +1052,7 @@ Recipe {
     create: (4034, 1),
     required: &[Requirement::item(2319, 2)],
     stations: &[96],
+    not_decraftable: true,
     ..BASE
 },
 // 153: SeafoodDinner x1
@@ -1009,6 +1060,7 @@ Recipe {
     create: (4034, 1),
     required: &[Requirement::item(2314, 2)],
     stations: &[96],
+    not_decraftable: true,
     ..BASE
 },
 // 154: SeafoodDinner x1
@@ -1016,6 +1068,7 @@ Recipe {
     create: (4034, 1),
     required: &[Requirement::item(2302, 2)],
     stations: &[96],
+    not_decraftable: true,
     ..BASE
 },
 // 155: SeafoodDinner x1
@@ -1023,6 +1076,7 @@ Recipe {
     create: (4034, 1),
     required: &[Requirement::item(2315, 2)],
     stations: &[96],
+    not_decraftable: true,
     ..BASE
 },
 // 156: SeafoodDinner x1
@@ -1030,6 +1084,7 @@ Recipe {
     create: (4034, 1),
     required: &[Requirement::item(2307, 2)],
     stations: &[96],
+    not_decraftable: true,
     ..BASE
 },
 // 157: SeafoodDinner x1
@@ -1037,6 +1092,7 @@ Recipe {
     create: (4034, 1),
     required: &[Requirement::item(2310, 2)],
     stations: &[96],
+    not_decraftable: true,
     ..BASE
 },
 // 158: SeafoodDinner x1
@@ -1044,6 +1100,7 @@ Recipe {
     create: (4034, 1),
     required: &[Requirement::item(2309, 2)],
     stations: &[96],
+    not_decraftable: true,
     ..BASE
 },
 // 159: SeafoodDinner x1
@@ -1051,6 +1108,7 @@ Recipe {
     create: (4034, 1),
     required: &[Requirement::item(2321, 2)],
     stations: &[96],
+    not_decraftable: true,
     ..BASE
 },
 // 160: SeafoodDinner x1
@@ -1058,6 +1116,7 @@ Recipe {
     create: (4034, 1),
     required: &[Requirement::item(2311, 2)],
     stations: &[96],
+    not_decraftable: true,
     ..BASE
 },
 // 161: BlackenedFish x1
@@ -1065,6 +1124,7 @@ Recipe {
     create: (5537, 1),
     required: &[Requirement::item(2290, 1)],
     stations: &[215],
+    not_decraftable: true,
     ..BASE
 },
 // 162: BlackenedFish x1
@@ -1072,6 +1132,7 @@ Recipe {
     create: (5537, 1),
     required: &[Requirement::item(2297, 1)],
     stations: &[215],
+    not_decraftable: true,
     ..BASE
 },
 // 163: BlackenedFish x1
@@ -1079,6 +1140,7 @@ Recipe {
     create: (5537, 1),
     required: &[Requirement::item(2299, 1)],
     stations: &[215],
+    not_decraftable: true,
     ..BASE
 },
 // 164: BlackenedFish x1
@@ -1086,6 +1148,7 @@ Recipe {
     create: (5537, 1),
     required: &[Requirement::item(4401, 1)],
     stations: &[215],
+    not_decraftable: true,
     ..BASE
 },
 // 165: BlackenedFish x1
@@ -1093,6 +1156,7 @@ Recipe {
     create: (5537, 1),
     required: &[Requirement::item(2302, 1)],
     stations: &[215],
+    not_decraftable: true,
     ..BASE
 },
 // 166: BlackenedFish x1
@@ -1100,6 +1164,7 @@ Recipe {
     create: (5537, 1),
     required: &[Requirement::item(2298, 1)],
     stations: &[215],
+    not_decraftable: true,
     ..BASE
 },
 // 167: BlackenedFish x1
@@ -1107,6 +1172,7 @@ Recipe {
     create: (5537, 1),
     required: &[Requirement::item(2300, 1)],
     stations: &[215],
+    not_decraftable: true,
     ..BASE
 },
 // 168: BlackenedFish x1
@@ -1114,6 +1180,7 @@ Recipe {
     create: (5537, 1),
     required: &[Requirement::item(2301, 1)],
     stations: &[215],
+    not_decraftable: true,
     ..BASE
 },
 // 169: MarshmallowonaStick x1
@@ -1167,6 +1234,7 @@ Recipe {
     required: &[Requirement::item(5, 1), Requirement::item(23, 2), Requirement::item(31, 2)],
     stations: &[13],
     alchemy: true,
+    not_decraftable: true,
     ..BASE
 },
 // 177: RestorationPotion x1
@@ -1175,6 +1243,7 @@ Recipe {
     required: &[Requirement::item(5, 1), Requirement::item(183, 1), Requirement::item(3111, 1), Requirement::item(31, 1)],
     stations: &[13],
     alchemy: true,
+    not_decraftable: true,
     ..BASE
 },
 // 178: HealingPotion x1
@@ -1183,6 +1252,7 @@ Recipe {
     required: &[Requirement::item(28, 2), Requirement::item(183, 1)],
     stations: &[13],
     alchemy: true,
+    not_decraftable: true,
     ..BASE
 },
 // 179: GreaterHealingPotion x3
@@ -1191,6 +1261,7 @@ Recipe {
     required: &[Requirement::item(126, 3), Requirement::item(501, 3), Requirement::item(502, 1)],
     stations: &[13],
     alchemy: true,
+    not_decraftable: true,
     ..BASE
 },
 // 180: LifeFruitHealingPotion x3
@@ -1199,6 +1270,7 @@ Recipe {
     required: &[Requirement::item(499, 3), Requirement::item(1291, 1)],
     stations: &[13],
     alchemy: true,
+    not_decraftable: true,
     ..BASE
 },
 // 181: SuperHealingPotion x4
@@ -1207,6 +1279,7 @@ Recipe {
     required: &[Requirement::item(499, 4), Requirement::item(3457, 1), Requirement::item(3458, 1), Requirement::item(3459, 1), Requirement::item(3456, 1)],
     stations: &[13],
     alchemy: true,
+    not_decraftable: true,
     ..BASE
 },
 // 182: ManaPotion x1
@@ -1215,6 +1288,7 @@ Recipe {
     required: &[Requirement::item(110, 2), Requirement::item(183, 1)],
     stations: &[13],
     alchemy: true,
+    not_decraftable: true,
     ..BASE
 },
 // 183: SuperManaPotion x8
@@ -1223,6 +1297,7 @@ Recipe {
     required: &[Requirement::item(500, 8), Requirement::item(75, 2), Requirement::item(1508, 1)],
     stations: &[13],
     alchemy: true,
+    not_decraftable: true,
     ..BASE
 },
 // 184: GenderChangePotion x1
@@ -1294,6 +1369,7 @@ Recipe {
     required: &[Requirement::item(126, 1), Requirement::item(313, 1), Requirement::item(700, 1)],
     stations: &[13],
     alchemy: true,
+    not_decraftable: true,
     ..BASE
 },
 // 193: ManaRegenerationPotion x1
@@ -1334,6 +1410,7 @@ Recipe {
     required: &[Requirement::item(126, 1), Requirement::item(315, 1), Requirement::item(314, 1), Requirement::item(702, 1)],
     stations: &[13],
     alchemy: true,
+    not_decraftable: true,
     ..BASE
 },
 // 198: InvisibilityPotion x1
@@ -1769,6 +1846,7 @@ Recipe {
     create: (47, 10),
     required: &[Requirement::item(40, 10), Requirement::item(1330, 1)],
     stations: &[16],
+    not_decraftable: true,
     ..BASE
 },
 // 255: HellfireArrow x100
@@ -1957,18 +2035,21 @@ Recipe {
 Recipe {
     create: (4459, 1),
     required: &[Requirement::item(4447, 1)],
+    not_decraftable: true,
     ..BASE
 },
 // 282: DryRocket x1
 Recipe {
     create: (4459, 1),
     required: &[Requirement::item(4448, 1)],
+    not_decraftable: true,
     ..BASE
 },
 // 283: DryRocket x1
 Recipe {
     create: (4459, 1),
     required: &[Requirement::item(4449, 1)],
+    not_decraftable: true,
     ..BASE
 },
 // 284: WetBomb x1
@@ -1996,18 +2077,21 @@ Recipe {
 Recipe {
     create: (4827, 1),
     required: &[Requirement::item(4824, 1)],
+    not_decraftable: true,
     ..BASE
 },
 // 288: DryBomb x1
 Recipe {
     create: (4827, 1),
     required: &[Requirement::item(4825, 1)],
+    not_decraftable: true,
     ..BASE
 },
 // 289: DryBomb x1
 Recipe {
     create: (4827, 1),
     required: &[Requirement::item(4826, 1)],
+    not_decraftable: true,
     ..BASE
 },
 // 290: MiniNukeI x100
@@ -3800,6 +3884,7 @@ Recipe {
     create: (4090, 4),
     required: &[Requirement::item(4071, 1)],
     stations: &[283],
+    not_decraftable: true,
     ..BASE
 },
 // 546: ShellPileBlock x4
@@ -3807,6 +3892,7 @@ Recipe {
     create: (4090, 4),
     required: &[Requirement::item(4072, 1)],
     stations: &[283],
+    not_decraftable: true,
     ..BASE
 },
 // 547: ShellPileBlock x4
@@ -3814,6 +3900,7 @@ Recipe {
     create: (4090, 4),
     required: &[Requirement::item(4073, 1)],
     stations: &[283],
+    not_decraftable: true,
     ..BASE
 },
 // 548: ShellPileBlock x4
@@ -3821,6 +3908,7 @@ Recipe {
     create: (4090, 4),
     required: &[Requirement::item(2626, 1)],
     stations: &[283],
+    not_decraftable: true,
     ..BASE
 },
 // 549: ShellPileBlock x4
@@ -3828,6 +3916,7 @@ Recipe {
     create: (4090, 4),
     required: &[Requirement::item(275, 1)],
     stations: &[283],
+    not_decraftable: true,
     ..BASE
 },
 // 550: DontHurtComboBook x1
@@ -19049,6 +19138,7 @@ Recipe {
     create: (5364, 1),
     required: &[Requirement::item(3467, 10), Requirement::item(3031, 1)],
     stations: &[412],
+    not_decraftable: true,
     ..BASE
 },
 // 2692: UltraAbsorbantSponge x1
@@ -19119,6 +19209,7 @@ Recipe {
     create: (4731, 1),
     required: &[Requirement::item(358, 1), Requirement::item(1570, 1)],
     stations: &[16],
+    not_decraftable: true,
     ..BASE
 },
 // 2702: MetalSink x1
@@ -19594,6 +19685,7 @@ Recipe {
     required: &[Requirement::item(713, 1)],
     stations: &[125],
     need_water: true,
+    not_decraftable: true,
     ..BASE
 },
 // 2769: PeaceCandle x1
@@ -19601,6 +19693,7 @@ Recipe {
     create: (3117, 1),
     required: &[Requirement::item(706, 2), Requirement::item(3114, 1)],
     stations: &[18],
+    not_decraftable: true,
     ..BASE
 },
 // 2770: PlatinumCandelabra x1
@@ -19622,6 +19715,7 @@ Recipe {
     create: (355, 1),
     required: &[Requirement::item(225, 20), Requirement::item(706, 30)],
     stations: &[16],
+    not_decraftable: true,
     ..BASE
 },
 // 2773: CobWhip x1
@@ -19708,6 +19802,7 @@ Recipe {
     create: (5068, 1),
     required: &[Requirement::item(225, 10), Requirement::item(5070, 8), Requirement::item(706, 8)],
     stations: &[86],
+    not_decraftable: true,
     ..BASE
 },
 // 2786: FlinxStaff x1
@@ -19722,6 +19817,7 @@ Recipe {
     create: (5069, 1),
     required: &[Requirement::item(5070, 6), Requirement::item(706, 10)],
     stations: &[18],
+    not_decraftable: true,
     ..BASE
 },
 // 2788: DemoniteBar x1
@@ -20368,6 +20464,7 @@ Recipe {
     create: (5295, 1),
     required: &[Requirement::item(213, 1), Requirement::item(3500, 1), Requirement::item(331, 12), Requirement::item(210, 3)],
     stations: &[18],
+    not_decraftable: true,
     ..BASE
 },
 // 2880: JungleYoyo x1
@@ -20529,6 +20626,7 @@ Recipe {
     create: (5129, 1),
     required: &[Requirement::item(3484, 1), Requirement::item(5132, 5)],
     need_honey: true,
+    not_decraftable: true,
     ..BASE
 },
 // 2903: Flymeal x1
@@ -21819,6 +21917,7 @@ Recipe {
     create: (3458, 1),
     required: &[Requirement::item(3456, 1), Requirement::item(3457, 1), Requirement::item(3459, 1)],
     stations: &[412],
+    not_decraftable: true,
     ..BASE
 },
 // 3087: SolarMonolith x1
@@ -21889,6 +21988,7 @@ Recipe {
     create: (3456, 1),
     required: &[Requirement::item(3458, 1), Requirement::item(3457, 1), Requirement::item(3459, 1)],
     stations: &[412],
+    not_decraftable: true,
     ..BASE
 },
 // 3097: VortexMonolith x1
@@ -21959,6 +22059,7 @@ Recipe {
     create: (3457, 1),
     required: &[Requirement::item(3458, 1), Requirement::item(3456, 1), Requirement::item(3459, 1)],
     stations: &[412],
+    not_decraftable: true,
     ..BASE
 },
 // 3107: NebulaMonolith x1
@@ -22029,6 +22130,7 @@ Recipe {
     create: (3459, 1),
     required: &[Requirement::item(3458, 1), Requirement::item(3456, 1), Requirement::item(3457, 1)],
     stations: &[412],
+    not_decraftable: true,
     ..BASE
 },
 // 3117: StardustMonolith x1
@@ -23647,6 +23749,7 @@ Recipe {
     create: (395, 1),
     required: &[Requirement::item(709, 1), Requirement::item(18, 1), Requirement::item(393, 1)],
     stations: &[114],
+    not_decraftable: true,
     ..BASE
 },
 // 3361: FishFinder x1
@@ -23689,6 +23792,7 @@ Recipe {
     create: (50, 1),
     required: &[Requirement::item(170, 10), Requirement::item(706, 8), Requirement::item(182, 3)],
     stations: &[17],
+    not_decraftable: true,
     ..BASE
 },
 // 3367: CellPhone x1
@@ -23703,6 +23807,7 @@ Recipe {
     create: (3124, 1),
     required: &[Requirement::item(3123, 1), Requirement::item(3199, 1)],
     stations: &[114],
+    not_decraftable: true,
     ..BASE
 },
 // 3369: ShellphoneDummy x1
@@ -23752,6 +23857,7 @@ Recipe {
     create: (3995, 1),
     required: &[Requirement::item(3996, 1), Requirement::item(187, 1)],
     stations: &[114],
+    not_decraftable: true,
     ..BASE
 },
 // 3376: FrozenShield x1
@@ -24053,6 +24159,7 @@ Recipe {
     create: (5331, 1),
     required: &[Requirement::item(1164, 1), Requirement::item(158, 1)],
     stations: &[114],
+    not_decraftable: true,
     ..BASE
 },
 // 3419: HorseshoeBundle x1
@@ -24067,6 +24174,7 @@ Recipe {
     create: (5331, 1),
     required: &[Requirement::item(1250, 1), Requirement::group(1163, RecipeGroups::BLIZZARD_BALLOONS, 1), Requirement::group(983, RecipeGroups::SANDSTORM_BALLOONS, 1)],
     stations: &[114],
+    not_decraftable: true,
     ..BASE
 },
 // 3421: HorseshoeBundle x1
@@ -24074,6 +24182,7 @@ Recipe {
     create: (5331, 1),
     required: &[Requirement::item(1251, 1), Requirement::group(399, RecipeGroups::CLOUD_BALLOONS, 1), Requirement::group(983, RecipeGroups::SANDSTORM_BALLOONS, 1)],
     stations: &[114],
+    not_decraftable: true,
     ..BASE
 },
 // 3422: HorseshoeBundle x1
@@ -24081,6 +24190,7 @@ Recipe {
     create: (5331, 1),
     required: &[Requirement::item(1252, 1), Requirement::group(399, RecipeGroups::CLOUD_BALLOONS, 1), Requirement::group(1163, RecipeGroups::BLIZZARD_BALLOONS, 1)],
     stations: &[114],
+    not_decraftable: true,
     ..BASE
 },
 // 3423: HoneyBalloon x1
@@ -24095,6 +24205,7 @@ Recipe {
     create: (857, 1),
     required: &[Requirement::item(53, 1), Requirement::item(3783, 1)],
     stations: &[125],
+    not_decraftable: true,
     ..BASE
 },
 // 3425: BlizzardinaBottle x1
@@ -24102,6 +24213,7 @@ Recipe {
     create: (987, 1),
     required: &[Requirement::item(53, 1), Requirement::item(2161, 1)],
     stations: &[125],
+    not_decraftable: true,
     ..BASE
 },
 // 3426: SpectreBoots x1
@@ -24116,6 +24228,7 @@ Recipe {
     create: (405, 1),
     required: &[Requirement::item(1579, 1), Requirement::item(128, 1)],
     stations: &[114],
+    not_decraftable: true,
     ..BASE
 },
 // 3428: SpectreBoots x1
@@ -24123,6 +24236,7 @@ Recipe {
     create: (405, 1),
     required: &[Requirement::item(3200, 1), Requirement::item(128, 1)],
     stations: &[114],
+    not_decraftable: true,
     ..BASE
 },
 // 3429: SpectreBoots x1
@@ -24130,6 +24244,7 @@ Recipe {
     create: (405, 1),
     required: &[Requirement::item(4055, 1), Requirement::item(128, 1)],
     stations: &[114],
+    not_decraftable: true,
     ..BASE
 },
 // 3430: LightningBoots x1
@@ -24179,6 +24294,7 @@ Recipe {
     create: (4003, 1),
     required: &[Requirement::item(4004, 1), Requirement::item(906, 1)],
     stations: &[114],
+    not_decraftable: true,
     ..BASE
 },
 // 3437: MoltenSkullRose x1
@@ -24193,6 +24309,7 @@ Recipe {
     create: (4003, 1),
     required: &[Requirement::item(3999, 1), Requirement::item(4004, 1)],
     stations: &[114],
+    not_decraftable: true,
     ..BASE
 },
 // 3439: MoltenCharm x1
@@ -24221,6 +24338,7 @@ Recipe {
     create: (908, 1),
     required: &[Requirement::item(4038, 1), Requirement::item(863, 1), Requirement::item(1323, 1)],
     stations: &[114],
+    not_decraftable: true,
     ..BASE
 },
 // 3443: LavaWaders x1
@@ -24228,6 +24346,7 @@ Recipe {
     create: (908, 1),
     required: &[Requirement::item(4038, 1), Requirement::item(907, 1), Requirement::item(1323, 1)],
     stations: &[114],
+    not_decraftable: true,
     ..BASE
 },
 // 3444: LavaWaders x1
@@ -24235,6 +24354,7 @@ Recipe {
     create: (908, 1),
     required: &[Requirement::item(4003, 1), Requirement::item(907, 1)],
     stations: &[114],
+    not_decraftable: true,
     ..BASE
 },
 // 3445: LavaWaders x1
@@ -24242,6 +24362,7 @@ Recipe {
     create: (908, 1),
     required: &[Requirement::item(4003, 1), Requirement::item(863, 1)],
     stations: &[114],
+    not_decraftable: true,
     ..BASE
 },
 // 3446: HellfireTreads x1
@@ -24522,6 +24643,7 @@ Recipe {
     create: (935, 1),
     required: &[Requirement::item(491, 1), Requirement::item(548, 5), Requirement::item(549, 5), Requirement::item(547, 5)],
     stations: &[114],
+    not_decraftable: true,
     ..BASE
 },
 // 3486: AvengerEmblem x1
@@ -24529,6 +24651,7 @@ Recipe {
     create: (935, 1),
     required: &[Requirement::item(489, 1), Requirement::item(548, 5), Requirement::item(549, 5), Requirement::item(547, 5)],
     stations: &[114],
+    not_decraftable: true,
     ..BASE
 },
 // 3487: AvengerEmblem x1
@@ -24536,6 +24659,7 @@ Recipe {
     create: (935, 1),
     required: &[Requirement::item(2998, 1), Requirement::item(548, 5), Requirement::item(549, 5), Requirement::item(547, 5)],
     stations: &[114],
+    not_decraftable: true,
     ..BASE
 },
 // 3488: DestroyerEmblem x1
@@ -24659,6 +24783,7 @@ Recipe {
     create: (583, 1),
     required: &[Requirement::item(17, 1), Requirement::item(530, 1)],
     stations: &[16],
+    not_decraftable: true,
     ..BASE
 },
 // 3506: Timer1Second x1
@@ -24666,6 +24791,7 @@ Recipe {
     create: (583, 1),
     required: &[Requirement::item(709, 1), Requirement::item(530, 1)],
     stations: &[16],
+    not_decraftable: true,
     ..BASE
 },
 // 3507: Timer3Second x1
@@ -24673,6 +24799,7 @@ Recipe {
     create: (584, 1),
     required: &[Requirement::item(16, 1), Requirement::item(530, 1)],
     stations: &[16],
+    not_decraftable: true,
     ..BASE
 },
 // 3508: Timer3Second x1
@@ -24680,6 +24807,7 @@ Recipe {
     create: (584, 1),
     required: &[Requirement::item(708, 1), Requirement::item(530, 1)],
     stations: &[16],
+    not_decraftable: true,
     ..BASE
 },
 // 3509: Timer5Second x1
@@ -24687,6 +24815,7 @@ Recipe {
     create: (585, 1),
     required: &[Requirement::item(15, 1), Requirement::item(530, 1)],
     stations: &[16],
+    not_decraftable: true,
     ..BASE
 },
 // 3510: Timer5Second x1
@@ -24694,6 +24823,7 @@ Recipe {
     create: (585, 1),
     required: &[Requirement::item(707, 1), Requirement::item(530, 1)],
     stations: &[16],
+    not_decraftable: true,
     ..BASE
 },
 // 3511: WeightedPressurePlateCyan x1
@@ -24880,6 +25010,7 @@ Recipe {
     required: &[Requirement::item(150, 1)],
     stations: &[86],
     need_graveyard: true,
+    not_decraftable: true,
     ..BASE
 },
 // 3537: Cobweb x1
@@ -24888,6 +25019,7 @@ Recipe {
     required: &[Requirement::item(5471, 1)],
     stations: &[86],
     need_graveyard: true,
+    not_decraftable: true,
     ..BASE
 },
 // 3538: DemonAltarReplica x1
@@ -24963,6 +25095,7 @@ Recipe {
     required: &[Requirement::item(3391, 1), Requirement::item(3392, 1)],
     stations: &[86],
     need_graveyard: true,
+    not_decraftable: true,
     ..BASE
 },
 // 3548: SalamanderBanner x1
@@ -24971,6 +25104,7 @@ Recipe {
     required: &[Requirement::item(3392, 1), Requirement::item(3393, 1)],
     stations: &[86],
     need_graveyard: true,
+    not_decraftable: true,
     ..BASE
 },
 // 3549: GiantShellyBanner x1
@@ -24979,6 +25113,7 @@ Recipe {
     required: &[Requirement::item(3391, 1), Requirement::item(3393, 1)],
     stations: &[86],
     need_graveyard: true,
+    not_decraftable: true,
     ..BASE
 },
 // 3550: ThinIce x1
@@ -24995,6 +25130,7 @@ Recipe {
     required: &[Requirement::item(111, 1), Requirement::item(29, 1)],
     stations: &[114],
     need_graveyard: true,
+    not_decraftable: true,
     ..BASE
 },
 // 3552: BandofStarpower x1
@@ -25003,6 +25139,7 @@ Recipe {
     required: &[Requirement::item(1290, 1), Requirement::item(109, 1)],
     stations: &[114],
     need_graveyard: true,
+    not_decraftable: true,
     ..BASE
 },
 // 3553: FleshCloningVaat x1
@@ -25011,6 +25148,7 @@ Recipe {
     required: &[Requirement::item(4142, 1), Requirement::item(521, 10)],
     stations: &[18],
     need_graveyard: true,
+    not_decraftable: true,
     ..BASE
 },
 // 3554: LesionStation x1
@@ -25019,6 +25157,7 @@ Recipe {
     required: &[Requirement::item(2193, 1), Requirement::item(521, 10)],
     stations: &[18],
     need_graveyard: true,
+    not_decraftable: true,
     ..BASE
 },
 // 3555: BoulderStatue x1
@@ -25209,6 +25348,7 @@ Recipe {
     create: (560, 1),
     required: &[Requirement::item(23, 20), Requirement::item(715, 1)],
     stations: &[26],
+    not_decraftable: true,
     ..BASE
 },
 // 3580: MechanicalEye x1
