@@ -189,8 +189,8 @@ pub(crate) fn storm_lightning_dust(
 /// - 6×: the same head, fadeIn 1.7+Next()·1 (the C#'s int Next), noGravity,
 ///   then ·0.6 after the X·2.
 /// - 6×: position +circular(20,20) BEFORE the spawn; velocity
-///   (0,−1).RotatedByRandom(π/4) ·(3+NextFloat·6.5); noGravity; −vel·2.
-/// - 6× 306: velocity (0,−4).RotatedByRandom(π/2); colour = custom RGB
+///   (0,−1).RotatedByRandom(0.7853981852531433) ·(3+NextFloat·6.5); noGravity; −vel·2.
+/// - 6× 306: velocity (0,−4).RotatedByRandom(1.5707963705062866); colour = custom RGB
 ///   with A 0; scale 2.8; fadeIn 0; noGravity = Next(3)!=0; CloneDust
 ///   sibling (white A0, scale 1.9).
 /// - 6× 306: the (0,−2) twin.
@@ -206,7 +206,6 @@ pub(crate) fn lightning_explosion_dust(
     position: Vec2,
     custom_color: Color,
 ) {
-    let pi = std::f64::consts::PI;
     for _ in 0..12 {
         let idx = dust.new_dust_perfect(rng, ctx, world, position, 226, None, 0, Color::default(), 1.0);
         let d = dust.slot_mut(idx);
@@ -239,7 +238,7 @@ pub(crate) fn lightning_explosion_dust(
         let d = dust.slot_mut(idx);
         d.hack_frame(rng, 278);
         d.color = custom_color;
-        d.velocity = rotated_by_random(Vec2::new(0.0, -1.0), pi / 4.0, rng);
+        d.velocity = rotated_by_random(Vec2::new(0.0, -1.0), 0.7853981852531433, rng);
         d.velocity *= 3.0 + rng.next_float() * 6.5;
         d.fade_in = 0.0;
         d.scale = 0.4 + rng.next_float() * 0.5;
@@ -248,7 +247,7 @@ pub(crate) fn lightning_explosion_dust(
     }
     for (count, up) in [(6, -4.0f32), (6, -2.0)] {
         for _ in 0..count {
-            let vel = rotated_by_random(Vec2::new(0.0, up), pi / 2.0, rng);
+            let vel = rotated_by_random(Vec2::new(0.0, up), 1.5707963705062866, rng);
             let idx = dust.new_dust_perfect(rng, ctx, world, position, 306, Some(vel), 0, Color::default(), 1.0);
             let d = dust.slot_mut(idx);
             d.color = Color::new(custom_color.r, custom_color.g, custom_color.b, 0);
