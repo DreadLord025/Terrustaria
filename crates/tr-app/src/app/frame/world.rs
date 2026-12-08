@@ -157,8 +157,9 @@ impl App {
     /// (`NPCChatPanel.cs:195-213`): the Dryad's cola reminder + the post-gift
     /// reroll state machine. The C# runs it in the panel's `PrepareText`
     /// (per draw); the port folds it into the per-frame update. The reroll
-    /// arm (`:206`) re-rolls `GetChat()` — the full chat context is rebuilt
-    /// here (the `talk_to_npc` open arm's shape).
+    /// arm (`:206`) re-rolls `GetChat()` — the chat context is built from the
+    /// LIVE state, the same inputs the `talk_to_npc` open arm feeds
+    /// (`world_sim/npcs.rs`).
     fn update_dryad_chat_override(&mut self) {
         if self.talk_npc.is_none() {
             return;
@@ -169,7 +170,42 @@ impl App {
                 // The reroll sentinel: re-roll GetChat() for the talk NPC.
                 if let Some(i) = self.talk_npc {
                     if let Some(npc) = self.npcs.get(i) {
-                        let has_cola = self.inventory.iter().any(|s| s.kind == 5275);
+                        // `Main.rand` draws for the reroll ride the same
+                        // stream the open-talk path uses.
+                        // `Player.head` (`Player.cs:35765`): the vanity head
+                        // slot else the armor head's, -1 for air.
+                        let vanity = crate::registry::get(self.equip.armor[10].kind)
+                            .map_or(-1, |d| d.head_slot);
+                        let (life, life_max, deaths, defense, head) = self
+                            .player
+                            .as_ref()
+                            .map(|p| {
+                                let head = if vanity >= 0 {
+                                    vanity
+                                } else {
+                                    crate::registry::get(p.equipped[0]).map_or(-1, |d| d.head_slot)
+                                };
+                                (p.hp, p.max_hp, p.deaths_pve as i32, p.stat_defense, head)
+                            })
+                            .unwrap_or((0, 0, 0, 0, -1));
+                        // `Player.NormalizedLuck` (`Player.cs:4107-4122`).
+                        let luck = self
+                            .player
+                            .as_ref()
+                            .map_or(0.0, |p| crate::npc_chat::normalized_luck(p.luck()));
+                        // `Player.Male` (`Player.cs:3405-3409`) — the session
+                        // draft's cloth style (male is variant 0).
+                        let male = self
+                            .session_draft
+                            .as_ref()
+                            .map_or(true, |d| crate::ui::char_creation::is_male(d.skin_variant));
+                        // `Player.HasItem(5275)` (`Player.cs:55894-55904`): the
+                        // inventory + the trash slot, a real stack only.
+                        let has_cola = self
+                            .inventory
+                            .iter()
+                            .chain(std::iter::once(&self.equip.trash))
+                            .any(|s| s.kind == 5275 && s.count > 0);
                         let rng = self.rngs.global();
                         let mut draw = |n: i32| rng.next_max(n);
                         let mut ctx = crate::npc_chat::ChatContext {
@@ -182,33 +218,36 @@ impl App {
                             slime_rain: self.world.slime_rain,
                             hard_mode: self.world.hard_mode,
                             moon_phase: self.world.moon_phase,
-                            remix_world: false,
-                            raining: self.world.raining,
-                            storming: false,
-                            windy_day: false,
-                            zone_graveyard: false,
-                            party_is_up: false,
-                            crimson: false,
-                            downed_boss1: self.world.downed_eoc,
-                            downed_boss2: self.world.downed_eow,
-                            downed_boss3: self.world.downed_skeletron,
-                            downed_moonlord: false,
+                            remix_world: false, // `Main.remixWorld` — no remix flag in the port
+                            raining: self.rain.is_raining(), // `Main.raining` — the live latch
+                            storming: self.wind.storming, // `Main.IsItStorming`
+                            windy_day: self.wind.happy_windy_day, // `Main.IsItAHappyWindyDay`
+                            zone_graveyard: self.scene_metrics.zone_graveyard, // `Player.ZoneGraveyard`
+                            party_is_up: crate::world_events::party_is_up(&self.world_events),
+                            crimson: self.world.crimson, // `WorldGen.crimson` — the live evil type
+                            downed_boss1: self.world.downed_eoc, // `NPC.downedBoss1`
+                            downed_boss2: self.world.downed_eow, // `NPC.downedBoss2`
+                            downed_boss3: self.world.downed_skeletron, // `NPC.downedBoss3`
+                            downed_moonlord: self.world.downed_moon_lord, // `NPC.downedMoonlord`
                             dd2_downed_t1: self.world.dd2_downed_t1,
                             dd2_downed_t2: self.world.dd2_downed_t2,
                             dd2_downed_t3: self.world.dd2_downed_t3,
                             dd2_ongoing: self.world.dd2_event_ongoing,
-                            lanterns_up: false,
-                            player_life: self.player.as_ref().map_or(0, |p| p.hp),
-                            player_life_max: self.player.as_ref().map_or(0, |p| p.max_hp),
-                            player_base_life_max: self.player.as_ref().map_or(0, |p| p.max_hp),
-                            player_defense: 0,
-                            player_male: true,
-                            player_head: 0,
-                            player_deaths_pve: self.player.as_ref().map_or(0, |p| p.deaths_pve as i32),
-                            player_luck: 0.0,
+                            lanterns_up: crate::world_events::lanterns_up(&self.world_events),
+                            player_life: life,
+                            player_life_max: life_max,
+                            player_base_life_max: life_max, // `Player.statLifeMax` — one max in the port
+                            player_defense: defense,        // `Player.statDefense`
+                            player_male: male,              // `Player.Male`
+                            player_head: head,              // `Player.head`
+                            player_deaths_pve: deaths,
+                            player_luck: luck, // `Player.NormalizedLuck`
                             player_has_cola: has_cola,
-                            angler_quest_finished: false,
-                            angler_quests_finished: self.player.as_ref().map_or(0, |p| p.angler_quests_finished),
+                            angler_quest_finished: self.world.angler_quest_finished,
+                            angler_quests_finished: self
+                                .player
+                                .as_ref()
+                                .map_or(0, |p| p.angler_quests_finished),
                             golfer_score: self.player.as_ref().map_or(0, |p| p.golfer_score),
                         };
                         let text = crate::npc_chat::get_chat(npc, &mut ctx);
@@ -357,13 +396,12 @@ impl App {
     // (`Main.cs:12815`).
     // The boss scan (`Main.cs:12224-12430`): the screen rect expanded
     // 5000 px around each active NPC's centre; the type→slot switch
-    // feeds the flag chain. The port's bosses: King Slime (50 → slot
-    // 19 → track 93, outranking the others) and the generic `boss`
-    // slot 1 → 5 (no other ported kind carries `NPC.boss`).
+    // feeds the flag chain. King Slime (50 → slot 19 → track 93,
+    // outranking the rest) and every other `NPC.boss` kind (the generic
+    // slot 1 → track 5, `:12360-12363`/`:12598-12600`).
     let (sw, sh) = self.screen_size();
     let screen_rect = [self.camera.x - sw * 0.5, self.camera.y - sh * 0.5, sw, sh];
     let mut king_near = false;
-    let mut eoc_near = false;
     let mut generic_boss_near = false;
     for n in &self.npcs {
         if n.hp <= 0 {
@@ -380,18 +418,18 @@ impl App {
         if n.kind == NpcKind::KingSlime {
             king_near = true;
         }
-        if n.kind == NpcKind::EyeOfCthulhu {
-            eoc_near = true;
+        // `if (num3 == 0 && Main.npc[j].boss) num3 = 1;` (`Main.cs:12360-12363`):
+        // every boss kind without a named slot above feeds the generic flag.
+        if n.boss {
+            generic_boss_near = true;
         }
-        // `if (num3 == 0 && Main.npc[j].boss) num3 = 1;` (`:12366`).
     }
     let boss_music = if king_near {
-        Some(93) // MusicID.KingSlime (flag19, `:12596`)
-    } else if eoc_near {
-        Some(5) // MusicID.Boss1 (the generic boss slot, `:12611`)
+        Some(93) // MusicID.KingSlime (flag19, `:12586-12588`)
+    } else if generic_boss_near {
+        Some(5) // MusicID.Boss1 (the generic boss slot, `:12598-12600`)
     } else {
-        // No other ported kind sets `boss` — the generic slot stays
-        // out until a third boss lands.
+        // No near boss — the ladder falls through to the biome/event arms.
         None
     };
     let underworld_px = (self.world.height - 200) as f32 * TILE_PX;
@@ -1018,8 +1056,10 @@ impl App {
         crate::popup_text::update_all(&mut self.popup_texts, target_scale, env, &sizes);
     }
 
-    /// The map reveal keeps the pause gate only (its C# source is the
-    /// draw-side lighting export, `LightingEngine.cs:246-270`).
+    /// `Main.cs:61818-61821`/`:61862` — the map countdown, export and
+    /// `MapUpdateQueue.Update` run from `DoDraw`, so they are NOT frozen by
+    /// the update pause gate (only the reveal consume arm checks
+    /// `!gamePaused`, `:61886`).
     fn map_phase(&mut self, dt: f32) {
                     self.phase("map");
                     if let Some(m) = self.map.as_mut() {
@@ -1387,19 +1427,28 @@ impl App {
             // before `UpdateWorld_Time` (`:17797`).
             self.floating_text_phase(screen);
             self.time_phase(dt);
-            self.wiring_phase(dt);
-            self.tile_entities_phase(dt);
-            // F-15: `WorldGen.UpdateLunarApocalypse` (`WorldGen.cs:71511`).
-            self.lunar_apocalypse_phase();
-            self.liquids_phase(dt);
-            self.growth_phase(dt);
+            // `UpdateWorld_WorldGenAndInvasion` returns on a client
+            // (`Main.cs:18101-18104`): the WorldGen group is local/server
+            // only, so a client never runs wiring/tile-entities/lunar/liquid/
+            // growth. The `net_phase` sync below still runs on both roles.
+            if !self.is_client() {
+                self.wiring_phase(dt);
+                self.tile_entities_phase(dt);
+                // F-15: `WorldGen.UpdateLunarApocalypse` (`WorldGen.cs:71511`).
+                self.lunar_apocalypse_phase();
+                self.liquids_phase(dt);
+                self.growth_phase(dt);
+            }
             // `Main.UpdateWorld_ServerOrClient` (`Main.cs:17806-17808`): the
             // net sync after `WorldGen.UpdateWorld`, on the step gate.
             self.net_phase(dt);
         }
-        if !paused {
-            self.map_phase(dt);
-        }
+        // B2/F4: `Main.mapTime--` (`Main.cs:61818-61821`),
+        // `MapUpdateQueue.Update()` (`:61862`) and the map export live in
+        // `DoDraw`, which keeps running under an auto-pause; only the reveal
+        // driver's `updateMap` consume arm checks `!gamePaused` (`:61886`).
+        // So the map half must not sit under the update pause gate.
+        self.map_phase(dt);
         // W4-f46 salvage (research/84 §3): the reveal driver
         // (`Main.cs:61863-61899`) sits in `DoDraw`, after
         // `MapUpdateQueue.Update()` (`:61862`) - the call moved to the
