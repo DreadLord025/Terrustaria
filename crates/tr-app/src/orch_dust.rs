@@ -303,8 +303,9 @@ pub(crate) fn snapping_stone_summon(
 /// tile sweep around the impact tile: `KillTile_GetTileDustAmount(fail)`
 /// counts, the g14 `KillTile_MakeTileDust` delegation with the
 /// `num5 = 4` lift arms, and the gore sibling (`:868-875`, g17's — its
-/// `Next(2)` gate + `Next(3)` type + `NextFloat` velocity draws consumed
-/// in order, the gore writes dropped).
+/// `Next(2)` gate + `Next(3)` type + the two `NewGore` velocity kicks
+/// (`Gore.cs:1327-1328`) + `NextFloat` velocity draws consumed in order,
+/// the gore writes dropped).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn paladins_hammer_shockwave(
     rng: &mut UnifiedRandom,
@@ -360,10 +361,13 @@ pub(crate) fn paladins_hammer_shockwave(
             }
             if num6 > 0 && rng.next_max(2) != 0 {
                 // `:870-874` — the gore sibling (g17's lane): the type
-                // draw `61 + Next(3)` and the velocity `NextFloat` are
+                // draw `61 + Next(3)`, the two `NewGore` velocity kicks
+                // (`Gore.cs:1327-1328`) and the velocity `NextFloat` are
                 // consumed in order; the gore writes are dropped.
                 let _num7 = (px - j).abs() / 3;
                 let _gore_type = 61 + rng.next_max(3);
+                let _gore_vy_kick = rng.next_range(10, 31);
+                let _gore_vx_kick = rng.next_range(-20, 21);
                 let _gore_vel = rng.next_float();
             }
         }
