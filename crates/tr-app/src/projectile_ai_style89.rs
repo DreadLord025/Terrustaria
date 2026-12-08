@@ -8,20 +8,26 @@
 //!   rotation step.
 //! * `:32287-32291` — the first-tick sound latch (Item123).
 //! * `:32292-32319` — the alpha-0 burst (two dusts, the `Next(2,4)` speed,
-//!   the `Next(-10,11)`×2 direction, the `Next(8)` variant gate).
-//! * `:32320-32345` — the `ai[0]++` and the 60-tick burst (the `Next(1,3)`
-//!   speed, the `Next(-10,11)`×2 direction, the `Next(2)` variant gate).
-//! * `:32346-32356` — the 300-tick spawn: `NPC.NewNPC` at the centre, the
-//!   dragon head (454) if `!NPC.AnyNPCs(454)` else the squidhead (521).
+//!   the `Next(-10,11)`×2 direction, each `Dust.NewDust` body's six draws,
+//!   the `Next(8)` variant gate).
+//! * `:32320-32345` — the `ai[0]++` and the per-tick `ai[0] >= 60` dust
+//!   (the `Next(1,3)` speed, the `Next(-10,11)`×2 direction, the
+//!   `Dust.NewDust` body's six draws, the `Next(2)` variant gate) — it runs
+//!   every tick from 60 to the 320 kill, not once at 60.
+//! * `:32346-32356` — the 300-tick spawn: `NPC.NewNPC` at the int-truncated
+//!   centre, the dragon head (454) if `!NPC.AnyNPCs(454)` else the squidhead
+//!   (521).
 //! * `:32357-32361` — the 320-tick kill.
 //! * `:32362-32381` — the host-validity kill: `ai[1]==-1` dies at alpha 255;
-//!   else the host NPC must be active and type 439/454/521.
+//!   else the host NPC must be active (`hp > 0`, the port's liveness) and
+//!   type 439/454/521.
 //!
 //! The dragon/squid spawn rides `p.wants_ritual_npc_spawn` (the pool's
 //! NPC-vec drain, the `AI_103` precedent), carrying the VANILLA id 454/521
 //! verbatim (`:32350`/`:32354`). The C# stores the returned NPC index into
-//! `ai[1]`; the port's drain resolves the index (the wiring's job — the
-//! request carries the spawn, the `ai[1]` write-back lands with the drain).
+//! `ai[1]`; the port's drain resolves the index after this pass, so the
+//! spawn tick skips the same-tick validity check and the next tick reads the
+//! drained index.
 //!
 //! W4-d9 WIRING: the dragon head (vanilla 454, the d40 7a88c61c/45dbafc3
 //! rows) and the squidhead (521, ported from `NPC.cs:15768-15779`) now have
@@ -35,9 +41,12 @@
 //! false → the free-move branch, net zero).
 //!
 //! RNG contract (the `UpdateProjectiles` stream): the alpha-0 burst's
-//! per-dust `Next(2,4)`/`Next(-10,11)`×2/`Next(8)` (`:32296-32317`) and the
-//! 60-tick burst's `Next(1,3)`/`Next(-10,11)`×2/`Next(2)` (`:32327-32343`).
-//! Dust-only, consumed in order. The spawn itself draws nothing.
+//! per-dust `Next(2,4)`/`Next(-10,11)`×2 + `Dust.NewDust`'s six draws
+//! (`Dust.cs:170-190`: `Next(width-4)`, `Next(height-4)`, `Next(-20,21)`×2,
+//! `Next(3)`, `Next(-20,21)`) + `Next(8)` (`:32296-32317`), and the
+//! `ai[0] >= 60` per-tick dust's `Next(1,3)`/`Next(-10,11)`×2 + the same
+//! six `NewDust` draws + `Next(2)` (`:32327-32343`). Dust-only, consumed in
+//! order. The spawn itself draws nothing.
 //!
 //! Code-only round (W4-d9): the witness tests below are WRITTEN NOT RUN.
 
@@ -91,34 +100,60 @@ pub(crate) fn ai_cultist_ritual(
         p.local_ai[1] = 1.0;
         p.wants_sound = Some((2, 123, p.pos.x, p.pos.y, 0.0, 1.0));
     }
-    // `:32292-32319` — the alpha-0 burst (skipped bodies, consumed draws).
+    // `:32292-32319` — the alpha-0 burst (skipped dust bodies, all draws).
     if p.alpha == 0 {
         for _ in 0..2 {
             let _ = rng.next_range(2, 4); // the speed
             let _ = rng.next_range(-10, 11); // the direction X
             let _ = rng.next_range(-10, 11); // the direction Y
+            // `Dust.NewDust(..., width 14, height 14, 228, ...)`
+            // (`Dust.cs:170-190`): the six body draws — position
+            // `Next(14-4)`×2, velocity `Next(-20,21)`×2, frame `Next(3)`,
+            // scale `Next(-20,21)`.
+            let _ = rng.next_range(0, 10); // position X
+            let _ = rng.next_range(0, 10); // position Y
+            let _ = rng.next_range(-20, 21); // velocity X
+            let _ = rng.next_range(-20, 21); // velocity Y
+            let _ = rng.next_range(0, 3); // frame Y
+            let _ = rng.next_range(-20, 21); // scale
             let _ = rng.next_range(0, 8); // the variant gate
         }
     }
     p.ai[0] += 1.0;
-    // `:32321-32345` — the 60-tick burst (skipped bodies, consumed draws).
+    // `:32321-32345` — the per-tick `ai[0] >= 60` dust (skipped body, all draws).
     if p.ai[0] >= 60.0 {
         let _ = rng.next_range(1, 3); // the speed
         let _ = rng.next_range(-10, 11); // the direction X
         let _ = rng.next_range(-10, 11); // the direction Y
+        // `Dust.NewDust(..., 14, 14, 228, ...)` (`Dust.cs:170-190`): the six
+        // body draws (position ×2, velocity ×2, frame, scale).
+        let _ = rng.next_range(0, 10); // position X
+        let _ = rng.next_range(0, 10); // position Y
+        let _ = rng.next_range(-20, 21); // velocity X
+        let _ = rng.next_range(-20, 21); // velocity Y
+        let _ = rng.next_range(0, 3); // frame Y
+        let _ = rng.next_range(-20, 21); // scale
         let _ = rng.next_range(0, 2); // the variant gate
     }
     // `:32346-32356` — the 300-tick dragon/squid spawn.
     if p.ai[0] == 300.0 && p.ai[1] != -1.0 {
         let c = center(p);
+        // NPC.NewNPC receives `(int)base.Center.X/Y` (`:32350`/`:32354`) —
+        // the C# integer cast truncates before the Bottom placement.
+        let spawn_x = c.x as i32 as f32;
+        let spawn_y = c.y as i32 as f32;
         // NPC.NewNPC's Bottom = (X, Y) (`NPC.cs:80770`); the dragon head
         // (454) if none alive, else the squidhead (521). The spawn rides
         // wants_ritual_npc_spawn (the pool's NPC-vec drain).
         let npc_type = if !any_dragon { 454u16 } else { 521u16 };
-        p.wants_ritual_npc_spawn = Some((npc_type, c.x, c.y));
-        // The C# stores the returned NPC index into ai[1]; the port's
-        // drain resolves the index (the wiring's job — the request carries
-        // the spawn, the ai[1] write-back lands with the drain).
+        p.wants_ritual_npc_spawn = Some((npc_type, spawn_x, spawn_y));
+        // The C# writes the returned NPC index into `ai[1]` synchronously
+        // (`:32350`) and the host-validity check below then reads that NEW
+        // index. The port cannot know it until the drain runs (after this
+        // pass), so skip the same-tick check: NewNPC returned a live,
+        // in-range host and the next tick reads the drained index. This
+        // avoids the stale old `ai[1]` killing the marker on the spawn tick.
+        return;
     } else if p.ai[0] == 320.0 {
         // `:32357-32361` — the 320-tick kill.
         kill(p);
@@ -129,6 +164,10 @@ pub(crate) fn ai_cultist_ritual(
         p.alpha == 255
     } else {
         let host = npcs.get(p.ai[1] as usize);
+        // `Main.npc[ai[1]].active` (`:32372`): the port has no `active`
+        // field — `App::npcs` is compacted to `hp > 0` by `update_npcs`'
+        // tail retain before this pass (`world_sim/npcs.rs`), so `hp > 0`
+        // is the port's liveness binding for a present slot.
         let invalid = p.ai[1] < 0.0 || host.map_or(true, |h| h.hp <= 0);
         // The C# reads `Main.npc[ai[1]].type` (the vanilla id 439/454/521);
         // the port's `net_id()` carries the vanilla id (the `to_u16` CS id
