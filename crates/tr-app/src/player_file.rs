@@ -905,7 +905,7 @@ fn read_bank_item(r: &mut Reader, what: &'static str) -> Result<(i32, i32, u8), 
 fn net_defaults_id(id: i32) -> Option<i32> {
     match id {
         -18..=-1 => Some(3522 + id), // -1 -> 3521, -18 -> 3504
-        -24..=-19 => Some(3783 + id), // -19 -> 3764, -24 -> 3769
+        -24..=-19 => Some(3745 - id), // -19 -> 3764, -24 -> 3769
         -48..=-25 => Some(3528 + id), // -25 -> 3503, -48 -> 3480
         _ => None,
     }
@@ -1026,15 +1026,18 @@ fn read_player_fields(
     } else {
         0
     };
-    // skinVariant: a byte at >= 107; below it `Male` is a bool and the
-    // variant stays the ctor 0 (`:55196-55218`, D3-5).
+    // skinVariant: a byte at >= 107; below it `Male` is a bool (`:55196-55218`).
+    // `Male` is a property whose setter moves the variant through
+    // `PlayerVariantID.Sets.AltGenderReference` (`Player.cs:3405-3424`): from
+    // the ctor variant 0, `false` selects the female starter variant 4.
     let mut skin_variant = if version >= 107 {
         r.u8().ok_or(PlayerFileError::Truncated("skin"))?
     } else {
-        if version >= 18 {
-            r.boolean().ok_or(PlayerFileError::Truncated("male"))?;
+        if version >= 18 && !r.boolean().ok_or(PlayerFileError::Truncated("male"))? {
+            4
+        } else {
+            0
         }
-        0
     };
     if version < 161 && skin_variant == 7 {
         skin_variant = 9; // `:55215-55218`
@@ -1141,11 +1144,18 @@ fn read_player_fields(
             armor[slot] = (id, prefix, false);
         }
     }
-    // The dye: 10 slots x (id, prefix[, favorited >= 322]) (`:55319-55340`),
-    // only from release 124.
+    // The dye: `num4` slots x (id, prefix[, favorited >= 322]) (`:55319-55340`):
+    // 3 slots from release 47, 8 from 81, 10 from 124.
     let mut dye = [(0i32, 0u8, false); 10];
-    if version >= 124 {
-        for slot in dye.iter_mut() {
+    if version >= 47 {
+        let count = if version >= 124 {
+            10
+        } else if version >= 81 {
+            8
+        } else {
+            3
+        };
+        for slot in dye[..count].iter_mut() {
             let id = r.i32().ok_or(PlayerFileError::Truncated("dye"))?;
             let prefix = r.u8().ok_or(PlayerFileError::Truncated("dyePrefix"))?;
             let mut fav = false;
@@ -2689,7 +2699,17 @@ pub fn rename_player_file(path: &Path, new_name: &str) -> Result<(), PlayerFileE
     let plain = decrypt_player_ciphertext(&raw)?;
     // The load gate: a file the listing would skip cannot be renamed either.
     read_player_bytes(&plain)?;
-    let spliced = rename_plaintext_name(&plain, new_name)
+    // The splice assumes the 20-byte `FileMetadata` before the name, which only
+    // exists from release 135 (`LoadPlayer:55080-55087`). Below it the name sits
+    // at offset 4, so refuse rather than corrupt the stat block; the C# re-saves
+    // the whole player instead (`IO/PlayerFileData.cs:207-214`).
+    let version = Reader::new(&plain)
+        .i32()
+        .ok_or(PlayerFileError::Truncated("version"))?;
+    if version < 135 {
+        return Err(PlayerFileError::Unsupported("rename of pre-135 player"));
+    }
+    let spliced = rename_plaintext_name(&plain, new_name.trim())
         .ok_or(PlayerFileError::Truncated("rename name field"))?;
     // `InternalSavePlayerFile:54730-54733`: `FileUtilities.Copy(path, path +
     // ".bak")` when the file exists тАФ it does (the read above succeeded).
@@ -2703,9 +2723,10 @@ pub fn rename_player_file(path: &Path, new_name: &str) -> Result<(), PlayerFileE
 /// The name-field splice [`rename_player_file`] runs: `Serialize`'s first
 /// field (`Player.cs:54752`) sits at offset 24 тАФ the `i32` release
 /// (`InternalSavePlayerFile:54738`) plus the 20-byte `FileMetadata`
-/// (`FileMetadata.cs:22-27`: u64 magic + u32 revision + u64 favorites). The
-/// 7-bit-length-prefixed string is replaced whole; every later byte keeps
-/// its value. `None` when the field cannot be walked (a truncated file).
+/// (`FileMetadata.cs:22-27`: u64 magic + u32 revision + u64 favorites), so the
+/// caller only uses this for release >= 135. The 7-bit-length-prefixed string
+/// is replaced whole; every later byte keeps its value. `None` when the field
+/// cannot be walked (a truncated file).
 fn rename_plaintext_name(plain: &[u8], new_name: &str) -> Option<Vec<u8>> {
     let mut r = Reader::new(plain);
     r.skip(4 + 20)?;
