@@ -394,6 +394,17 @@ pub fn hair_sheet_name(hair: i32) -> Option<String> {
     }
 }
 
+/// `TextureAssets.PlayerHairAlt[hair]`'s sheet name (`Player_HairAlt_{index + 1}`,
+/// `Initializers/AssetInitializer.cs:155-158`): the ALT strip the `hatHair`
+/// arms draw (`PlayerDrawLayers.cs:204, 2104-2108`).
+fn hair_alt_sheet_name(hair: i32) -> Option<String> {
+    if (0..assets::PLAYER_HAIR_SHEETS as i32).contains(&hair) {
+        Some(format!("Player_HairAlt_{}", hair + 1))
+    } else {
+        None
+    }
+}
+
 /// One `TextureAssets.Players[variant, part]` sheet via the
 /// `CopyVariant` chain ([`player_texture_source`]) — the draw-time name
 /// lookup [`variant_player_assets`] and the composite torso's true
@@ -433,6 +444,10 @@ pub(crate) fn variant_player_assets(r: &SpriteRenderer, variant: i32, hair: i32)
         shoes: player_part_sheet(r, variant, 12), // `PlayerTextureID.Shoes`
         arm_shirt: player_part_sheet(r, variant, 13), // `PlayerTextureID.ArmShirt`
         hair: hair_sheet_name(hair).and_then(|name| sheet_tex(r, &name)),
+        // The `hatHair` preview arm (`PlayerDrawLayers.cs:2104-2108`) reads
+        // `PlayerHairAlt[hair]`; resolve the selected style's ALT strip here
+        // (one lookup) instead of filling all 228 `hair_alt_styles` per frame.
+        hair_alt: hair_alt_sheet_name(hair).and_then(|name| sheet_tex(r, &name)),
         ..Default::default()
     }
 }
@@ -621,15 +636,25 @@ fn draw_character_preview(
     // K4-4 — `DrawPlayer_01_BackHair` (`PlayerDrawLayers.cs:191-209`): a
     // `backHairDraw` style draws its full 54-px strip BEHIND the body; the
     // front fringe is then cropped to 26 px (`PlayerDrawSet.cs:1770-1788`).
-    // With no head armour the `head == -1` branch picks the primary texture.
+    // The C# gate is `!hideHair && backHairDraw` and the strip is the primary
+    // `PlayerHair` when `head == -1 || fullHair || drawsBackHairWithoutHeadgear`,
+    // else the ALT strip for `hatHair` (`:196-207`).
     let hair_set = hair_settings(head_armor, -1, -1, hair_style);
-    if head_armor < 0 {
-        if let Some(tex) = assets.hair.as_ref() {
-            if hair_set.back_hair_draw && !hair_set.hide_hair {
-                let uv = flip_uv(hair_uv(tex, body), flip);
-                r.push_ui_sprite(body_pos, [40.0 * scale, 54.0 * scale], uv, hair);
-                quads += 1;
-            }
+    if hair_set.back_hair_draw && !hair_set.hide_hair {
+        let back_tex = if head_armor < 0
+            || hair_set.full_hair
+            || hair_set.draws_back_hair_without_headgear
+        {
+            assets.hair.as_ref()
+        } else if hair_set.hat_hair {
+            assets.hair_alt.as_ref()
+        } else {
+            None
+        };
+        if let Some(tex) = back_tex {
+            let uv = flip_uv(hair_uv(tex, body), flip);
+            r.push_ui_sprite(body_pos, [40.0 * scale, 54.0 * scale], uv, hair);
+            quads += 1;
         }
     }
     let frame_uv =
@@ -848,10 +873,35 @@ fn draw_character_preview(
             quads += 1;
         }
     } else if let Some(tex) = armor_head_tex.as_ref() {
+        // Before the normal-hat branch, `DrawPlayer_21_Head` replays the
+        // companion hair of the special head sets (`PlayerDrawLayers.cs:
+        // 2085-2109`): a `fullHair` head (e.g. Swimming, slot 12) draws the
+        // 40x56 `ArmorHead` frame first, then the primary hair; a `hatHair`
+        // head (Formal 15, Hallowed Crown 289) draws the `PlayerHairAlt`
+        // strip. The normal 40x52 head crop then draws over both (`:2198,
+        // 2279`).
+        if hair_set.full_hair {
+            let uv = flip_uv(player_frame_uv(tex, body), flip);
+            r.push_ui_sprite(body_pos, [40.0 * scale, 56.0 * scale], uv, ARMOR_WHITE);
+            quads += 1;
+            if !hair_set.hide_hair {
+                if let Some(hair_tex) = assets.hair.as_ref() {
+                    let hair_h = if hair_set.back_hair_draw { 26.0 } else { 54.0 };
+                    let uv = flip_uv(hair_uv_height(hair_tex, body, hair_h), flip);
+                    r.push_ui_sprite(body_pos, [40.0 * scale, hair_h * scale], uv, hair);
+                    quads += 1;
+                }
+            }
+        } else if hair_set.hat_hair && !hair_set.hide_hair {
+            if let Some(hair_tex) = assets.hair_alt.as_ref() {
+                let hair_h = if hair_set.back_hair_draw { 26.0 } else { 54.0 };
+                let uv = flip_uv(hair_uv_height(hair_tex, body, hair_h), flip);
+                r.push_ui_sprite(body_pos, [40.0 * scale, hair_h * scale], uv, hair);
+                quads += 1;
+            }
+        }
         // `DrawPlayer_21_Head`'s normal-hat branch (`PlayerDrawLayers.cs:
         // 2254-2281`): the `ArmorHead[slot]` 40x52 crop at the head anchor.
-        // The port's world renderer likewise suppresses the hair under any
-        // head armour (except the Party Hat's ALT strip, unreachable here).
         let uv = flip_uv(crate::render::player_layers::helmet_uv(tex, body), flip);
         r.push_ui_sprite(body_pos, [40.0 * scale, 52.0 * scale], uv, ARMOR_WHITE);
         quads += 1;
@@ -1674,7 +1724,9 @@ pub fn trim_last_character(s: &str) -> String {
 /// (`:117-126`); if anything was dropped, drop one more and append "…" (`:129`).
 /// `measure` injects the Mouse-font width (the `RecalculateChildren` re-layout,
 /// `:121`). The callers pass padding 27 (name) / 40 (seed)
-/// (`UIWorldCreation.cs:737, 746`).
+/// (`UIWorldCreation.cs:737, 746`). The C# `Utils.TrimLastCharacter("")` throws
+/// (`Utils.cs:2839-2855`, `Substring(0, -1)`), so the loop stops at the empty
+/// string here rather than spinning on a start already past the limit.
 #[allow(dead_code)] // the plates draw raw strings today (documented deviation)
 pub fn trim_display_to_fit(
     text: &str,
@@ -1685,7 +1737,7 @@ pub fn trim_display_to_fit(
 ) -> String {
     let mut s = text.to_string();
     let mut trimmed = false; // `flag` (`:116`)
-    while text_left + measure(&s) > element_right - padding {
+    while !s.is_empty() && text_left + measure(&s) > element_right - padding {
         // `rectangle2.Right > rectangle.Right - padding` (`:117`)
         s = trim_last_character(&s); // `:119`
         trimmed = true; // `:120`
@@ -2622,6 +2674,12 @@ pub fn voice_pitch_update(
     }
     let (_, hit) = voice_pitch_rects(l.voice_pitch);
     let in_bar = in_rect(mouse, hit);
+    // The C# order is `Update` (the `PitchSliderUpdate` countdown) before
+    // `DrawSelf` (the drag that re-arms the 3-tick cooldown, `:691`). This
+    // pass folds both, so a frame that rewrites the slider must not also
+    // tick the countdown — otherwise the change frame is consumed and the
+    // preview fires one update early.
+    let mut rewrote_pitch = false;
     if !mouse_down {
         // `if (!Main.mouseLeft) CurrentLockedSlider = null;` (`:49-52`).
         state.pitch_grab = false;
@@ -2637,6 +2695,7 @@ pub fn voice_pitch_update(
             // `_slideKeyboardAction(obj)` (`:82`) — `SetPitchSlider_Keyboard`.
             let amount = hsl_slider_value(hit, mouse.x);
             let changed = set_pitch_slider(state, amount);
+            rewrote_pitch = true;
             if changed && !state.pitch_sounded_usage {
                 cues.menu_tick = true; // `PlaySound(12)` (`:85`)
             }
@@ -2656,8 +2715,9 @@ pub fn voice_pitch_update(
         state.pitch_already_hovered = false;
     }
     // `PitchSliderUpdate` (`:649-656`): the debounce counts down, then the
-    // preview plays once.
-    if state.pitch_changed {
+    // preview plays once. Do not tick on a frame the drag just re-armed the
+    // cooldown (`SetPitchSlider_Keyboard` runs in the later Draw pass, `:691`).
+    if state.pitch_changed && !rewrote_pitch {
         state.pitch_changed_cooldown -= 1;
         if state.pitch_changed_cooldown <= 0 {
             state.pitch_changed = false;
@@ -2827,10 +2887,16 @@ pub fn randomize_player_voice_tail(state: &mut CreationState) -> bool {
 /// `GetHexColor` (`:1764-1777`): a `#`-prefixed (or bare) `≤6`-digit hex string
 /// to the scaled-HSL triple — `RgbToScaledHsl(new Color(r, g, b))`. `None` when
 /// the string is empty, longer than six characters, or not all hex digits
-/// (`uint.TryParse(NumberStyles.HexNumber)`).
+/// (`uint.TryParse(NumberStyles.HexNumber)`). `HexNumber` allows leading and
+/// trailing whitespace, but the C# length test runs on the untrimmed string
+/// (`:1770`), so a 7-character value with a pad is still rejected.
 pub fn parse_hex_color(hex: &str) -> Option<[f32; 3]> {
     let hex = hex.strip_prefix('#').unwrap_or(hex);
-    if hex.is_empty() || hex.len() > 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+    if hex.len() > 6 {
+        return None;
+    }
+    let hex = hex.trim();
+    if hex.is_empty() || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
     let value = u32::from_str_radix(hex, 16).ok()?;
@@ -2893,23 +2959,22 @@ pub fn player_template(draft: &NewPlayerDraft) -> String {
 }
 
 /// The `(int)(long)value2` reads of `Click_PastePlayerTemplate` (`:1443`,
-/// `:1447`, `:1456`, `:1464`): a JSON integer, or any number the C# unboxes to
-/// `long` first and then narrows.
+/// `:1447`, `:1456`, `:1464`): only a JSON integer unboxes to `long` (a float,
+/// string or bool throws `InvalidCastException` and aborts the paste).
 fn template_int(v: &serde_json::Value) -> Option<i32> {
-    v.as_i64()
-        .or_else(|| v.as_f64().map(|f| f as i64))
-        .map(|n| n as i32)
+    v.as_i64().map(|n| n as i32)
 }
 
 /// `Click_PastePlayerTemplate` (`:1414-1510`): parse a clipboard template and
 /// land its fields on the draft. The C# takes the substring from the first `{`
 /// to the last `}` (so surrounding prose is tolerated), lower-cases every key
 /// for case-insensitive lookup, and validates each value against the screen's
-/// tables before writing. Returns whether a JSON object was found. W4-e10
-/// lands the voice pair (`:1462-1475` — `voiceStyle` validated against
-/// `_validVoiceStyles`, `voicePitch` written raw); a non-numeric `version`
-/// aborts the whole paste exactly as the `(long)` cast's `catch` does
-/// (`:1441-1444`).
+/// tables before writing. Returns whether the paste ran to completion; a
+/// malformed JSON object or a value whose `(long)`/`(double)`/`(string)` unbox
+/// throws returns `false` after the earlier fields stay applied, mirroring the
+/// source's `catch` (`:1507-1509`) that skips `Click_CharClothStyle`.
+/// W4-e10 lands the voice pair (`:1462-1475` — `voiceStyle` validated against
+/// `_validVoiceStyles`, `voicePitch` written raw).
 pub fn apply_player_template(
     draft: &mut NewPlayerDraft,
     hair_picked: &mut bool,
@@ -2940,34 +3005,44 @@ pub fn apply_player_template(
     if fields.get("version").is_some_and(|v| template_int(v).is_none()) {
         return false;
     }
-    if let Some(h) = fields.get("hairstyle").and_then(|v| template_int(v)) {
+    // Every field below is a hard unbox in the C#: a present value of the
+    // wrong JSON type throws, aborting the rest of the paste (`:1443-1502`).
+    if let Some(v) = fields.get("hairstyle") {
+        let Some(h) = template_int(v) else { return false };
         if HAIRSTYLES.contains(&h) {
             draft.hair = h;
             *hair_picked = true; // `_lastSelectedHairstyle = num3`
         }
     }
-    if let Some(c) = fields.get("clothingstyle").and_then(|v| template_int(v)) {
+    if let Some(v) = fields.get("clothingstyle") {
+        let Some(c) = template_int(v) else { return false };
         if VALID_CLOTH_STYLES.contains(&c) {
             draft.skin_variant = c;
         }
     }
     // `voiceStyle` (`:1462-1469`): validated against `_validVoiceStyles`.
-    if let Some(v) = fields.get("voicestyle").and_then(|v| template_int(v)) {
+    if let Some(v) = fields.get("voicestyle") {
+        let Some(v) = template_int(v) else { return false };
         if VALID_VOICE_STYLES.contains(&v) {
             draft.voice_variant = v;
         }
     }
     // `voicePitch` (`:1470-1475`): `(float)(double)value2` — written raw, no
-    // clamp (`_pitchAmount` tracks it, `:1474`).
-    if let Some(p) = fields.get("voicepitch").and_then(|v| v.as_f64()) {
+    // clamp (`_pitchAmount` tracks it, `:1474`). A JSON integer is a boxed
+    // `long` and the `(double)` cast throws, so only a JSON float lands.
+    if let Some(v) = fields.get("voicepitch") {
+        if !v.is_f64() {
+            return false;
+        }
+        let Some(p) = v.as_f64() else { return false };
         draft.voice_pitch_offset = p as f32;
     }
     for (key, id) in TEMPLATE_COLOR_KEYS {
-        if let Some(hsl) = fields
-            .get(&key.to_lowercase())
-            .and_then(|v| v.as_str())
-            .and_then(parse_hex_color)
-        {
+        let Some(v) = fields.get(&key.to_lowercase()) else {
+            continue;
+        };
+        let Some(hex) = v.as_str() else { return false };
+        if let Some(hsl) = parse_hex_color(hex) {
             draft.set_color_of(id, hsl_to_rgb_scaled(hsl));
         }
     }
