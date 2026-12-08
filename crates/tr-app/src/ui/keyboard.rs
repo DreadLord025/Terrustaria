@@ -449,22 +449,22 @@ impl TextField {
     }
 }
 
-/// `Utils.TrimUserString` (`Utils.cs:2839-2850`): cap to `length` UTF-16 code
-/// units, dropping a dangling high surrogate at the cut. The port counts
-/// `char`s (its string index unit) and never splits a scalar, so the
-/// surrogate guard has no reachable arm — same visible behaviour.
+/// `Utils.TrimUserString` (`Utils.cs:2839-2850`): cap to `length` **UTF-16
+/// code units** (`string.Length`), dropping a dangling high surrogate at the
+/// cut — the same unit `UITextBox.SetText` caps by (`UITextBox.cs:44-49`).
+/// Delegates to the shared unit-based helper; the [`TextField`] caret stays a
+/// `char` index (the port's string unit) and is clamped to the trimmed text in
+/// [`TextField::set_text`].
 #[allow(dead_code)] // W4-c25 bindings; the search/rename consumers attach later.
 pub fn trim_user_string(s: &str, length: usize) -> String {
-    if s.chars().count() <= length {
-        return s.to_string();
-    }
-    s.chars().take(length).collect()
+    super::search_bar::trim_user_string(s, length)
 }
 
-/// `Utils.TrimLastCharacter` (`Utils.cs:2852-2855`).
+/// `Utils.TrimLastCharacter` (`Utils.cs:2852-2855`):
+/// `TrimUserString(s, s.Length - 1)` in UTF-16 code units — an emoji costs two.
 #[allow(dead_code)] // W4-c25 bindings; the search/rename consumers attach later.
 pub fn trim_last_character(s: &str) -> String {
-    trim_user_string(s, s.chars().count().saturating_sub(1))
+    super::search_bar::trim_last_character(s)
 }
 
 /// `Clipboard.SanitizeClipboardText` (`ReLogic.OS.Base/Clipboard.cs:21-32`):
@@ -487,8 +487,10 @@ pub struct InputTextResult {
     pub text: String,
     /// `Main.inputTextEnter` — a `13` in the typed queue (`:20071-20074`).
     pub enter: bool,
-    /// `Main.inputTextEscape` — a `27` in the queue (`:20075-20078`) or the
-    /// non-Windows Escape edge (`:20063-20066`).
+    /// `Main.inputTextEscape` — a `27` in the typed queue (`:20075-20078`).
+    /// The non-Windows physical-Escape edge (`:20063-20066`) is not modelled
+    /// here; the App routes Escape directly to `keyboard_cancel`, so cancel
+    /// still fires on every platform without this flag.
     pub escape: bool,
 }
 
@@ -1271,9 +1273,11 @@ fn draw_icon(
 /// `KeyboardState::frame_count` (`UITextBox._frameCount`, `UITextBox.cs:99-108`,
 /// K8-22); the App frame is no longer the phase.
 ///
-/// The textbox text colour is White: `DrawSelf` lerps toward the
-/// `Main.tileColor` dim (`:798-801`), which is White in the menu (no tile
-/// under the cursor — `(255 + 255*2)/3 = 255`).
+/// The textbox text, caret and label colour are hard-coded White. `DrawSelf`
+/// actually lerps 20% toward the sky-derived `Main.tileColor` dim (`:798-801`,
+/// built by `ApplyColorOfTheSkiesToTiles`, `Main.cs:63175-63183`); that tint is
+/// not modelled here because no sky colour reaches this layer, so the in-game
+/// chest keyboard's box/label text is untinted (a LOW cosmetic deviation).
 pub fn draw(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -1285,36 +1289,47 @@ pub fn draw(
     _frame: u64,
     can_restore: bool,
 ) {
-    // The textbox (`UITextBox.DrawSelf`, `UITextBox.cs:80-108`): a transparent
-    // panel (`:211-212`) so only the text shows, centred, with the caret.
-    draw_panel_label(
-        r,
-        lookups,
-        l.textbox,
-        UI_PANEL_PADDING,
-        TEXTBOX_SCALE,
-        &state.text,
-        [1.0, 1.0, 1.0, 1.0],
-    );
-    // The caret (`UITextBox.cs:96-108`): `_cursor` is always `Text.Length`
-    // (`:82`), the blink is the per-textbox `_frameCount` (`:99-108`), the
-    // offset `+6 - 8*scale` x and `+2*scale` y from the text position.
-    // `_frameCount++` then `%= 40` (K8-22) — start at 0 when the keyboard
-    // opens, not the global App frame.
-    if tick_caret(&mut state.frame_count) {
-        let inner = uistate::inner(l.textbox, UI_PANEL_PADDING);
-        let text_w = large_text_width(r, lookups, &state.text);
-        let tx = inner[0] + (inner[2] - text_w * TEXTBOX_SCALE) * 0.5;
-        let ty = inner[1] - 10.0 * TEXTBOX_SCALE * TEXTBOX_SCALE;
-        border_string_big(
+    // `UITextBox.DrawSelf` early-returns while `HideSelf` is set
+    // (`UITextBox.cs:82-85`). The in-game sign/chest callers force
+    // `ShouldHideText = !PlayerInput.SettingsForUI.ShowGamepadHints`
+    // (`Main.cs:41825`, `NPCChatPanel.cs:180`), so a desktop user editing a
+    // chest gets a blank box (the name is drawn by `ChestUI`); the menu and
+    // gamepad-hints paths keep drawing it. Only the textbox (and its caret)
+    // hides — the `UIText` label is a separate child and stays visible.
+    let hide_textbox = request.context.in_game() && !show_gamepad_hints;
+    if !hide_textbox {
+        // The textbox (`UITextBox.DrawSelf`, `UITextBox.cs:80-108`): a
+        // transparent panel (`:211-212`) so only the text shows, centred, with
+        // the caret.
+        draw_panel_label(
             r,
             lookups,
-            tx + text_w * TEXTBOX_SCALE + (6.0 - 8.0 * TEXTBOX_SCALE),
-            ty + 2.0 * TEXTBOX_SCALE,
+            l.textbox,
+            UI_PANEL_PADDING,
             TEXTBOX_SCALE,
+            &state.text,
             [1.0, 1.0, 1.0, 1.0],
-            "|",
         );
+        // The caret (`UITextBox.cs:96-108`): `_cursor` is always `Text.Length`
+        // (`:82`), the blink is the per-textbox `_frameCount` (`:99-108`), the
+        // offset `+6 - 8*scale` x and `+2*scale` y from the text position.
+        // `_frameCount++` then `%= 40` (K8-22) — start at 0 when the keyboard
+        // opens, not the global App frame.
+        if tick_caret(&mut state.frame_count) {
+            let inner = uistate::inner(l.textbox, UI_PANEL_PADDING);
+            let text_w = large_text_width(r, lookups, &state.text);
+            let tx = inner[0] + (inner[2] - text_w * TEXTBOX_SCALE) * 0.5;
+            let ty = inner[1] - 10.0 * TEXTBOX_SCALE * TEXTBOX_SCALE;
+            border_string_big(
+                r,
+                lookups,
+                tx + text_w * TEXTBOX_SCALE + (6.0 - 8.0 * TEXTBOX_SCALE),
+                ty + 2.0 * TEXTBOX_SCALE,
+                TEXTBOX_SCALE,
+                [1.0, 1.0, 1.0, 1.0],
+                "|",
+            );
+        }
     }
     // The label (`UIText.DrawSelf`, `UIText.cs:137-166`): `TextOriginX 0.5`
     // centres it, the large font lifts `10*scale`, the ChatManager shadow is
