@@ -220,6 +220,158 @@ fn is_grass_family(num: u16) -> bool {
         || td::SET_TILE_MOSS_BRICK.has(num)
 }
 
+/// The `-2` side/corner transition tables of `TileFrameCosmetic`
+/// (WorldGen.cs:83419-84241): translate the base-material marker (`-2`) into
+/// the blended transition rectangles. The grass family and the non-grass
+/// `tileMergeDirt`/`ChecksForMerge` path share this table — in the C# it is one
+/// block reached by both (the gate is `tileMergeDirt || ChecksForMerge`).
+/// `variant` is `num6`; the caller supplies the rolled/read `frameNumber`
+/// (grass) or the large-frame override (generic).
+fn transition_frame_of(num: i32, variant: usize, n: &Nb) -> Option<(i16, i16)> {
+    let v = variant as i16;
+    let v18 = v * 18;
+    let v36 = v * 36;
+    let (up, down, left, right) = (n.up, n.down, n.left, n.right);
+    let (ul, ur, dl, dr) = (n.ul, n.ur, n.dl, n.dr);
+    if up != -1 && down != -1 && left != -1 && right != -1 {
+        // The `-2` side/corner tables (WorldGen.cs:83419-83797).
+        if up == -2 && down == num && left == num && right == num {
+            Some((144 + v18, 108))
+        } else if up == num && down == -2 && left == num && right == num {
+            Some((144 + v18, 90))
+        } else if up == num && down == num && left == -2 && right == num {
+            Some((162, 126 + v36))
+        } else if up == num && down == num && left == num && right == -2 {
+            Some((144, 126 + v36))
+        } else if up == -2 && down == num && left == -2 && right == num {
+            Some((36, 90 + v36))
+        } else if up == -2 && down == num && left == num && right == -2 {
+            Some((54, 90 + v36))
+        } else if up == num && down == -2 && left == -2 && right == num {
+            Some((36, 108 + v36))
+        } else if up == num && down == -2 && left == num && right == -2 {
+            Some((54, 108 + v36))
+        } else if up == num && down == num && left == -2 && right == -2 {
+            Some((180, 126 + v36))
+        } else if up == -2 && down == -2 && left == num && right == num {
+            Some((144 + v18, 180))
+        } else if up == -2 && down == num && left == -2 && right == -2 {
+            Some((198, 90 + v36))
+        } else if up == num && down == -2 && left == -2 && right == -2 {
+            Some((198, 144 + v18))
+        } else if up == -2 && down == -2 && left == num && right == -2 {
+            Some((216, 144 + v18))
+        } else if up == -2 && down == -2 && left == -2 && right == num {
+            Some((216, 90 + v18))
+        } else if up == -2 && down == -2 && left == -2 && right == -2 {
+            Some((108 + v18, 198))
+        } else if up == num && down == num && left == num && right == num {
+            // Base corners (WorldGen.cs:83723-83797): four independent `if`s,
+            // each overwriting the previous rectangle.
+            let mut r = None;
+            if ul == -2 {
+                r = Some((18, 108 + v36));
+            }
+            if ur == -2 {
+                r = Some((0, 108 + v36));
+            }
+            if dl == -2 {
+                r = Some((18, 90 + v36));
+            }
+            if dr == -2 {
+                r = Some((0, 90 + v36));
+            }
+            r
+        } else {
+            None
+        }
+    } else {
+        // One or more open sides (WorldGen.cs:83799-84241).
+        let open = if up != -1 && down != -1 && left == -1 && right == num {
+            if up == -2 && down == num {
+                Some((72, 144 + v18))
+            } else if down == -2 && up == num {
+                Some((72, 90 + v18))
+            } else {
+                None
+            }
+        } else if up != -1 && down != -1 && left == num && right == -1 {
+            if up == -2 && down == num {
+                Some((90, 144 + v18))
+            } else if down == -2 && up == num {
+                Some((90, 90 + v18))
+            } else {
+                None
+            }
+        } else if up == -1 && down == num && left != -1 && right != -1 {
+            if left == -2 && right == num {
+                Some((v18, 198))
+            } else if right == -2 && left == num {
+                Some((54 + v18, 198))
+            } else {
+                None
+            }
+        } else if up == num && down == -1 && left != -1 && right != -1 {
+            if left == -2 && right == num {
+                Some((v18, 216))
+            } else if right == -2 && left == num {
+                Some((54 + v18, 216))
+            } else {
+                None
+            }
+        } else if up != -1 && down != -1 && left == -1 && right == -1 {
+            if up == -2 && down == -2 {
+                Some((108, 216 + v36))
+            } else if up == -2 {
+                Some((126, 144 + v18))
+            } else if down == -2 {
+                Some((126, 90 + v18))
+            } else {
+                None
+            }
+        } else if up == -1 && down == -1 && left != -1 && right != -1 {
+            if left == -2 && right == -2 {
+                Some((162 + v18, 198))
+            } else if left == -2 {
+                Some((v18, 252))
+            } else if right == -2 {
+                Some((54 + v18, 252))
+            } else {
+                None
+            }
+        } else if up == -2 && down == -1 && left == -1 && right == -1 {
+            Some((108, 144 + v18))
+        } else if up == -1 && down == -2 && left == -1 && right == -1 {
+            Some((108, 90 + v18))
+        } else if up == -1 && down == -1 && left == -2 && right == -1 {
+            Some((v18, 234))
+        } else if up == -1 && down == -1 && left == -1 && right == -2 {
+            Some((54 + v18, 234))
+        } else {
+            None
+        };
+        if open.is_some() {
+            open
+        } else if !matches!(num, 2 | 23 | 60 | 70 | 109 | 199 | 477 | 492 | 633 | 661 | 662) {
+            // The non-grass arm (WorldGen.cs:83801-83878) — moss and moss
+            // brick land here.
+            if up == -1 && down == -2 && left == num && right == num {
+                Some((234 + v18, 0))
+            } else if up == -2 && down == -1 && left == num && right == num {
+                Some((234 + v18, 18))
+            } else if up == num && down == num && left == -1 && right == -2 {
+                Some((234 + v18, 36))
+            } else if up == num && down == num && left == -2 && right == -1 {
+                Some((234 + v18, 54))
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    }
+}
+
 /// The full grass-family framing: merge preparation, the five override chains,
 /// the `-2` marker, the `-1`/`-2` merge tables and the generic chain fallback.
 /// `n` carries the raw framing types of the eight neighbours (`-1` when
@@ -616,149 +768,10 @@ fn grass_frame_of(x: i32, y: i32, num: i32, variant: usize, n: &mut Nb) -> (i16,
                 *v = -1;
             }
         }
-        let (up, down, left, right) = (n.up, n.down, n.left, n.right);
-        let (ul, ur, dl, dr) = (n.ul, n.ur, n.dl, n.dr);
-        let sides_full = up != -1 && down != -1 && left != -1 && right != -1;
-        let t = if sides_full {
-            // The `-2` side/corner tables (WorldGen.cs:83419-83797).
-            if up == -2 && down == num && left == num && right == num {
-                Some((144 + v18, 108))
-            } else if up == num && down == -2 && left == num && right == num {
-                Some((144 + v18, 90))
-            } else if up == num && down == num && left == -2 && right == num {
-                Some((162, 126 + v36))
-            } else if up == num && down == num && left == num && right == -2 {
-                Some((144, 126 + v36))
-            } else if up == -2 && down == num && left == -2 && right == num {
-                Some((36, 90 + v36))
-            } else if up == -2 && down == num && left == num && right == -2 {
-                Some((54, 90 + v36))
-            } else if up == num && down == -2 && left == -2 && right == num {
-                Some((36, 108 + v36))
-            } else if up == num && down == -2 && left == num && right == -2 {
-                Some((54, 108 + v36))
-            } else if up == num && down == num && left == -2 && right == -2 {
-                Some((180, 126 + v36))
-            } else if up == -2 && down == -2 && left == num && right == num {
-                Some((144 + v18, 180))
-            } else if up == -2 && down == num && left == -2 && right == -2 {
-                Some((198, 90 + v36))
-            } else if up == num && down == -2 && left == -2 && right == -2 {
-                Some((198, 144 + v18))
-            } else if up == -2 && down == -2 && left == num && right == -2 {
-                Some((216, 144 + v18))
-            } else if up == -2 && down == -2 && left == -2 && right == num {
-                Some((216, 90 + v18))
-            } else if up == -2 && down == -2 && left == -2 && right == -2 {
-                Some((108 + v18, 198))
-            } else if up == num && down == num && left == num && right == num {
-                // Base corners (WorldGen.cs:83723-83797): four independent
-                // `if`s, each overwriting the previous rectangle.
-                let mut r = None;
-                if ul == -2 {
-                    r = Some((18, 108 + v36));
-                }
-                if ur == -2 {
-                    r = Some((0, 108 + v36));
-                }
-                if dl == -2 {
-                    r = Some((18, 90 + v36));
-                }
-                if dr == -2 {
-                    r = Some((0, 90 + v36));
-                }
-                r
-            } else {
-                None
-            }
-        } else {
-            // One or more open sides (WorldGen.cs:83799-84241).
-            let open = if up != -1 && down != -1 && left == -1 && right == num {
-                if up == -2 && down == num {
-                    Some((72, 144 + v18))
-                } else if down == -2 && up == num {
-                    Some((72, 90 + v18))
-                } else {
-                    None
-                }
-            } else if up != -1 && down != -1 && left == num && right == -1 {
-                if up == -2 && down == num {
-                    Some((90, 144 + v18))
-                } else if down == -2 && up == num {
-                    Some((90, 90 + v18))
-                } else {
-                    None
-                }
-            } else if up == -1 && down == num && left != -1 && right != -1 {
-                if left == -2 && right == num {
-                    Some((v18, 198))
-                } else if right == -2 && left == num {
-                    Some((54 + v18, 198))
-                } else {
-                    None
-                }
-            } else if up == num && down == -1 && left != -1 && right != -1 {
-                if left == -2 && right == num {
-                    Some((v18, 216))
-                } else if right == -2 && left == num {
-                    Some((54 + v18, 216))
-                } else {
-                    None
-                }
-            } else if up != -1 && down != -1 && left == -1 && right == -1 {
-                if up == -2 && down == -2 {
-                    Some((108, 216 + v36))
-                } else if up == -2 {
-                    Some((126, 144 + v18))
-                } else if down == -2 {
-                    Some((126, 90 + v18))
-                } else {
-                    None
-                }
-            } else if up == -1 && down == -1 && left != -1 && right != -1 {
-                if left == -2 && right == -2 {
-                    Some((162 + v18, 198))
-                } else if left == -2 {
-                    Some((v18, 252))
-                } else if right == -2 {
-                    Some((54 + v18, 252))
-                } else {
-                    None
-                }
-            } else if up == -2 && down == -1 && left == -1 && right == -1 {
-                Some((108, 144 + v18))
-            } else if up == -1 && down == -2 && left == -1 && right == -1 {
-                Some((108, 90 + v18))
-            } else if up == -1 && down == -1 && left == -2 && right == -1 {
-                Some((v18, 234))
-            } else if up == -1 && down == -1 && left == -1 && right == -2 {
-                Some((54 + v18, 234))
-            } else {
-                None
-            };
-            if open.is_some() {
-                open
-            } else if !matches!(num, 2 | 23 | 60 | 70 | 109 | 199 | 477 | 492 | 633 | 661 | 662)
-            {
-                // The non-grass arm (WorldGen.cs:83801-83878) — moss and moss
-                // brick land here.
-                if up == -1 && down == -2 && left == num && right == num {
-                    Some((234 + v18, 0))
-                } else if up == -2 && down == -1 && left == num && right == num {
-                    Some((234 + v18, 18))
-                } else if up == num && down == num && left == -1 && right == -2 {
-                    Some((234 + v18, 36))
-                } else if up == num && down == num && left == -2 && right == -1 {
-                    Some((234 + v18, 54))
-                } else {
-                    None
-                }
-            } else {
-                None
-            }
-        };
-        if t.is_some() {
-            rect = t;
+        // The `-2` side/corner tables and the open-side arm live in
+        // [`transition_frame_of`], shared with the generic (non-grass) path.
+        if let Some(t) = transition_frame_of(num, variant, &*n) {
+            rect = Some(t);
         }
     }
 
@@ -1334,11 +1347,18 @@ pub fn frame_of_variant(world: &World, x: i32, y: i32, variant: usize) -> Option
         });
     }
     if td::TILE_MERGE_DIRT.has(me) {
-        merge(&mut n, num, |v| td::SET_DIRT.has(v));
+        // `WorldGen.cs:81954-81956` — `TileMergeAttempt(-2, TileID.Sets.Dirt, …)`
+        // marks a dirt neighbour with the base sentinel `-2`, not `num`; the
+        // `-2` side/corner table below turns that into the blend rectangle.
+        // (B01/F1: the port used to fold dirt into `num`, so stone/ore/ice/sand
+        // under dirt fell through to the plain interior frame.)
+        merge(&mut n, -2, |v| td::SET_DIRT.has(v));
         if me == 1 {
-            // Stone blends with ash everywhere, and with mud below the rock layer.
+            // Stone blends with ash everywhere, and with mud below the rock
+            // layer (`WorldGen.cs:81957-81964`). B04: compare against the real
+            // `Main.rockLayer` (`world.rock_layer`), not a hard-coded 0.6·height.
             merge(&mut n, num, |v| td::SET_ASH.has(v));
-            if y as f32 > world.height as f32 * 0.6 {
+            if y as f64 > world.rock_layer {
                 merge(&mut n, num, |v| td::SET_MUD.has(v));
             }
         }
@@ -1432,18 +1452,6 @@ pub fn frame_of_variant(world: &World, x: i32, y: i32, variant: usize) -> Option
         n[3] = right;
     }
 
-    let mut mask = 0u8;
-    for (i, bit) in [
-        UP, DOWN, LEFT, RIGHT, UP_LEFT, UP_RIGHT, DOWN_LEFT, DOWN_RIGHT,
-    ]
-    .iter()
-    .enumerate()
-    {
-        if n[i] == num {
-            mask |= *bit;
-        }
-    }
-
     // The variant is the caller's stored `frameNumber` (`WorldGen.cs:81705-81729`).
     // The `Main.tileLargeFrames` overrides REPLACE it with a fixed per-position
     // pattern without re-storing (`:81719-81729` — unlike the wall side, which
@@ -1464,20 +1472,66 @@ pub fn frame_of_variant(world: &World, x: i32, y: i32, variant: usize) -> Option
     // default (2) column.
     let lookup = variant.min(2);
 
-    let mut fx = 0i16;
-    let mut fy = 0i16;
-    let mut matched = false;
-    for r in RULES.iter() {
-        if mask & r.need == r.want {
-            (fx, fy) = r.frames[lookup];
-            matched = true;
-            break;
+    // `WorldGen.cs:83395-83418` — the `-2` base-material transition table.
+    // A `tileMergeDirt`/`ChecksForMerge` tile that chose no rectangle opens
+    // every non-solid slot (`TileMergeAttemptWeird(num, -1, Main.tileSolid)`,
+    // `:83400`), then the shared `-2` side/corner table produces the blend
+    // rectangle. The port previously skipped this block entirely, so the `-2`
+    // marker the dirt arm writes was never consumed and stone/ore/ice/sand
+    // under dirt drew the plain interior frame (B01/F1).
+    let transition = if td::TILE_MERGE_DIRT.has(me) || td::SET_CHECKS_FOR_MERGE.has(me) {
+        for v in n.iter_mut() {
+            if *v > -1 && *v != num && !td::TILE_SOLID.has(*v as u16) {
+                *v = -1;
+            }
         }
-    }
-    if !matched {
-        fx = [18, 36, 54][lookup];
-        fy = 18;
-    }
+        for v in n[..4].iter_mut() {
+            if *v > -1 && *v != num {
+                *v = -1;
+            }
+        }
+        let nb = Nb {
+            up: n[0],
+            down: n[1],
+            left: n[2],
+            right: n[3],
+            ul: n[4],
+            ur: n[5],
+            dl: n[6],
+            dr: n[7],
+        };
+        transition_frame_of(num, lookup, &nb)
+    } else {
+        None
+    };
+
+    let (mut fx, mut fy) = if let Some(rect) = transition {
+        rect
+    } else {
+        let mut mask = 0u8;
+        for (i, bit) in [
+            UP, DOWN, LEFT, RIGHT, UP_LEFT, UP_RIGHT, DOWN_LEFT, DOWN_RIGHT,
+        ]
+        .iter()
+        .enumerate()
+        {
+            if n[i] == num {
+                mask |= *bit;
+            }
+        }
+        let mut found: Option<(i16, i16)> = None;
+        for r in RULES.iter() {
+            if mask & r.need == r.want {
+                found = Some(r.frames[lookup]);
+                break;
+            }
+        }
+        match found {
+            Some(rect) => rect,
+            // `WorldGen.cs:84767-84784`: the interior fallback.
+            None => ([18, 36, 54][lookup], 18),
+        }
+    };
     // `:84785-84792` — `Main.tileLargeFrames[num] == 1 || == 2` and
     // `num6 == 3` shifts the selected rectangle down one 90-px band.
     if variant == 3 && (large == 1 || large == 2) {
