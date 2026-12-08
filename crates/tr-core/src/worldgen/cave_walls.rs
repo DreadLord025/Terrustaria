@@ -168,19 +168,10 @@ fn spread_wall(world: &mut World, x: i32, y: i32, wall: u16) {
     }
     let mut seen: HashSet<(i32, i32)> = HashSet::new();
     let mut next: Vec<(i32, i32)> = vec![(x, y)];
-    // W4-d103: cap the visit budget - a pathological open region must
-    // not grow without bound (normal pockets are <1500 cells).
-    let mut visited = 0usize;
-    let visit_cap = 1_000_000usize;
     while !next.is_empty() {
         let mut list = std::mem::take(&mut next);
         let mut list_idx = 0;
         while list_idx < list.len() {
-            if visited >= visit_cap {
-                next.clear();
-                break;
-            }
-            visited += 1;
             let item = list[list_idx];
             list_idx += 1;
             let (px, py) = item;
