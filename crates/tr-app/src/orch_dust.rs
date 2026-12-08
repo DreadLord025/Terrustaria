@@ -13,7 +13,11 @@
 //! `SpawnParticlesDirect` :162), so each emitter drains on the stream of
 //! the pass that invoked it — the caller passes `&mut UnifiedRandom`,
 //! never a new stream. Argument draws run BEFORE the pool internals (C#
-//! evaluates arguments first). `WorldGen.genRand` rides the port's runtime
+//! evaluates arguments first); "pool internals" includes the
+//! `Dust.NewDust` pressure-band scan (`Dust.cs:103-152`), which
+//! `DustPool::new_dust`/`new_dust_direct`/`new_dust_perfect` port verbatim
+//! (`particles.rs:532-558`), so the inventory-driven call sites below keep
+//! the band draws in C# order. `WorldGen.genRand` rides the port's runtime
 //! stand-in (`World::frame_rng`), passed as `gen_rng`.
 //!
 //! The particle-pool requests (`FadingParticle`/`PrettySparkleParticle`)
