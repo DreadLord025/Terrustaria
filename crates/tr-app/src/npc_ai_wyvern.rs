@@ -549,8 +549,8 @@ pub fn wyvern_follower_step(npc: &mut Npc, leader: Option<&Npc>) {
 /// `Next(11, 14)` draw. The gore draws are REAL RNG — the plan returns
 /// the dust count only (RNG-free by contract) and the wiring feeds the
 /// gore draws to its stream in this order (one Next(1,4), then one
-/// Next(11,14) per gore). The AI itself never
-/// calls HitEffect; only the strike/death path does.
+/// Next(11,14) per gore). The AI itself never calls HitEffect; only
+/// the strike/death path does.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum WyvernHitDust {
     /// The hit half (`:88911-88919`): `count` dusts, no gore, no draws.
