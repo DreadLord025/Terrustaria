@@ -58,21 +58,6 @@ fn clear_tile(t: &mut Tile) {
     t.flags &= !(FLAG_HALF_BRICK | FLAG_ACTIVE | FLAG_INACTIVE);
 }
 
-/// `Tile.BlockColorAndCoating` + `UseBlockColors` (`Tile.cs`): the port's
-/// paint + Glow-coating pair, cached per column before the writes.
-fn block_color_cache(t: Option<&Tile>) -> (u8, bool) {
-    t.map(|t| (t.paint(), t.fullbright_block())).unwrap_or((0, false))
-}
-
-fn use_block_colors(t: &mut Tile, cache: (u8, bool)) {
-    t.set_paint(cache.0);
-    if cache.1 {
-        t.flags |= FLAG_FULLBRIGHT;
-    } else {
-        t.flags &= !FLAG_FULLBRIGHT;
-    }
-}
-
 /// `WorldGen.ShiftTrapdoor(x, y, playerAbove, onlyCloseOrOpen = -1)`
 /// (`WorldGen.cs:51447-51596`): the trapdoor pair 386 (closed) / 387 (open).
 /// The wired caller (`Wiring.cs:1443-1446`) tries `playerAbove: true` first,
@@ -230,17 +215,30 @@ pub fn shift_trapdoor(
             }
         }
         for num6 in 0..2 {
-            // :51572-51584 — the 2×2 closed body; the paint cache reads the
-            // OPEN row cell of the same column before any write.
-            let cache = block_color_cache(world.tile(x + num6, y));
+            // :51572-51584 — the 2×2 closed body; the `BlockColorAndCoating`
+            // cache (paint + Glow + Echo, `Tile.cs:874-882`) reads the OPEN
+            // row cell of the same column before any write. The Echo bit is
+            // world-side (`invisible_block`, `world.rs:2316-2327`).
+            let paint = world.tile(x + num6, y).map_or(0, |t| t.paint());
+            let glow = world
+                .tile(x + num6, y)
+                .is_some_and(|t| t.fullbright_block());
+            let echo = world.invisible_block(x + num6, y);
             for num7 in 0..2 {
                 let cy = y + num7 - i32::from(!player_above);
                 if let Some(t) = world.tile_mut(x + num6, cy) {
                     t.kind = 386;
                     t.frame_x = (num6 * 18 + i32::from(player_above) * 36) as i16;
                     t.frame_y = (num7 * 18) as i16;
-                    use_block_colors(t, cache);
+                    t.set_paint(paint);
+                    if glow {
+                        t.flags |= FLAG_FULLBRIGHT;
+                    } else {
+                        t.flags &= !FLAG_FULLBRIGHT;
+                    }
                     t.flags |= FLAG_ACTIVE;
+                    // The `t` borrow ends above; the Echo bit lives on the world.
+                    world.set_invisible_block(x + num6, cy, echo);
                     touch(world, x + num6, cy);
                 }
             }
