@@ -90,7 +90,7 @@
 #![allow(dead_code)] // WIRED (W4-b2b: the aiStyle-2 axis claims 2); the EyeOut/EyeDust feed fields stay parked until the dust/sound/light passes (the style27/28/29 precedent)
 
 use crate::npc::Npc;
-use crate::npc_target::{target_closest, TargetCandidate};
+use crate::npc_target::{target_closest, TargetCandidate, NO_TARGET};
 use tr_core::{UnifiedRandom, World};
 
 /// The vanilla `NPCID`s of the aiStyle-2 family (the census above).
@@ -558,7 +558,11 @@ fn hungry_ii(npc: &mut Npc, env: &EyeEnv<'_>, rng: &mut UnifiedRandom, out: &mut
 /// (0.08/0.04/0.2) and ±2.5 Y (0.1/0.05/0.15) with the PLAYER-BOX
 /// overlap gates (not just the sign).
 fn pigron_phase(npc: &mut Npc, _npc_type: i32, env: &EyeEnv<'_>, out: &mut EyeOut, w: f32, h: f32) {
-    let p = &env.players[npc.target as usize];
+    // `:52328`/`:52360` — `Main.player[this.target]`: the C# array is a
+    // fixed 256 slots, so the 255 sentinel is a legal inactive-slot read;
+    // the port's slice may be shorter, so fall back to the same dummy
+    // shape (`npc_target::NO_TARGET`) instead of indexing.
+    let p = env.players.get(npc.target as usize).unwrap_or(&NO_TARGET);
     // `:52328-52340` — the sight gate. `Collision.CanHit` rides the
     // port's Manhattan walk (`projectile::can_hit`, the style42
     // convention); `Collision.SolidCollision` rides
@@ -590,7 +594,9 @@ fn pigron_phase(npc: &mut Npc, _npc_type: i32, env: &EyeEnv<'_>, out: &mut EyeOu
     // `:52358-52359` — the tilt + the second TargetClosest.
     npc.rotation = npc.vy * 0.1 * npc.facing as f32;
     target_closest(npc, env.world, env.players, true, 2, env.ticker);
-    let p = &env.players[npc.target as usize];
+    // Second `Main.player[this.target]` read (`:52360`) — same slot-safe
+    // get, because the TargetClosest above may have set the 255 sentinel.
+    let p = env.players.get(npc.target as usize).unwrap_or(&NO_TARGET);
     // `:52360-52391` — X: the gate also needs the boxes NOT overlapping
     // on the approach axis.
     if npc.facing == -1 && npc.vx > -4.0 && npc.x > p.x + p.width as f32 {

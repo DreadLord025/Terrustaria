@@ -218,11 +218,11 @@ pub(crate) fn update_world_weather(app: &mut App, dt: f32) {
         // iteration; the port snapshots it once per tick (the flag only
         // flips at the boundaries/UpdateTime, never mid-loop).
         let lanterns_up = crate::world_events::lanterns_up(&app.world_events);
-        // The C# `Main.cs:58856-58859` freezes the wind walk itself on
-        // the lantern-night flag (the flag is not a `Wind` field in the port,
-        // so the gate rides the per-iteration call below).
         // (2) `Main.cs:17228-17231` + `:58830-58950`: the wind walk, once per
-        // dayRate iteration, with the real `Main.maxRaining` (`:58832`).
+        // dayRate iteration, with the real `Main.maxRaining` (`:58832`). The
+        // lantern-night gate (`Main.cs:58856-58859`) rides INSIDE `update_rain`
+        // after its unconditional drift, exactly as the C#; do not guard the
+        // call here or `windSpeedCurrent` stops easing towards the target.
         let day_rate = world.day_rate();
         let max_raining = rain.max_raining();
         // (1b) `Main.cs:17226`: `updateCloudLayer` — the overcast state machine
@@ -238,9 +238,7 @@ pub(crate) fn update_world_weather(app: &mut App, dt: f32) {
             game_menu,
         );
         for _ in 0..day_rate {
-            if !lanterns_up {
-                wind.update_rain(max_raining);
-            }
+            wind.update_rain(max_raining);
             // (2b) `UpdateWeather`'s cloud-count tail (`Main.cs:58952-59036`)
             // rides the same per-iteration walk, right after the wind part.
             app.cloud_field.update_num_clouds(

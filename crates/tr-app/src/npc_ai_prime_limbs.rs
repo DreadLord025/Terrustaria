@@ -87,10 +87,11 @@
 //! `localAI[0]` STRICT `>` threshold — a client, or a non-firing tick,
 //! draws NOTHING (the stream-clone witness tests pin this).
 //! The head-gone despawn's `HitEffect()` (`:28269`/`:28531`/`:28766`)
-//! reaches the type-128..131 gore arm (`NPC.cs:89433-89469`) whose four
-//! `Main.rand.Next(61, 64)` picks (`:89452/:89456/:89460/:89464`) are
-//! COSMETIC gore — the dust/gore skip precedent (S1-D-3e/f/g and the
-//! sibling saw round), so the despawn is the hp-0 convention alone.
+//! is the type-128..131 gore arm (`NPC.cs:89433-89469`), which the death
+//! path runs (`npc_hit_effect_d`'s `128..=131` arm); the kill itself is
+//! the hp-0 convention plus `moon_despawn_kill`, so the `checkDead`-only
+//! `DeathSound` cue never plays (the C# deactivates with `active =
+//! false`, `NPC.cs:78042`).
 //!
 //! Faithfulness notes vs the live `update_prime_limb` (the wiring round
 //! replaces each limb's share of it with its arm):
@@ -268,14 +269,17 @@ pub fn style34_step(npc: &mut Npc, world: &World, ctx: &PrimeLimbContext, player
         npc.ai[2] = 0.0;
     }
     // `:28263-28272` — the head-gone despawn. `life = -1; HitEffect();
-    // active = false` → the port's hp-0 convention; the HitEffect gore
-    // (the four Next(61,64) picks, `:89452/:89456/:89460/:89464`) is
-    // the cosmetic skip. The early return matches the fall-through:
-    // ai[2] is 10 or ≥ 60, so no state branch below matches.
+    // active = false` → the port's hp-0 convention plus the
+    // `moon_despawn_kill` bypass flag: the C#'s `active = false` skips
+    // `checkDead` (`:78042`), so the death pass plays no `DeathSound`
+    // cue/pitch draw (the HitEffect gore still runs, the 128..=131 arm).
+    // The early return matches the fall-through: ai[2] is 10 or ≥ 60,
+    // so no state branch below matches.
     if !ctx.head_active || ctx.head_ai_style != 32 {
         npc.ai[2] += 10.0;
         if npc.ai[2] > 50.0 || ctx.net_mode != 2 {
             npc.hp = 0;
+            npc.moon_despawn_kill = true;
             return;
         }
     }
@@ -550,14 +554,16 @@ pub fn style35_step(
 ) {
     // `:28524` — the truncated seat flip, BEFORE the despawn gate.
     npc.sprite_dir = -(npc.ai[0] as i32);
-    // `:28525-28534` — the head-gone despawn (the hp-0 convention; the
-    // HitEffect gore is the cosmetic skip). Early return = the C#'s
-    // fall-through: ai[2] is 10 or ≥ 60, and the else arm returns on
-    // `!= 1` anyway.
+    // `:28525-28534` — the head-gone despawn: `active = false` → the
+    // hp-0 convention plus `moon_despawn_kill`, so the death pass skips
+    // the `DeathSound` cue/draw (the HitEffect gore still runs). Early
+    // return = the C#'s fall-through: ai[2] is 10 or ≥ 60, and the else
+    // arm returns on `!= 1` anyway.
     if !ctx.head_active || ctx.head_ai_style != 32 {
         npc.ai[2] += 10.0;
         if npc.ai[2] > 50.0 || ctx.net_mode != 2 {
             npc.hp = 0;
+            npc.moon_despawn_kill = true;
             return;
         }
     }
@@ -804,12 +810,14 @@ pub fn style36_step(
 ) {
     // `:28759` — the truncated seat flip, BEFORE the despawn gate.
     npc.sprite_dir = -(npc.ai[0] as i32);
-    // `:28760-28769` — the head-gone despawn (hp-0 convention; the
-    // HitEffect gore is the cosmetic skip).
+    // `:28760-28769` — the head-gone despawn: `active = false` → the
+    // hp-0 convention plus `moon_despawn_kill` (no `DeathSound`
+    // cue/draw; the HitEffect gore still runs).
     if !ctx.head_active || ctx.head_ai_style != 32 {
         npc.ai[2] += 10.0;
         if npc.ai[2] > 50.0 || ctx.net_mode != 2 {
             npc.hp = 0;
+            npc.moon_despawn_kill = true;
             return;
         }
     }

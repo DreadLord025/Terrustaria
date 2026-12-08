@@ -257,7 +257,6 @@ static SETUP_LAYERS: [Layer; 52] = [
             SORTING_PRIORITY_TERRAFORMING
                 .get(a.kind)
                 .cmp(&SORTING_PRIORITY_TERRAFORMING.get(b.kind))
-                .then(def(b.kind).rare.cmp(&def(a.kind).rare))
                 .then(b.count.cmp(&a.count))
         },
     },

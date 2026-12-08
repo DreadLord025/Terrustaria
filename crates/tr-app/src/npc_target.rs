@@ -48,8 +48,10 @@ pub struct TargetCandidate {
     /// `Player.aggro` (`Player.cs:1446`) — the stealth offset
     /// (`NPC.cs:77688`) and the facing-inheritance gate (`:77749`).
     pub aggro: i32,
-    /// `Player.itemAnimation` (`NPC.cs:77749`) — the port's raw counter is
-    /// `Player.swing_anim`.
+    /// `Player.itemAnimation` (`NPC.cs:77749`) — carried as `0`/`1`, the
+    /// `FrameInputs::swing_active` mapping of `itemAnimation > 0`; every
+    /// consumer only tests `== 0`, so the magnitude is not needed (the raw
+    /// seconds counter `swing_anim` truncated to `0` for sub-second swings).
     pub item_animation: i32,
     /// `Player.npcTypeNoAggro[this.type]` (`Player.cs:2994`,
     /// `NPC.cs:77689`/`:77701`/`:77740`) — one bool for THIS npc's type.
@@ -85,7 +87,7 @@ pub const NO_TARGET: TargetCandidate = TargetCandidate {
 /// aiStyle-42 arm, `npc_ai_style42.rs`, and the migrated walker batch,
 /// `npc_ai.rs::walker_step_fighter`): the player's live `aggro` /
 /// `npcTypeNoAggro` fields (stock 0 / all-false until the stealth / calm
-/// systems land), `itemAnimation` from the raw swing counter, and the
+/// systems land), `itemAnimation > 0` from `FrameInputs::swing_active`, and the
 /// tank-pet slot when a pet system fills it (stock -1 → `None`; the
 /// projectile box lookup lands with that system — ANALYSIS). WIRED by
 /// S1-D-3 W-2 (the Creeper's aiStyle-55 seam,
@@ -103,7 +105,12 @@ pub fn session_candidate(player: &crate::player::Player) -> TargetCandidate {
         // `Player.aggro` (`Player.cs:1446`) — the field landed with the
         // walker migration; the stealth writers are still unported.
         aggro: player.aggro,
-        item_animation: player.frame_inputs.swing_anim as i32,
+        // `Player.itemAnimation > 0` (`NPC.cs:77749`) — `swing_active` is
+        // the exact `itemAnimation > 0` mapping (`world_sim/player.rs`); the
+        // raw `swing_anim` is seconds and truncated to `0` for every
+        // sub-second swing, which made the inheritance gate read "always
+        // idle".
+        item_animation: player.frame_inputs.swing_active as i32,
         // `Player.npcTypeNoAggro[this.type]` (`Player.cs:2994`) — the
         // per-type flag for THIS npc is resolved by the caller that knows
         // the kind (`session_candidate_for`); the plain seam keeps the

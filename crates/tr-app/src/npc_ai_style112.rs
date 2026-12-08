@@ -355,8 +355,10 @@ fn fairy_circle_offset(elapsed: f32, phase: f32, height: f32, direction: i32) ->
     Vec2::new(x, y)
 }
 
-/// `NPC.GetFairyTreasureCoords` (`NPC.cs:48715-48772`): the ±75/±50
-/// tile window (clamped 40 from the world edges), the
+/// `NPC.GetFairyTreasureCoords` (`NPC.cs:48715-48772`): the 152×102
+/// tile window `px-75..=px+76` × `py-50..=py+51` (the C# loops to the
+/// inflated rect's inclusive `Right`/`Bottom`, one past its width/height),
+/// clamped 40 from the world edges, the
 /// FriendlyFairyCanLureTo + IsValidForOreFinder filter, the ore
 /// priority (the 7×7 same-type count < 40 demotes to -1), the
 /// `priority <= best` + nearest-tile selection. Draw-free.
@@ -369,8 +371,8 @@ fn fairy_treasure_coords(npc: &Npc, world: &World) -> Option<(i32, i32)> {
     // world rect inflated -40 (`:48719-48724`).
     let left = (px - 75).max(40);
     let top = (py - 50).max(40);
-    let right = (px + 75).min(world.width - 40 - 1);
-    let bottom = (py + 50).min(world.height - 40 - 1);
+    let right = (px + 76).min(world.width - 40);
+    let bottom = (py + 51).min(world.height - 40);
     let mut best_priority: i32 = -1;
     let mut best_dist = -1.0f32;
     let mut coords: Option<(i32, i32)> = None;
