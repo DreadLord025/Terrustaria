@@ -28,10 +28,10 @@
 //!
 //! `Main.IsTileSpelunkable` (`Main.cs:21783-21798`): the `tileSpelunker`
 //! bitset (the `Main.Initialize` census `:9420-9467` + `:9651`, 49 ids)
-//! plus the 185/186 frame exceptions. Hand-transcribed `TileSet::from_words`
-//! (the `tr_core::wind::SWAYS_IN_WIND_BASIC` precedent — the tiledata
-//! generator is due its own regeneration pass); the witness below asserts
-//! every listed id.
+//! plus the 185/186 frame exceptions. The words are built at compile time
+//! from the census id list below, so the set holds exactly those 49 ids
+//! (no hand-transcribed hex, no possible stray bit); the witness below
+//! asserts every listed id.
 //!
 //! Documented deviations (W4-d9, code-only):
 //! * the light (`:32410`) is skipped — the ProjLight seam owns lights;
@@ -61,25 +61,31 @@ use tr_core::World;
 
 use crate::projectile::{can_hit, can_hit_line, solid_collision, Projectile};
 
-/// `Main.tileSpelunker` (`Main.cs:9420-9467` + `:9651`): the 49 ids
-/// `{ 6, 7, 8, 9, 12, 21, 467, 441, 468, 28, 107, 108, 111, 63, 64, 65, 66,
-/// 67, 68, 566, 166, 167, 168, 169, 178, 211, 221, 222, 223, 236, 702, 37,
-/// 407, 227, 84, 83, 404, 242, 240, 246, 245, 105, 349, 337, 531, 506, 751,
-/// 752, 639 }`. Hand-transcribed (the `SWAYS_IN_WIND_BASIC` precedent).
-pub static TILE_SPELUNKER: TileSet = TileSet::from_words(&[
-    0x8000_0020_1020_13C0, // 6,7,8,9,12,21,28,37,63
-    0x0000_9A00_0018_001F, // 64,65,66,67,68,83,84,105,107,108,111
-    0x0004_03C0_0000_0000, // 166,167,168,169,178
-    0x0065_1008_E008_0000, // 211,221,222,223,227,236,240,242,245,246
-    0x0000_0000_0000_0000,
-    0x0000_0000_2002_0000, // 337,349
-    0x0200_0000_0090_0000, // 404,407,441
-    0x0400_0000_0018_0000, // 467,468,506
-    0x0040_0000_0008_0000, // 531,566
-    0x8000_0000_0000_0000, // 639
-    0x4000_0000_0000_0000, // 702
-    0x0001_8000_0000_0000, // 751,752
-]);
+/// `Main.tileSpelunker` (`Main.cs:9420-9467` + `:9651`): the 49 ids in
+/// source order, one row per `Main.tileSpelunker[id] = true;`.
+const TILE_SPELUNKER_IDS: [u16; 49] = [
+    6, 7, 8, 9, 12, 21, 467, 441, 468, 28, 107, 108, 111, 63, 64, 65, 66, 67, 68, 566, 166, 167,
+    168, 169, 178, 211, 221, 222, 223, 236, 702, 37, 407, 227, 84, 83, 404, 242, 240, 246, 245,
+    105, 349, 337, 531, 506, 751, 752, 639,
+];
+
+/// Builds the `TileSet` words from [`TILE_SPELUNKER_IDS`] at compile time:
+/// only a listed id can set a bit, so a stray bit is impossible.
+const fn spelunker_words(ids: &[u16]) -> [u64; 12] {
+    let mut words = [0u64; 12];
+    let mut i = 0;
+    while i < ids.len() {
+        let id = ids[i] as usize;
+        words[id >> 6] |= 1u64 << (id & 63);
+        i += 1;
+    }
+    words
+}
+
+static TILE_SPELUNKER_WORDS: [u64; 12] = spelunker_words(&TILE_SPELUNKER_IDS);
+
+/// `Main.tileSpelunker` as a bitset (the `is_tile_spelunkable` lookup).
+pub static TILE_SPELUNKER: TileSet = TileSet::from_words(&TILE_SPELUNKER_WORDS);
 
 /// `Main.IsTileSpelunkable(typeCache, tileFrameX, tileFrameY)`
 /// (`Main.cs:21783-21798`): the bitset, then the 185/186 frame exceptions.
