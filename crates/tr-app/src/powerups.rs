@@ -20,9 +20,9 @@
 //! (`itemTimeMax != 0 && itemTime == itemTimeMax`), so a refused use does
 //! NOT consume.
 //!
-//! The stack consume folds onto the grant tick (the food/potion arms'
-//! `TurnToAir` convention, `potions.rs:474-487`); the C# runs it one block
-//! later in the same tick (`:43280`), no observable difference in SP.
+//! The stack decrement runs on the grant tick (`:43317-43320`); the
+//! 0-stack slot keeps its type through the swing and `TurnToAir`s at the
+//! `itemAnimation == 0` head (`:42824-42828`, the `buckets.rs:89-99` fold).
 //! The `NetMessage.SendData` rows are MP-only — the port is single-player
 //! (`chat.rs`'s netMode-0 note), so they fold out.
 //!
@@ -120,16 +120,13 @@ fn run_powerup_arm(app: &mut App, held: ItemSlot) -> bool {
 
 /// The generic consumable tail (`Player.cs:43280-43326`): one per granted
 /// use — `CanConsumeConsumableItem` is `return true` (`:5496-5499`), the
-/// crystals are neither ranged nor coins nor ForceConsumption. The
-/// 0-stack slot airs out on the consume tick (the food arm's `TurnToAir`
-/// fold, `potions.rs:474-487`).
+/// crystals are neither ranged nor coins nor ForceConsumption. Only the
+/// stack decrements here; the 0-stack slot is `TurnToAir`'d at the
+/// `itemAnimation == 0` head (`:42824-42828`) by `powerup_item_check`.
 fn consume_one(app: &mut App) {
     let slot = &mut app.inventory[app.selected];
     if slot.count > 0 {
         slot.count -= 1; // `:43317-43320`
-    }
-    if slot.count == 0 {
-        *slot = crate::item::EMPTY_SLOT; // `:42824-42828`
     }
 }
 
@@ -225,8 +222,11 @@ fn use_minecart_powerup(app: &mut App) -> bool {
 /// — the reforge-return overflow precedent, `app/mod.rs`'s
 /// `return_reforge_slot`: the velocity/phase triplet on the port's pinned
 /// `Item.NewItem` stand-in, here the `UpdatePlayers` stream — the use runs
-/// inside that swap). `newAndShiny`/`enemyGrabDelayTime` are UI/MP-only
-/// (the SP `ApplySpawnOwnership` arm is a no-op, `WorldItem.cs:296-305`).
+/// inside that swap). `Item.cs:49736` places the CENTER (the top-left box
+/// subtracts `SIZE/2`); `:49757-49760` sets `enemyGrabDelayTime = 100` for
+/// the `ReserveForLocalPlayer` ownership (`GetOrDropItem`, `Player.cs:7198`)
+/// — the SP `ApplySpawnOwnership` player-grab arm is a no-op
+/// (`WorldItem.cs:293-305`), so only the monster clock is raised.
 fn quick_spawn_item(app: &mut App, kind: u16, count: u32) {
     let (vault_enabled, center) = app
         .player
@@ -280,16 +280,24 @@ fn quick_spawn_item(app: &mut App, kind: u16, count: u32) {
         let vx = (rng.next_float() * 2.0 - 1.0) * 1.2;
         let vy = -1.5 - rng.next_float();
         let phase = rng.next_float() * std::f32::consts::TAU;
-        app.items.push(crate::item::ItemDrop::new(
+        // `Item.NewItem` places the CENTER (`Item.cs:49736`); the port's drop
+        // box is top-left, so subtract `SIZE/2` (the `world_sim/items.rs`
+        // spawn convention). The `ReserveForLocalPlayer` ownership
+        // (`Player.cs:7198`) raises the monster-grab clock (`:49757-49760`);
+        // the SP `ApplySpawnOwnership` player arm is a no-op, so no player
+        // grab delay is applied (`WorldItem.cs:293-305`).
+        let mut drop = crate::item::ItemDrop::new(
             kind,
             remaining,
             prefix,
-            center.0,
-            center.1,
+            center.0 - crate::item::SIZE * 0.5,
+            center.1 - crate::item::SIZE * 0.5,
             vx,
             vy,
             phase,
-        ));
+        );
+        drop.apply_enemy_grab_delay();
+        app.items.push(drop);
     }
 }
 
@@ -563,8 +571,8 @@ fn use_mana_crystal(app: &mut App) -> bool {
 /// unported (no `proj_data` row — the spawn seam returns `None`), so in
 /// live play the counts never rise and the arm is dormant; the machine is
 /// ported 1:1 against the pool state for when the drone AI lands. The
-/// `mouseInterface` leg folds to `!inventory_open` (the port's standing-in
-/// — the UI-hover flag has no field).
+/// `mouseInterface` leg reads `App::mouse_interface_now()` (the `clicks.rs`
+/// hover fold — the closed hotbar cells included, `TriggersSet.cs:839-842`).
 pub(crate) fn drone_destroy_check(app: &mut App) {
     let held = app.inventory[app.selected];
     let proj = match held.kind {
@@ -583,7 +591,7 @@ pub(crate) fn drone_destroy_check(app: &mut App) {
         .player
         .as_ref()
         .is_some_and(|p| p.owned_projectile_counts[usize::from(proj)] > 0);
-    if !owned || !app.mine_down || ticks_of(app.item_time) != 0 || app.inventory_open {
+    if !owned || !app.mine_down || ticks_of(app.item_time) != 0 || app.mouse_interface_now() {
         return;
     }
     // `:45249-45256`/`:45263-45270` — the 1000-slot scan: every ACTIVE
@@ -606,7 +614,18 @@ pub(crate) fn drone_destroy_check(app: &mut App) {
 /// swing's per-tick grant runs without consuming.
 pub(crate) fn powerup_item_check(app: &mut App, press_edge: bool) -> bool {
     let held = app.inventory[app.selected];
-    if held.count == 0 || !is_powerup(held.kind) {
+    if held.count == 0 {
+        // `Player.cs:42824-42828`: a 0-stack slot is `Item.IsAir`
+        // (`:385-395`) but keeps its type through the swing; it only
+        // `TurnToAir`s at the `itemAnimation == 0` head (the
+        // `buckets.rs:89-99` fold). Mid-swing the C# cannot re-fire either
+        // (`itemTime = itemAnimation`, `:43323`), so the early return is inert.
+        if app.swing <= 0.0 && is_powerup(held.kind) {
+            app.inventory[app.selected] = crate::item::EMPTY_SLOT;
+        }
+        return false;
+    }
+    if !is_powerup(held.kind) {
         return false;
     }
     // `:42598-42603` CCed / the dead player runs UpdateDead, not ItemCheck
@@ -618,7 +637,7 @@ pub(crate) fn powerup_item_check(app: &mut App, press_edge: bool) -> bool {
         run_powerup_arm(app, held);
         return false;
     }
-    if app.mine_down && !app.inventory_open && press_edge {
+    if app.mine_down && !app.mouse_interface_now() && press_edge {
         if use_start_refused(app, held.kind) {
             return false;
         }
