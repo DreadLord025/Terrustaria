@@ -68,7 +68,8 @@ pub fn scarab_bomb_gores(
     world: &World,
 ) {
     let pos = center(p) - Vec2::splat(20.0);
-    let signs = [(1.0, 1.0), (-1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)];
+    // `:78286-78297` - the nested loop emits (-,-), (-,+), (+,-), (+,+).
+    let signs = [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)];
     for (sx, sy) in signs {
         let ty = rng.next_range(61, 64);
         let idx = gore.new_gore_direct(&mut crate::projectile::DynGoreRng(rng), world, pos, Vec2::ZERO, ty, 1.0);

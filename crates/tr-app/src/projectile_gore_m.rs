@@ -24,7 +24,8 @@
 //!   Next(61,64))` with a scale-then-sign postlude; only the pass count,
 //!   the scale values and the sign magnitude differ. The 4-corner ×0.4
 //!   block is the wave-J `corner_gores(p, 1.0)`; the 8-gore two-pass
-//!   (0.4/0.8) block is the wave-L `kill312_gores`. Both are keep-ones.
+//!   (0.4/0.8) block is its own loop-order row (NOT `kill312_gores`, whose
+//!   source order is (+,+) first). Both are keep-ones.
 //! * The bomb bundle (141) is a THREE-pass block: `num38` 1..3, scale
 //!   `num38/3` (1/3, 2/3, 1), then the ±1 signs — 12 gores. A distinct fn
 //!   (the two-pass row cannot express the third pass / fractional scale).
@@ -36,7 +37,6 @@
 
 use crate::projectile::Projectile;
 use crate::projectile_gore_j::corner_gores;
-use crate::projectile_gore_l::kill312_gores;
 use glam::Vec2;
 use tr_core::gore::GorePool;
 use tr_core::World;
@@ -57,17 +57,30 @@ pub fn frost_bomb_gores(
 
 /// Sites 136-140 — the dirt/water/lava/honey/dry bombs' eight-gore two-pass
 /// block (`Projectile.cs:77715-77726` / `:77759-77770` / `:77798-77809` /
-/// `:77837-77848` / `:77876-77887`): the wave-L `kill312_gores` row
-/// verbatim (two passes 0.4/0.8 × four corners, scale before signs),
-/// keep-one. The five arms differ only in their dust type / spread
-/// delegate, not the gore block.
+/// `:77837-77848` / `:77876-77887`): the two-pass 0.4/0.8 × four corners
+/// block, scale before signs (the nested loop's (-,-)…(+,+) order), keep-one.
+/// The five arms differ only in their dust type / spread delegate, not the
+/// gore block.
 pub fn fluid_bomb_gores(
     p: &Projectile,
     gore: &mut GorePool,
     rng: &mut dyn DropRng,
     world: &World,
 ) {
-    kill312_gores(p, gore, rng, world);
+    // `:77715-77726` - the nested loop emits (-,-), (-,+), (+,-), (+,+)
+    // (the fluid bombs are NOT the `:76912` kill312 row, which is (+,+) first).
+    let signs = [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)];
+    for pass in 0..2 {
+        let scale = if pass == 1 { 0.8 } else { 0.4 };
+        for (sx, sy) in signs {
+            let ty = rng.next_range(61, 64);
+            let idx = gore.new_gore(&mut crate::projectile::DynGoreRng(rng), world, p.pos, Vec2::ZERO, ty, 1.0);
+            let g = gore.slot_mut(idx);
+            g.velocity *= scale;
+            g.velocity.x += sx;
+            g.velocity.y += sy;
+        }
+    }
 }
 
 /// Site 141 — the 793-809 bomb bundle's twelve-gore three-pass block
@@ -80,7 +93,8 @@ pub fn bomb_bundle_gores(
     rng: &mut dyn DropRng,
     world: &World,
 ) {
-    let signs = [(1.0, 1.0), (-1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)];
+    // `:77966-77977` - the nested loop emits (-,-), (-,+), (+,-), (+,+).
+    let signs = [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)];
     for pass in 1..=3 {
         let scale = pass as f32 / 3.0;
         for (sx, sy) in signs {
