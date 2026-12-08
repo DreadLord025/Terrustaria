@@ -132,11 +132,15 @@ pub fn style89_step(npc: &mut Npc, env: &mut Style89Env<'_>) -> Style89Outcome {
     }
     // `:38377-38381` — the tick + the hatch.
     npc.ai[0] += 1.0;
-    if npc.ai[0] >= num1255 as f32 {
+    let hatched = npc.ai[0] >= num1255 as f32;
+    if hatched {
         out.transform = Some(479);
     }
-    // `:38382-38392` — the pre-hatch wiggle (the f64 comparisons).
-    if npc.vy == 0.0
+    // `:38382-38392` — the pre-hatch wiggle (the f64 comparisons). On the
+    // hatch tick C# `Transform` has already zeroed `ai[0]` (`:81111`), so
+    // the `ai[0] >= 675` gate is false: skip the wiggle, no RNG drawn.
+    if !hatched
+        && npc.vy == 0.0
         && (npc.vx.abs() as f64) < 0.2
         && (npc.ai[0] as f64) >= num1255 as f64 * 0.75
     {

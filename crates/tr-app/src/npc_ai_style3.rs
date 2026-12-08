@@ -176,9 +176,11 @@ pub(crate) fn fighter_core_step(
     // `:57017-57026` — flag5/flag6 init; flag6 is the scan's own read.
     // `:57031-57034` — the Nutcracker transform: 348 has no claim here
     // (the frost sibling owns it); the 198 row names no port kind.
-    // `:57035-57038` — num57: 60. The type-120 row (`num57 = 180` + the
-    // `ai[3] == -120` warp, `:57036-57066`) is NOT ported; ChaosElemental
-    // (120) is no longer claimed here (the F1 narrowing above).
+    // `:57035-57065` — num57: 60. The type-120 row (`num57 = 180` plus the
+    // `ai[3] == -120` warp/dust block, `NPC.cs:57036-57065`) is NOT ported:
+    // ChaosElemental (120) is no longer claimed here (the F1 narrowing
+    // above), so the C# `if (this.type == 120) { num57 = 180; ... }` arm is
+    // unreachable from this core — it rides the kind match's `_ => {}`.
     let num57 = 60.0f32;
     // `:57067-57075` — flag8 from the type gate (the scarecrows 305-309
     // and the Scutlix 391 fold false).

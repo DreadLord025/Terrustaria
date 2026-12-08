@@ -506,12 +506,15 @@ fn ai_body(
             } else {
                 // `:27360-27371` — the transition burst: the sounds
                 // (3, 15) are skipped; the gore/dust visuals are
-                // skipped but their 52 draws stay, in order: 2 x (3
-                // gores x 2 draws) then 20 dusts x 2 draws.
+                // skipped but their draws stay, in order: per gore the two
+                // argument draws THEN the two `NewGore` velocity kicks
+                // (`Gore.cs:1327-1328`), 2 x 3 gores, then 20 dusts x 2.
                 for _ in 0..2 {
                     for _ in 0..3 {
                         let _gx = rng.next_range(-30, 31) as f32 * 0.2;
                         let _gy = rng.next_range(-30, 31) as f32 * 0.2;
+                        rng.next_range(10, 31);
+                        rng.next_range(-20, 21);
                     }
                 }
                 // W4-e2 (site 27369): the 20 type-5 dusts spawn on the

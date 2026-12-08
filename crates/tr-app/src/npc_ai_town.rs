@@ -823,7 +823,9 @@ impl TownEnvFlags {
             // feeder overrides it; b3 reads `Npc::town_party_up`.
             party_up: false,
             skyblock_low_tiles: false,
-            infected_seed: world.seeds.contains(tr_core::seeds::SeedFlags::ZENITH),
+            infected_seed: world
+                .micro_seeds
+                .contains(tr_core::seeds::MicroSeedFlags::WORLD_IS_INFECTED),
             only_shimmer_ocean: false,
             // `Main.xMas` (`Main.cs:609`): the resolved season flag.
             x_mas: world.xmas,
@@ -2276,7 +2278,7 @@ pub fn town_shimmer_step(
         talk_npc: -1,
         stinky: player.buffs.buff_type.contains(&120),
         sitting: player.sitting,
-        can_be_talked_to: !player.dead && player.stealth == 0.0,
+        can_be_talked_to: !player.dead && player.stealth == 1.0,
     }];
     let env = TownEnv {
         world,
@@ -2296,7 +2298,9 @@ pub fn town_shimmer_step(
         combat_book_two: false,
         party_up: false,
         skyblock_low_tiles: false,
-        infected_seed: world.seeds.contains(tr_core::seeds::SeedFlags::ZENITH),
+        infected_seed: world
+            .micro_seeds
+            .contains(tr_core::seeds::MicroSeedFlags::WORLD_IS_INFECTED),
         only_shimmer_ocean: false,
         x_mas: false,
         town_damage_multiplier: 1.0,

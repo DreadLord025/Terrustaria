@@ -140,6 +140,9 @@ pub(crate) fn dead_cells_down_dash_explosion(
                 // `:2189-2209` — the gore sibling + sparkle (g17's).
                 let _num9 = (num - j).abs() as f32 / (num6 / 2.0);
                 let _gore_type = 61 + rng.next_max(3);
+                // `Gore.cs:1327-1328` — the two `Gore.NewGore` velocity kicks.
+                rng.next_range(10, 31);
+                rng.next_range(-20, 21);
                 let _gore_vel = rng.next_float();
                 let _num10 = rng.next_range(20, 40);
                 let _hue_t = rng.next_float();
@@ -216,6 +219,9 @@ pub(crate) fn digestion(
     }
     if rng.next_max(30) == 0 {
         let _gore_type = rng.next_range(580, 583);
+        // `Gore.cs:1327-1328` — the two `Gore.NewGore` velocity kicks.
+        rng.next_range(10, 31);
+        rng.next_range(-20, 21);
     }
 }
 
@@ -390,6 +396,9 @@ pub(crate) fn elder_slime_effect(
         rng.next_double();
         rng.next_double();
         let _gore_type = 61 + rng.next_max(3);
+        // `Gore.cs:1327-1328` — the two `Gore.NewGore` velocity kicks.
+        rng.next_range(10, 31);
+        rng.next_range(-20, 21);
     }
 }
 
