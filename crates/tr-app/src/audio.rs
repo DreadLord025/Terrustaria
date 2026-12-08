@@ -1427,11 +1427,26 @@ fn net_sound_cue(
         4 => named(format!("NPC_Killed_{style}")),
         42 => {
             let base = def.trackable?;
-            SFX_CUES
-                .iter()
-                .map(|(n, _)| *n)
-                .find(|n| *n == base)
-                .or_else(|| named(format!("{base}_0")))
+            // `LegacySoundPlayer.cs:1376-1381` — `TrackableSounds[num]`: the
+            // trackable assets load from `Sounds/Custom/` (the `LoadAll`
+            // union `TRACKED_CUES`/`LIQUID_CHANGE_CUES`/`NPC_CUSTOM_CUES`/…),
+            // never from `SFX_CUES`; resolve against every loaded custom list
+            // so a peer's net trackable is not silently dropped.
+            let trackable = |name: &str| {
+                SFX_CUES
+                    .iter()
+                    .map(|(n, _)| *n)
+                    .chain(TRACKED_CUES.iter().copied())
+                    .chain(LIQUID_CHANGE_CUES.iter().copied())
+                    .chain(NPC_CUSTOM_CUES.iter().copied())
+                    .chain(ITEM_CUSTOM_CUES.iter().copied())
+                    .chain(MOUNT_CUSTOM_CUES.iter().copied())
+                    .chain(PROJ_CUSTOM_CUES.iter().copied())
+                    .chain(UI_CUSTOM_CUES.iter().copied())
+                    .chain(PLAYER_VOICE_CUES.iter().copied())
+                    .find(|n| *n == name)
+            };
+            trackable(base).or_else(|| trackable(&format!("{base}_0")))
         }
         id => SFX_CUES
             .iter()
@@ -2214,6 +2229,10 @@ impl Audio {
         rng: &mut tr_core::unified_random::UnifiedRandom,
     ) -> Option<&'static str> {
         let style = &crate::soundid::SOUND_STYLES[style_index as usize];
+        // `LegacySoundPlayer.cs:580-607` — the case-2 instance pool is keyed
+        // by the POST-remap `num` (style 1 → 18/19, `:541-550`), so the slot
+        // index starts at the passed style and is overwritten by the remap.
+        let mut slot_idx = style.style as usize;
         // The attenuation gate first — the C# walks the position/volume
         // checks (`:369-436`) before the type switch draws anything, and the
         // refusal order gates the RNG draws. The probe's return value is the
@@ -2262,6 +2281,9 @@ impl Audio {
             } else {
                 sound::item_use_case2(style.style, self.music_pitch, &mut roll)
             };
+            // `:607` — the pool slot is keyed by the post-remap `num` (style
+            // 1 → 18/19), not the style passed in.
+            slot_idx = num as usize;
             let cue = format!("Item_{num}");
             (
                 cue,
@@ -2298,9 +2320,9 @@ impl Audio {
         // 9/10/24/26/34/43/103/156/162/205) never touches a slot (the old
         // sound keeps playing — the fresh-source behaviour the port had).
         if style.sound_id == 2
-            && !matches!(style.style, 9 | 10 | 24 | 26 | 34 | 43 | 103 | 156 | 162 | 205)
+            && !matches!(slot_idx, 9 | 10 | 24 | 26 | 34 | 43 | 103 | 156 | 162 | 205)
         {
-            let idx = style.style as usize;
+            let idx = slot_idx;
             if let Some(old) = self.item_slots.remove(&idx) {
                 old.stop();
             }
@@ -2954,6 +2976,12 @@ impl Audio {
             return None;
         }
         let probe = sound::roar_case15(style, false)?;
+        // `:834` — `SoundInstanceRoar[style]`; the surrounding C# `try/catch`
+        // (`:363-1420`) swallows an out-of-range index, so an unknown style is
+        // a silent null, not a panic.
+        if probe.0 >= self.roar_slots.len() {
+            return None;
+        }
         let playing = self.roar_slots[probe.0]
             .as_ref()
             .is_some_and(|s| !s.empty());
@@ -2990,6 +3018,11 @@ impl Audio {
             return None;
         }
         let (slot, pitch) = sound::roar_case36(style);
+        // `:1316` — `SoundInstanceRoar[num8]`; the C# `try/catch`
+        // (`:363-1420`) turns an out-of-range `Style` into a silent null.
+        if slot >= self.roar_slots.len() {
+            return None;
+        }
         let cue = match slot {
             0 => "Roar_0",
             1 => "Roar_1",
@@ -3007,8 +3040,8 @@ impl Audio {
     /// the type-75 `Next(40) == 0` ambience arm; no ported Pixie kind yet
     /// — the seam is table-complete for the future kind, the E21e duck
     /// precedent). The int overload draws no NextFloat. The gate first;
-    /// case 27 (`LegacySoundPlayer.cs:979-996`): a LIVE instance re-draws
-    /// the pitch (`:984`) and returns null — the ONE
+    /// case 27 (`LegacySoundPlayer.cs:979-996`): a LIVE instance re-applies
+    /// `Volume`/`Pan`/`Pitch` in place and returns null — the ONE
     /// `Main.rand.Next(-10, 11) * 0.01` draw is consumed EITHER WAY; a
     /// fresh play stops the old instance (`:987-990`) and draws the same
     /// roll (`:994`). Returns the asset on a fresh play; `None` when the
@@ -3021,21 +3054,36 @@ impl Audio {
     ) -> Option<&'static str> {
         let x = x.trunc();
         let y = y.trunc();
-        if sound::play_sound(27, x, y, self.listener, 1.0).is_none() {
-            return None;
-        }
+        // `:369-436` — the attenuation gate first; the live branch's
+        // `Volume`/`Pan`/`Pitch` write (`:982-984`) needs the gate's `num2`/
+        // `num3`, so keep the playback instead of only testing it.
+        let playback = sound::play_sound(27, x, y, self.listener, 1.0)?;
         // The pitch draw rides the caller's stream in BOTH branches.
-        let pitch = rng.next_range(-10, 11) as f32 * 0.01;
-        if self.pixie_slot.as_ref().is_some_and(|s| !s.empty()) {
-            // `:980-986` — the live instance's Volume/Pan/Pitch update,
-            // then `return null` (no new source).
+        let pitch = (rng.next_range(-10, 11) as f32 * 0.01).clamp(-1.0, 1.0);
+        if let Some(sink) = self.pixie_slot.as_ref().filter(|s| !s.empty()) {
+            // `:980-985` — the live instance is re-volumed/re-pitched in
+            // place and `PlaySound` returns null (no new source). The pan is
+            // the documented rodio gap (baked at creation, like the tracked
+            // layer); volume and pitch live on the sink so they can update.
+            sink.set_volume(playback.volume);
+            sink.set_speed(2.0f32.powf(pitch));
             return None;
         }
         self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if let Some(old) = self.pixie_slot.take() {
             old.stop();
         }
-        self.pixie_slot = self.emit("Pixie", x, y, 1.0, pitch.clamp(-1.0, 1.0));
+        // A fresh instance (`:991-995`): raw PCM (no pitch resample), pan
+        // baked into the source, volume + pitch on the sink — the same shape
+        // the live branch updates above. The helper gets volume 1.0 because
+        // the gain lives on the sink so the live branch can replace it
+        // without squaring the creation-time attenuation.
+        let sink = self.emit_custom_volume("Pixie", 1.0, playback.pan, 0.0);
+        if let Some(sink) = &sink {
+            sink.set_volume(playback.volume);
+            sink.set_speed(2.0f32.powf(pitch));
+        }
+        self.pixie_slot = sink;
         Some("Pixie")
     }
 
