@@ -66,13 +66,19 @@ pub const FRONT_DEFAULTS: (f32, f32, f32, i32, i32) = (12.0, 12.0, 1.25, 255, 10
 pub const BACK_DEFAULTS: (f32, f32, f32, i32, i32) = (14.0, 14.0, 1.25, 255, 10);
 
 /// One queued 251 spawn (`Projectile.NewProjectile` `:28130`): the C#
-/// spawn arguments (the wiring spawn subtracts the row's half-box).
+/// spawn arguments `(Center.X, Center.Y, velocity.X * 0.001f,
+/// velocity.Y * 0.001f, damage: this.damage, knockBack: this.knockBack)`
+/// (the wiring spawn subtracts the row's half-box and supplies `owner:
+/// this.owner`). `damage`/`knock_back` are copied off the FRONT here so
+/// the intent is a complete descriptor (audit B480-7).
 #[derive(Clone, Copy, Debug)]
 pub struct RainbowBackSpawn {
     pub x: f32,
     pub y: f32,
     pub vx: f32,
     pub vy: f32,
+    pub damage: i32,
+    pub knock_back: f32,
 }
 
 /// `Kill()` (`Projectile.cs:70644-70648`) — the sibling-module deactivation
@@ -121,6 +127,8 @@ pub fn rainbow_step(
                     y: p.pos.y + p.h * 0.5,
                     vx: p.vel.x * 0.001,
                     vy: p.vel.y * 0.001,
+                    damage: p.damage,
+                    knock_back: p.knock_back,
                 });
             }
             if p.time_left > num336 {
