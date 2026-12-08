@@ -1,15 +1,19 @@
 //! The aiStyle-47 family arm — `AI_047_GolemFist` (`NPC.cs:19231-19503`),
 //! the Golem's two lunging fists (the left 247 / the right 248,
 //! `SetDefaults` `NPC.cs:12193-12206`: 40x30, aiStyle 47, dmg 59, def 28,
-//! 10000 HP, `noGravity`, `alpha = 255`, kb 0). S1-D-3 migrates the family
-//! off the kind-keyed `update_golem` arm onto the aiStyle axis
-//! (`npc.rs`'s `match self.kind.ai_style()`).
+//! 10000 HP, `noGravity`, `alpha = 255`, kb 0). This module is the
+//! UNWIRED reference port of the method: the live aiStyle-47 dispatch
+//! (`npc.rs`'s `match self.kind.ai_style()`) reaches
+//! `ai_047_golem_fist_family` → `update_golem_rng`'s fist branch
+//! (`npc.rs:31797-31976`), not this file (`npc.rs` records the same).
+//! The body below is kept faithful to the C# for reference and for the
+//! direct-call tests.
 //!
 //! The machine: the tether to the body's anchor (the follow, state 0), the
 //! 60-contact cadence into the 30-tick wind-up (state 1), the dash
 //! (state 2) and the dead state-3 hover. The anchor rides the World's
 //! `golem_*` write-through (`world_sim/npcs.rs`'s pre-pass hoist — the
-//! body's centre / velocity.X / life ratio), the one-tick shape recorded
+//! body's centre / velocity / life ratio), the one-tick shape recorded
 //! in ANALYSIS "The Golem family's display".
 //!
 //! RNG-free by construction: the C#'s only `Main.rand` draws in this arm
@@ -25,9 +29,10 @@
 //! * The dust arms (`:19337-19353`, `:19417-19422`) and the dash's Item14
 //!   sound (`:19413-19416`) / good-world torch break (`:19394-19411`) are
 //!   skipped.
-//! * The fists integrate raw (`noTileCollide`), so `collideX`/`collideY`
-//!   never set — the dash's `:19445` exit rides the 700-px anchor distance
-//!   (the flags are reset/checked faithfully but stay false).
+//! * The dash releases the fly-through once past the player
+//!   (`:19423-19444`), then moves under `UpdateCollision`, so a wall can
+//!   set `collideX`/`collideY` and end the dash (`:19445`); the follow
+//!   and the wind-up stay `noTileCollide`.
 //! * The state-3 hover (`:19451-19502`) is dead in the vanilla AI (nothing
 //!   sets `ai[0] = 3` for the fists) and is not carried.
 
@@ -35,8 +40,8 @@ use crate::npc::{Npc, NpcKind};
 use crate::player::Player;
 use tr_core::{World, TILE_PX};
 
-/// `AI_047_GolemFist` (`NPC.cs:19231-19503`) for one fist, then the raw
-/// `noTileCollide`/`noGravity` step. `left` is the type-247 arm (the
+/// `AI_047_GolemFist` (`NPC.cs:19231-19503`) for one fist, then the
+/// `noTileCollide`/`UpdateCollision` step. `left` is the type-247 arm (the
 /// `this.type == 247` folds); the right fist is 248.
 pub(crate) fn ai_047_golem_fist(npc: &mut Npc, world: &World, player: &Player) {
     // `:19233` — `num = GetMyBalance()`. Solo unscaled => 1.0
@@ -63,12 +68,12 @@ pub(crate) fn ai_047_golem_fist(npc: &mut Npc, world: &World, player: &Player) {
     let left = npc.kind == NpcKind::GolemFistLeft;
     // `:19258-19259` — the anchor: `body.Center + body.velocity +
     // (0, -9 * scale)`, then `X += (247 ? -84 : 78) * scale`. The body's
-    // centre / velocity.X ride the World hoist (the one-tick shape). The
-    // hoist carries no `golem_vy`, so the body's velocity.Y term of the
-    // anchor folds out (the pre-existing seam shape, ANALYSIS).
+    // centre and FULL velocity (`golem_vx`/`golem_vy`) ride the World
+    // hoist (`world_sim/npcs.rs`'s pre-pass writes `golem_vy` every tick,
+    // `:7634`/`:11533`; the v1 dropped the Y term).
     let scale = npc.scale;
-    let anchor_x = world.golem_x + world.golem_vx + if left { -84.0 } else { 78.0 } * scale;
-    let anchor_y = world.golem_y - 9.0 * scale;
+    let anchor_x = world.golem_x + world.golem_vx + (if left { -84.0 } else { 78.0 }) * scale;
+    let anchor_y = world.golem_y + world.golem_vy - 9.0 * scale;
     // `:19260-19261` — `vector2 = anchor - Center`, `num2 = Length()`,
     // computed once at the top of the tick (the state-2 exit reads it).
     let dx = anchor_x - cx;
@@ -77,7 +82,9 @@ pub(crate) fn ai_047_golem_fist(npc: &mut Npc, world: &World, player: &Player) {
 
     if npc.ai[0] == 0.0 {
         // The follow (`:19262-19330`). `:19264` sets `noTileCollide = true`
-        // — implicit here: the fists integrate raw (see the tail).
+        // every follow tick; the flag rides `local_ai[0]` (the live
+        // `update_golem_rng` arm's convention: non-zero = fly-through on).
+        npc.local_ai[0] = 1.0;
         // `:19265-19282` — the approach speed: base 14, +3/+3 under the
         // own half/quarter life, +8 while the body is damaged, x(num+3)/4,
         // clamped at 32.
@@ -170,9 +177,10 @@ pub(crate) fn ai_047_golem_fist(npc: &mut Npc, world: &World, player: &Player) {
         // `:19337-19353` — the wind-up dust (the two NextVector2Circular
         // draws) is a documented skip.
         if npc.ai[1] >= 30.0 {
-            // `:19356-19358` — `noTileCollide = true`, `collideX/Y = false`.
-            // The flags are reset faithfully; the raw integration keeps
-            // them false (the dash exit below).
+            // `:19356-19358` — `noTileCollide = true` (routed through
+            // `local_ai[0]`), `collideX/Y = false`. The flags are latched
+            // here and re-derived by the dash's tile move below.
+            npc.local_ai[0] = 1.0;
             npc.collide_x = false;
             npc.collide_y = false;
             npc.ai[0] = 2.0;
@@ -219,29 +227,67 @@ pub(crate) fn ai_047_golem_fist(npc: &mut Npc, world: &World, player: &Player) {
         // `:19417-19422` — the `Next(2)`-gated dash dust is skipped (the
         // arm's only RNG draws, hence RNG-free).
         // `:19423-19444` — `noTileCollide = false` once past the player
-        // along the dominant velocity axis: implicit/no-effect here (the
-        // fists integrate raw, so no tile collision flags ever set).
+        // along the dominant velocity axis; the release rides
+        // `local_ai[0]` (the live arm's convention).
+        if npc.vx.abs() > npc.vy.abs() {
+            if npc.vx > 0.0 && cx > pcx {
+                npc.local_ai[0] = 0.0;
+            }
+            if npc.vx < 0.0 && cx < pcx {
+                npc.local_ai[0] = 0.0;
+            }
+        } else {
+            if npc.vy > 0.0 && cy > pcy {
+                npc.local_ai[0] = 0.0;
+            }
+            if npc.vy < 0.0 && cy < pcy {
+                npc.local_ai[0] = 0.0;
+            }
+        }
         // `:19445-19449` — the exit: `num2 > 700 || collideX || collideY`.
-        // The flags stay false under the raw integration, so the 700-px
-        // anchor distance is the live exit (ANALYSIS deviation).
+        // The collide flags come from the previous tick's tile move
+        // (`UpdateCollision`, the C# order), so a wall can end the dash.
         if num2 > 700.0 || npc.collide_x || npc.collide_y {
-            // `:19447` — `noTileCollide = true` (implicit).
+            // `:19447` — `noTileCollide = true`.
+            npc.local_ai[0] = 1.0;
             npc.ai[0] = 0.0;
         }
     }
     // `:19451-19502` — the state-3 hover is dead in the vanilla AI (no
     // code sets `ai[0] = 3` for the fists) and is not carried (ANALYSIS).
 
-    // The raw `noTileCollide`/`noGravity` step — the `update_golem`
-    // shared-tail shape the fists rode pre-axis. `AI_047_GolemFist` never
-    // writes `direction`/`spriteDirection` (the `TargetClosest` calls own
-    // `facing`; `sprite_dir` keeps the ctor's `-1`, `NPC.cs:6515`), so the
-    // pre-axis velocity-sign facing write is dropped. The off-world kill
-    // below is port-local: no C# counterpart was found (`NPC.cs`/`Main.cs`;
-    // audit B4 is ambiguous about a `Main.UpdateNPCs` site), so it is kept
-    // only as the golem family's standing guard.
-    npc.x += npc.vx;
-    npc.y += npc.vy;
+    // The `noTileCollide`/tile step — the `update_golem` shared tail the
+    // fists rode pre-axis. `AI_047_GolemFist` never writes `direction`/
+    // `spriteDirection` (the `TargetClosest` calls own `facing`; `sprite_dir`
+    // keeps the ctor's `-1`, `NPC.cs:6515`), so the pre-axis velocity-sign
+    // facing write is dropped. The off-world kill below is port-local: no
+    // C# counterpart was found (`NPC.cs`/`Main.cs`; audit B4 is ambiguous
+    // about a `Main.UpdateNPCs` site), so it is kept only as the golem
+    // family's standing guard.
+    if npc.local_ai[0] != 0.0 {
+        // `noTileCollide` — the raw add (`NPC.cs:90496-90498`).
+        npc.x += npc.vx;
+        npc.y += npc.vy;
+    } else {
+        // `UpdateCollision` (`NPC.cs:90490-90492`, `:92523-92580`): the
+        // X-then-Y blocked-axis move with the collide latches.
+        npc.collide_x = false;
+        npc.collide_y = false;
+        let nx = npc.x + npc.vx;
+        if !crate::player::collides_rect(world, nx, npc.y, w, h) {
+            npc.x = nx;
+        } else {
+            npc.vx = 0.0;
+            npc.collide_x = true;
+        }
+        let ny = npc.y + npc.vy;
+        if !crate::player::collides_rect(world, npc.x, ny, w, h) {
+            npc.y = ny;
+        } else {
+            npc.vy = 0.0;
+            npc.collide_y = true;
+        }
+    }
     if npc.y > world.height as f32 * TILE_PX + 400.0 {
         npc.hp = 0;
     }
@@ -403,9 +449,11 @@ mod tests {
     #[test]
     fn s1_d_3_the_axis_dispatch_arms_the_fists() {
         // The wiring pin (the S1-D-2 axis shape): `Npc::update_rng`'s
-        // `match self.kind.ai_style()` claims style 47 for both fists and
-        // reaches this module — the bodyless guard's `hp = 0` proves the
-        // arm ran (the pre-axis kind match no longer carries the fists).
+        // `match self.kind.ai_style()` claims style 47 for both fists.
+        // The bodyless guard's `hp = 0` proves the AXIS arm ran — the
+        // live `ai_047_golem_fist_family` / `update_golem_rng` branch
+        // (`npc.rs:31797-31976`), NOT this unwired reference module
+        // (whose bodyless guard is the same `hp = 0` above).
         assert_eq!(NpcKind::GolemFistLeft.ai_style(), 47);
         assert_eq!(NpcKind::GolemFistRight.ai_style(), 47);
         let mut w = anchor_world();
