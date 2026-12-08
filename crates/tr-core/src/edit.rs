@@ -841,7 +841,7 @@ pub fn sitting_target_info(
                 num2 -= 1;
             }
             // `(num7 <= 1).ToDirectionInt()` — false → -1, true → +1.
-            target_direction = if num7 <= 1 { -1 } else { 1 };
+            target_direction = if num7 <= 1 { 1 } else { -1 };
             num3 = 0;
             seat_down_offset.1 -= 1.0;
         }
