@@ -30365,6 +30365,14 @@ impl ProjectilePool {
                             settings.position, settings.movement, settings.info, settings.invoker,
                         );
                     }
+                    // `:12973-12975` — the plain Night's Edge (972) hit:
+                    // the untouched settings (rectangle position, movement
+                    // zero). Its emitter is the draw-free `Spawn_NightsEdge`
+                    // (sparkle-only; see orchestrator_dust::nights_edge).
+                    972 => self.queue_orchestra(
+                        crate::orchestrator_dust::orchestra_kind::NIGHTS_EDGE,
+                        settings.position, settings.movement, settings.info, settings.invoker,
+                    ),
                     // `:12976-12989` — the blade switch bytes.
                     973 => self.queue_orchestra(
                         crate::orchestrator_dust::orchestra_kind::TRUE_NIGHTS_EDGE,
@@ -30382,6 +30390,27 @@ impl ProjectilePool {
                         settings.movement = vel;
                         self.queue_orchestra(
                             crate::orchestrator_dust::orchestra_kind::TERRA_BLADE,
+                            settings.position, settings.movement, settings.info, settings.invoker,
+                        );
+                    }
+                    // `:12990-12998` — the Moon Lord whip hits: 1035 spins the
+                    // movement by `NextFloatDirection()·2π·0.1`; 1045 lerps the
+                    // rectangle position halfway to the NPC centre and takes the
+                    // shot's velocity. Both queue MoonLordWhipHit (44), whose
+                    // emitter is `orch_dust_boulder::moon_lord_whip`.
+                    1035 => {
+                        let spin = rng.next_float_direction() * (std::f32::consts::PI * 2.0) * 0.1;
+                        settings.movement = crate::bow_launch::rotated_by(vel, spin as f64);
+                        self.queue_orchestra(
+                            crate::orch_dispatch::d54_kind::MOON_LORD_WHIP_HIT,
+                            settings.position, settings.movement, settings.info, settings.invoker,
+                        );
+                    }
+                    1045 => {
+                        settings.position = settings.position.lerp(Vec2::new(ncx, ncy), 0.5);
+                        settings.movement = vel;
+                        self.queue_orchestra(
+                            crate::orch_dispatch::d54_kind::MOON_LORD_WHIP_HIT,
                             settings.position, settings.movement, settings.info, settings.invoker,
                         );
                     }
