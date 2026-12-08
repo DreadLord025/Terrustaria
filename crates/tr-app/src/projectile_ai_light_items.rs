@@ -678,11 +678,12 @@ fn flare_solid_collision(world: &World, x: f32, y: f32, w: f32, h: f32) -> bool 
     false
 }
 
-/// `HandleMovement`'s flare half: the dry `TileCollision`, then the
-/// aiStyle-33 stick block (`Projectile.cs:18619-18634`) on a blocked move —
-/// `position += lastVelocity` (the wet `/2` folds dry, module doc),
-/// `velocity *= 0`, `localAI[0] = 1`. The `Next(3)` cut roll fires first
-/// (`:17948`, the flare is friendly + damage>0 + CanCutTiles).
+/// `HandleMovement`'s flare half: the `TileCollision`, then the aiStyle-33
+/// stick block (`Projectile.cs:18619-18634`) on a blocked move —
+/// `position += lastVelocity` (`/2` when wet), `velocity *= 0`,
+/// `localAI[0] = 1`, then `UpdatePosition`'s `wetVelocity` add on a wet
+/// stick (`:20439-20445`). The `Next(3)` cut roll fires first (`:17948`,
+/// the flare is friendly + damage>0 + CanCutTiles).
 fn flare_movement(p: &mut Projectile, world: &World, rng: &mut dyn tr_core::loot::DropRng) {
     if !p.tile_collide {
         p.pos += p.vel;
@@ -756,11 +757,23 @@ fn flare_movement(p: &mut Projectile, world: &World, rng: &mut dyn tr_core::loot
         // `base.wet ? lastVelocity / 2f : lastVelocity` (`:18623-18630`,
         // the stick's own halving — NOT the `wet_velocity` factor pick).
         if p.local_ai[0] == 0.0 {
+            // The C# still falls through to `UpdatePosition(wetVelocity)`
+            // (`:19858`): on a wet slot that adds the `:17612-17655` drag
+            // vector, which was computed before this block from the
+            // post-collision velocity. Take it before `velocity *= 0`
+            // zeroes the input (the dry arm adds the zeroed velocity, a
+            // no-op).
+            let wet_step = if p.wet {
+                crate::projectile_wet::wet_velocity(p, world)
+            } else {
+                Vec2::ZERO
+            };
             p.pos += if p.wet { last_velocity / 2.0 } else { last_velocity };
             p.vel = Vec2::ZERO;
             p.local_ai[0] = 1.0;
-            // The stick consumed the move — UpdatePosition would add the
-            // (now zero) velocity, a no-op; return without the integrate.
+            // `:20439-20445` — the wet stuck tick still advances by the
+            // drag step (`wetVelocity`), then returns.
+            p.pos += wet_step;
             return;
         }
     }
