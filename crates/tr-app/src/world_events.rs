@@ -517,10 +517,13 @@ fn cultist_check_floor(world: &tr_core::World, center_x: f32, center_y: f32) -> 
         for j in -5..12 {
             let x = point_x + i * 2;
             let y = point_y + j;
+            // The platform arm reads only the type: C# is
+            // `TileID.Sets.Platforms[Framing.GetTileSafely(x, y).type]`, with
+            // no `active()` term (CultistRitual.cs:117).
             let floor = cultist_solid_tile(world, x, y)
-                || world.tile(x, y).is_some_and(|t| {
-                    t.active() && tr_core::tiledata::SET_PLATFORMS.has(t.kind)
-                });
+                || world
+                    .tile(x, y)
+                    .is_some_and(|t| tr_core::tiledata::SET_PLATFORMS.has(t.kind));
             if !floor {
                 continue;
             }
