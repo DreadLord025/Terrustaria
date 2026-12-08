@@ -3217,18 +3217,20 @@ pub fn reachable_rect(
 /// ported steps, run in the vanilla chain's order (`:118-156`):
 /// Axe :118 (or :125 with `SmartAxeAfterPickaxe`) →
 /// ForceCursorToAnyMinableThing :122 → PickaxeMineShinies :123 →
-/// PickaxeMineSolids :124 → Hammers :131 → ColoredWrenches :129 →
-/// MulticolorWrench :130 → ActuationRod :132 →
-/// WireCutter :133 → Platforms :134 → MinecartTracks :135 → Walls :136 →
-/// PumpkinSeeds :137
-/// → GrassSeeds :138 → Moss :139 → Pigronata :140 → Torch :142 →
-/// LawnMower :143 → BlocksLines :145 → PaintRoller :146 → PaintBrush :147
-/// → PaintScrapper :148 → Acorns :149 → GemCorns :150 → EmptyBuckets :151
-/// → Actuators :152 → AlchemySeeds :153 → PlanterBox :154 → ClayPots :155
-/// → StaffOfRegrowth :156. Each step's gate refuses a taken focus, so the
+/// PickaxeMineSolids :124 → Axe :125 (when `SmartAxeAfterPickaxe`) →
+/// ColoredWrenches :129 → MulticolorWrench :130 → Hammers :131 →
+/// ActuationRod :132 → WireCutter :133 → Platforms :134 →
+/// MinecartTracks :135 → Walls :136 → PumpkinSeeds :137 →
+/// GrassSeeds :138 → Moss :139 → Pigronata :140 → Boulders :141 →
+/// Torch :142 → LawnMower :143 → BlocksLines :145 → PaintRoller :146 →
+/// PaintBrush :147 → PaintScrapper :148 → Acorns :149 → GemCorns :150 →
+/// EmptyBuckets :151 → Actuators :152 → AlchemySeeds :153 →
+/// PlanterBox :154 → ClayPots :155 → StaffOfRegrowth :156
+/// (`Step_BlocksFilling :144` is unreachable in vanilla with the setting
+/// off and is not ported). Each step's gate refuses a taken focus, so the
 /// first step that finds a spot wins — the C# straight-line chain. The
 /// axe step is called at BOTH C# call sites, before or after the pickaxe
-/// family per the setting (the pickaxe family itself is unported).
+/// family per the setting.
 ///
 /// The interactable-block gate (`IsHoveringOverAnInteractableTileThatBlocksSmartCursor`,
 /// :193-209) runs at the chain head: an active `DisableSmartCursor` tile (or a
@@ -3291,20 +3293,44 @@ pub fn smart_cursor_lookup(
             focus = p;
         }
     }
-    // `:134` — the platform step runs first in the C#'s chain and is the
-    // only step that writes the continuity state.
-    if let Some(p) = step_platforms(w, l, focus.0, focus.1, state) {
-        focus = p;
-    }
-    let steps: [fn(&crate::World, &Lookup, i32, i32) -> Option<(i32, i32)>; 29] = [
+    // `:122-124` — force cursor, then the two pickaxe steps.
+    let pickaxe: [fn(&crate::World, &Lookup, i32, i32) -> Option<(i32, i32)>; 3] = [
         step_force_cursor,
         step_pickaxe_mine_shinies,
         step_pickaxe_mine_solids,
-        step_hammers,
+    ];
+    for step in pickaxe {
+        if let Some(p) = step(w, l, focus.0, focus.1) {
+            focus = p;
+        }
+    }
+    // `:125-128` — the axe step's second call site, directly after the
+    // pickaxe steps and before the wrench/hammer family.
+    if l.smart_axe_after_pickaxe {
+        if let Some(p) = step_axe(w, l, focus.0, focus.1) {
+            focus = p;
+        }
+    }
+    // `:129-133` — the wrench and hammer family in the C# order.
+    let wrenches: [fn(&crate::World, &Lookup, i32, i32) -> Option<(i32, i32)>; 5] = [
         step_colored_wrenches,
         step_multicolor_wrench,
+        step_hammers,
         step_actuation_rod,
         step_wire_cutter,
+    ];
+    for step in wrenches {
+        if let Some(p) = step(w, l, focus.0, focus.1) {
+            focus = p;
+        }
+    }
+    // `:134` — the platform step, after the wire cutter; it is the only
+    // step that writes the continuity state.
+    if let Some(p) = step_platforms(w, l, focus.0, focus.1, state) {
+        focus = p;
+    }
+    // `:135-156` — tracks through the seed/torch/placement steps.
+    let steps: [fn(&crate::World, &Lookup, i32, i32) -> Option<(i32, i32)>; 21] = [
         step_minecart_tracks,
         step_walls,
         step_pumpkin_seeds,
@@ -3329,14 +3355,6 @@ pub fn smart_cursor_lookup(
     ];
     for step in steps {
         if let Some(p) = step(w, l, focus.0, focus.1) {
-            focus = p;
-        }
-    }
-    // `:125-128` — the axe step's second call site: with
-    // `SmartAxeAfterPickaxe` on, the axe runs after the pickaxe steps
-    // (the chain's position once the pickaxe family lands).
-    if l.smart_axe_after_pickaxe {
-        if let Some(p) = step_axe(w, l, focus.0, focus.1) {
             focus = p;
         }
     }
