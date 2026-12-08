@@ -148,10 +148,15 @@ pub fn context_at(world: &World, x: i32, y: i32) -> ChestCtx {
         // `:35774` (`IsUndergroundDesert`): wall 187 OR 216, not 216 alone.
         desert: wall_near(187) || wall_near(216),
         mahogany: wall_near(63),
-        // `:36064` (flag2): the exact anchor floor tile.
-        ice: world
-            .tile(x, y)
-            .is_some_and(|t| t.active() && matches!(t.kind, 147 | 161 | 162 | 197)),
+        // `:36064` (flag2): the exact anchor floor tile, inside the C#'s
+        // depth window (`num7 >= worldSurface + 25 && num7 <= maxTilesY - 205`).
+        // Without the window a surface snow chest (floor 147 above the
+        // `worldSurface + 25` line) wrongly read as the ice family (F1).
+        ice: (y as f64) >= world.world_surface + SURFACE_BAND_PAD as f64
+            && y <= world.height - 205
+            && world
+                .tile(x, y)
+                .is_some_and(|t| t.active() && matches!(t.kind, 147 | 161 | 162 | 197)),
         granite: wall_near(164) || wall_near(401),
         idol: wall_near(464) || wall_near(241),
         dungeon: wall_near_where(&dungeon_wall),

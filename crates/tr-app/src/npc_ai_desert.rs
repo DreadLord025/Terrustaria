@@ -261,7 +261,7 @@ pub fn antlion_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut Unifi
     let num285 = ((npc.y + h) as i32) / 16;
     let solid_under = |tx: i32| {
         world.tile(tx, num285).is_some_and(|t| {
-            t.active() && tr_core::tiledata::TILE_SOLID.has(t.kind)
+            t.active() && !t.inactive() && tr_core::tiledata::TILE_SOLID.has(t.kind)
         })
     };
     if solid_under(num282) || solid_under(num283) || solid_under(num284) {
