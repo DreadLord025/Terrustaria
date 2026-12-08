@@ -131,12 +131,13 @@ impl LanternGates {
             snow_moon: app_world.snow_moon,
             invasion_type: app_world.invasion_type,
             moon_lord_countdown: app_world.moon_lord_countdown,
-            // `NPCID.Sets`' boss flag (the port's `BOSS_KINDS` walk) plus
-            // the Eater's worm segments 13..15 (`LanternNight.cs:59-71`'s
-            // `n.type >= 13 && n.type <= 15`).
+            // `BossIsActive` (`NPC.cs:72`): `nPC.boss || (12 < nPC.type &&
+            // nPC.type < 16)` — the live `Npc::boss` flag (seeded from the
+            // SetDefaults rows) covers all 21 boss kinds, plus the Eater's
+            // worm segments 13..15 that vanilla special-cases.
             boss_active: npcs.iter().any(|n| {
                 n.hp > 0
-                    && (crate::revenge::BOSS_KINDS.contains(&n.kind)
+                    && (n.boss
                         || matches!(
                             n.kind,
                             NpcKind::EaterOfWorldsHead
@@ -474,9 +475,25 @@ pub(crate) struct CultistGates {
     pub downed_skeletron: bool,
 }
 
-/// `WorldGen.SolidTile(x, y)` (`WorldGen.cs:69957-69974`): `nactive() &&
-/// tileSolid[type] && !tileSolidTop[type] && !halfBrick && slope() == 0`.
+/// `WorldGen.SolidTile(x, y)` (`WorldGen.cs:70119`, the two-int overload):
+/// `active() && tileSolid[type] && !tileSolidTop[type] && !halfBrick &&
+/// slope() == 0 && !inActive()`. The floor scan uses this overload
+/// (`CultistRitual.cs:117`); the head-room probe uses the `Tile` overload
+/// below, which does NOT test `inActive` (`WorldGen.cs:69957-69974`).
 fn cultist_solid_tile(world: &tr_core::World, x: i32, y: i32) -> bool {
+    world.tile(x, y).is_some_and(|t| {
+        t.active()
+            && tr_core::tiledata::TILE_SOLID.has(t.kind)
+            && !tr_core::tiledata::TILE_SOLID_TOP.has(t.kind)
+            && !t.half_brick()
+            && t.slope() == 0
+            && !t.inactive()
+    })
+}
+
+/// `WorldGen.SolidTile(Tile)` (`WorldGen.cs:69957-69974`): the `CheckRitual`
+/// head-room probe's overload — no `inActive` test.
+fn cultist_headroom_solid_tile(world: &tr_core::World, x: i32, y: i32) -> bool {
     world.tile(x, y).is_some_and(|t| {
         t.active()
             && tr_core::tiledata::TILE_SOLID.has(t.kind)
@@ -541,7 +558,7 @@ fn cultist_check_ritual(
     {
         return false;
     }
-    if y < 7 || cultist_solid_tile(world, x, y - 7) {
+    if y < 7 || cultist_headroom_solid_tile(world, x, y - 7) {
         return false;
     }
     if npcs
