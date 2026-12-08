@@ -152,7 +152,10 @@
 //! 4-7. `Main.npcFrameCount[604/605/669] = 8`. [`ladybug_find_frame`]
 //! ports the pair.
 
-// ---- MODULE UNION: the wired e26 port above; the unwired W4-d33 port below ----
+// ---- MODULE UNION: two copies of the aiStyle-115 machine — the W4-d33 copy above
+// (`style115_step`) and the e26 body below (`ai_115_step`, named by `npc.rs`'s
+// axis note). Both read the runtime tileSolid table (192 cleared); the
+// axis dispatch arm is still a separate task. ----
 #![allow(dead_code)] // wiring deferred — the kind + dispatch arm land with the roster wave
 
 use crate::npc::Npc;
@@ -319,9 +322,10 @@ pub fn style115_step(npc: &mut Npc, env: &mut Style115Env<'_>) {
             let col = center.x as i32 / 16;
             let row = center.y as i32 / 16;
             for i in row..row + 4 {
-                let blocked = env.world.tile(col, i).is_some_and(|t| {
-                    (t.active() && !t.inactive() && TILE_SOLID.has(t.kind)) || t.liquid > 0
-                });
+                let blocked = env
+                    .world
+                    .tile(col, i)
+                    .is_some_and(|t| (nactive(t) && tile_solid_runtime(t.kind)) || t.liquid > 0);
                 if blocked {
                     npc.ai[0] = 0.0 - npc.ai[0];
                     if npc.vy > 0.0 {
@@ -336,9 +340,10 @@ pub fn style115_step(npc: &mut Npc, env: &mut Style115Env<'_>) {
             let row = center.y as i32 / 16;
             let mut ceiling = false;
             for j in row..row + 30 {
-                let blocked = env.world.tile(col, j).is_some_and(|t| {
-                    (t.active() && !t.inactive() && TILE_SOLID.has(t.kind)) || t.liquid > 0
-                });
+                let blocked = env
+                    .world
+                    .tile(col, j)
+                    .is_some_and(|t| (nactive(t) && tile_solid_runtime(t.kind)) || t.liquid > 0);
                 if blocked {
                     ceiling = true;
                 }
