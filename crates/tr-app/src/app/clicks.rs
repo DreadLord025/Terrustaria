@@ -4870,7 +4870,14 @@ impl App {
                     return true;
                 }
             }
-            if let Some(abs) = ui::chest::slot_at(self.hud_pointer(), self.chest_scroll_row) {
+            // `ChestUI.cs:376-377`: the grid bounds on the open chest's own
+            // `maxItems`, so the clickable cells are exactly the drawn ones.
+            let max_items = chest::chest_max_items(&self.world_chests, self.open_container());
+            if let Some(abs) = ui::chest::slot_at_with_max_items(
+                self.hud_pointer(),
+                self.chest_scroll_row,
+                max_items,
+            ) {
                 self.chest_slot_click(abs, left, right_held);
                 self.ui_left_press = false;
                 self.ui_right_press = false;
@@ -5074,7 +5081,14 @@ impl App {
         // While a shop is open the shop grid owns the (73, 258) rect, so the
         // chest-cell probe stands down (the chest panel does not draw).
         if chest >= 0 && !self.crafting_open && self.shop_npc.is_none() {
-            if let Some(abs) = ui::chest::slot_at(self.hud_pointer(), self.chest_scroll_row) {
+            // `ChestUI.cs:376-377`: the hit test shares the draw's `maxItems`
+            // window bound, not the 40-slot default.
+            let max_items = chest::chest_max_items(&self.world_chests, chest);
+            if let Some(abs) = ui::chest::slot_at_with_max_items(
+                self.hud_pointer(),
+                self.chest_scroll_row,
+                max_items,
+            ) {
                 if let Some(s) = chest::chest_slot(&self.world_chests, chest as usize, abs) {
                     if s.kind != 0 && s.count > 0 && chest::inventory_has_room_for(self, s.kind) {
                         self.cursor_override = CURSOR_FROM_CHEST;

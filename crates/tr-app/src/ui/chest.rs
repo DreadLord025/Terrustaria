@@ -23,6 +23,7 @@ use tr_render::SpriteRenderer;
 use super::{slot, text};
 use crate::assets;
 use crate::audio;
+#[cfg(test)]
 use crate::chest::DEFAULT_MAX_ITEMS;
 use crate::item::{EMPTY_SLOT, ItemSlot};
 
@@ -280,8 +281,10 @@ fn draw_button(
         update_hover(p, id, false);
         return;
     }
-    // The label-less anchors (Sort 4, `inter[122]` — out of scope) keep the
-    // hover/scale state alive but draw nothing.
+    // `ChestUI.cs:203`: the per-id row advance. Every id in `button_label`'s
+    // table draws — Sort 4 (`inter[122]`) included; the `None` arm below only
+    // catches ids outside the table (none in `BUTTON_COUNT`), keeping the
+    // hover/scale state alive without drawing.
     let y = y + id as f32 * 26.0; // `ChestUI.cs:203`
     let Some(label) = button_label(id, p.editing) else {
         update_hover(p, id, false);
@@ -334,7 +337,7 @@ fn draw_button(
 /// `ChestUI.DrawSlots` (`ChestUI.cs:329-391`): the 10×4 slot window over the
 /// chest's items — context 3, the `(int)`-truncated cell positions, the
 /// per-frame scroll clamp (`:368-370`) and the `num4 < item.Length` bound
-/// (`:377`; the array length is [`DEFAULT_MAX_ITEMS`] until M6-SAVE-2's
+/// (`:377`; the array length is [`crate::chest::DEFAULT_MAX_ITEMS`] until M6-SAVE-2's
 /// `Resize`, decision #3).
 fn draw_slots(
     r: &mut SpriteRenderer,
@@ -473,7 +476,16 @@ pub(crate) fn display_rectangle() -> [f32; 4] {
 /// `ChestUI.cs:376-386`: the grid hit-test — the absolute chest slot under the
 /// cursor, `None` off-grid. The C# tests the drawn (truncated) cells, unlike
 /// the inventory panel's untruncated math (`app/clicks.rs:24-34`).
-pub(crate) fn slot_at(mouse: Vec2, scroll_row: i32) -> Option<usize> {
+///
+/// `max_items` is the open chest's `maxItems` (`Chest.cs:78`) — the same window
+/// bound [`draw_slots`] paints and shows (`ChestUI.cs:376-377`'s `item.Length`),
+/// so the hit test answers exactly the drawn cells: a `< 40`-slot chest's
+/// unpainted cells are not clickable and a `> 40`-slot chest's later rows are.
+pub(crate) fn slot_at_with_max_items(
+    mouse: Vec2,
+    scroll_row: i32,
+    max_items: u32,
+) -> Option<usize> {
     // `ChestUI.cs:368-370`: the C# clamps `StartingRowForDrawing` to `0..=…` in
     // `DrawSlots` before `ItemSlot.Handle`; a negative row here would wrap to a
     // huge `usize` and silently disable the whole grid.
@@ -481,7 +493,9 @@ pub(crate) fn slot_at(mouse: Vec2, scroll_row: i32) -> Option<usize> {
     for i in 0..COLS {
         for j in 0..VISIBLE_ROWS {
             let abs = i + j * COLS + scroll_row * COLS;
-            if abs >= DEFAULT_MAX_ITEMS as usize {
+            // `ChestUI.cs:377`: `num4 < item.Length` — the chest's own count,
+            // not the 40-slot default (the draw uses the same bound).
+            if abs >= max_items as usize {
                 continue;
             }
             let p = slot_pos(i, j);
@@ -496,6 +510,13 @@ pub(crate) fn slot_at(mouse: Vec2, scroll_row: i32) -> Option<usize> {
         }
     }
     None
+}
+
+/// The default 40-slot chest's hit test — the tests' entry point; the click
+/// sites pass the open chest's `maxItems` via [`slot_at_with_max_items`].
+#[cfg(test)]
+pub(crate) fn slot_at(mouse: Vec2, scroll_row: i32) -> Option<usize> {
+    slot_at_with_max_items(mouse, scroll_row, DEFAULT_MAX_ITEMS)
 }
 
 /// `ChestUI.cs:236-240` + the click dispatch `:281-308`: the button row's
