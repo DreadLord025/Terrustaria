@@ -6087,7 +6087,8 @@ pub(crate) fn spawn_shimmer_release_styled(
     // `Main.cs:17754` swap), but the SHIMMER release runs under `UpdateItems`
     // (`Main.cs:17779`) — the 148 draw is the only RNG in the switch, so the
     // shimmer caller pre-draws it on `UpdateItems` and passes the resolved
-    // type (the 148 arm then draws nothing).
+    // type into `release_npc_resolved`, whose 148 arm draws nothing (the
+    // `release_npc` path would re-roll it on `UpdatePlayers`).
     let resolved = if npc_type == 148 {
         npc_type as i32
             + app
@@ -6097,7 +6098,7 @@ pub(crate) fn spawn_shimmer_release_styled(
     } else {
         npc_type as i32
     };
-    crate::bug_net::release_npc(app, x, y, resolved, style, app.local_id as u8);
+    crate::bug_net::release_npc_resolved(app, x, y, resolved, style, app.local_id as u8);
     if app.npcs.len() > before {
         // `:1777-1780` — `if (num5 >= 0) Main.npc[num5].shimmerTransparency
         // = 1f`. The release pushed the new NPC last.
@@ -6648,29 +6649,12 @@ fn slime_rain_spawns_body(app: &mut App, rng: &mut UnifiedRandom) {
     let (pcx, pcy) = player.center();
     let view_w = spawner::S_WIDTH; // `Main.MaxWorldViewSize.X` (1920)
     let view_h = spawner::S_HEIGHT; // `Main.MaxWorldViewSize.Y` (1200)
-    // `player.nearbyActiveNPCs` (`NPC.cs:77902-77924`): the screen-rect
-    // slot sum. The rect is `sWidth/2 + width` / `sHeight/2 + height`
-    // around the NPC centre (`:77903`'s rectangle2); the port's
-    // half-screen fold is the regular spawner's convention. A type-1
-    // slime during the rain counts `npcSlots * 0.65` (`:77916-77918`);
-    // every other enemy counts its `npcSlots` (1 for the ported kinds).
-    let nearby: f32 = app
-        .npcs
-        .iter()
-        .filter(|n| {
-            let (cx, cy) = n.center();
-            (cx - pcx).abs() < view_w as f32 * 0.5 && (cy - pcy).abs() < view_h as f32 * 0.5
-        })
-        .map(|n| {
-            if n.kind == NpcKind::Slime {
-                // `slimeRainNPCSlots` (`Main.cs:66803`'s 0.65f) × the
-                // type-1 `npcSlots` (1f, `NPC.cs:8510`).
-                0.65
-            } else {
-                1.0
-            }
-        })
-        .sum();
+    // `player.nearbyActiveNPCs` (`NPC.cs:77902-77924`): the `CheckActive`
+    // slot sum (`NPC.cs:77894-77924`) — the same helper the regular
+    // spawner reads (`:12989`). A type-1 slime during the rain counts
+    // `npcSlots * 0.65` (`:77916-77918`), every other enemy its `npcSlots`;
+    // the helper owns both the census rect and the discount.
+    let nearby = nearby_active_npcs(&app.npcs, true, player);
     // `:5897`: `position.Y > worldSurface*16 + y/2 || nearbyActiveNPCs >
     // 15f` → return. `position.Y` is the player's TOP (`player.y`).
     if (player.y as f64) > app.world.world_surface * 16.0 + (view_h / 2) as f64
@@ -7034,9 +7018,13 @@ fn nearby_active_npcs(
     let active_range_x = (spawner::S_WIDTH as f64 * 2.1) as f32;
     let active_range_y = (spawner::S_HEIGHT as f64 * 2.1) as f32;
     // `NPC.CheckActive`'s early returns (`:77896-77898`) happen BEFORE the
-    // census, so town NPCs and the `DoesntDespawnToInactivity` kinds never
-    // add slots. The two dynamic arms read the same per-tick flags the
-    // despawn pass builds (`:7223-7246`).
+    // census, so the `townNPC` flag's kinds, the disguised Statue Mimic
+    // (`type == 690 && ai[0] == 0`) and the `DoesntDespawnToInactivity`
+    // kinds never add slots. The flag is the C# `townNPC` boolean
+    // (`is_town_npc_flag`), NOT `isLikeATownNPC`: the Skeleton Merchant
+    // (453) carries `isLikeATownNPC` but `townNPC == false`, so it counts.
+    // The two dynamic arms read the same per-tick flags the despawn pass
+    // builds (`:7223-7246`).
     let found_134 = npcs
         .iter()
         .any(|n| n.hp > 0 && crate::npc::wire_net_id(n.kind) == 134);
@@ -7049,8 +7037,9 @@ fn nearby_active_npcs(
             n.hp > 0
                 && n.max_hp > 0
                 && n.release_owner == 255
-                && !n.kind.is_town_npc_like()
+                && !n.kind.is_town_npc_flag()
                 && !n.doesnt_despawn_to_inactivity(found_134, found_548)
+                && !(crate::npc::wire_net_id(n.kind) == 690 && n.ai[0] == 0.0)
         })
         .filter(|n| {
             let ty = crate::npc::wire_net_id(n.kind) as i32;
@@ -7159,13 +7148,22 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     // !PartyIsUp`), every town NPC dies (the 9999 strike — the port's hp=0
     // instant-kill deviation) except the five exclusions (Old Man 37, Skeleton
     // Merchant 453, Travelling Merchant 368, Town Slime Purple 680, Dryad 20 —
-    // only the last two have ported kinds), and the mech/party-girl/princess/
-    // rainbow/green unlocks + the bunny license clear. Draw-free.
+    // all five have ported kinds), and the mech/party-girl/princess/
+    // rainbow/green unlocks + the bunny license clear. Draw-free. The C#
+    // reads `townNPC`, so the census predicate is `is_town_npc_flag`
+    // (the Skeleton Merchant is `isLikeATownNPC` only, `townNPC == false`).
     if app.world.after_party_of_doom && !crate::world_events::party_is_up(&app.world_events) {
         for n in app.npcs.iter_mut() {
             if n.hp > 0
-                && n.kind.is_town_npc_like()
-                && !matches!(n.kind, NpcKind::TravellingMerchant | NpcKind::Dryad)
+                && n.kind.is_town_npc_flag()
+                && !matches!(
+                    n.kind,
+                    NpcKind::OldMan
+                        | NpcKind::SkeletonMerchant
+                        | NpcKind::TravellingMerchant
+                        | NpcKind::TownSlimePurple
+                        | NpcKind::Dryad
+                )
             {
                 n.hp = 0; // `StrikeNPCNoInteraction(9999, 10f, -direction)`
             }
@@ -8033,6 +8031,28 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     // captured ONCE per call before the field borrows — the fade's
     // style-12 hue clock reads it.
     let time_for_visuals = (app.anim_time as f64 * 60.0) % 216000.0;
+    // W4-g8 lane 1 batch 1 — the Mimic's pre-hardmode `SetDefaults` fold
+    // (`NPC.cs:9918-9924`): on a pre-hardmode world the chest trap spawns
+    // dmg 30 / def 12 / 300 HP / value 200 (`Item.buyPrice(0, 2)`), not the
+    // hardmode 80/30/500/100000 the kind table carries. The fold is a
+    // SPAWN-time decision (the C# runs it inside `SetDefaults`); the port
+    // applies it once at the NPC's first tick (ai all-zero, the fresh
+    // `Npc::new` state) via the override seams + the hp rescale. RNG-free.
+    // It runs as its own per-tick pass, independent of the Tumbleweed
+    // pre-passes (a pre-hardmode Mimic must fold even with no Tumbleweed
+    // alive).
+    if !app.world.hard_mode {
+        for n in app.npcs.iter_mut() {
+            if n.kind == NpcKind::Mimic && n.ai == [0.0; 4] && n.local_ai == [0.0; 4] {
+                let ratio = n.hp as f32 / n.max_hp as f32;
+                n.max_hp = 300;
+                n.hp = (300.0 * ratio) as i32;
+                n.damage_override = Some(30);
+                n.defense_override = Some(12);
+                n.value_override = Some(200.0);
+            }
+        }
+    }
     // Limit the scope of borrows to just the tick closure
     {
         let wind_target = app.wind.speed_target;
@@ -8059,26 +8079,6 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             n.gallop_zone_desert = zone_desert;
             n.gallop_zone_sandstorm = zone_sandstorm;
             n.gallop_siblings = siblings;
-    // W4-g8 lane 1 batch 1 — the Mimic's pre-hardmode `SetDefaults` fold
-    // (`NPC.cs:9918-9924`): on a pre-hardmode world the chest trap spawns
-    // dmg 30 / def 12 / 300 HP / value 200 (`Item.buyPrice(0, 2)`), not the
-    // hardmode 80/30/500/100000 the kind table carries. The fold is a
-    // SPAWN-time decision (the C# runs it inside `SetDefaults`); the port
-    // applies it once at the NPC's first tick (ai all-zero, the fresh
-    // `Npc::new` state) via the override seams + the hp rescale. RNG-free.
-    if !app.world.hard_mode {
-        for n in app.npcs.iter_mut() {
-            if n.kind == NpcKind::Mimic && n.ai == [0.0; 4] && n.local_ai == [0.0; 4] {
-                let ratio = n.hp as f32 / n.max_hp as f32;
-                n.max_hp = 300;
-                n.hp = (300.0 * ratio) as i32;
-                n.damage_override = Some(30);
-                n.defense_override = Some(12);
-                n.value_override = Some(200.0);
-            }
-            }
-            }
-
         }
         }    // The aiStyle-114 dragonflies' threat-scan pre-pass (W4-d33,
     // `NPC.cs:47817-47825`): the arm scans every `Main.npc[k]` slot
