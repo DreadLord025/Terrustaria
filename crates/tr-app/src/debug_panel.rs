@@ -756,8 +756,20 @@ pub fn handle_key(app: &mut App, code: winit::keyboard::KeyCode) -> bool {
             app.debug_panel.pop_filter();
             true
         }
-        KeyCode::ArrowDown => app.debug_panel.move_focus(1, rows),
-        KeyCode::ArrowUp => app.debug_panel.move_focus(-1, rows),
+        KeyCode::ArrowDown => {
+            let moved = app.debug_panel.move_focus(1, rows);
+            if moved {
+                keep_focus_visible(app);
+            }
+            moved
+        }
+        KeyCode::ArrowUp => {
+            let moved = app.debug_panel.move_focus(-1, rows);
+            if moved {
+                keep_focus_visible(app);
+            }
+            moved
+        }
         KeyCode::Enter | KeyCode::NumpadEnter => match app.debug_panel.activate(rows) {
             Some(e) => {
                 apply(app, e);
@@ -766,6 +778,39 @@ pub fn handle_key(app: &mut App, code: winit::keyboard::KeyCode) -> bool {
             None => false,
         },
         _ => false,
+    }
+}
+
+/// The category bands (`HEADER_H` each) take vertical room the plain
+/// `Panel::visible_rows` count does not know about, so a focused row can sit
+/// just below the viewport. Re-derive the band-aware count exactly as
+/// [`handle_scroll`] does and scroll the focused row into view.
+fn keep_focus_visible(app: &mut App) {
+    let Some(focus) = app.debug_panel.focus else {
+        return;
+    };
+    let (sw, sh) = app.hud_screen_size();
+    let l = Layout::new(clamp_pos(app.debug_panel.pos, Vec2::new(sw, sh)));
+    let tab = app.debug_panel.tab;
+    let total = row_count(&app.debug_panel, tab);
+    let first = app.debug_panel.scroll_row();
+    let offset = scroll_offset(l.list, tab, first);
+    let mut visible = 0usize;
+    let mut row = first;
+    while row < total {
+        let y = row_y(l.list, tab, row) - offset;
+        if y + ROW_H > l.list[1] + l.list[3] {
+            break;
+        }
+        visible += 1;
+        row += 1;
+    }
+    let visible = visible.max(1);
+    let top = app.debug_panel.scroll_row();
+    if focus < top {
+        app.debug_panel.scroll = focus as f32;
+    } else if focus >= top + visible {
+        app.debug_panel.scroll = (focus + 1 - visible) as f32;
     }
 }
 

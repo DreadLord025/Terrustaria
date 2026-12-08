@@ -34,7 +34,8 @@
 //! * `Main.expertMode` rides the caller's flag (the player-buff mirror,
 //!   the `npc.rs` adapter's convention).
 
-use crate::render::special_tiles::{xna_multiply_rgba, xna_scale_color};
+use crate::render::special_tiles::xna_scale_color;
+use crate::ui::color::multiply_rgba;
 use tr_core::scene::get_lerp_value;
 use tr_core::tile_light::hsl_to_rgb;
 
@@ -544,7 +545,9 @@ pub(crate) fn lacewing_afterimage(
         0,
     ];
     let hue = hsl_bytes((global_time_wrapped_hourly + j as f32 / 6.0) % 1.0, 1.0, 0.5);
-    let multiplied = xna_multiply_rgba(base, hue);
+    // `Color.MultiplyRGBA` is the `Utils` extension, `(a*b)/255f`
+    // (`Utils.cs:1995-1998`) — not the `>>8` cage-halo approximation.
+    let multiplied = multiply_rgba(base, hue);
     // `GetAlpha` over the multiplied colour: the generic arm's
     // `(255 - alpha)/255` scale on RGB + `A - alpha` (NPC.cs:93412-93416).
     let fade = (255 - alpha as i32) as f32 / 255.0;

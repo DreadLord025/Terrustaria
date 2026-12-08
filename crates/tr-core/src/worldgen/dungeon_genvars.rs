@@ -91,11 +91,12 @@ pub(crate) fn style_temple() -> SnakeStyle {
 /// `DungeonGenerationStyles.GetCurrentDungeonStyle`
 /// (`DungeonGenerationStyles.cs:95-135`) — the style-0 wrapper over the
 /// rolled colour's brick triple; Dungeon tier (`:99`), EdgeDither false
-/// (`:132`).
-pub(crate) fn style_current_dungeon(color: DungeonColor) -> SnakeStyle {
+/// (`:132`). `brick_wall` is the drunk-rolled wall when there is one
+/// (`:102` copies `CurrentDungeonGenVars.brickWallType`), else the colour's.
+pub(crate) fn style_current_dungeon(color: DungeonColor, brick_wall: u16) -> SnakeStyle {
     SnakeStyle {
         brick_tile: color.brick_tile(),
-        brick_wall: color.brick_wall(),
+        brick_wall,
         unbreakable_tier: wall_tiers::DUNGEON,
         edge_dither: false,
     }
@@ -194,8 +195,23 @@ pub(crate) fn dual_dungeon_styles(
     crimson: bool,
     color: DungeonColor,
 ) -> (Vec<SnakeStyle>, Vec<SnakeStyle>) {
+    dual_dungeon_styles_with_wall(crimson, color, color.brick_wall())
+}
+
+/// [`dual_dungeon_styles`] with the drunk-rolled wall carried into the
+/// style-0 band (`:102`; `DungeonCrawler.cs:94-108`).
+pub(crate) fn dual_dungeon_styles_with_wall(
+    crimson: bool,
+    color: DungeonColor,
+    brick_wall: u16,
+) -> (Vec<SnakeStyle>, Vec<SnakeStyle>) {
     let evil = if crimson { style_crimson() } else { style_corruption() };
-    let quad0 = vec![style_cavern(), evil, style_jungle(), style_current_dungeon(color)];
+    let quad0 = vec![
+        style_cavern(),
+        evil,
+        style_jungle(),
+        style_current_dungeon(color, brick_wall),
+    ];
     let quad1 = vec![style_snow(), style_desert(), style_hallow(), style_temple()];
     (quad0, quad1)
 }
@@ -237,7 +253,7 @@ pub(crate) fn setup_dual_dungeons(
     // The C# rolls dungeon 1 first (`:11522-11524`), then dungeon 0
     // (`:11519` ran before the dual block). The port rolls dungeon 0's
     // colour first to match the `:11519`-then-`:11523` call order.
-    let (color0, _wall0) = roll_dungeon_color(rng, flags, crimson);
+    let (color0, wall0) = roll_dungeon_color(rng, flags, crimson);
     let (color1, _wall1) = roll_dungeon_color(rng, flags, crimson);
     let left0 = dungeon_location < max_x / 2;
     // The second dungeon sits on the opposite side (the dual layout).
@@ -249,7 +265,7 @@ pub(crate) fn setup_dual_dungeons(
     let (_inner1, outer1) = create_potential_dungeon_bounds(
         max_x, max_y, world_surface, world_surface_high, underworld_layer, left1, entrance_underground,
     );
-    let (quad0, quad1) = dual_dungeon_styles(crimson, color0);
+    let (quad0, quad1) = dual_dungeon_styles_with_wall(crimson, color0, wall0);
     let _ = color1; // the second quad is fixed (Snow/Desert/Hallow/Temple)
     let dungeons = vec![
         DitherSnakeDungeon {

@@ -261,16 +261,17 @@ pub(crate) fn plan(
                     d.rotation,
                     5.0 * scale * zoom,
                 ));
-                if second != Color::default() {
-                    out.push(quad_at(
-                        anchor,
-                        size,
-                        uv,
-                        second,
-                        d.rotation,
-                        5.0 * scale * zoom,
-                    ));
-                }
+                // The C# draws the `GetColor` overlay unconditionally
+                // (`:38927-38928`); a fully transparent result changes no
+                // pixel under alpha blending.
+                out.push(quad_at(
+                    anchor,
+                    size,
+                    uv,
+                    second,
+                    d.rotation,
+                    5.0 * scale * zoom,
+                ));
                 j += 1;
             }
         } else if (t == 226 || t == 272) && d.fade_in == 0.0 {
