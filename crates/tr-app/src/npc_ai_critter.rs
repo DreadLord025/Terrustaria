@@ -23,8 +23,10 @@
 //! The per-type walk rows (`:53865-53906`): the Squirrel cap 1.5 / accel
 //! 0.07 (`:53872-53875`); the Mouse (flag8, `:53451`) cap 2 / accel 1
 //! (`:53902-53906`); the bunnies the default cap 1 / accel 0.07. The ledge
-//! hop is `velocity.Y = -6f` (`:54091`), boosted ×1.2 while rising for the
-//! TownCritter (`:54191-54194`, the Mouse excluded by `!flag8`).
+//! hop is `velocity.Y = -6f` (`:54091`), boosted ×1.2 on the takeoff tick for
+//! any wet critter (`:54187-54190`) and again for the TownCritter
+//! (`:54191-54194`, the Mouse excluded by `!flag8`; a wet TownCritter takes
+//! both).
 //!
 //! I6-9: the danger scan (`flag16`/`flag17`, `:53461-53569`) IS wired —
 //! the sim's slot pre-pass stamps [`crate::npc::Npc::critter_danger`] with
@@ -318,14 +320,19 @@ pub fn critter_ai(npc: &mut Npc, world: &World, _player: &Player, rng: &mut Unif
         }
         npc.sprite_dir = npc.facing;
         // `:54083-54093` — the probe hop (tileSafely5/4/3 → -6f/-5f/-4.4f,
-        // five tiers in the source; the flag turn arms are folded). The
-        // TownCritter ×1.2 boost (`:54191-54194`, the Mouse excluded) runs
-        // only on the TAKEOFF tick, inside the grounded gate — not on every
-        // rising tick.
+        // five tiers in the source; the flag turn arms are folded). The two
+        // ×1.2 boosts (`:54187-54194`) run only on the TAKEOFF tick, inside
+        // the grounded gate — not on every rising tick: the wet boost first
+        // (`:54187-54190`, any wet critter), then the TownCritter boost
+        // (`:54191-54194`, the Mouse excluded by `!flag8`; a wet TownCritter
+        // takes both, ×1.44 total).
         if npc.vy == 0.0 && npc.vx != 0.0 {
             if let Some(takeoff) = hop_velocity(world, npc, w, h) {
                 npc.vy = takeoff;
-                if hop_boost {
+                if npc.vy < 0.0 && npc.wet {
+                    npc.vy *= 1.2;
+                }
+                if npc.vy < 0.0 && hop_boost {
                     npc.vy *= 1.2;
                 }
                 npc.net_update = true;
