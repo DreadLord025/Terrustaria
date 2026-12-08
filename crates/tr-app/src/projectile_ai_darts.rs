@@ -428,10 +428,15 @@ fn move_kill_on_tile(p: &mut Projectile, world: &World) {
         // `:19921-19925` — `GetCollisionParams` narrows 267 to 6x6 (the
         // other dart kinds keep the sprite box).
         let (cw, ch) = if p.kind == 267 { (6.0, 6.0) } else { (p.w, p.h) };
+        // `:17587-17588` — the narrowed box is centred: its top-left is
+        // `Center − (cw,ch) * resizeAnchor` with `resizeAnchor = (0.5,0.5)`
+        // (`:19866-19868`), i.e. the sprite top-left (`p.pos`) plus
+        // `((p.w−cw)/2, (p.h−ch)/2)` — 4 px for 267's 14x14 → 6x6.
+        let off = Vec2::new((p.w - cw) * 0.5, (p.h - ch) * 0.5);
         let nx = p.pos.x + p.vel.x;
         let ny = p.pos.y + p.vel.y;
-        let hit_x = crate::player::collides_rect(world, nx, p.pos.y, cw, ch);
-        let hit_y = crate::player::collides_rect(world, p.pos.x, ny, cw, ch);
+        let hit_x = crate::player::collides_rect(world, nx + off.x, p.pos.y + off.y, cw, ch);
+        let hit_y = crate::player::collides_rect(world, p.pos.x + off.x, ny + off.y, cw, ch);
         if hit_x || hit_y {
             p.active = false;
             p.time_left = 0;
