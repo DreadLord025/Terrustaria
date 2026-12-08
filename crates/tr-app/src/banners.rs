@@ -9,10 +9,11 @@
 //! spot — it increments the claimable count and announces the tally in
 //! (250, 250, 0); the player claims the item through the BannerClaimingUI
 //! (`RequestBannerClaim` `:280-284`). The placed-banner strength
-//! (`ItemID.BannerEffect`'s classic 1.5/0.75 pair) rides `tr_core::bestiary`.
+//! (`ItemID.BannerEffect`'s Classic sample, DD2-aware) rides
+//! `tr_core::bestiary`.
 //!
 //! W4-e24: the drop-rule gate chain (`NPC.NPCLoot`'s banner arms,
-//! `NPC.cs:78830-78848`) — `GetWereThereAnyInteractions` (`:78823-78831`),
+//! `NPC.cs:78830-78848`) — `GetWereThereAnyInteractions` (`:79823-79831`),
 //! `ExcludedFromDeathTally` (`:79793-79808`), `CountKillForBannersAndDropThem`
 //! (`:79810-79821`)'s `lastInteraction`/`FindClosestPlayer` plr pick and
 //! `BannerID` (`:7644-7651`). The f31 index-space reconciliation (the
@@ -272,25 +273,29 @@ impl BannerSystem {
 
 /// `NPC.AnyInteractions` (`NPC.cs:78722-78742`): in single-player
 /// (`netMode == 0`) only the local player's (`Main.myPlayer`) interaction
-/// flag counts; in multiplayer any of the 255 slots counts. The port's
-/// death pass runs on the host / single-player (never a client), so the
-/// local-slot read is the `netMode == 0` arm; a host reads its own slot the
-/// same way (the C# host's `Main.myPlayer` is its own player slot).
+/// flag counts; in every other mode the C# scans all 255 slots. The port's
+/// death pass runs on the host / single-player (never a client). In single
+/// player only the local slot is ever written (remote strikes exist only in
+/// multiplayer), so the 255-slot scan is identical there and also credits a
+/// remote client's strike on a host (`app/netglue.rs` records it into
+/// `player_interaction[client_slot]`).
 pub fn any_interactions(player_interaction: &[bool; 256], local_slot: usize) -> bool {
     player_interaction.get(local_slot).copied().unwrap_or(false)
+        || player_interaction[..255].iter().any(|&b| b)
 }
 
-/// `NPC.GetWereThereAnyInteractions` (`NPC.cs:78823-78831`): the
-/// `realLife >= 0` arm reads the CARRIER's `AnyInteractions`, else the
-/// NPC's own. The port reads the dead clone's own `player_interaction`
-/// array: `strike_pooled` (`npc.rs`, the `ApplyInteraction_Inner` port)
-/// writes the interaction onto the CARRIER for a linked segment, so the
-/// segment's own array stays empty and the gate correctly refuses it,
-/// while the carrier's own array carries the strike and passes. The head
-/// is its own carrier in the C# (`realLife = whoAmI`), so its own array is
-/// the carrier's — the read agrees without a pool borrow. A no-interaction
-/// death (the Golem parts' 9999 self-strike, the despawn kills) leaves the
-/// array empty and the gate refuses, exactly like the C#.
+/// `NPC.GetWereThereAnyInteractions` (`NPC.cs:79823-79831`): the C# reads the
+/// CARRIER's `AnyInteractions` when `realLife >= 0`, else the NPC's own. The
+/// carrier branch is NOT ported here (it needs the live npc array, which this
+/// helper does not borrow): the port reads the NPC's own `player_interaction`
+/// array. That divergence is latent — `strike_pooled` (`npc.rs`, the
+/// `ApplyInteraction_Inner` port) writes the interaction onto the CARRIER for
+/// a linked segment, but the death pass `continue`s every `has_carrier()`
+/// segment before this gate (`world_sim/npcs.rs`), so no ported path reaches
+/// it with a segment. The head is its own carrier in the C# (`realLife =
+/// whoAmI`), so there its own array is the carrier's. A no-interaction death
+/// (the Golem parts' 9999 self-strike, the despawn kills) leaves the array
+/// empty and the gate refuses, exactly like the C#.
 pub fn get_were_there_any_interactions(npc: &crate::npc::Npc, local_slot: usize) -> bool {
     any_interactions(&npc.player_interaction, local_slot)
 }
@@ -459,10 +464,13 @@ impl FakeCursorItem {
 }
 
 /// `Player.GetBannerBuffEffect` (`Player.cs:20483-20493`) + the
-/// `BannerEffect` classic sample: `Some((1.5, 0.75))` when the NPC's banner
-/// stands in the scene window, `None` otherwise. `npc_banner_buff` lives
-/// in the `NPCtoBanner` index space — the C# scan writes
-/// `NPCBannerBuff[num3]` with the -21-shifted decode
+/// `BannerEffect` Classic sample: `Some((dealt, received))` when the NPC's
+/// banner stands in the scene window, `None` otherwise. The ten DD2 banners
+/// carry `BannerEffect.Reduced` (0.2) — `1.1/0.9167` — while every other
+/// banner the default `BannerEffect(1f)` (`1.5/0.75`)
+/// (`ItemID.cs:23-31,1301-1302`; [`bestiary::banner_effect_classic`]).
+/// `npc_banner_buff` lives in the `NPCtoBanner` index space — the C# scan
+/// writes `NPCBannerBuff[num3]` with the -21-shifted decode
 /// (`SceneMetrics.cs:424-440`, the port's `banner_num_from_frame`), the
 /// same space this reader's `npc_to_banner` lookup reads.
 pub fn banner_buff_for(
@@ -478,7 +486,7 @@ pub fn banner_buff_for(
         .get(banner as usize)
         .copied()
         .filter(|b| *b)
-        .map(|_| (bestiary::BANNER_DAMAGE_DEALT, bestiary::BANNER_DAMAGE_RECEIVED))
+        .map(|_| bestiary::banner_effect_classic(banner))
 }
 
 /// `BannerSystem.RequestBannerClaim` (`BannerSystem.cs:280-284`): the client
