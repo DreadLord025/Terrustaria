@@ -24,14 +24,16 @@
 //! Deviations from the C#, all deliberate and pinned here rather than at
 //! the call sites:
 //!
-//! - **No chest inventories in the port.** The chests place as tiles only
-//!   (`structures.rs`'s `place_chest`; the stocks ride the storage task),
-//!   so the `Main.chest[num3]` loops of `FinishDrunkGen` (`:26317-26346`,
-//!   the 5001/678 add-ons) and `FinishGetGoodWorld` (`:25964-25983`, the
-//!   678 drop) iterate nothing: no RNG draws, no writes.
+//! - **Chest add-on loot is deferred, but its RNG is not.** The chests
+//!   place as tiles only (`structures.rs`'s `place_chest`; the stocks ride
+//!   the storage task), so the port has no `SetDefaults(5001)/(678)` rows to
+//!   fill. The `Main.chest[num3]` loops of `FinishDrunkGen` (`:26317-26346`,
+//!   the 5001/678 add-ons) and `FinishGetGoodWorld` (`:25964-25983`, the 678
+//!   drop) still consume their unconditional per-chest draws (`Next(15)` +
+//!   `Next(30)` / `Next(10)`) on the shared FinalCleanup stream, exactly like
+//!   the C# — only the item writes are skipped.
 //!   `ImproveAllChestContents` (`:24278-24281`, body `:24716-24725` —
-//!   `GiveItemGoodPrefixes`) is the same loot-side gap and is deferred for
-//!   the same reason.
+//!   `GiveItemGoodPrefixes`) is the same loot-side gap and is deferred.
 //! - **`ConvertSkyIslands(2, growTrees: true)`** (`:24243`, body
 //!   `:24674-24714`) IS ported (W4-f25 closeout — the C3 hallow cell
 //!   `spread::convert_hallow_cell` landed): [`convert_sky_islands`]. Its
@@ -257,8 +259,16 @@ pub(crate) fn finish_drunk_gen(world: &mut World, rng: &mut Rng, opts: &GenOptio
             }
         }
     }
-    // The chest add-ons (`:26317-26346`) port to nothing — the module note
-    // records why (the port's chests carry no inventories yet).
+    // The chest add-ons (`:26317-26346`): vanilla walks `Main.chest[0..]`
+    // up to the first null and draws `Next(15)` then `Next(30)` per chest
+    // UNCONDITIONALLY (the `item[1].stack` tests only gate the 5001/678
+    // writes). The port has no item defaults for those rows yet, so take the
+    // draws to keep the shared FinalCleanup stream aligned and defer the
+    // writes.
+    for _ in 0..world.chests.len() {
+        let _5001_roll = rng.range(0, 15);
+        let _678_roll = rng.range(0, 30);
+    }
 }
 
 /// `WorldGen.FinishGetGoodWorld` (`WorldGen.cs:25799-25983`): the For The
@@ -266,11 +276,10 @@ pub(crate) fn finish_drunk_gen(world: &mut World, rng: &mut Rng, opts: &GenOptio
 /// `color() == 14` arm), the sweep at paint 17, the ash-lava arm and the
 /// surface-grass conversion with its plant kills.
 pub(crate) fn finish_get_good_world(world: &mut World, rng: &mut Rng, opts: &GenOptions) {
-    // W4-g83 contract §2: the plant kills' framing dispatch threads the
-    // worldgen genRand stand-in (`UnifiedRandom(worldSeed)`, the
-    // `temple.rs::pass_temple_part2` note) — the pass's xorshift stream is a
-    // different generator and stays untouched (the world-hash contract).
-    let mut gen_rng = crate::UnifiedRandom::new(world.seed as i32);
+    // The plant kills' framing dispatch threads the pass's own genRand stream
+    // (`Main.rand` = the shared FinalCleanup `fc_rng`, `finish_seeds.rs`'s
+    // header): `kill_tile` takes the same `UnifiedRandom`, so pass `rng`
+    // directly (B1/F4) instead of a fresh world-seeded stand-in.
     let (width, height) = (world.width, world.height);
 
     // The cloud-row scan (`:25801-25810`): vanilla walks the rows under the
@@ -429,13 +438,18 @@ pub(crate) fn finish_get_good_world(world: &mut World, rng: &mut Rng, opts: &Gen
                         | TILE_LARGE_PILES2
                         | TILE_DYE_PLANTS
                 ) {
-                    kill_tile(world, m, n - 1, true, &mut gen_rng);
+                    kill_tile(world, m, n - 1, true, &mut rng.0);
                 }
             }
         }
     }
-    // The chest sweep (`:25964-25983`) ports to nothing — see the module
-    // note on the port's inventory-free chests.
+    // The chest sweep (`:25964-25983`): one unconditional `Next(10)` per
+    // `Main.chest` entry (the `item[1].stack` test only gates the 678 write).
+    // Take the draw to keep the shared FinalCleanup stream aligned; the write
+    // is deferred with the drunk arm.
+    for _ in 0..world.chests.len() {
+        let _678_roll = rng.range(0, 10);
+    }
 }
 
 /// `WorldGen.FinishTenthAnniversaryWorld` (`WorldGen.cs:24237-24282`): the
