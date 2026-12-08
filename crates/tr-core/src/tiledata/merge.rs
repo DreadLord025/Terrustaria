@@ -2353,3 +2353,74 @@ pub fn merges(a: u16, b: u16) -> bool {
     if a >= TILE_COUNT || b >= TILE_COUNT { return false; }
     (MERGE[a * 12 + (b >> 6)] >> (b & 63)) & 1 != 0
 }
+
+/// `-2` base-material markers from `WorldGen.TileFrameCosmetic`'s
+/// `TileMergeAttempt(-2, lookfor, …)` calls: while framing tile `a`, a
+/// neighbour id listed for `a` is rewritten to the `-2` sentinel instead of
+/// `a`, and the generic transition tables (`WorldGen.cs:83419-83797`) read
+/// that sentinel. The relation is not keyed by `MERGE` (`-2` is a marker, not
+/// a replacement id), so it lives in this separate sparse table.
+///
+/// Hand-added from the decompiled calls (`WorldGen.cs:81973-82174`); the
+/// `tileMergeDirt` arm (`TileMergeAttempt(-2, Sets.Dirt)`, `:81956`) and the
+/// rock-layer-gated `case 59` `-2 -> 1` arm (`:81981-81984`) stay in the
+/// framing merge chain.
+#[allow(dead_code)] // no consumer yet: framing.rs still carries hand-coded arms
+static BASE_MARKERS: &'static [(u16, &'static [u16])] = &[
+    // WorldGen.cs:81973 - case 58/75/76 (`TileID.Sets.Ash`, {57}).
+    (58, &[57]),
+    (75, &[57]),
+    (76, &[57]),
+    // WorldGen.cs:81976 - case 57.
+    (57, &[1]),
+    // WorldGen.cs:81998 - case 211 (`TileID.Sets.Mud`, {59}).
+    (211, &[59]),
+    // WorldGen.cs:82002 - case 225/226 (Mud).
+    (225, &[59]),
+    (226, &[59]),
+    // WorldGen.cs:82011,82015 - case 196/460.
+    (196, &[189]),
+    (460, &[189]),
+    // WorldGen.cs:82019-82028 - case 717/718/719.
+    (717, &[189]),
+    (718, &[189]),
+    (719, &[189]),
+    // WorldGen.cs:82038 - case 161/163/164/200/224.
+    (161, &[147]),
+    (163, &[147]),
+    (164, &[147]),
+    (200, &[147]),
+    (224, &[147]),
+    // WorldGen.cs:82041 - case 162 (`TileID.Sets.IcesSnow`,
+    // {161, 200, 163, 164, 147}).
+    (162, &[161, 200, 163, 164, 147]),
+    // WorldGen.cs:82074,82081 - case 191/383.
+    (191, &[192]),
+    (383, &[384]),
+    // WorldGen.cs:82085-82122 - the 396-404/407 pair family.
+    (396, &[397, 53]),
+    (397, &[53]),
+    (398, &[112]),
+    (399, &[234]),
+    (400, &[398, 112]),
+    (401, &[399, 234]),
+    (402, &[116]),
+    (403, &[402, 116]),
+    (404, &[396]),
+    (407, &[404]),
+    // WorldGen.cs:82157 - case 747.
+    (747, &[53]),
+    // WorldGen.cs:82166,82174 - `TileID.Sets.Snow` ({147}) for 170/738.
+    (170, &[147]),
+    (738, &[147]),
+];
+
+/// True when framing tile `a` rewrites a `b` neighbour to the `-2`
+/// base-material marker (`TileMergeAttempt(-2, lookfor, …)`).
+#[inline]
+#[allow(dead_code)] // see `BASE_MARKERS`: the framing chain is not wired yet
+pub fn marks_base(a: u16, b: u16) -> bool {
+    BASE_MARKERS
+        .iter()
+        .any(|(src, ids)| *src == a && ids.contains(&b))
+}
