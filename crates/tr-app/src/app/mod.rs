@@ -6530,7 +6530,10 @@ impl App {
             npc_step: FixedStepper::new(1.0 / 60.0, 8),
             npcs,
             npc_assets,
-            npc_timer: 6.0,
+            // `UpdateWorld_SpawnNPCs` runs every world update with no boot
+            // cooldown (`Main.cs:17759-17762`, `NPC.cs:311-318`); the menu
+            // backdrop uses the same 0 (`flow.rs:6074`).
+            npc_timer: 0.0,
             npc_no_spawn_cycle: false,
             next_worm_id: 1,
             next_npc_uid: 1,
@@ -7103,8 +7106,9 @@ impl App {
             debug_cache: DebugCache::default(),
             light_mode: crate::env::light_mode().unwrap_or(LightMode::Color),
             legacy_light: None,
-            // `Main.mouseTextColor` starts at 225 and drifts toward 255.
-            mouse_text_color: 225,
+            // `public static byte mouseTextColor;` (`Main.cs:1683`) has no
+            // initialiser, so it starts at 0 and fades in (`:18216-18224`).
+            mouse_text_color: 0,
             mouse_text_color_dir: 1,
             // `Main.eclipseLight`/`SmoothedMushroomLightInfluence` start 0
             // (the statics' defaults, `Main.cs:1211`/`:1283`).
@@ -7321,6 +7325,19 @@ impl App {
         app.sandstorm.time_left = app.world.sandstorm_time_left;
         app.sandstorm.severity = app.world.sandstorm_severity;
         app.sandstorm.intended_severity = app.world.sandstorm_intended_severity;
+        // `WorldFile.cs:767-769`: the load tail runs
+        // `if (Main.slimeRainTime > 0.0) Main.StartSlimeRain(announce: false)`,
+        // which sets the live flag and clears the kill count. `StartSlimeRain`
+        // keeps a non-zero clock (the re-arm only fires from a spent one), so
+        // no RNG is drawn here.
+        if app.world.slime_rain_time > 0.0 {
+            let raining = app.world.raining;
+            crate::world_sim::weather::start_slime_rain(
+                &mut app.world,
+                raining,
+                app.rngs.stream(crate::app::RngKey::UpdateTime),
+            );
+        }
         // The world-load liquid settle (`IO/WorldFile.cs:733-764`): the C#
         // runs `QuickWater` + `WaterCheck` + the `quickSettle` drain + a final
         // `WaterCheck` right after the sections load, before the world goes
@@ -7379,12 +7396,12 @@ impl App {
             app.world.lantern_night_next_night_is_genuine;
         // `LoadWorldFlags:2146-2147`: the wind target restores BOTH the
         // target and the current (`Main.windSpeedCurrent = windSpeedTarget`).
-        // v23 stores the target in the native `.trwld` too, so a loaded world
-        // of either format applies it. A pre-v23 `.trwld` / freshly generated
-        // world reports the `World::new` 0 default (C# runs
-        // `WorldGen.RandomizeWeather` there, `WorldGen.cs:7770-7779`), so keep
-        // the seeded `Wind::new` value instead of forcing dead calm.
-        if world_was_loaded && (from_wld || app.world.wind_speed_target != 0.0) {
+        // The C# write is unconditional for both formats; every native
+        // `.trwld` is v23 (`save::VERSION`), so a loaded world of either
+        // format applies its file value — including a genuine `0.0`. A fresh
+        // generation (`!world_was_loaded`) keeps the seeded `Wind::new`
+        // value, matching `WorldGen.RandomizeWeather` (`WorldGen.cs:7770-7779`).
+        if world_was_loaded {
             app.wind.speed_target = app.world.wind_speed_target;
             app.wind.speed_current = app.world.wind_speed_target;
         }
