@@ -427,8 +427,9 @@ pub fn apply(
     // `selectedItemState.Select(SelectedItem)` (`:99`).
     let air = is_air_at(loadout.selected_item, inventory, equip);
     // `:506` — the answer is the `Menu_Tick` cue. The audio handle is not
-    // part of this seam (the App owns it), so the flag is dropped here; the
-    // caller plays the cue (see the lane report's NOT DONE).
+    // part of this seam (the App owns it), so the flag is dropped here and
+    // the cue is NOT played — a tracked NOT DONE (needs the App's audio
+    // handle at `apply_loadout`, or a `bool` return here).
     let _plays_cue = selection.select(selected, loadout.selected_item, air);
     // `:515-516` — an air slot at 10+ returns at `:498` before the reset;
     // anything else zeroes both counters (`hotbar::select` leaves the resets
