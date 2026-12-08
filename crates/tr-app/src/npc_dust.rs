@@ -347,7 +347,9 @@ pub fn stardust_cell_ring(
             continue;
         }
         let scale = if i % 2 == 1 { 0.65 } else { 0.4 };
-        let ang = rng.next_double() * (std::f32::consts::PI as f64 * 2.0);
+        // `:39420` — `(float)NextDouble() * ((float)π * 2f)`: the product is
+        // rounded to f32 before `ToRotationVector2` (`Utils.cs:1665-1668`).
+        let ang = (rng.next_float() * (std::f32::consts::PI * 2.0)) as f64;
         let radius = 12.0 - (num1319 * 2) as f32;
         let px = cx + ang.cos() as f32 * radius;
         let py = cy + ang.sin() as f32 * radius;
@@ -390,11 +392,12 @@ pub fn moon_leech_rings(
     ctx: &SpawnCtx,
     world: &World,
 ) {
-    let step = std::f32::consts::PI * 2.0 / 6.0;
+    let step = std::f32::consts::PI * 2.0;
     for i in 0..6 {
-        // (0, -h/2).RotatedBy(i*step) — the double cos/sin form.
-        let a = (i as f32 * step) as f64;
-        let (cos, sin) = (a.cos() as f32, a.sin() as f32);
+        // (0, -h/2).RotatedBy(i*2π/6) — the C# f32 multiply THEN divide
+        // (`NPC.cs:36741`), not `i * (2π/6)`.
+        let a = (i as f32 * step) / 6.0;
+        let (cos, sin) = ((a as f64).cos() as f32, (a as f64).sin() as f32);
         let (sx, sy) = ((-height / 2.0) * -sin, (-height / 2.0) * cos);
         let idx = dust.new_dust(
             rng, ctx, world, Vec2::new(cx - 4.0 + sx, cy - 4.0 + sy), 0, 0, 229,
@@ -406,8 +409,8 @@ pub fn moon_leech_rings(
         d.scale = 0.7;
     }
     for i in 0..3 {
-        let a = (i as f32 * step) as f64;
-        let (cos, sin) = (a.cos() as f32, a.sin() as f32);
+        let a = (i as f32 * step) / 6.0;
+        let (cos, sin) = ((a as f64).cos() as f32, (a as f64).sin() as f32);
         let (sx, sy) = ((-height / 6.0) * -sin, (-height / 6.0) * cos);
         let idx = dust.new_dust(
             rng, ctx, world, Vec2::new(cx - 4.0 + sx, cy - 4.0 + sy), 0, 0, 229,
