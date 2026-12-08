@@ -498,7 +498,8 @@ pub(crate) struct LayerSprite {
     /// The dye pass this layer draws with (0 = plain) — `DrawData.shader`'s
     /// source, the `c*` cache value `PlayerDrawHelper.SetShaderForData`
     /// unpacks (`PlayerDrawHelper.cs:29-60`). Assigned by `apply_dye` after
-    /// assembly; the builders keep 0.
+    /// assembly; only the per-extension long coats and the forbidden ring
+    /// stamp their own value.
     pub(crate) dye: u32,
 }
 
