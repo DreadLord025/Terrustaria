@@ -70,6 +70,21 @@ pub fn is_boss_entry(net_id: i32) -> bool {
         && net_id != 395
 }
 
+/// The factory's rare-element rule (`Filters.cs:90-99`): only
+/// `BestiaryEntry.Enemy` adds a `RareSpawnBestiaryInfoElement`, and only when
+/// `nPC.rarity != 0` (`BestiaryEntry.cs:32-35`); the `Critter` (`:82-103`)
+/// and `TownNPC` (`:59-80`) factories never do. Mirrors `bestiary.rs`'s
+/// critter gate (`:62-87`) without reaching into that module's private
+/// helpers.
+pub fn has_rare_element(entry: &BestiaryEntryDef) -> bool {
+    let critter = entry.kind != crate::npc::NpcKind::DD2LanePortal
+        && entry.kind.max_hp() <= 5
+        && entry.kind.contact_damage() == 0
+        && entry.kind.cs_id() != 594
+        && entry.kind.cs_id() != 686;
+    !critter && !entry.kind.is_town_npc_like() && crate::bestiary_data::rarity(entry.net_id) != 0
+}
+
 /// `FitsFilter` per filter (`Filters.cs:64-68`/`:90-100`/`:122-132`/
 /// `:161-164`). `unlock` is the entry's live tier; the tag arm is the
 /// reference-equality membership of [`tags::has_tag`].
@@ -78,7 +93,7 @@ pub fn filter_fits(f: Filter, entry: &BestiaryEntryDef, unlock: UnlockState) -> 
         // `entry.Icon.GetUnlockState` = tier > 0 (`UnlockableNPCEntryIcon.cs:223-226`).
         Filter::UnlockState => unlock > UnlockState::NotKnownAtAll,
         Filter::Boss => is_boss_entry(entry.net_id),
-        Filter::RareCreature => crate::bestiary_data::rarity(entry.net_id) != 0,
+        Filter::RareCreature => has_rare_element(entry),
         Filter::Tag(t) => tags::has_tag(entry.net_id, t),
     }
 }
@@ -145,9 +160,7 @@ pub fn search_fits(entry: &BestiaryEntryDef, unlock: UnlockState, search: &str) 
                 return true;
             }
         }
-        if crate::bestiary_data::rarity(entry.net_id) != 0
-            && hit(&crate::lang::text("BestiaryInfo.IsRare"))
-        {
+        if has_rare_element(entry) && hit(&crate::lang::text("BestiaryInfo.IsRare")) {
             return true;
         }
         if is_boss_entry(entry.net_id) && hit(&crate::lang::text("BestiaryInfo.IsBoss")) {
