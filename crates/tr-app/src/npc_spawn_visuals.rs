@@ -111,7 +111,10 @@
 //! play_sound`] callback AT the C# call position WITH the caller's
 //! stream, so the wiring round rolls the case-2 `Next(-6,7)` pitch
 //! (`LegacySoundPlayer.cs:632`, the style75 convention) on the same
-//! stream without re-ordering.
+//! stream without re-ordering. The style-5 arm's `PlaySound(19, .., 0)`
+//! is the raw-type INT overload (`Main.cs:13349`) and draws no pitch;
+//! the callback's leading `2`/`19` field discriminates the two
+//! encodings (see the `play_sound` field doc).
 //!
 //! Witnesses: the tests below record EVERY stream call through a
 //! `RecordingRng` and pin the exact slot sequence per site (WRITTEN
@@ -150,14 +153,22 @@ pub struct SpawnVisualsEnv<'a, R: DustRng + GoreRng> {
     /// `UpdateNPCs` swap for the Transform tail, `UpdatePlayers` for
     /// the bug-net poof, `SpawnNPC` for the statue arms).
     pub rng: &'a mut R,
-    /// `SoundEngine.PlaySound(LegacySoundStyle, x, y)` at the C# call
-    /// position: `(sound_id, style, x, y, rng)`. The wiring round resolves
-    /// the cue + its pitch draw here (the style75 `play_use_sound`
-    /// seam); the pure module only records the request. The caller's
-    /// stream is handed THROUGH the callback (a disjoint-field reborrow
-    /// of [`Self::rng`]) so the case-2 `Next(-6,7)` pitch lands at the
-    /// C# position between the dust draws — a deferred `out.sounds` vec
-    /// would re-order the stream.
+    /// The cue play at the C# call position: `(sound_id, style, x, y,
+    /// rng)`. The leading pair carries TWO encodings and its first field
+    /// is the discriminator (`Audio::play_teleport_cue`): `2` = a
+    /// `LegacySoundStyle` pair `(2, style_id)` (`SoundID.Item6` = 6,
+    /// `Item8` = 8 — `SoundID.cs:1389`/`:1391`, every arm but style 5)
+    /// resolved through the item-use façade, whose case-2 `Next(-6,7)`
+    /// pitch draw rides the caller's stream here
+    /// (`LegacySoundPlayer.cs:632`, the style75 `play_use_sound` seam);
+    /// `19` = the raw-type int overload `(19, 0)`
+    /// (`SoundEngine.PlaySound(19, center, 0)`, `Main.cs:13349`, the
+    /// style-5 water column — that path draws NO pitch). The pure module
+    /// only records the request, so a wiring must branch on `sound_id`
+    /// exactly as the façade does. The caller's stream is handed THROUGH
+    /// the callback (a disjoint-field reborrow of [`Self::rng`]) so the
+    /// case-2 pitch lands at the C# position between the dust draws — a
+    /// deferred `out.sounds` vec would re-order the stream.
     pub play_sound: &'a mut dyn FnMut(i32, i32, f32, f32, &mut R),
 }
 
@@ -692,7 +703,7 @@ pub fn teleport_effect<R: DustRng + GoreRng>(
             let cx = (rect.0 + rect.2 / 2) as f32;
             let cy = (rect.1 + rect.3 / 2) as f32;
             if style == 5 {
-                (env.play_sound)(19, 0, cx, cy, env.rng); // PlaySound(19, .., 0)
+                (env.play_sound)(19, 0, cx, cy, env.rng); // raw-type `PlaySound(19, .., 0)` — the 19 discriminator, no pitch draw
             } else {
                 (env.play_sound)(2, 8, cx, cy, env.rng);
             }
@@ -874,10 +885,15 @@ pub fn portal_color(color_index: i32) -> Color {
 /// (`TeleportPylonsSystem.cs:327-393`): the per-pylon-type colour
 /// (the `TeleportPylonType` byte enum, `TeleportPylonType.cs:3-17`),
 /// one type-43 dust (alpha 254, scale 0.5), velocity ×0.1 then
-/// Y −0.2. The float-ctor colour `new Color(r,g,b,1f)` multiplies by
-/// 255 and truncates (`(byte)(v*255)`); the Snow/Mushroom 1.2 blue
-/// clamps at 255 (XNA's float ctor clamps to [0,1] — the port clamps
-/// the same, the pylons render precedent).
+/// Y −0.2. The colour rides the float ctor `new Color(r,g,b,1f)`
+/// (`:390`); the XNA/FNA ctor (FNA `src/Color.cs`,
+/// `Color(float,float,float,float)`) is
+/// `(byte)MathHelper.Clamp(v * 255, 0, 255)` — scale, clamp to the
+/// byte range, truncating cast (NOT a [0,1] clamp on `v`). Clamping
+/// `v` before the ×255 is output-identical for every input: both
+/// saturate at the byte bounds and truncate. So Snow/Mushroom's
+/// `b = 1.2` (`:367`/`:372`) packs 255 (`1.2·255 = 306 → 255`) and
+/// `0.05 → 12`; the `byte` closure below keeps the proven clamp.
 ///
 /// DEPRECATED (FOLD-SOURCE — g11 research/116 §4): the surviving copy
 /// is g11's `teleport_dust.rs::pylon_spawn_in_world_dust` (the style-9
@@ -900,6 +916,8 @@ fn pylon_spawn_in_world_dust<R: DustRng + GoreRng>(
         8 => (0.7, 0.7, 0.7),           // Victory
         _ => (1.0, 1.0, 1.0),
     };
+    // Clamp-then-scale ≡ `(byte)MathHelper.Clamp(v * 255, 0, 255)` (the
+    // FNA float ctor's byte-bounds clamp; same output — see the doc).
     let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0) as u8;
     // `:390` — NewDust(TopLeft, W, H, 43, 0, 0, 254, color, 0.5).
     let idx = env.dust.new_dust(
