@@ -6,7 +6,7 @@
 //!   636, 24} (`TileID.cs:580`), `SpreadsCrimson` = {199, 662, 203, 234,
 //!   399, 401, 200, 352, 205, 201} (`:589`)
 //! - `Convert`'s tile map (`:55139-55205`): the Conversion.Stone set → the
-//!   crimstone 203 / the ebonstone 25, the jungle grass → 662/23, the grass
+//!   crimstone 203 / the ebonstone 25, the jungle grass → 662/661, the grass
 //!   → 199/23, the ice → 200/163, the sand → 234/112, the hardened sand →
 //!   399/398, the sandstone → 401/400; the walls: the stone → 192/3, the
 //!   dirt → 193/69 (the natural-wall slice of `WallID.Sets.Conversion`)
@@ -38,69 +38,38 @@ pub const SPREADS_CORRUPTION: [u16; 10] = [23, 661, 25, 112, 398, 400, 163, 32, 
 pub const SPREADS_CRIMSON: [u16; 10] = [199, 662, 203, 234, 399, 401, 200, 352, 205, 201];
 
 /// `Convert`'s tile map (`:55139-55205`): the source kind → the converted
-/// kind per the evil flavour.
+/// kind per the evil flavour. The else-if ladder is the source order of
+/// `case 1` (`WorldGen.cs:55299-55334`) / `case 4` (`:55138-55173`): the
+/// moss-or-stone set, jungle grass, grass, ice, sand, hardened sand,
+/// sandstone, thorn. Returns `None` for the target (`type != newType`).
 pub(crate) fn convert_tile(kind: u16, corruption: bool) -> Option<u16> {
-    Some(match (kind, corruption) {
-        // The grass family (the Conversion.Grass set: 2, 477, 60, 69...):
-        // the corrupt grass 23 / the crimson grass 199.
-        (2, c) => {
-            if c {
-                23
-            } else {
-                199
-            }
-        }
-        // The jungle grass (the Conversion.JungleGrass set): 23/662.
-        (60, c) => {
-            if c {
-                23
-            } else {
-                662
-            }
-        }
-        // The stone + the moss family (the Conversion.Stone set): the
-        // ebonstone 25 / the crimstone 203.
-        (1, c) => {
-            if c {
-                25
-            } else {
-                203
-            }
-        }
-        // The ice (the Conversion.Ice set): the purple 163 / the red 200.
-        (161, c) => {
-            if c {
-                163
-            } else {
-                200
-            }
-        }
-        // The sand: the ebonsand 112 / the crimsand 234.
-        (53, c) => {
-            if c {
-                112
-            } else {
-                234
-            }
-        }
-        // The hardened sand: 398/399.
-        (397, c) => {
-            if c {
-                398
-            } else {
-                399
-            }
-        }
-        // The sandstone: 400/401.
-        (396, c) => {
-            if c {
-                400
-            } else {
-                401
-            }
-        }
-        _ => return None,
-    })
+    let (stone, jungle, grass, ice, sand, hardened, sandstone, thorn) = if corruption {
+        (25, 661, 23, 163, 112, 398, 400, 32)
+    } else {
+        (203, 662, 199, 200, 234, 399, 401, 352)
+    };
+    if (crate::tiledata::SET_CONVERSION_MOSS.has(kind)
+        || crate::tiledata::SET_CONVERSION_STONE.has(kind))
+        && kind != stone
+    {
+        Some(stone)
+    } else if CONV_JUNGLE_GRASS.contains(&kind) && kind != jungle {
+        Some(jungle)
+    } else if CONV_GRASS.contains(&kind) && kind != grass {
+        Some(grass)
+    } else if crate::tiledata::SET_ICE.has(kind) && kind != ice {
+        Some(ice)
+    } else if crate::tiledata::SET_CONVERSION_SAND.has(kind) && kind != sand {
+        Some(sand)
+    } else if crate::tiledata::SET_CONVERSION_HARDENED_SAND.has(kind) && kind != hardened {
+        Some(hardened)
+    } else if crate::tiledata::SET_CONVERSION_SANDSTONE.has(kind) && kind != sandstone {
+        Some(sandstone)
+    } else if CONV_THORN.contains(&kind) && kind != thorn {
+        Some(thorn)
+    } else {
+        None
+    }
 }
 
 /// The natural-wall slice of `WallID.Sets.Conversion` (`:55090-55135`): the
@@ -159,50 +128,48 @@ pub enum ConversionFlavor {
     Hallow,
 }
 
-/// `WorldGen.Convert(i, j, conversionType, tiles: true, walls: false)`'s
-/// single-cell arm (`:55085-55140`): the flavor's tile/wall maps over the
+/// `WorldGen.Convert(i, j, conversionType, tiles: true, walls)`'s
+/// single-cell arm (`:55085-55260`): the flavor's tile/wall maps over the
 /// cell. The SpreadGrass arms call it with `walls: false`.
 pub fn convert_cell_flavor(world: &mut World, x: i32, y: i32, flavor: ConversionFlavor, walls: bool) {
+    // `:55087` — the InWorld(1) gate. `tiles` is always true for this
+    // wrapper, so the both-halves-off refusal cannot trigger.
+    if !in_world(world, x, y, 1) {
+        return;
+    }
     let (kind, wall) = match world.tile(x, y) {
         Some(t) => (t.kind, t.wall),
         None => return,
     };
-    if !world.tile(x, y).is_some_and(|t| t.active()) && wall == 0 {
+    let active = world.tile(x, y).is_some_and(|t| t.active());
+    if !active && wall == 0 {
         return;
     }
     match flavor {
         ConversionFlavor::Corruption | ConversionFlavor::Crimson => {
             let corruption = flavor == ConversionFlavor::Corruption;
-            if let Some(new_kind) = convert_tile(kind, corruption) {
-                if let Some(t) = world.tile_mut(x, y) {
-                    t.kind = new_kind;
-                    t.frame_x = 0;
-                    t.frame_y = 0;
-                }
-            }
+            // `:55101-55135`/`:55262-55296` — the wall chain, gated on
+            // `walls`; `Convert_ActuallyConvertWall` re-frames (`:56329`).
             if walls {
                 if let Some(new_wall) = convert_wall(wall, corruption) {
-                    if let Some(t) = world.tile_mut(x, y) {
-                        t.wall = new_wall;
+                    if wall != 0 && wall != new_wall {
+                        if let Some(t) = world.tile_mut(x, y) {
+                            t.wall = new_wall;
+                        }
+                        crate::framing::reframe_area(world, x, y, 1, false);
                     }
                 }
+            }
+            // `:55142-55173`/`:55303-55334` — the tile ladder through
+            // `Convert_ActuallyConvertTile` (`:56312-56327`): the active +
+            // different gate, the tree-above validity kill and the re-frame.
+            if let Some(new_kind) = convert_tile(kind, corruption) {
+                actually_convert_tile(world, x, y, kind, active, new_kind);
             }
         }
+        // `:55176-55260` — the real type-2 cell (not the GERunner map).
         ConversionFlavor::Hallow => {
-            if let Some(new_kind) = convert_tile_hallow(kind) {
-                if let Some(t) = world.tile_mut(x, y) {
-                    t.kind = new_kind;
-                    t.frame_x = 0;
-                    t.frame_y = 0;
-                }
-            }
-            if walls {
-                if let Some(new_wall) = convert_wall_hallow(wall) {
-                    if let Some(t) = world.tile_mut(x, y) {
-                        t.wall = new_wall;
-                    }
-                }
-            }
+            convert_hallow_cell_halves(world, x, y, true, walls);
         }
     }
 }
@@ -339,12 +306,10 @@ fn count_near_blocks_types(world: &World, i: i32, j: i32, radius: i32, cap: i32,
 ///
 /// Deviations: the C#'s `Main.rand` purge-pick draws (`:69693-69694`) ride
 /// the same stream as `genRand` under the SwapRandom (the port's single
-/// per-phase stream, the `update_growth` convention); the shared
-/// `convert_cell_flavor` approximation parks the type-2 hallow Convert's
-/// torch/golf/mud-adjacency arms (the `micro_surface.rs` precedent) and the
-/// shared `convert_tile` map has no moss/477/69 rows — the loops' draws
-/// stay verbatim, those kinds convert as no-ops until the shared map grows
-/// the rows.
+/// per-phase stream, the `update_growth` convention). The shared
+/// `convert_cell_flavor` routes the evil flavors through the full type-1/4
+/// ladder and the hallow flavor through the real type-2 cell
+/// (`convert_hallow_cell_halves`); the loops' gates and draws stay verbatim.
 pub fn hard_update_world(
     world: &mut World,
     x: i32,
@@ -1819,14 +1784,15 @@ pub fn convert_biome_cell(world: &mut World, x: i32, y: i32, conversion_type: u8
     let snow = CONV_SNOW.contains(&kind);
     let thorn = CONV_THORN.contains(&kind);
     // The frame-important read (`Main.tileFrameImportant[type]`) — the
-    // catch-all's gate. The port's `frame_important` vec carries the boot
-    // statics; an out-of-range kind reads false (the C# array is
-    // `TileID.Count`-long, so every u16 kind is in range there).
+    // catch-all's gate. The port's `frame_important` vec mirrors the boot
+    // statics; `World::new` starts it empty, so a missing entry falls back
+    // to the static boot truth instead of `false` (which would make the
+    // 15/19 catch-all convert every object while the vec is unpopulated).
     let important = world
         .frame_important
         .get(kind as usize)
         .copied()
-        .unwrap_or(false);
+        .unwrap_or_else(|| crate::tileobject::frame_important(kind));
     // The 15/19 catch-alls re-read the LIVE tile after the thorn arm: the
     // C#'s `theTile` is a `ref Tile`, so a thorn `KillTile` deactivates it
     // and `Convert_ActuallyConvertTile`'s `theTile.active()` gate then

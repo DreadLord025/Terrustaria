@@ -21,8 +21,11 @@
 //!   `biomes::tile_smooth_slope{,_one}` seams;
 //! * `Actions.SetTile` (`Actions.cs:203-236`) clears everything but
 //!   wiring/actuator (`Tile.Clear(~(Wiring|Actuator))`, `Tile.cs:744-790`) —
-//!   the wall does NOT survive; `Actions.ClearTile` keeps kind/wall/liquid
-//!   (`Tile.ClearTile`, `Tile.cs:123-128`) via `mini_biomes::clear_tile_keep`;
+//!   the wall does NOT survive and the world-side `extras` wall paint/Echo
+//!   coatings clear too (`ClearBlockPaintAndCoating`/`ClearWallPaintAndCoating`,
+//!   `Tile.cs:904-916`); `Actions.ClearTile` keeps kind/wall/liquid
+//!   (`Tile.ClearTile` + `ClearSlope`, `Tile.cs:123-134`) via
+//!   `mini_biomes::clear_tile_keep`;
 //! * `Modifiers.IsSolid` is `SolidOrSlopedTile` (`Modifiers.cs:561-571`) —
 //!   slopes/half-bricks pass;
 //! * the chambers' `OuterOutline`/`NotInShape` read the RECORDED `ShapeData`
@@ -34,10 +37,13 @@
 //! is unspecified — the port pins insertion order; the RNG-free outline chain
 //! is outcome-independent of it (a converted cell fails `OnlyTiles(53)` on
 //! any later visit), the larva Smooth chain is order-dependent in C# itself.
-//! The `SquareWallFrame`/`TileFrame` framing rides the post-pipeline seam
-//! (`desert.rs::cleanup_area` + `framing::reframe_area`).
+//! `Actions.PlaceWall`'s `WorldGen.SquareWallFrame` (self + four neighbours,
+//! `Actions.cs:536-547`) and the pit's per-cell `SquareWallFrame(x, j-1)/(x, j)`
+//! (`PitEntrance.cs:38-43`) run through `framing::reframe_walls_area`; the
+//! end-of-pass `desert.rs::cleanup_area` stays the C# `CleanupArea` reframe.
 
 use crate::tile::Tile;
+use crate::wiring::WireColor;
 use crate::world::World;
 use super::biomes::{solid_or_sloped, tile_smooth_slope, tile_smooth_slope_one};
 use super::desert::DesertGeom;
@@ -261,16 +267,49 @@ fn is_solid(world: &World, x: i32, y: i32) -> bool {
     world.tile(x, y).is_some_and(|t| t.active()) && solid_or_sloped(world, x, y)
 }
 
-/// `Tile.ClearEverything` (`Tile.cs:110-121`): every stored field zeroed.
-fn clear_everything(t: &mut Tile) {
-    t.kind = 0;
-    t.wall = 0;
-    t.liquid = 0;
-    t.flags = 0;
-    t.meta = 0;
-    t.frame_x = 0;
-    t.frame_y = 0;
-    t.wall_frame = 0;
+/// The `World`-side paint/coating storage that the C# keeps in the tile
+/// headers: `extras` bits 0x1F (wall paint), 0x20 (invisibleBlock), 0x40
+/// (invisibleWall) and 0x80 (fullbrightWall) — see
+/// `ClearBlockPaintAndCoating`/`ClearWallPaintAndCoating` (`Tile.cs:904-916`)
+/// and `wld/sections/tiles.rs:108-123,185-196`.
+fn clear_extras(world: &mut World, x: i32, y: i32) {
+    let idx = world.index(x, y);
+    world.set_extras_at(idx, 0);
+}
+
+/// `Tile.Clear(Wiring)` (`Tile.cs:778-784`): the four wire channels at a cell
+/// live in `bTileHeader`/`sTileHeader` in C#, in `World::wires` here.
+fn clear_wires(world: &mut World, x: i32, y: i32) {
+    for color in [
+        WireColor::Red,
+        WireColor::Blue,
+        WireColor::Green,
+        WireColor::Yellow,
+    ] {
+        world.wires.set(x, y, color, false);
+    }
+}
+
+/// `Tile.ClearEverything` (`Tile.cs:110-121`): every stored `Tile` field is
+/// zeroed, and the `World`-side storage the C# headers carry — wall paint,
+/// the Echo/Glow coatings (`extras`) and all four wires (`wires`) — clears
+/// with it.
+fn clear_everything(world: &mut World, x: i32, y: i32) {
+    {
+        let Some(t) = world.tile_mut(x, y) else {
+            return;
+        };
+        t.kind = 0;
+        t.wall = 0;
+        t.liquid = 0;
+        t.flags = 0;
+        t.meta = 0;
+        t.frame_x = 0;
+        t.frame_y = 0;
+        t.wall_frame = 0;
+    }
+    clear_extras(world, x, y);
+    clear_wires(world, x, y);
 }
 
 /// `Actions.SetTile` (`Actions.cs:203-236`, `setSelfFrames: false`): the
@@ -290,12 +329,34 @@ fn set_tile_action(t: &mut Tile, kind: u16) {
     t.frame_y = 0;
 }
 
-/// `Actions.PlaceWall` (`Actions.cs:524-549`): the wall write; the
-/// `SquareWallFrame` self + 4-neighbour calls ride the framing seam.
+/// `Actions.SetTile` with the `World`-side paint/coating clear: the mask's
+/// `TilePaint` + `WallPaint` arms (`Tile.cs:759-766`) wipe both the tile's
+/// `meta` paint (done by [`set_tile_action`]) and the `extras` wall paint/Echo
+/// coatings. Wiring + actuator/inActive survive, so `World::wires` is kept.
+fn set_tile_action_at(world: &mut World, x: i32, y: i32, kind: u16) {
+    {
+        let Some(t) = world.tile_mut(x, y) else {
+            return;
+        };
+        set_tile_action(t, kind);
+    }
+    clear_extras(world, x, y);
+}
+
+/// `Actions.PlaceWall` (`Actions.cs:524-549`): the wall write plus
+/// `WorldGen.SquareWallFrame(x, y)` and the four-neighbour calls
+/// (`:539-546`; default `neighbors = true`). Each `SquareWallFrame`
+/// (`WorldGen.cs:80198-80209`) is a 3×3 `reframe_walls_area` with a centre
+/// reset roll, so the call order matters for the framing stream.
 fn place_wall_action(world: &mut World, x: i32, y: i32, wall: u16) {
     if let Some(t) = world.tile_mut(x, y) {
         t.wall = wall;
     }
+    crate::framing::reframe_walls_area(world, x, y, 1, true);
+    crate::framing::reframe_walls_area(world, x + 1, y, 1, true);
+    crate::framing::reframe_walls_area(world, x - 1, y, 1, true);
+    crate::framing::reframe_walls_area(world, x, y - 1, 1, true);
+    crate::framing::reframe_walls_area(world, x, y + 1, 1, true);
 }
 
 /// `Modifiers.Expand(1)` (`Modifiers.cs:50-61`): the 3×3 box around the cell,
@@ -313,9 +374,7 @@ fn expand1(world: &mut World, x: i32, y: i32, mut f: impl FnMut(&mut World, i32,
 fn shaft_ring(world: &mut World, cx: i32, cy: i32) {
     circle(world, (cx, cy), 2, 3, |world, x, y| {
         if is_solid(world, x, y) {
-            if let Some(t) = world.tile_mut(x, y) {
-                set_tile_action(t, TILE_HARDENED_SAND);
-            }
+            set_tile_action_at(world, x, y, TILE_HARDENED_SAND);
             place_wall_action(world, x, y, WALL_SANDSTONE);
         }
     });
@@ -325,9 +384,7 @@ fn shaft_ring(world: &mut World, cx: i32, cy: i32) {
 /// (`AnthillEntrance.cs:27`, the Blotches-less variant).
 fn clear_solid_wall(world: &mut World, x: i32, y: i32) {
     if is_solid(world, x, y) {
-        if let Some(t) = world.tile_mut(x, y) {
-            clear_everything(t);
-        }
+        clear_everything(world, x, y);
         place_wall_action(world, x, y, WALL_SANDSTONE);
     }
 }
@@ -368,9 +425,7 @@ fn anthill_place_at(
         (0.0, -hole_radius as f64 * 1.5),
         hole_radius as f64 * 2.0,
         |world, x, y| {
-            if let Some(t) = world.tile_mut(x, y) {
-                set_tile_action(t, TILE_SAND);
-            }
+            set_tile_action_at(world, x, y, TILE_SAND);
             let rel = (x - origin.0, y - origin.1);
             if tail_seen.insert(rel) {
                 tail_cells.push(rel);
@@ -407,9 +462,7 @@ fn anthill_place_at(
                 circle(world, (cx, cy), hole_radius, 3, |world, x, y| {
                     let skip = world.tile(x, y).map(|t| t.wall == WALL_SANDSTONE).unwrap_or(false);
                     if !skip {
-                        if let Some(t) = world.tile_mut(x, y) {
-                            set_tile_action(t, TILE_SAND);
-                        }
+                        set_tile_action_at(world, x, y, TILE_SAND);
                     }
                 });
                 // `:43`: pair3 — Circle(hr-2,3) + PlaceWall(187).
@@ -473,9 +526,7 @@ fn larva_hole_place_at(
     let mut data: Vec<(i32, i32)> = Vec::new();
     let mut seen = std::collections::HashSet::new();
     let mut record = |world: &mut World, x: i32, y: i32| {
-        if let Some(t) = world.tile_mut(x, y) {
-            clear_everything(t);
-        }
+        clear_everything(world, x, y);
         let rel = (x - position.0, y - position.1);
         if seen.insert(rel) {
             data.push(rel);
@@ -559,9 +610,7 @@ fn chambers_place_at(
     let mut mouth_seen = std::collections::HashSet::new();
     circle(world, origin, 24, 12, |world, x, y| {
         blotched_gen_shared(world, rng, x, y, 2, &mut |world, bx, by| {
-            if let Some(t) = world.tile_mut(bx, by) {
-                set_tile_action(t, TILE_SAND);
-            }
+            set_tile_action_at(world, bx, by, TILE_SAND);
             let rel = (bx - origin.0, by - origin.1);
             if mouth_seen.insert(rel) {
                 mouth.push(rel);
@@ -592,9 +641,7 @@ fn chambers_place_at(
         circle(world, position, num6 / 2, 3, |world, x, y| {
             let (ox, oy) = (x + num5, y + num4);
             blotched_gen_shared(world, rng, ox, oy, 2, &mut |world, bx, by| {
-                if let Some(t) = world.tile_mut(bx, by) {
-                    clear_everything(t);
-                }
+                clear_everything(world, bx, by);
                 let rel = (bx - position.0, by - position.1);
                 if data_seen.insert(rel) {
                     data.push(rel);
@@ -650,9 +697,7 @@ fn chambers_place_at(
                     return;
                 }
                 blotched_gen_shared(world, rng, x, y, 2, &mut |world, bx, by| {
-                    if let Some(t) = world.tile_mut(bx, by) {
-                        clear_everything(t);
-                    }
+                    clear_everything(world, bx, by);
                     expand1(world, bx, by, |world, ex, ey| {
                         place_wall_action(world, ex, ey, WALL_SANDSTONE);
                         // OnlyTiles(53): active AND sand. The chain ENDS at
@@ -663,9 +708,7 @@ fn chambers_place_at(
                             .tile(ex, ey)
                             .is_some_and(|t| t.active() && t.kind == TILE_SAND);
                         if sand {
-                            if let Some(t) = world.tile_mut(ex, ey) {
-                                set_tile_action(t, TILE_HARDENED_SAND);
-                            }
+                            set_tile_action_at(world, ex, ey, TILE_HARDENED_SAND);
                         }
                     });
                 });
@@ -712,9 +755,7 @@ fn chambers_outline(
                     .tile(ex, ey)
                     .is_some_and(|t| t.active() && t.kind == TILE_SAND);
                 if sand {
-                    if let Some(t) = world.tile_mut(ex, ey) {
-                        set_tile_action(t, TILE_HARDENED_SAND);
-                    }
+                    set_tile_action_at(world, ex, ey, TILE_HARDENED_SAND);
                     place_wall_action(world, ex, ey, WALL_SANDSTONE);
                 }
             });
@@ -743,13 +784,17 @@ fn pit_place_at(world: &mut World, desc: &DesertGeom, position: (i32, i32), hole
             let num4 = (hole_radius_scale_at(num3) * hole_radius as f64) as i32;
             let x = i + position.0;
             if i.abs() < num4 {
-                if let Some(t) = world.tile_mut(x, j) {
-                    clear_everything(t);
-                }
+                clear_everything(world, x, j);
             } else if i.abs() < num4 + 3 && num3 > 0.35 {
-                // `:34`: ResetToType(397) — liquid cleared, wall survives.
-                if let Some(t) = world.tile_mut(x, j) {
-                    reset_to_type(t, TILE_HARDENED_SAND);
+                // `:34`: ResetToType(397) — liquid/headers cleared, wall
+                // survives; the sTileHeader/bTileHeader blanking also wipes
+                // the Echo/Glow coatings and wires.
+                if world.in_bounds(x, j) {
+                    if let Some(t) = world.tile_mut(x, j) {
+                        reset_to_type(t, TILE_HARDENED_SAND);
+                    }
+                    clear_extras(world, x, j);
+                    clear_wires(world, x, j);
                 }
             }
             let mut num5 = (i as f64 / hole_radius as f64).abs();
@@ -758,8 +803,11 @@ fn pit_place_at(world: &mut World, desc: &DesertGeom, position: (i32, i32), hole
                 if let Some(t) = world.tile_mut(x, j) {
                     t.wall = WALL_SANDSTONE;
                 }
-                // `WorldGen.SquareWallFrame` (`:41-42`) runs through the hive's
-                // cleanup reframe (`desert.rs::cleanup_area`).
+                // `:41-42`: the pit writes `Main.tile` directly, so it must
+                // `SquareWallFrame(x, j-1)` and `(x, j)` itself — the row
+                // above and the written cell, in that order.
+                crate::framing::reframe_walls_area(world, x, j - 1, 1, true);
+                crate::framing::reframe_walls_area(world, x, j, 1, true);
             }
             j += 1;
         }
@@ -771,9 +819,7 @@ fn pit_place_at(world: &mut World, desc: &DesertGeom, position: (i32, i32), hole
         let num6 = 10.min(num6 * num6);
         for l in 0..num6 {
             let (x, y) = (k + position.0, l + desc.surface.height(k + position.0));
-            if let Some(t) = world.tile_mut(x, y) {
-                clear_everything(t);
-            }
+            clear_everything(world, x, y);
         }
     }
 }

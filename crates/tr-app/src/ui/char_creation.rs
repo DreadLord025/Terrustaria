@@ -38,7 +38,7 @@ use super::in_rect;
 use super::panel;
 use super::push_whole;
 use super::sliders;
-use super::text::{border_string, hud_text, hud_text_width};
+use super::text::{border_string, draw_border_string, hud_text, hud_text_width, large_text_width, BorderFont};
 use super::uistate;
 use crate::assets;
 
@@ -3245,14 +3245,17 @@ pub fn hover_element_scrolled(
             // The voice row: prev/next are `UIImageButton`s (`:452-473`) and
             // play is a `UIColoredImageButton` (`:474-504`); all tick 12 on
             // `MouseOver` (`UIImageButton.cs:61`, `UIColoredImageButton.cs:95`).
-            if in_rect(mouse, l.voice_prev) {
-                return Some(350); // `UIImageButton.cs:61`
+            // `UIElement.GetElementAt` walks children from the end
+            // (`UIElement.cs:327-338`), so the last-appended play button owns
+            // the overlaps — test it first (append order: prev, next, play).
+            if in_rect(mouse, l.voice_button) {
+                return Some(352); // `UIColoredImageButton.cs:95`
             }
             if in_rect(mouse, l.voice_next) {
                 return Some(351); // `UIImageButton.cs:61`
             }
-            if in_rect(mouse, l.voice_button) {
-                return Some(352); // `UIColoredImageButton.cs:95`
+            if in_rect(mouse, l.voice_prev) {
+                return Some(350); // `UIImageButton.cs:61`
             }
         }
         MiddleMenu::Hsl { .. } => {
@@ -3362,14 +3365,17 @@ pub fn click_at_scrolled(
             // has no Height (`:505-517`), so its element rect is 0 px tall and
             // its `OnLeftMouseDown` can never fire; the bar below it only
             // drives the draw-side drag latches (`voice_pitch_update`).
-            if in_rect(mouse, l.voice_prev) {
-                return Click::VoicePrev; // `:461`
+            // `UIElement.GetElementAt` descends from the end of the child list
+            // (`UIElement.cs:327-338`); play is appended last (`:504`), so it
+            // wins both 13 px overlaps — reverse the append order here.
+            if in_rect(mouse, l.voice_button) {
+                return Click::VoicePlay; // `:503`
             }
             if in_rect(mouse, l.voice_next) {
                 return Click::VoiceNext; // `:472`
             }
-            if in_rect(mouse, l.voice_button) {
-                return Click::VoicePlay; // `:503`
+            if in_rect(mouse, l.voice_prev) {
+                return Click::VoicePrev; // `:461`
             }
         }
         // The HSL menu's rows drag in the draw pass; the hex panel and the
@@ -3462,6 +3468,16 @@ pub fn tooltip_for(hovered: HoverTarget) -> Option<String> {
 fn mouse_text_width(r: &SpriteRenderer, lookups: &assets::Lookups, text: &str) -> f32 {
     hud_text_width(r, lookups, text, 1.0)
 }
+
+/// `Utils.DrawBorderStringFourWay`'s four border passes at ±2 px
+/// (`Utils.cs:2468-2475`) — the hover tooltip's ring
+/// (`UICharacterCreation.cs:1992`), unlike `Utils.DrawBorderString`'s ±1.5.
+const TOOLTIP_FOUR_WAY: [[f32; 2]; 4] = [
+    [-2.0, 0.0],
+    [2.0, 0.0],
+    [0.0, -2.0],
+    [0.0, 2.0],
+];
 
 /// The `Utils.DrawSplicedPanel` base the creation buttons share
 /// (`UIClothStyleButton.cs:55-57`, `UIDifficultyButton.cs:56`,
@@ -3761,13 +3777,17 @@ pub fn draw(
     let create_hover = in_rect(mouse, l.create);
     let back_style = fat_style_for_hover_latch(&mut state.back_hovered_ever, back_hover);
     let create_style = fat_style_for_hover_latch(&mut state.create_hovered_ever, create_hover);
+    // These are `UITextPanel(..., large: true)` (`:1177,1190`), so their
+    // centred pen uses the Death-font width (`UITextPanel.cs:132` + `:98`), not
+    // the Mouse font. Measuring with the Mouse font shifted both labels right
+    // — the same `bug 14` `world_creation.rs` and `char_select.rs` fixed.
     uistate::draw_text_panel(
         r,
         lookups,
         l.back,
         &back_style,
         &crate::lang::text("UI.Back"),
-        mouse_text_width(r, lookups, &crate::lang::text("UI.Back")),
+        large_text_width(r, lookups, &crate::lang::text("UI.Back")),
         back_hover,
     );
     uistate::draw_text_panel(
@@ -3776,7 +3796,7 @@ pub fn draw(
         l.create,
         &create_style,
         &crate::lang::text("UI.Create"),
-        mouse_text_width(r, lookups, &crate::lang::text("UI.Create")),
+        large_text_width(r, lookups, &crate::lang::text("UI.Create")),
         create_hover,
     );
 
@@ -3792,7 +3812,21 @@ pub fn draw(
         if x > screen.x - w {
             x = screen.x - 460.0;
         }
-        border_string(r, lookups, x, y, [1.0; 4], &text);
+        // `DrawBorderStringFourWay` (±2 ring, `UICharacterCreation.cs:1992`),
+        // not `DrawBorderString`'s ±1.5. The source centre is the pulsing
+        // `Main.mouseTextColor`; that value reaches `draw()`'s caller in
+        // `flow.rs`, so the caller-owned pulse is tracked separately.
+        draw_border_string(
+            r,
+            lookups,
+            BorderFont::Ui,
+            x,
+            y,
+            1.0,
+            &TOOLTIP_FOUR_WAY,
+            [1.0; 4],
+            &text,
+        );
     }
     (voice_cues, highlight)
 }
@@ -3840,21 +3874,22 @@ fn hover_tooltip(l: &Layout, state: &CreationState, mouse: Vec2) -> Option<Strin
                 }
             }
             // W4-e10 — the voice row's tooltips (`:1924-1939`), in the C#'s
-            // last-match-wins order: pitch (aimed) < prev < next < play. The
-            // rects do not overlap, so the order only pins the seam.
+            // last-match-wins order: pitch (aimed) < prev < next < play. Play
+            // is tested first so it wins the overlaps where prev/next are
+            // painted over (`UIElement.cs:160-166`, `:327-338`).
             let (_, pitch_hit) = voice_pitch_rects(l.voice_pitch);
             let pitch_aimed = in_rect(mouse, pitch_hit) || state.pitch_grab;
             if pitch_aimed {
                 return tooltip_for(HoverTarget::VoicePitch); // `:1924-1927`
             }
-            if in_rect(mouse, l.voice_prev) {
-                return tooltip_for(HoverTarget::VoicePrev); // `:1928-1932`
+            if in_rect(mouse, l.voice_button) {
+                return tooltip_for(HoverTarget::VoicePlay); // `:1936-1939`
             }
             if in_rect(mouse, l.voice_next) {
                 return tooltip_for(HoverTarget::VoiceNext); // `:1933-1935`
             }
-            if in_rect(mouse, l.voice_button) {
-                return tooltip_for(HoverTarget::VoicePlay); // `:1936-1939`
+            if in_rect(mouse, l.voice_prev) {
+                return tooltip_for(HoverTarget::VoicePrev); // `:1928-1932`
             }
         }
         _ => {}
@@ -4184,7 +4219,10 @@ fn draw_hairstyles_menu(
     } else {
         0.85
     };
-    panel::draw_scrollbar_handle_alpha(
+    // `UICharacterCreation.cs:274` constructs `new UIScrollbar()` with no
+    // theme -> the default **Blue** `"Images/UI/Scrollbar"` track
+    // (`UIScrollbar.cs:56-66`), not the Cyan `Scrollbar2` sheet.
+    panel::draw_scrollbar_themed(
         r,
         lookups,
         l.hair_scrollbar,
@@ -4192,6 +4230,7 @@ fn draw_hairstyles_menu(
         hair_scroll_max(l),
         state.hair_scroll,
         false,
+        lookups.ui_scrollbar_blue,
         alpha,
     );
     hover_edge

@@ -1208,28 +1208,34 @@ pub fn draw_form(
     // hovered option's description lands in the strip; leaving every option
     // restores the default key.
     let mut hovered: Option<HoveredOption> = None;
-    if crate::ui::in_rect(mouse, scrolled(items[3], state.scroll)) {
-        for i in 0..PUBLICITY_OPTIONS.len() {
-            if crate::ui::in_rect(mouse, publicity_rect(scrolled(items[3], state.scroll), i))
-            {
-                hovered = Some(HoveredOption::Publicity(i));
+    // `UIElement.GetElementAt` descends through the `_uiListRect` container and
+    // stops at the `UIList`, so a pointer outside the list (e.g. the overlap
+    // band above it while scrolled) can select no row
+    // (`UIElement.cs:324-352`, `AWorkshopPublishInfoState.cs:307-315`).
+    if crate::ui::in_rect(mouse, list) {
+        if crate::ui::in_rect(mouse, scrolled(items[3], state.scroll)) {
+            for i in 0..PUBLICITY_OPTIONS.len() {
+                if crate::ui::in_rect(mouse, publicity_rect(scrolled(items[3], state.scroll), i))
+                {
+                    hovered = Some(HoveredOption::Publicity(i));
+                }
             }
-        }
-    } else if crate::ui::in_rect(mouse, scrolled(items[4], state.scroll)) {
-        for i in 0..state.tags.len() {
-            if crate::ui::in_rect(
-                mouse,
-                tag_rect(scrolled(items[4], state.scroll), state.tags.len(), i),
-            ) {
-                hovered = Some(HoveredOption::Tag(i));
+        } else if crate::ui::in_rect(mouse, scrolled(items[4], state.scroll)) {
+            for i in 0..state.tags.len() {
+                if crate::ui::in_rect(
+                    mouse,
+                    tag_rect(scrolled(items[4], state.scroll), state.tags.len(), i),
+                ) {
+                    hovered = Some(HoveredOption::Tag(i));
+                }
             }
-        }
-    } else {
-        let (_, plate) = preview_parts(scrolled(items[2], state.scroll));
-        if crate::ui::in_rect(mouse, plate) {
-            hovered = Some(HoveredOption::PreviewPlate);
-        } else if crate::ui::in_rect(mouse, scrolled(items[1], state.scroll)) {
-            hovered = Some(HoveredOption::SteamDisclaimer);
+        } else {
+            let (_, plate) = preview_parts(scrolled(items[2], state.scroll));
+            if crate::ui::in_rect(mouse, plate) {
+                hovered = Some(HoveredOption::PreviewPlate);
+            } else if crate::ui::in_rect(mouse, scrolled(items[1], state.scroll)) {
+                hovered = Some(HoveredOption::SteamDisclaimer);
+            }
         }
     }
     match hovered {
@@ -1322,14 +1328,17 @@ pub fn draw_form(
                 let ty = plate[1] + (plate[3] - lh) * 0.5 - 2.0;
                 text::hud_text(r, lookups, plate[0] + 10.0, ty, 1.0, [1.0; 4], &title);
                 let empty = crate::lang::text("Workshop.PreviewImagePathEmpty");
-                let contents = state
-                    .preview_plate_contents()
-                    .unwrap_or_else(|| empty.clone());
-                let value_color = if state.preview_plate_contents().is_some() {
+                // `SetContents` treats `IsNullOrEmpty` as empty
+                // (`UICharacterNameButton.cs:85-98`): a prettified path of ""
+                // (a trailing separator) shows the gray placeholder, not a
+                // blank white value.
+                let contents = state.preview_plate_contents().filter(|s| !s.is_empty());
+                let value_color = if contents.is_some() {
                     [255, 255, 255, 255]
                 } else {
                     [128, 128, 128, 255]
                 };
+                let contents = contents.unwrap_or(empty);
                 text::hud_text(
                     r,
                     lookups,

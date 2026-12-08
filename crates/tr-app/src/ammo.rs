@@ -34,9 +34,10 @@
 //! be reached — and are deliberately not ported.
 //!
 //! [`resolve_projectile`] owns the AMMO side of the stat fuse: `AmmoShot.speed`
-//! is fused from the weapon's own `shootSpeed`, while `damage` and `knock_back`
-//! are the ammo's own contributions (the vanilla's `Damage`/`KnockBack` start at
-//! the weapon's own values, which the caller keeps). Two consequences the wire
+//! is fused from the weapon's own `shootSpeed`, while `damage` (the raw `num`,
+//! before `GetWeaponDamageMultiplier(item)`, which the caller applies) and
+//! `knock_back` are the ammo's own inputs (the vanilla's `Damage`/`KnockBack`
+//! start at the weapon's own values, which the caller keeps). Two consequences the wire
 //! (Phase 4) must carry: the Nanite-bullet arm's `Damage = (int)(Damage * 1.25f)`
 //! scales the FUSED damage, so it lives at the wire's fuse site ONLY — the
 //! resolver returns the unscaled `num` (S1-P-i15 / i03 census A1: scaling both
@@ -595,11 +596,14 @@ impl AmmoCycling {
 #[allow(dead_code)] // Phase 4's shooter wire consumes the resolver
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AmmoShot {
-    /// The C#'s `projToShoot` after the whole chain.
+    /// The C#'s `projToShoot` as `PickAmmo` leaves it (`Player.cs:53458-53568`)
+    /// — BEFORE `ItemCheck_Shoot`'s post-pick high-velocity 14→242 override
+    /// (`:47107-47118`), which the launch applies (S1-P-i18).
     pub projectile: u16,
-    /// The AMMO-side damage contribution (`Damage += (int)(num * multiplier)`,
-    /// `Player.cs:53552-53555`) — the weapon's own damage stays the caller's, it
-    /// is not a parameter here.
+    /// The AMMO-side damage contribution's raw base: the C#'s `num` BEFORE
+    /// `GetWeaponDamageMultiplier(item)` (`Player.cs:53552-53554`). The caller
+    /// applies the PICKED AMMO item's multiplier, `(int)(num * multiplier)`; the
+    /// weapon's own damage stays the caller's, it is not a parameter here.
     pub damage: i32,
     /// `speed += item.shootSpeed` (`Player.cs:53542`) starting from the weapon's
     /// own `shootSpeed`, through the magicQuiver ×1.1 and the archery ×1.2/cap-20
@@ -715,16 +719,6 @@ pub fn resolve_projectile(
     if flags.has_molten_quiver && proj == 1 {
         proj = 2;
         num += 2;
-    }
-    // S1-P-i18 — `Player.cs:47107-47118`: the three high-velocity weapons
-    // (1254 Sniper Rifle, 1255 Venus Magnum, 1265 Uzi) convert the musket
-    // ball's default projectile 14 into the High Velocity Bullet 242. In the
-    // C# this runs in `ItemCheck_Shoot` AFTER `PickAmmo` returns; the port
-    // folds it into the resolver's tail (the pair resolution is the same
-    // `projToShoot` local). Only the 14 default converts — a special bullet's
-    // own `shoot` already replaced it (`:53491-53494`).
-    if (weapon == 1254 || weapon == 1255 || weapon == 1265) && proj == 14 {
-        proj = 242;
     }
     // The stat fuse, `:53542-53568`.
     let mut speed = weapon_shoot_speed + ammo_shoot_speed;

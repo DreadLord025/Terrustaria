@@ -1727,8 +1727,10 @@ fn place_doors(
                 t.kind = brick;
                 t.flags |= FLAG_ACTIVE;
             }
+            // `DungeonGlobalDoors.cs:177-217`: every flank clear is gated on
+            // `WorldGen.CanKillTile` (which also runs the `active()` test).
             for dx in [-2i32, -1, 1, 2] {
-                if active(world, num16 + dx, num19) {
+                if crate::edit::can_kill_tile(world, num16 + dx, num19, |_, _| false) {
                     let i = world.index(num16 + dx, num19);
                     world.tiles[i] = Tile::default();
                     world.tiles[i].wall = wall;
@@ -2198,13 +2200,15 @@ fn chandelier_style_for_colour(colour: DungeonColor) -> i32 {
     }
 }
 
-/// The accumulated `data.dungeonBounds` — the union of every generated room's
-/// `OuterBounds` and every hall's `Bounds`, i.e. the outer brick boxes
-/// (`LegacyDungeonHall.cs:598-605`, `LegacyDungeonRoom.cs:160-168`). The C#
-/// `DungeonBounds` starts empty and every hall/room step calls
-/// `UpdateBounds(num15, num17, num16, num18)`; the room arm subtracts one from
-/// its max corners (`num8 - 1`, `num10 - 1`), which the walk records already
-/// carry. Returns `None` only when the walk produced no records (degenerate).
+/// The accumulated `data.dungeonBounds` from the generated records — the union
+/// of every room's `OuterBounds` and every hall's `Bounds`, i.e. the outer
+/// brick boxes (`LegacyDungeonHall.cs:598-605`, `LegacyDungeonRoom.cs:160-168`).
+/// The C# `DungeonBounds` starts empty and every hall/room step calls
+/// `UpdateBounds(...)`; the room arm subtracts one from its max corners
+/// (`num8 - 1`, `num10 - 1`), which the walk records already carry. The
+/// entrance-hall shell rects are unioned by the caller (see
+/// [`generate_dungeon`], `LegacyEntranceDungeonHall.cs:146`). Returns `None`
+/// only when the walk produced no records (degenerate).
 ///
 /// D3: this is the rectangle the feature passes sample and MUST NOT be
 /// re-derived from the painted cells — the old `DungeonFootprint::scan`
@@ -2392,6 +2396,9 @@ pub fn generate_dungeon(world: &mut World, x0: i32, surface_y: i32, r: &mut Hall
     let mut amount_passed = dist;
     let mut created_on_surface = drunk || no_surface;
     let mut current = (gen_x as f64, gen_y as f64);
+    // `LegacyEntranceDungeonHall.cs:146` — every entrance-hall step unions its
+    // shell rect into the shared `data.dungeonBounds` (see B12).
+    let mut entrance_bounds: Option<(i32, i32, i32, i32)> = None;
     let mut tries = 100;
     while !created_on_surface {
         tries -= 1;
@@ -2409,6 +2416,7 @@ pub fn generate_dungeon(world: &mut World, x0: i32, surface_y: i32, r: &mut Hall
             cracked,
             wall,
             world.height,
+            &mut entrance_bounds,
             r,
         );
         current = end;
@@ -2457,16 +2465,32 @@ pub fn generate_dungeon(world: &mut World, x0: i32, surface_y: i32, r: &mut Hall
     // nothing, but the pass still runs before the feature tail).
     let (doors, platforms) = calculate_platforms_and_doors(world, &rooms, &halls);
     // `MakeDungeon`'s feature tail (`:477-505`).
-    // `data.dungeonBounds` is the union of the generated rooms' `OuterBounds`
-    // and halls' `Bounds` — the *outer brick boxes*, updated per walk step
-    // (`LegacyDungeonHall.cs:598-605`, `LegacyDungeonRoom.cs:160-168`) — and
+    // `data.dungeonBounds` is the union of the generated rooms' `OuterBounds`,
+    // the halls' `Bounds` and the entrance-hall steps' shell rects — the
+    // *outer brick boxes*, updated per walk step (`LegacyDungeonHall.cs:598-605`,
+    // `LegacyDungeonRoom.cs:160-168`, `LegacyEntranceDungeonHall.cs:146`) — and
     // `DungeonCrawler.cs:493` inflates it by 25 before the Lights/Traps/
     // Furniture/Paintings/Banners pass. It is NOT a scan of the painted
     // walls: `DungeonFootprint::scan` used to re-derive a tighter rectangle
     // from `wall == wall` cells, which shifted *every* feature coordinate
     // even on an identical stream (D3). Carry the accumulated outer-box union
     // out directly; the feature passes sample `Next(Left, Right)` on it.
-    let fp = accumulated_dungeon_bounds(&rooms, &halls, wall, cracked, world);
+    let fp = accumulated_dungeon_bounds(&rooms, &halls, wall, cracked, world).map(|mut fp| {
+        // `LegacyEntranceDungeonHall.cs:146` — the entrance-hall step rects
+        // union into the same `data.dungeonBounds`.
+        if let Some((x0, y0, x1, y1)) = entrance_bounds {
+            fp.left = fp.left.min(x0);
+            fp.top = fp.top.min(y0);
+            fp.right = fp.right.max(x1);
+            fp.bottom = fp.bottom.max(y1);
+        }
+        // `DungeonCrawler.cs:455-458` — `surfaceIsInSpace` pins the top of
+        // the shared bounds at 25 (before the `:493` Inflate(25)).
+        if surface_is_in_space {
+            fp.top = 25;
+        }
+        fp
+    });
     let entrance = Some((
         anchor_x - 3,
         anchor_y - 8,
@@ -2742,11 +2766,14 @@ fn fill_brick(
 ///
 /// The port's deviations (recorded in ANALYSIS "Dungeon entrance halls"):
 /// the room-protection bookkeeping (`DungeonUtils.GetHighestProtectionTypeFromPoint`
-/// — the port has no room/protection records), the platform data list
-/// (`dungeonData.dungeonPlatformData` — no port store), the bounds tracker
-/// (`dungeonData.dungeonBounds`), the `Override*` settings arms (their only
-/// caller is the precalculated wrapper below, which sets `OverrideSteps`),
-/// and the DualDungeon `CrackedBrickChance = 0` (no dual-dungeon world).
+/// — the port has no room/protection records, so the existing-dungeon-wall test
+/// and [`hall_can_place_tile`] stand in for the `flag2/3/4` protection arms), the
+/// platform data list (`dungeonData.dungeonPlatformData` — no port store), the
+/// `Override*` settings arms (their only caller is the precalculated wrapper
+/// below, which sets `OverrideSteps`), and the DualDungeon
+/// `CrackedBrickChance = 0` (no dual-dungeon world). The shared
+/// `dungeonBounds` tracker IS carried: every step unions its shell rect into
+/// `bounds` (`:146`).
 fn generate_entrance_hall(
     world: &mut World,
     from: (f64, f64),
@@ -2756,26 +2783,34 @@ fn generate_entrance_hall(
     cracked: u16,
     wall: u16,
     max_y: i32,
+    bounds: &mut Option<(i32, i32, i32, i32)>,
     r: &mut HallSeed,
 ) {
-    // `LegacyEntranceDungeonHall.cs:33`/`:38`: the per-hall seed ALWAYS draws
-    // `Next(5, 9)` (the strength) and `Next(10, 30)` (the steps) before the
-    // `calculated` override. The override then uses `base.Steps` (the
-    // `ceil(distance)` the caller passes) and this `Next(5, 9)` is the
-    // strength (`base.Strength` from `CalculateHall`).
-    let strength = r.range(5, 9);
+    // `LegacyEntranceDungeonHall.cs:33`/`:38`: the per-hall `UnifiedRandom`
+    // ALWAYS draws `Next(5, 9)` (the strength) and `Next(10, 30)` (the steps)
+    // before the `calculated` override at `:89-96`. The override only replaces
+    // the *values* (`base.Strength`/`base.Steps`) with the `CalculateHall`
+    // results, which came from the same two draws on the same seed.
+    let strength = r.range(5, 9) as i32;
     let _drawn_steps = r.range(10, 30);
-    let strength = strength as i32;
+    // `:39-61`: the direction preamble is unconditional too — the `:92`
+    // `vector2D2 = (EndPosition - StartPosition).SafeNormalize(UnitX)` override
+    // replaces the vector, not the draws. Consume them in C# order so the
+    // per-step jitter stream starts at the right offset.
+    if r.next(3) != 0 {
+        let _ = r.range(0, 200);
+    } else if r.next(3) == 0 {
+        let _ = r.range(50, 76);
+    } else if r.next(6) == 0 {
+    }
     // `(EndPosition - StartPosition).SafeNormalize(Vector2D.UnitX)` — a zero
     // vector keeps the C#'s fallback of the unit X.
     let (vx, vy) = (to.0 - from.0, to.1 - from.1);
     let len = (vx * vx + vy * vy).sqrt();
     let (mut dx, mut dy) = if len > 0.0 { (vx / len, vy / len) } else { (1.0, 0.0) };
     // The precalculated arm's direction IS the normalized start->end vector
-    // (:90's `(EndPosition - StartPosition).SafeNormalize(UnitX)`): the
-    // slant rolls, the `num3` direction pick and the skewed/drunk clamps
-    // (:43-79) belong to the UN-precalculated path, which this port does not
-    // walk (the precalculated wrapper is the only caller).
+    // (`:92`); the `:50-61` draws above are still consumed unconditionally
+    // even though the override discards the resulting vector.
     let _ = &mut dy;
     let underworld = max_y - 220;
     let (mut px, mut py) = from;
@@ -2792,41 +2827,58 @@ fn generate_entrance_hall(
         let bx1 = (px + n + 4.0 + r.next(6) as f64).min((world.width - 31) as f64) as i32;
         let by0 = (py - n - 4.0).max(30.0) as i32;
         let by1 = (py + n + 4.0 + r.next(6) as f64).min((world.height - 31) as f64) as i32;
-        // The brick writes (:171-186): the liquid clear + the brick type
-        // write over the whole shell rect (the C#'s CanPlaceTileAt gate —
-        // the port's `fill_brick` underworld band sits the cracked-brick
-        // arms, so the shells write brick directly here).
-        for k in bx0..=bx1 {
-            for l in by0..=by1 {
+        // `:144-148` — the shared `dungeonBounds.UpdateBounds(num9, num11,
+        // num10, num12)` on every step (`base.Processed` false on the first run).
+        union_rect(bounds, (bx0, by0, bx1, by1));
+        // The brick writes (`:166-186`): half-open loops; the C#
+        // `CanPlaceTileAt` gate decides whether the cell is repainted.
+        // `ChangeTileType(resetTile: true)` is a full `ClearEverything`
+        // (slope/half-brick/paint and wall), which the inner wall rect refills.
+        for k in bx0..bx1 {
+            for l in by0..by1 {
+                let can_place = hall_can_place_tile(world, k, l, brick, cracked);
                 let Some(t) = world.tile_mut(k, l) else { continue };
                 t.liquid = 0;
-                t.kind = brick;
-                t.flags |= crate::tile::FLAG_ACTIVE;
-                t.set_paint(0);
+                if can_place {
+                    t.set_paint(0);
+                    change_tile_type(t, brick, true);
+                }
             }
         }
-        // The wall writes over the shell's inner rect (:188-201). The C#'s
-        //  wall-paint clear rides the port's extras map,
-        // which the dungeon never writes — the clear is a no-op here.
-        for m in (bx0 + 1)..=(bx1 - 1) {
-            for n2 in (by0 + 1)..=(by1 - 1) {
+        // The wall writes over the shell's inner rect (`:188-205`): half-open,
+        // and a cell whose wall is already a dungeon wall keeps it (the C#
+        // `flag3` arm; the port has no per-room protection records, so the
+        // existing-wall test stands in for the `Walls`-protection check).
+        for m in (bx0 + 1)..(bx1 - 1) {
+            for n2 in (by0 + 1)..(by1 - 1) {
                 let Some(t) = world.tile_mut(m, n2) else { continue };
-                t.wall = wall;
+                if !super::dungeon_features::is_dungeon_wall(t.wall) {
+                    t.wall = wall;
+                }
             }
         }
-        // The interior carve rect with the ±1/2 bump (:218-231) at the ratio
-        // (0.5) — the ClearTile + the wall write.
+        // The interior carve rect with the ±1/2 bump (`:218-254`) at the ratio
+        // (0.5): half-open loops, `ClearTile` (active/inactive/slope/half-brick
+        // only — kind/wall/frames/liquid survive) then the wall write unless
+        // the cell already had a dungeon wall (the `flag4` `Walls`-protection
+        // arm, approximated as in the wall rect above).
         let bump = if r.next(strength as u32) == 0 { r.range(1, 3) as f64 } else { 0.0 };
         let rw = n * HALL_INTERIOR_TO_EXTERIOR_RATIO;
         let ix0 = (px - rw - bump).max(30.0) as i32;
         let ix1 = (px + rw + bump).min((world.width - 31) as f64) as i32;
         let iy0 = (py - rw - bump).max(30.0) as i32;
         let iy1 = (py + rw + bump).min((world.height - 31) as f64) as i32;
-        for x in ix0..=ix1 {
-            for y in iy0..=iy1 {
+        for x in ix0..ix1 {
+            for y in iy0..iy1 {
                 let Some(t) = world.tile_mut(x, y) else { continue };
-                *t = Tile::default();
-                t.wall = wall;
+                let keep_wall = super::dungeon_features::is_dungeon_wall(t.wall);
+                t.flags &= !(crate::tile::FLAG_ACTIVE
+                    | crate::tile::FLAG_INACTIVE
+                    | crate::tile::FLAG_HALF_BRICK);
+                t.set_slope(0);
+                if !keep_wall {
+                    t.wall = wall;
+                }
             }
         }
         let _ = underworld;
@@ -2860,6 +2912,7 @@ fn walk_entrance_hall(
     cracked: u16,
     wall: u16,
     max_y: i32,
+    bounds: &mut Option<(i32, i32, i32, i32)>,
     gen_rand: &mut HallSeed,
 ) -> ((f64, f64), bool) {
     let mut num = gen_rand.range(10, 30) as i32;
@@ -2888,6 +2941,7 @@ fn walk_entrance_hall(
         cracked,
         wall,
         max_y,
+        bounds,
         &mut hall,
     );
     *amount_passed -= num;
@@ -3276,6 +3330,7 @@ mod tests {
             481,
             7,
             h,
+            &mut None,
             &mut r,
         );
         // The budget spent exactly the walk's distance: the first hall's
@@ -3315,6 +3370,7 @@ mod tests {
             481,
             7,
             h,
+            &mut None,
             &mut r,
         );
         assert_eq!(amount, 0);
@@ -3604,6 +3660,7 @@ mod tests {
             481,
             7,
             500,
+            &mut None,
             &mut pass,
         );
         assert_eq!(amount, 0);

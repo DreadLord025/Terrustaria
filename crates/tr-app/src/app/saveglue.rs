@@ -337,6 +337,11 @@ impl App {
             // same stream as the world itself — a u32 count, then per chest the
             // anchor, the name and the slots, an unwritten `itemType`/`prefix`
             // pair standing in for an air (`stack == 0`) slot.
+            // `SaveChests`'s first pass (`WorldFile.cs:1609-1642`): a chest
+            // whose anchor cells are no longer all active container tiles is
+            // destroyed *before* the write — the same pre-pass the `.wld` path
+            // runs in `wld_sections`, so both formats agree.
+            crate::chest::destroy_invalid_anchors(&mut self.world_chests, &self.world);
             let mut chests: Vec<ChestRecord> = Vec::with_capacity(self.world_chests.len());
             for (idx, chest) in self.world_chests.iter().enumerate() {
                 // The C# walks the whole `Main.chest` array and skips the null
@@ -425,11 +430,16 @@ impl App {
             let npcs: Vec<save::NpcRecord> = self
                 .npcs
                 .iter()
-                // W4-g10 lane 3: `SaveNPCs:1717`'s `active && townNPC &&
-                // type != 368` filter — the town pets write `townNPC = true`
-                // too, so they ride the town block (the resident-only filter
-                // would drop them; the C# saves every townNPC).
-                .filter(|n| n.kind.is_town_resident() || n.kind.is_town_pet())
+                // `SaveNPCs:1717`'s `active && townNPC && type != 368` filter.
+                // `is_town_npc_flag` is the `townNPC` set (the pets included,
+                // the Skeleton Merchant excluded); the Travelling Merchant
+                // (368) is the one town kind the vanilla never persists, so it
+                // is dropped exactly as the `.wld` writer (`npc::to_wld`) does.
+                // OldMan (37) and Pirate (229) are town kinds and stay.
+                .filter(|n| {
+                    n.kind.is_town_npc_flag()
+                        && n.kind != crate::npc::NpcKind::TravellingMerchant
+                })
                 .map(|n| save::NpcRecord {
                     kind: n.kind.to_u16(),
                     given_name: n.given_name.clone(),
@@ -599,7 +609,16 @@ impl App {
         // The existing file's stats/inventory halves are preserved (the
         // port's writer is the created-character one); only the
         // research/powers fields are refreshed from the live state.
-        let mut file = crate::player_file::read_player_file(&path)
+        let read = crate::player_file::read_player_file(&path);
+        if let Err(e) = &read {
+            // The C# serialises the already-loaded `Player` and never re-reads
+            // the file (`Player.cs:54717-54748`), so a re-read failure is not a
+            // vanilla path. `write_player_file` keeps the old bytes as `.bak`,
+            // but a silent `Default` fallback would still replace a
+            // corrupt-but-present character; surface the failure.
+            log::warn!("could not re-read {} before saving: {e}", path.display());
+        }
+        let mut file = read
             .map(|f| crate::player_file::PlayerFileWrite {
                 // W4-f44 SEAL: the whole read `.plr` rides the re-save so the
                 // full codec's fields (banks, buffs, spawn points, temp slots,

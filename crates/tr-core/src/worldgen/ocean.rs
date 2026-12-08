@@ -407,13 +407,17 @@ pub(crate) fn beaches(world: &mut World, gv: &mut GenVars, rng: &mut Rng) {
 
 /// `Tile.ResetToType` (`Tile.cs:249-259`): liquid 0, `sTileHeader = 32` (the
 /// active bit alone — the liquid amount/type and the slope bits in
-/// `sTileHeader` all clear), the paint/colored headers 0, frames 0, type set.
+/// `sTileHeader` all clear), the paint/colored headers 0, `bTileHeader2`/
+/// `bTileHeader3` 0 (the wall frame, `Tile.cs:454-462`), frames 0, type set.
+/// The `World`-side paint/coatings/wires (`extras`, `wires`) are not reachable
+/// from a bare `Tile`; callers that own the `World` clear them alongside.
 pub(crate) fn reset_to_type(t: &mut Tile, kind: u16) {
     t.liquid = 0;
     t.flags = FLAG_ACTIVE;
     t.meta = 0;
     t.frame_x = 0;
     t.frame_y = 0;
+    t.wall_frame = 0;
     t.kind = kind;
 }
 
