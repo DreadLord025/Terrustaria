@@ -951,11 +951,18 @@ pub fn step_down(
                     num9 += 8.0;
                 }
                 let ry = j as f32 * TILE_PX - 17.0;
-                if i as f32 * TILE_PX < pos[0] + width
-                    && i as f32 * TILE_PX + TILE_PX > pos[0]
-                    && ry < pos[1] + height
-                    && ry + TILE_PX > pos[1]
-                    && num9 < num5
+                // `:3606` — `Utils.FloatIntersect(...)`; inclusive, so a body
+                // flush against the tile edge still counts.
+                if float_intersect(
+                    i as f32 * TILE_PX,
+                    ry,
+                    TILE_PX,
+                    TILE_PX,
+                    pos[0],
+                    pos[1],
+                    width,
+                    height,
+                ) && num9 < num5
                 {
                     num5 = num9;
                 }
