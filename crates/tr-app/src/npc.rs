@@ -22691,8 +22691,11 @@ impl Npc {
     /// (`NPC.cs:19960-20801`). The state: `ai[0]` the phase (0 the hover,
     /// 1/2 the spins, 3 the final), `ai[1]` the sub-state, `ai[2]` the
     /// timer, `ai[3]` the dash/servant counter. The expert-mode and
-    /// `getGoodWorld` branches are out (the port has neither difficulty
-    /// flag) вЂ” the classic path is verbatim, the skips carry the C# cites.
+    /// `getGoodWorld` arms wired here are the spin threshold, the servant
+    /// cadence and the dash speeds (`eoc_fight::{enters_spin_phase,
+    /// servant_due_for, dash_velocity_for}`); the rest of the expert
+    /// sub-state (rage `ai[1]`=3/4/5, the hover accel and the chain
+    /// timers) stays classic.
     /// The movement integrates directly (`noTileCollide` + `noGravity`).
     ///
     /// W4-d22 (RNG census): the machine draws on the caller's `UpdateNPCs`
@@ -22715,6 +22718,13 @@ impl Npc {
         let (w, h) = self.size();
         let (pcx, pcy) = player.center();
         let dead = player.hp <= 0;
+        // `Main.expertMode` вЂ” the port's player mirror; `Main.getGoodWorld`
+        // вЂ” `SeedFlags::FOR_THE_WORTHY` (the `npc_ai_style55` convention).
+        // They feed the helpers' expert/goodWorld arms (`eoc_fight`).
+        let expert = player.buffs.expert_mode;
+        let good_world = world
+            .seeds
+            .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
         // `:19977-19980` вЂ” the target re-pick when unset/dead/inactive.
         // The port's single session player is always slot 0; the C#'s
         // TargetClosest scan picks it (the S1-D-3p candidate seam).
@@ -22833,7 +22843,7 @@ impl Npc {
                     self.net_update = true;
                 } else if (self.y + h < player.y && num14 < 500.0) && !dead {
                     self.ai[3] += 1.0;
-                    if crate::eoc_fight::servant_due(self.ai[3], false) {
+                    if crate::eoc_fight::servant_due_for(self.ai[3], expert, good_world) {
                         // The servant burst (the `NPC.NewNPC(..., 5)` arm).
                         self.ai[3] = 0.0;
                         self.rotation = num6;
@@ -22873,10 +22883,13 @@ impl Npc {
                 self.rotation = num6;
                 let cx = self.x + w * 0.5;
                 let cy = self.y + h * 0.5;
-                let (vx, vy) = crate::eoc_fight::dash_velocity(
+                let (vx, vy) = crate::eoc_fight::dash_velocity_for(
                     (cx, cy),
                     (pcx, pcy),
                     crate::eoc_fight::PHASE_HOVER,
+                    expert,
+                    good_world,
+                    0.0,
                 );
                 self.vx = vx;
                 self.vy = vy;
@@ -22909,7 +22922,7 @@ impl Npc {
                     }
                 }
             }
-            if crate::eoc_fight::enters_spin_phase(self.hp, self.max_hp, false) {
+            if crate::eoc_fight::enters_spin_phase(self.hp, self.max_hp, expert) {
                 self.ai[0] = 1.0;
                 self.ai[1] = 0.0;
                 self.ai[2] = 0.0;
@@ -23093,10 +23106,13 @@ impl Npc {
             self.rotation = num6;
             let cx = self.x + w * 0.5;
             let cy = self.y + h * 0.5;
-            let (vx, vy) = crate::eoc_fight::dash_velocity(
+            let (vx, vy) = crate::eoc_fight::dash_velocity_for(
                 (cx, cy),
                 (pcx, pcy),
                 crate::eoc_fight::PHASE_FINAL,
+                expert,
+                good_world,
+                self.ai[3],
             );
             self.vx = vx;
             self.vy = vy;

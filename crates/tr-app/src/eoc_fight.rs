@@ -18,9 +18,13 @@ pub const PHASE2_HP_CLASSIC: f32 = 0.5;
 /// `if (Main.expertMode) num27 = 0.65f` (`NPC.cs:20272-20274`).
 pub const PHASE2_HP_EXPERT: f32 = 0.65;
 
-/// `float num22 = 6f` — the phase-1 dive speed (`NPC.cs:20140-20144`).
+/// `float num22 = 6f` — the classic phase-1 dive speed (`NPC.cs:20199-20207`).
+/// Expert raises it to 7, then `getGoodWorld` adds 1 (see [`dash_speed_for`]).
 pub const DASH_SPEED_HOVER: f32 = 6.0;
-/// `float num42 = 6.8f` — the final phase's dive speed (`NPC.cs:20478-20483`).
+/// `float num42 = 6.8f` — the classic final-phase dive speed
+/// (`NPC.cs:20502-20514`). Expert multiplies by 1.15/1.3 on the 2nd/3rd
+/// dash of the chain, then `getGoodWorld` multiplies by 1.2
+/// (see [`dash_speed_for`]).
 pub const DASH_SPEED_FINAL: f32 = 6.8;
 
 /// `ai[1] >= 100f` — one spin phase's length (`NPC.cs:20314-20316`).
@@ -43,31 +47,87 @@ pub fn enters_spin_phase(life: i32, life_max: i32, expert: bool) -> bool {
     (life as f32) < (life_max as f32) * fraction
 }
 
-/// The dive speed of a phase: `num22 = 6f` for `ai[0] == 0`
-/// (`NPC.cs:20140-20144`) and `num42 = 6.8f` for `ai[0] == 3`
-/// (`NPC.cs:20478-20483`).
+/// The classic dive speed of a phase: `num22 = 6f` for `ai[0] == 0`
+/// (`NPC.cs:20199-20207`) and `num42 = 6.8f` for `ai[0] == 3`
+/// (`NPC.cs:20502-20514`). The difficulty-aware form is [`dash_speed_for`].
+// The classic wrapper is pinned by the in-file unit tests (protocol rule 4);
+// production calls `dash_speed_for` with the live difficulty flags.
+#[allow(dead_code)]
 pub fn dash_speed(phase: f32) -> f32 {
+    dash_speed_for(phase, false, false, 0.0)
+}
+
+/// The difficulty-aware dive speed.
+///
+/// `ai[0] == 0` (`NPC.cs:20199-20207`): `num22 = 6f`; `Main.expertMode` sets
+/// it to `7f`; `Main.getGoodWorld` then does `num22++`.
+/// `ai[0] == 3` (`NPC.cs:20502-20514`): `num42 = 6.8f`; expert multiplies by
+/// `1.15f` on the second dash of the chain (`ai[3] == 1`) and `1.3f` on the
+/// third (`ai[3] == 2`); `getGoodWorld` then multiplies by `1.2f`.
+/// `dash_index` is the phase-3 dash counter (`this.ai[3]`); it is ignored for
+/// the hover phase.
+pub fn dash_speed_for(phase: f32, expert: bool, good_world: bool, dash_index: f32) -> f32 {
     if phase == PHASE_FINAL {
-        DASH_SPEED_FINAL
+        let mut num42 = DASH_SPEED_FINAL;
+        if expert && dash_index == 1.0 {
+            num42 *= 1.15;
+        }
+        if expert && dash_index == 2.0 {
+            num42 *= 1.3;
+        }
+        if good_world {
+            num42 *= 1.2;
+        }
+        num42
     } else {
-        DASH_SPEED_HOVER
+        let mut num22 = DASH_SPEED_HOVER;
+        if expert {
+            num22 = 7.0;
+        }
+        if good_world {
+            num22 += 1.0;
+        }
+        num22
     }
 }
 
-/// The dive velocity: `num25 = num22 / sqrt(len)` then `velocity = delta *
-/// num25` (`NPC.cs:20151-20158`, `:20491-20496`).
+/// The classic dive velocity: `num25 = num22 / sqrt(len)` then `velocity =
+/// delta * num25` (`NPC.cs:20171`, `:20518`). The difficulty-aware form is
+/// [`dash_velocity_for`].
+// Pinned by the in-file unit tests (protocol rule 4); production calls
+// `dash_velocity_for` with the live difficulty flags.
+#[allow(dead_code)]
 pub fn dash_velocity(from: (f32, f32), to: (f32, f32), phase: f32) -> (f32, f32) {
+    dash_velocity_for(from, to, phase, false, false, 0.0)
+}
+
+/// The difficulty-aware dive velocity: `num25 = numN / sqrt(len)` then
+/// `velocity = delta * num25` (`NPC.cs:20171`, `:20518`), where `numN` is
+/// [`dash_speed_for`].
+pub fn dash_velocity_for(
+    from: (f32, f32),
+    to: (f32, f32),
+    phase: f32,
+    expert: bool,
+    good_world: bool,
+    dash_index: f32,
+) -> (f32, f32) {
     let (dx, dy) = (to.0 - from.0, to.1 - from.1);
     let len = (dx * dx + dy * dy).sqrt();
     if len == 0.0 {
         // The C# would divide by zero; a coincident aim has no direction.
         return (0.0, 0.0);
     }
-    let k = dash_speed(phase) / len;
+    let k = dash_speed_for(phase, expert, good_world, dash_index) / len;
     (dx * k, dy * k)
 }
 
-/// The servant burst cadence (`NPC.cs:20128-20132`): 110 classic, 44 expert.
+/// The classic servant burst cadence (`NPC.cs:20151-20159`): 110 ticks,
+/// 44 under `Main.expertMode`. The difficulty-aware form that also applies
+/// the `getGoodWorld` factor is [`servant_period_for`].
+// Pinned by the in-file unit tests (protocol rule 4); production calls
+// `servant_period_for` with the live difficulty flags.
+#[allow(dead_code)]
 pub fn servant_period(expert: bool) -> i32 {
     if expert {
         SERVANT_PERIOD_EXPERT
@@ -76,9 +136,32 @@ pub fn servant_period(expert: bool) -> i32 {
     }
 }
 
-/// `if (this.ai[3] >= num16)` (`NPC.cs:20133-20135`).
+/// The difficulty-aware servant cadence: `num16 = 110f`; `Main.expertMode`
+/// does `num16 *= 0.4f`; `Main.getGoodWorld` then does `num16 *= 0.8f`
+/// (`NPC.cs:20151-20159`). Kept as `f32` because expert + goodWorld is
+/// fractional (35.2) and the C# comparison is `ai[3] >= num16`.
+pub fn servant_period_for(expert: bool, good_world: bool) -> f32 {
+    let mut num16 = SERVANT_PERIOD_CLASSIC as f32;
+    if expert {
+        num16 *= 0.4;
+    }
+    if good_world {
+        num16 *= 0.8;
+    }
+    num16
+}
+
+/// The classic `if (this.ai[3] >= num16)` gate (`NPC.cs:20160`).
+// Pinned by the in-file unit tests (protocol rule 4); production calls
+// `servant_due_for` with the live difficulty flags.
+#[allow(dead_code)]
 pub fn servant_due(timer: f32, expert: bool) -> bool {
     timer >= servant_period(expert) as f32
+}
+
+/// The difficulty-aware `if (this.ai[3] >= num16)` gate (`NPC.cs:20160`).
+pub fn servant_due_for(timer: f32, expert: bool, good_world: bool) -> bool {
+    timer >= servant_period_for(expert, good_world)
 }
 
 /// `if (Main.IsItDay() | dead)` (`NPC.cs:20066-20073`): the climb-away and
