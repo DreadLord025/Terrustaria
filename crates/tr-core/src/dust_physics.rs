@@ -51,8 +51,14 @@
 //! bodies WERE the chain's arms).
 //! Child `NewDust` spawns (159/164/173/160/162) are recorded in
 //! [`DustPhysicsEnv::spawns`] and drained by the caller after the pass (the
-//! `wants_*` sink precedent); the deferral is stream-neutral for every current
-//! consumer (only 213/268 are live, neither spawns children) — see the census.
+//! `wants_*` sink precedent). The deferral is NOT stream-neutral: 160/162 and
+//! 173 are live (`orch_dispatch.rs`'s UFO laser / Magnet Sphere / Heat Ray /
+//! Shadowbeam call `NewDust` every beam tick), so their child `NewDust` draws
+//! land at the end of the pass instead of at the triggering slot
+//! (`Dust.cs:1084-1089`). To keep the child's `:97` off-screen cull faithful,
+//! the drain runs `new_dust` with [`DustChildSpawn::mid_pass_d_count`] (the
+//! `Dust.dCount` the `:440` increment left at that slot) instead of the
+//! post-pass 0.
 //!
 //! # RNG census — every `Main.rand` draw in the chain, in per-slot C# order
 //!
@@ -111,6 +117,14 @@ pub struct DustChildSpawn {
     /// The post-write `scale` (already folded: `dust.scale * 2.5` / `* 1.5` /
     /// `dust.scale`).
     pub scale: f32,
+    /// `Dust.dCount` at the triggering slot (`Dust.cs:440` increments it
+    /// before the chain, and the child `NewDust` cull at `:97` reads it).
+    /// `type_chain` cannot see the pool's counter, so `tr-app`'s tick closure
+    /// stamps each request after the arm returns with its per-slot running
+    /// count (0.0 until then); the deferred drain restores this around the
+    /// `new_dust` call. Without it the child runs with the post-pass 0 and a
+    /// normal 400px margin, spawning children vanilla refuses.
+    pub mid_pass_d_count: f32,
 }
 
 /// The per-tick inputs the chain reads as `Main`/`Collision`/`Lighting` statics.
@@ -365,6 +379,7 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
                     height: 4,
                     dust_type: ty,
                     scale: d.scale * 2.5,
+                    mid_pass_d_count: 0.0,
                 });
             }
         }
@@ -393,6 +408,7 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
                     height: 4,
                     dust_type: ty,
                     scale: d.scale * 2.5,
+                    mid_pass_d_count: 0.0,
                 });
             }
         }
@@ -416,6 +432,7 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
                     height: 4,
                     dust_type: ty,
                     scale: d.scale,
+                    mid_pass_d_count: 0.0,
                 });
             }
         }
@@ -458,6 +475,7 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
                     height: 1,
                     dust_type: ty,
                     scale: d.scale * 1.5,
+                    mid_pass_d_count: 0.0,
                 });
             }
         }

@@ -13146,6 +13146,9 @@ impl Player {
         self.frost_armor = false;
         self.vanity_rocket_boots = 0;
         self.were_wolf = false;
+        // `Player.cs:18314`: `shimmering = false` — the absorbed state clears
+        // every tick; the buff-353 arm (`buff_frame_wiring.rs`) re-arms it.
+        self.shimmering = false;
         // `Player.cs:18317` moonLordLegs / `:18358` frogLegJumpBoost.
         self.moon_lord_legs = false;
         self.frog_leg_jump_boost = false;
@@ -23177,6 +23180,7 @@ impl Player {
                 mana_regen_bonus: self.mana_regen_bonus,
                 mana_regen_buff: self.mana_regen_buff,
                 nebula_level_mana: self.nebula_level_mana,
+                nebula_level_life: self.nebula_level_life,
                 used_arcane_crystal: self.used_arcane_crystal,
                 well_fed: self.well_fed,
                 expert_mode: self.buffs.expert_mode,
@@ -23192,6 +23196,7 @@ impl Player {
                 dot_fast_lane: dots.fast_lane,
                 dot_death_fast: dots.death_fast,
                 dot_death_generic: dots.death_generic,
+                bleed: self.bleed,
                 sitting_or_sleeping: self.sitting || self.sleeping,
                 // W4-f34 — the Honey buff's regen adds (`Player.cs:19134-
                 // 19138`): `lifeRegenTime += 2f; lifeRegen += 2` while held
@@ -23221,6 +23226,10 @@ impl Player {
                     && self.vx.abs() < 0.05
                     && self.vy.abs() < 0.05
                     && !self.mana_regen_item_in_use,
+                // F3 — the owned Shiny Stone gates the rabid `×0.75` arm
+                // (`:19258-19261`); the per-tick still flag is above.
+                shiny_stone: self.shiny_stone,
+                rabid: self.rabid,
                 crimson_regen: self.crimson_regen,
                 // W4-a6 — the Aegis Crystal's permanent +0.2 time add
                 // (`Player.cs:19113-19116`) rides its OWN slot so the add

@@ -1185,8 +1185,10 @@ impl Default for DustPlayerSnap {
 /// Post-pass: the `SandStormCount`/`snowDust` env deltas land on the pool
 /// (the head resets ride `update_dust`, `:428-429` — the d54 ONE-EDIT hunk
 /// `84eb739b` landing shape), and the child-spawn sink drains through the
-/// verbatim `NewDust` allocator (the `wants_*` sink precedent; stream-neutral
-/// for the current consumers — 213/268 spawn no children).
+/// verbatim `NewDust` allocator (the `wants_*` sink precedent; NOT
+/// stream-neutral — 160/162/173 are live and spawn children, so their draws
+/// land at end-of-pass; the drain does run each child with its slot's
+/// mid-pass `Dust.dCount` so the `:97` cull matches, see `tick`).
 /// `spawn_ctx` is the child-drain `NewDust` ctx (the App's `spawn_ctx()`);
 /// `light_color` is the `Lighting.GetColor` probe (43's death check,
 /// `:1405`) — the caller passes the bright default until the S1-E-5 sample
@@ -1382,6 +1384,11 @@ pub(crate) fn tick(
     let mut spawns = Vec::new();
     let mut sand = 0;
     let mut snow = 0;
+    // `Dust.dCount` at each live slot: the C# increments it before the chain
+    // (`Dust.cs:440`), and a child `NewDust` reads it in its `:97` cull. The
+    // hook sees one call per live slot in index order, so this is the C#
+    // counter unless an earlier child `NewDust` reset it (`:151`) mid-pass.
+    let mut pass_d_count = 0.0f32;
     // `Main.snowDust` (`Main.cs:621`): the head reset (`Dust.cs:428`) rides
     // `update_dust`; the type-76 arm's `++` (`:1747`) accumulates here and
     // lands on the pool after the pass (the snowfall budget reads it).
@@ -1393,6 +1400,8 @@ pub(crate) fn tick(
         },
         rng,
         |d: &mut tr_core::particles::Dust, rng: &mut _| {
+            pass_d_count += 1.0;
+            let before = spawns.len();
             let mut env = tr_core::dust_physics::DustPhysicsEnv {
                 world,
                 show_sandstorm_visuals,
@@ -1407,7 +1416,14 @@ pub(crate) fn tick(
                 sand_storm_count: &mut sand,
                 snow_dust: &mut snow,
             };
-            tr_core::dust_physics::type_chain(d, rng, &mut env)
+            let matched = tr_core::dust_physics::type_chain(d, rng, &mut env);
+            // Stamp the children requested from THIS slot with the mid-pass
+            // `Dust.dCount` their `NewDust` cull reads (`Dust.cs:97`); the
+            // deferred drain would otherwise run them with the post-pass 0.
+            for s in &mut spawns[before..] {
+                s.mid_pass_d_count = pass_d_count;
+            }
+            matched
         },
     );
     // `Dust.SandStormCount` (`:1791`) + `Main.snowDust` (`:1747`): the head
@@ -1419,7 +1435,11 @@ pub(crate) fn tick(
     // allocator (default Speed/Alpha/Color, Scale=1) then the C#'s post-writes
     // (`Dust.cs:1086-1088` family): `noGravity = true`, the folded scale. The
     // sentinel slot is written too on a refusal — the C#'s shape.
+    // Each call runs with its slot's mid-pass `Dust.dCount` so the `:97` cull
+    // refuses exactly what vanilla refuses; the allocator's own draws still
+    // land after the pass (the remaining deferral).
     for s in spawns {
+        pool.d_count = s.mid_pass_d_count;
         let idx = pool.new_dust(
             rng,
             spawn_ctx,
@@ -1434,6 +1454,8 @@ pub(crate) fn tick(
             tr_core::particles::Color::default(),
             1.0,
         );
+        // The post-pass ladder leaves `Dust.dCount = 0` (`Dust.cs:2421`).
+        pool.d_count = 0.0;
         let d = pool.slot_mut(idx);
         d.no_gravity = true;
         d.scale = s.scale;

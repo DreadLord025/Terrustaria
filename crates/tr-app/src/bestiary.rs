@@ -132,8 +132,9 @@ fn critter_unlock_state(credit_id: &str, sights: &WorldBestiary) -> UnlockState 
 /// `GoldCritterUICollectionInfoProvider` registrations — gold net id →
 /// its normal-critter peers' credit ids (`NPCID.Search.GetName` names).
 /// 593 GoldGoldfishWalker is in the COLLECTION but NOT in this table —
-/// it rides the plain critter provider (its own entry, `NPCID.cs:5227`
-/// no Hide). The 539 squirrel is the one TWO-peer row (`{299, 538}`).
+/// its credit folds onto 592's `"GoldGoldfish"` (`ContentSamples.cs:1049`),
+/// so it has no entry of its own. The 539 squirrel is the one TWO-peer row
+/// (`{299, 538}`).
 /// This is the cross-lane contract: e26's GoldLadyBug 605 → {604} and
 /// c4's GoldGoldfish 592 → {55} auto-ride the gold provider once their
 /// rows land; d40's 442-447 band and the unported 601/613/627/539 rows
@@ -191,7 +192,10 @@ fn gold_critter_unlock_state(
         "GoldBunny",        // 443
         "GoldBird",         // 442
         "GoldGoldfish",     // 592
-        "GoldGoldfishWalker", // 593
+        // 593 GoldGoldfishWalker resolves through the 593→592 credit fold
+        // (`ContentSamples.cs:1049`), so its collection entry is the same
+        // `"GoldGoldfish"` string as 592 (the C# list is keyed by net id).
+        "GoldGoldfish",     // 593
         "GoldButterfly",    // 444
         "GoldDragonfly",    // 601
         "GoldFrog",         // 445
@@ -400,9 +404,25 @@ pub(crate) fn scan_world_for_critter_sights(app: &mut crate::app::App) {
         // `NPCWasNearPlayerTracker` records the CREDIT id; the `Hide = true`
         // rows have no `database.Entries` row to read it (`DD2LanePortal`
         // 549), so the scan skips them (the C# register would write a credit
-        // no entry consumes) — bestiary-roster.
-        let Some(entry) = crate::bestiary::try_entry_for_npc(n.kind, n.slime) else {
-            continue;
+        // no entry consumes) — bestiary-roster. The five hidden dragonfly
+        // colours fold onto RedDragonfly 599 (`ContentSamples.cs:1043-1047`);
+        // `try_entry_for_npc` keeps the net-id-safe subset (it also feeds
+        // `NpcKind::net_id`), so the sight scan takes `entry_for_npc`'s fold.
+        let entry = match crate::bestiary::try_entry_for_npc(n.kind, n.slime) {
+            Some(e) => e,
+            None
+                if matches!(
+                    n.kind,
+                    NpcKind::BlackDragonfly
+                        | NpcKind::BlueDragonfly
+                        | NpcKind::GreenDragonfly
+                        | NpcKind::OrangeDragonfly
+                        | NpcKind::YellowDragonfly
+                ) =>
+            {
+                entry_for_npc(n.kind, n.slime)
+            }
+            None => continue,
         };
         if !app.bestiary.was_seen_near_player(entry.credit_id) {
             found.push(entry.credit_id);
@@ -417,9 +437,11 @@ pub(crate) fn scan_world_for_critter_sights(app: &mut crate::app::App) {
 }
 
 /// `Main.cs:65944`'s flag9: every other town NPC present — the C#'s 24
-/// counters; the port folds them to its own town roster (the kinds the
-/// port lacks sit in their own tasks), and the debug override
-/// (`NPC.unlockedPrincessSpawn`) opens it without the roster.
+/// counters (`:65607-65717`, types 17/18/19/20/22/38/54/107/108/124/160/
+/// 178/207/208/209/227/228/229/353/369/441/550/588/633). The Travelling
+/// Merchant 368 is NOT one of them; the tenth-anniversary and
+/// `NPC.unlockedPrincessSpawn` OR terms live on the caller's world state,
+/// not on this roster probe.
 pub(crate) fn all_town_kinds_present(npcs: &[crate::npc::Npc]) -> bool {
     let alive = |kind: crate::npc::NpcKind| npcs.iter().any(|n| n.kind == kind && n.hp > 0);
     use crate::npc::NpcKind as K;
@@ -432,16 +454,22 @@ pub(crate) fn all_town_kinds_present(npcs: &[crate::npc::Npc]) -> bool {
         K::Demolitionist,
         K::Clothier,
         K::GoblinTinkerer,
-        K::TravellingMerchant,
         K::Wizard,
         K::Mechanic,
-        K::Stylist,
-        K::TaxCollector,
-        K::Golfer,
-        K::Zoologist,
-        K::Angler,
+        K::Truffle,
+        K::Steampunker,
+        K::DyeTrader,
+        K::PartyGirl,
+        K::Cyborg,
         K::Painter,
         K::WitchDoctor,
+        K::Pirate,
+        K::Stylist,
+        K::Angler,
+        K::TaxCollector,
+        K::DD2Bartender,
+        K::Golfer,
+        K::Zoologist,
     ]
     .iter()
     .all(|kind| alive(*kind))

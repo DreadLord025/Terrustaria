@@ -15,7 +15,8 @@ use crate::app::App;
 /// `Main.gfxQuality` + its adaptive-loop state (`Main.cs:953`/`:955`).
 #[derive(Debug)]
 pub(crate) struct GfxQuality {
-    /// `Main.gfxQuality` — starts at the C#'s 0 and adapts to the frame rate.
+    /// `Main.gfxQuality` — starts at the C#'s 1.0 (`Main.cs:66778`) and adapts
+    /// to the frame rate.
     pub quality: f32,
     /// `Main.gfxRate` — the climb step, self-reinforcing on good fps.
     pub rate: f32,
@@ -37,11 +38,16 @@ pub(crate) struct GfxQuality {
 impl Default for GfxQuality {
     fn default() -> Self {
         Self {
-            quality: 0.0,
+            // `Main.Initialize`: `gfxQuality = 1f` (`Main.cs:66778`) — the
+            // adaptive loop only lowers it from there (the `maxQ` first-second
+            // snap is folded into this seed).
+            quality: 1.0,
             rate: 0.01,
             fps_count: 0,
             fps_timer: 0.0,
-            max_dust_to_draw: 0,
+            // `Main.Initialize`: `maxDustToDraw = 6000` (`Main.cs:66794`);
+            // `apply` recomputes it from the live quality every frame.
+            max_dust_to_draw: 6000,
             gore_time: 0,
             render_phases: 8,
             map_time_max: 0,

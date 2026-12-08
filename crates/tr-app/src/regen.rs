@@ -109,6 +109,11 @@ pub struct RegenInputs {
     /// The generic-lane `KillMe` reason, precomputed by the caller
     /// (22 → 9 → 10 → 23 → 8).
     pub dot_death_generic: DotDeath,
+    /// `Player.bleed` (`Player.cs:2362`, Bleeding 30): zeroes `lifeRegenTime`
+    /// AFTER the base `+1` and every time add (`:19178-19181`) — the C# wipes
+    /// those adds. [`RegenInputs::dot_resets_time`] is the pre-`+1` reset the
+    /// DoT branches do (`:19112`), which is a different point.
+    pub bleed: bool,
     // — auras (M2-BUFF-5) —
     /// `Player.SceneMetrics.HasCampfire`: +1 regen (`:19170`), ×1.1 ramp.
     pub campfire: bool,
@@ -126,6 +131,10 @@ pub struct RegenInputs {
     /// `NebulaLevelup` (`:57050-57053`). `ApplyNebulaBuffMana` (`:19421`)
     /// reads it BEFORE the delay countdown. W4-d117.
     pub nebula_level_mana: i32,
+    /// `Player.nebulaLevelLife` (`Player.cs:924`): the Nebula Life booster
+    /// tier 0..3. Any tier zeroes a negative `lifeRegen` at the pre-ramp
+    /// point (`:19104-19107`) — no buff DoT drain that tick.
+    pub nebula_level_life: i32,
     /// `Player.usedArcaneCrystal` (`Player.cs:856`): the permanent Arcane
     /// Crystal (5339) — −0.05 off the delay per delay tick (`:19430-19433`)
     /// and `statManaMax2 / 50` extra regen inside the expired-delay window
@@ -154,8 +163,19 @@ pub struct RegenInputs {
     /// the input to `arcane_crystal` — both spellings stay live so every
     /// caller keeps compiling, and the engine ORs them below).
     pub arcane_crystal: bool,
-    /// crimson ×1.5 / shinyStone ×1.1 / rabid ramp scale (`:19247-19258`).
+    /// crimson ×1.5 ramp scale (`:19242-19245`). The Shiny Stone's ×1.1
+    /// (`:19246-19249`) and the Feral Bite arm (`:19258-19261`) get their own
+    /// slots below — the rabid arm is conditional on the owned Shiny Stone.
     pub extra_ramp_scale: f32,
+    /// `Player.shinyStone` (`Player.cs:1992`): the owned Shiny Stone (item
+    /// 188). Distinct from [`RegenInputs::shiny_stone_still`] (the per-tick
+    /// `flag`): the Feral Bite ramp arm reads the owned flag (`:19260`), and
+    /// the standing package's ×1.1 (`:19246-19249`, F6) does too.
+    pub shiny_stone: bool,
+    /// `Player.rabid` (`Player.cs:2084`; Feral Bite 148 applies it at
+    /// `:11323`): `num3 = shinyStone ? num3 * 0.75 : num3 / 2`
+    /// (`:19258-19261`), right after the expert-mode arm.
+    pub rabid: bool,
     /// palladium's +4 straight into the counter (`:19264`).
     pub extra_count: i32,
     // — world / difficulty —
@@ -190,17 +210,21 @@ impl Default for RegenInputs {
             dot_fast_lane: false,
             dot_death_fast: DotDeath::Burned,
             dot_death_generic: DotDeath::Burned,
+            bleed: false,
             campfire: false,
             heart_lantern: false,
             mana_regen_bonus: 0,
             mana_regen_buff: false,
             nebula_level_mana: 0,
+            nebula_level_life: 0,
             used_arcane_crystal: false,
             extra_regen: 0,
             extra_time: 0.0,
             aegis_crystal: false,
             arcane_crystal: false,
             extra_ramp_scale: 1.0,
+            shiny_stone: false,
+            rabid: false,
             extra_count: 0,
             sitting_or_sleeping: false,
             expert_mode: false,
@@ -235,7 +259,9 @@ pub fn update_life_regen(
         }
         state.life_regen += in_.dot_regen;
     } else if in_.dot_resets_time {
-        // Bleed blocks the natural ramp without draining (`:19178-19181`).
+        // A DoT branch still zeroes the ramp even when its folded net is 0
+        // (`:18955` etc. — e.g. poison cancelled by honey). Bleeding is the
+        // separate late reset below (`:19178-19181`).
         state.life_regen_time = 0.0;
     }
     state.life_regen_time += 1.0; // (`:19112`)
@@ -249,11 +275,29 @@ pub fn update_life_regen(
     }
     state.life_regen_time += in_.extra_time;
     state.life_regen += in_.extra_regen;
+    // `:19104-19107` — the Nebula Life booster zeroes any negative regen.
+    // In the C# the check runs inside `UpdateLifeRegen` after `ResetEffects`
+    // has already folded the accessory rows (`GrantArmorBenefits`) and the
+    // Nebula buff's `lifeRegen += 6 * level` (`:10451`) into `lifeRegen`, so
+    // `18 - 20` nets to 0 here (not `0 + 18`). `extra_regen` carries that
+    // accessory+buff fold, so the zero must sit AFTER it. Only the C#'s later
+    // rows (honey `:19137`, soulDrain `:19164`, heartyMeal `:19168`) and the
+    // campfire/heart auras come after the check; the port folds honey into
+    // `extra_regen`, so it lands just ahead of this zero.
+    if state.life_regen < 0 && in_.nebula_level_life > 0 {
+        state.life_regen = 0;
+    }
     if in_.campfire {
         state.life_regen += 1;
     }
     if in_.heart_lantern {
         state.life_regen += 2;
+    }
+    // `:19178-19181` — bleeding zeroes the ramp timer AFTER the base `+1` and
+    // every time add (aegis/crimson/soulDrain/honey/shinyStone), so those adds
+    // are wiped and the next tick's ramp restarts from 0.
+    if in_.bleed {
+        state.life_regen_time = 0.0;
     }
     // The starving lane early-returns in the C# as well (the regen setup
     // `:19139-19158` and the drain lane `:19337-19355`) — it arrives with
@@ -283,6 +327,15 @@ pub fn update_life_regen(
     }
     if in_.expert_mode && !in_.well_fed {
         num3 /= 2.0;
+    }
+    // `:19258-19261` — Feral Bite: ×0.75 while the Shiny Stone is owned,
+    // otherwise ÷2 (the same shape as the expert arm above).
+    if in_.rabid {
+        num3 = if in_.shiny_stone {
+            num3 * 0.75
+        } else {
+            num3 / 2.0
+        };
     }
     // `(int)Math.Round(num3 * (statLifeMax2 / 400f * 0.85f + 0.15f))` — banker's
     // rounding on the f32 product (`:19262`).

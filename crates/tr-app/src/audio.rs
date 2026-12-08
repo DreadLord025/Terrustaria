@@ -1744,13 +1744,15 @@ impl Audio {
                 }
             }
         }
-        // `LegacySoundPlayer.cs:223-225`: `Sounds/Liquid_{0,1}` — the
-        // waterfall and lavafall loop assets.
+        // `LegacySoundPlayer.cs:223-225`: `Load("Sounds/Liquid_" + l)` — the
+        // waterfall and lavafall loop assets, content-relative to
+        // `Content/Sounds/Liquid_{0,1}`. `sounds_dir` already IS the `Sounds`
+        // directory, so join only the leaf name.
         let mut liquid_cues: [Option<(u16, u32, Vec<i16>)>; 2] = [None, None];
         let sounds_dir = content.map(|c| c.join("Sounds"));
         for (n, slot) in liquid_cues.iter_mut().enumerate() {
             let Some(sounds_dir) = &sounds_dir else { break };
-            let path = sounds_dir.join(format!("Sounds/Liquid_{n}.xnb"));
+            let path = sounds_dir.join(format!("Liquid_{n}.xnb"));
             match load_sound(&path) {
                 Ok(snd) => {
                     let samples = snd
@@ -2113,9 +2115,9 @@ impl Audio {
     /// which the legacy player applies as the POST-gate `instance.Volume *=
     /// volumeScale`, `LegacySoundPlayer.cs:1411`). The Corrupt Whip's ×0.6 tip
     /// cue (`Projectile.cs:47720`) and the Lights Bane slash's `0.15 * ai[0]`
-    /// (`:42237`) ride it. The attenuation gate still reads the UNSCALED
-    /// `style.volume` (`:369-436` precedes the scale), and the scale multiplies
-    /// the case-2 volume AFTER the tweak — exactly the C# order. `1.0` is the
+    /// (`:42237`) ride it. The scale never changes the gate's refusal (the
+    /// attenuation walk `:369-436` precedes the `:1411` multiply), and it
+    /// multiplies the case-2 volume AFTER the tweak — exactly the C# order. `1.0` is the
     /// no-scale default every other caller passes.
     /// W4-e7 lane 23 — [`Self::play_use_sound`] with the C# call's
     /// `volumeScale` argument (`SoundEngine.cs:88-99` passes
@@ -2155,11 +2157,18 @@ impl Audio {
         let draw = self.sound_style_random.next_float();
         let pitch_offset =
             pitch_offset + sound::get_random_pitch(style.pitch_variance, draw);
-        // The façade's volumeScale is `type.Volume * 1` (`SoundEngine.cs:99`)
-        // — the style volume rides INSIDE `play_item_style`'s case gain
-        // (W4-e7 keep-one: passing it here too would double it against the
-        // `gain *= volume_scale` tail, `LegacySoundPlayer.cs:1411`).
-        self.play_item_style(style_index, x, y, pitch_offset, call_volume_scale, rng)
+        // `SoundEngine.cs:99` — the style façade passes the product
+        // `type.Volume * volumeScale` into the legacy player, which applies it
+        // once at `LegacySoundPlayer.cs:1411` (the attenuation walk before it
+        // reads the caller scale, `:369-436`).
+        self.play_item_style(
+            style_index,
+            x,
+            y,
+            pitch_offset,
+            style.volume * call_volume_scale,
+            rng,
+        )
     }
 
     /// M2-MOUNT-4 (W4-c14) — the Santank ability cues (`Mount.cs:3300`
@@ -2192,8 +2201,9 @@ impl Audio {
     /// (`LegacySoundPlayer.cs:360-1415`): the attenuation gate, the case
     /// tweak + pitch draw, the bank resolve, the emit and the instance-slot
     /// bookkeeping. `volume_scale` is the LegacySoundPlayer argument — the
-    /// style façade passes `type.Volume` (the `SoundEngine.cs:99` product),
-    /// the int overload passes the caller's raw scale (the mount cues' 0.2).
+    /// style façade passes the `SoundEngine.cs:99` product
+    /// `type.Volume * volumeScale`, the int overload passes the caller's raw
+    /// scale (the mount cues' 0.2).
     fn play_item_style(
         &mut self,
         style_index: u16,
@@ -2217,7 +2227,7 @@ impl Audio {
         {
             return None;
         }
-        let (cue, mut gain, pitch) = if style.sound_id == 42 {
+        let (cue, gain, pitch) = if style.sound_id == 42 {
             // Case 42 (`:1376-1381`): no volume tweak, no pitch switch —
             // only the caller's offset, clamped at `:1410`.
             let base = style.trackable.expect("trackable style carries an asset");
@@ -2243,13 +2253,21 @@ impl Audio {
                 return None;
             }
             let mut roll = |lo: i32, hi: i32| rng.next_range(lo, hi);
-            let (num, tweak, pitch) = sound::item_use_case2(style.style, self.music_pitch, &mut roll);
+            let (num, tweak, pitch) = if style.style == 192 {
+                // `LegacySoundPlayer.cs:628-630` — the 192 (kite reel) arm
+                // reads `Projectile.kiteSoundPitch` (the queue's
+                // `pitch_offset` here) and draws NOTHING; the `Next(-6, 7)`
+                // roll is the `_` arm (`:631-633`).
+                (192, 1.0, 0.0)
+            } else {
+                sound::item_use_case2(style.style, self.music_pitch, &mut roll)
+            };
             let cue = format!("Item_{num}");
             (
                 cue,
-                // `:1411` — the case tweak rides num2, the volumeScale
-                // multiplies AFTER (the façade's scale is style.volume,
-                // the mount int-overload's is 0.2).
+                // `:1411` — the case tweak rides num2; the product stays the
+                // legacy player's `volumeScale`, applied once by `play_sound`
+                // (`sound.rs:220`).
                 volume_scale * tweak,
                 (pitch + pitch_offset).clamp(-1.0, 1.0),
             )
@@ -2268,11 +2286,10 @@ impl Audio {
             .find(|n| *n == cue);
         self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let Some(name) = name else { return None };
-        // `soundEffectInstance.Volume *= volumeScale` (`LegacySoundPlayer.cs:1411`,
-        // W4-e7) — the caller's scale multiplies the case gain (the tweak is
-        // already folded into `gain` above; the 1.0 façade wrapper keeps every
-        // pre-W4-e7 play byte-identical).
-        gain *= volume_scale;
+        // `soundEffectInstance.Volume *= volumeScale` (`LegacySoundPlayer.cs:1411`)
+        // — applied exactly once, by `emit` → `prepare` → `sound::play_sound`
+        // (`sound.rs:220`). `gain` already carries the case tweak and the
+        // caller scale passed in above, so do not multiply here again.
         let sink = self.emit(name, x, y, gain, pitch);
         // W4-c14 doc-sweep — the case-2 instance pool (`:580-607`): the
         // guarded styles 53/55/159 and the default arm stop the slot's old

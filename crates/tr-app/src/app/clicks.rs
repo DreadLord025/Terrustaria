@@ -1221,12 +1221,16 @@ impl App {
             ui::minimap::MinimapAction::Hover(b) | ui::minimap::MinimapAction::Click(b) => Some(b),
         };
         // `MinimapFrame.cs:165-175`: `SoundEngine.PlaySound(12)` when the
-        // hovered button changes onto one, and again on the release click.
+        // hovered button changes onto one, and again on the click edge
+        // (`Main.mouseLeftRelease`, the fresh-press latch).
         // K10-21.
         if self.minimap_hover.is_some() && self.minimap_hover != prev_hover {
             self.audio.play("Menu_Tick");
         }
-        if matches!(action, ui::minimap::MinimapAction::Click(_)) {
+        // The click sound rides the press edge (`Main.mouseLeftRelease` is the
+        // fresh-press latch; `self.ui_left_press` is its port) — the zoom
+        // action still repeats while held, but the cue fires once.
+        if matches!(action, ui::minimap::MinimapAction::Click(_)) && self.ui_left_press {
             self.audio.play("Menu_Tick");
         }
         // `buttonUnderMouse.Click()` -> the zoom handlers (`:171`, `:107-136`);
@@ -2181,12 +2185,15 @@ impl App {
                 return;
             }
             // The Back panel closes the screen (`MakeExitButton` ->
-            // `Click_GoBack:381-392`, sound 11); the inventory stays closed,
-            // like the source's `IngameFancyUI` return.
+            // `Click_GoBack:381-392`, sound 11). `IngameFancyUI.Close`
+            // (`IngameFancyUI.cs:162-184`) re-opens the inventory in-world.
             if ui::bestiary::back_hit(screen, mouse) {
                 self.audio.play("Menu_Close"); // `SoundEngine.PlaySound(11)`
                 self.bestiary_open = false;
                 self.bestiary_selected = None;
+                if self.menu.is_none() && self.front.is_none() {
+                    self.inventory_open = true; // `IngameFancyUI.cs:181-184`
+                }
                 self.ui_left_press = false;
                 return;
             }
@@ -2346,12 +2353,13 @@ impl App {
         if self.inventory_open
             && ui::bestiary::button_hit(self.hud_pointer(), chest_or_shop_ui, edit_chest)
         {
-            // `SoundEngine.PlaySound(12)` (`Main.cs:42458`) — AFTER the
-            // `SetTalkNPC(-1)`/`npcChatCornerItem = 0`/`npcChatText = ""`
-            // clears (no port state) + `mouseLeftRelease = false`, BEFORE
-            // `IngameFancyUI.OpenUIState` (`:42459`, which closes the
-            // inventory).
+            // `SoundEngine.PlaySound(12)` (`Main.cs:42458`), before
+            // `IngameFancyUI.OpenUIState` (`:42459`, which clears the chat
+            // (`:72` -> `:53-57`) and closes the inventory).
             self.audio.play("Menu_Tick");
+            // `IngameFancyUI.OpenUIState` -> `ClearChat` (`IngameFancyUI.cs:53-57`).
+            self.chat.open = false;
+            self.chat.text.clear();
             self.inventory_open = false;
             self.bestiary_open = true;
             self.bestiary_selected = None;
@@ -2408,12 +2416,13 @@ impl App {
         if self.inventory_open
             && ui::bestiary::emote_button_hit(self.hud_pointer(), chest_or_shop_ui, edit_chest)
         {
-            // `SoundEngine.PlaySound(12)` (`Main.cs:42403`) — AFTER the
-            // `SetTalkNPC(-1)`/`npcChatCornerItem = 0`/`npcChatText = ""`
-            // clears (no port state) + `mouseLeftRelease = false`, BEFORE
+            // `SoundEngine.PlaySound(12)` (`Main.cs:42403`), before
             // `IngameFancyUI.OpenUIState(new UIEmotesMenu())` (`:42404`,
-            // which closes the inventory).
+            // which clears the chat and closes the inventory).
             self.audio.play("Menu_Tick");
+            // `IngameFancyUI.OpenUIState` -> `ClearChat` (`IngameFancyUI.cs:53-57`).
+            self.chat.open = false;
+            self.chat.text.clear();
             self.inventory_open = false;
             // `UIEmotesMenu.OnActivate` rebuilds the page from the CURRENT
             // downed flags (`InitializePage`'s seven `TryAddingList` calls,
@@ -2591,6 +2600,9 @@ impl App {
         self.debug_commands_open = false;
         self.debug_commands_search.clear();
         self.debug_commands_scroll = 0.0;
+        if self.menu.is_none() && self.front.is_none() {
+            self.inventory_open = true; // `IngameFancyUI.cs:181-184`
+        }
         self.audio.play("Menu_Close"); // `Close`'s sound 11 (`:165-168`)
     }
 
@@ -2703,6 +2715,9 @@ impl App {
         self.debug_loadouts.clear();
         self.debug_loadouts_search.clear();
         self.debug_loadouts_scroll = 0.0;
+        if self.menu.is_none() && self.front.is_none() {
+            self.inventory_open = true; // `IngameFancyUI.cs:181-184`
+        }
         self.audio.play("Menu_Close");
     }
 
@@ -2933,6 +2948,9 @@ impl App {
                 self.achievements_scroll = 0.0;
                 self.achievements_scroll_drag = None;
                 self.achievements_handle_hover = false;
+                if self.menu.is_none() && self.front.is_none() {
+                    self.inventory_open = true; // `IngameFancyUI.cs:181-184`
+                }
                 self.ui_left_press = false;
                 return;
             }
@@ -3020,6 +3038,13 @@ impl App {
     /// with every category on (`OnActivate`'s `SetState(true)`) and scrolls
     /// to the row's index in the visible list.
     pub(crate) fn open_achievements_and_goto(&mut self, name: &str) {
+        // `OpenAchievements` -> `OpenUIState` -> `ClearChat`
+        // (`IngameFancyUI.cs:43`, `:72`, `:53-57`) — the in-game arm only;
+        // `Main.gameMenu` routes through `Main.MenuUI` instead.
+        if self.menu.is_none() && self.front.is_none() {
+            self.chat.open = false;
+            self.chat.text.clear();
+        }
         self.achievements_open = true;
         self.achievements_categories = [true; 4];
         self.achievements_scroll_drag = None;
