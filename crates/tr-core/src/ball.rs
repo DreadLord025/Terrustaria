@@ -9,6 +9,13 @@
 //! The listener is a per-call `&dyn` (the C# shares one static
 //! `GolfHelper.Listener`); the entity rides as an opaque `E: Copy` payload that
 //! the events carry through, mirroring `BallCollisionEvent.Entity`.
+//!
+//! Deviation: the C# event structs store a `Tile` *reference* (a class instance,
+//! `BallCollision.cs:58`/`:71`), so a C# listener can mutate the contacted cell
+//! through `collision.Tile`. The port's `Tile` is a `Copy` value and [`step`]
+//! only borrows the world immutably, so the events carry snapshots: a listener
+//! can read but not write the cell. Faithfully restoring the reference/mutation
+//! contract needs [`step`] to take `&mut World` (a public signature change).
 
 use glam::Vec2;
 
