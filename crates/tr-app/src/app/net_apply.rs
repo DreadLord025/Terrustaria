@@ -7,6 +7,7 @@
 //! NpcStrike precedent — S1-E-21i), so every RNG draw here rides the bare
 //! global stream (`app.rngs.global()`).
 
+use glam::Vec2;
 use tr_core::{edit, TILE_PX};
 
 use crate::app::netmodules::ModuleBody;
@@ -120,6 +121,57 @@ fn holds_items(chests: &[crate::craft::WorldChest]) -> impl Fn(i32, i32) -> bool
     }
 }
 
+/// The `WorldGen.PlaceTile(forced: false)` acceptance gate
+/// (`WorldGen.cs:59368-59373`): `forced || Collision.EmptyTile(i, j) ||
+/// !Main.tileSolid[num] || <convert-on-place overrides>`. The forced path
+/// bypasses it; the `CheckTileBreakability2_ShouldTileSurvive` survivor
+/// (`:1168-1173`) runs it with `forced = false`. `Collision.EmptyTile`
+/// (`Collision.cs:1359-1381`) reports an ACTIVE cell as non-empty BEFORE it
+/// scans the player/NPC boxes, so the ported `cell_blocked` (entity half) must
+/// be ANDed with the inactive-cell test.
+fn place_tile_gate_open(app: &App, x: i32, y: i32, kind: u16) -> bool {
+    let Some(t) = app.world.tile(x, y).copied() else {
+        return true; // out of world — the caller already ran `in_world`
+    };
+    // `Collision.EmptyTile(i, j)`: an active cell or any entity box overlap.
+    let empty = !t.active() && !cell_blocked(app, x, y);
+    // `!Main.tileSolid[num]` (`:59371`).
+    let non_solid = !tr_core::tiledata::TILE_SOLID.has(kind);
+    // The convert-on-place family (`:59368-59373`, the same list `edit::place_tile`
+    // re-checks internally) — it passes the gate onto the matching block.
+    let convert = (matches!(kind, 23 | 199 | 2 | 109) && t.kind == 0 && t.active())
+        || (matches!(kind, 60 | 661 | 662 | 70) && t.kind == 59 && t.active())
+        || (kind == 633 && t.kind == 57 && t.active())
+        || (tr_core::tiledata::TILE_MOSS.has(kind) && (t.kind == 1 || t.kind == 38) && t.active());
+    empty || non_solid || convert
+}
+
+/// The five `Dust.NewDust(new Vector2(i * 16, j * 16), 16, 16, 50)` puffs in
+/// `WorldGen.KillWire`/`KillActuator` (`WorldGen.cs:58132-58135`,
+/// `:58032-58035`) — every successful kill, on both netModes. The message
+/// handler runs outside every `SwapRandom`, so the `Main.rand` draws ride the
+/// bare global stream (`Dust.NewDust`'s default `Alpha = 0`, `Scale = 1`).
+fn wire_kill_dust(app: &mut App, x: i32, y: i32) {
+    let ctx = app.spawn_ctx();
+    let pos = Vec2::new(x as f32 * TILE_PX, y as f32 * TILE_PX);
+    for _ in 0..5 {
+        app.dust.new_dust(
+            app.rngs.global(),
+            &ctx,
+            &app.world,
+            pos,
+            16,
+            16,
+            50,
+            0.0,
+            0.0,
+            0,
+            tr_core::particles::Color::default(),
+            1.0,
+        );
+    }
+}
+
 /// The `17 TileManipulation` reader (`MessageBuffer.cs:1119-1288`) — the
 /// host's apply + relay. `id` is the sender (`this.whoAmI`); the spam
 /// counters (`:1141-1146`) are dormant (`Netplay.SpamCheck` defaults false,
@@ -138,13 +190,11 @@ pub(crate) fn host_tile_edit(app: &mut App, server: &net::Server, id: u32, e: ne
     if !server.is_section_sent(id, net::section_x(x), net::section_y(y)) {
         fail = true;
     }
-    // `MapUpdateQueue.Add(num150, num151)` (`:1153`) — the single tile (the
-    // kill's own `TileFrame` head queues its ring inside the cascade).
-    if app.settings.map_enabled {
-        if let Some(m) = app.map.as_mut() {
-            app.map_queue.add_tile(m, x, y);
-        }
-    }
+    // `MapUpdateQueue.Add(num150, num151)` (`:1153`) — the message handler
+    // calls it unconditionally; `Add`'s own `dedServ`/`generatingWorld`/
+    // `!mapEnabled` gate (`MapUpdateQueue.cs:41-42`) is the port's
+    // `queue_map_tile`.
+    app.queue_map_tile(x, y);
     let mut survived = false; // `flag16`
     let mut relay_value = e.value;
     // The kind dispatch (`:1157-1275`), in the C#'s if-chain order.
@@ -171,12 +221,11 @@ pub(crate) fn host_tile_edit(app: &mut App, server: &net::Server, id: u32, e: ne
             let kind = e.value.max(0) as u16;
             if forced {
                 let _ = edit::place_item_tile(&mut app.world, x, y, kind, e.style as i32, 1);
-            } else {
-                // The non-forced placement still runs (`PlaceTile` with
-                // `forced: false` — the occupancy gate applies).
-                if !cell_blocked(app, x, y) {
-                    let _ = edit::place_item_tile(&mut app.world, x, y, kind, e.style as i32, 1);
-                }
+            } else if place_tile_gate_open(app, x, y, kind) {
+                // `PlaceTile(forced: false)` still runs the full acceptance
+                // gate (an active cell / entity overlap blocks unless the new
+                // kind is non-solid or the convert-on-place family applies).
+                let _ = edit::place_item_tile(&mut app.world, x, y, kind, e.style as i32, 1);
             }
             app.world_key = None;
         }
@@ -234,6 +283,8 @@ pub(crate) fn host_tile_edit(app: &mut App, server: &net::Server, id: u32, e: ne
                 if !place {
                     let rng = app.rngs.global();
                     crate::world_sim::items::spawn_item_drop(&mut app.items, rng, 530, 1, x, y);
+                    // `KillWire`'s five type-50 puffs (`WorldGen.cs:58132-58135`).
+                    wire_kill_dust(app, x, y);
                 }
                 app.world_key = None;
             }
@@ -260,6 +311,8 @@ pub(crate) fn host_tile_edit(app: &mut App, server: &net::Server, id: u32, e: ne
                 if e.kind == 9 {
                     let rng = app.rngs.global();
                     crate::world_sim::items::spawn_item_drop(&mut app.items, rng, 849, 1, x, y);
+                    // `KillActuator`'s five type-50 puffs (`WorldGen.cs:58032-58035`).
+                    wire_kill_dust(app, x, y);
                 }
                 app.world_key = None;
             }
@@ -300,11 +353,17 @@ pub(crate) fn host_tile_edit(app: &mut App, server: &net::Server, id: u32, e: ne
             return;
         }
         20 => {
-            // `:1251-1262` — the boulder break: KillTile, then the relay
-            // value is 1 when the tile survived (still active, same type).
+            // `:1251-1262` — the boulder break: `KillTile(x, y, flag15)`.
+            // With `fail` the C# runs only the dust/type-normalise branch and
+            // leaves the tile standing (`WorldGen.cs:63709-63737`), so the
+            // port's effect-less seam skips the break, exactly like kinds 0/4.
+            // The relay value is 1 when the tile is still active with the same
+            // type (always 1 for a `fail`), else 0.
             if in_world(&app.world, x, y, 2) {
                 let kind = app.world.tile(x, y).map(|t| t.kind);
-                crate::world_sim::editing::replicated_break(app, x, y, false, true);
+                if !fail {
+                    crate::world_sim::editing::replicated_break(app, x, y, false, true);
+                }
                 let still = app
                     .world
                     .tile(x, y)
@@ -385,11 +444,9 @@ pub(crate) fn client_tile_edit(app: &mut App, e: net::TileEdit) {
     if !in_world(&app.world, x, y, 3) {
         return;
     }
-    if app.settings.map_enabled {
-        if let Some(m) = app.map.as_mut() {
-            app.map_queue.add_tile(m, x, y);
-        }
-    }
+    // `MapUpdateQueue.Add(num150, num151)` (`:1153`) runs for netMode 1 too —
+    // the call is unconditional; the gate lives inside the port of `Add`.
+    app.queue_map_tile(x, y);
     match e.kind {
         0 => {
             if !fail {
@@ -407,6 +464,10 @@ pub(crate) fn client_tile_edit(app: &mut App, e: net::TileEdit) {
             }
         }
         1 => {
+            // The C# still evaluates `CheckTileBreakability2_ShouldTileSurvive`
+            // (`:1168`), but it early-returns `false` on `Main.netMode == 1`
+            // (`WorldGen.cs:62489-62492`), so `forced` stays true and the
+            // client force-places exactly as this arm does.
             let kind = e.value.max(0) as u16;
             let _ = edit::place_item_tile(&mut app.world, x, y, kind, e.style as i32, 1);
             app.world_key = None;
@@ -454,7 +515,11 @@ pub(crate) fn client_tile_edit(app: &mut App, e: net::TileEdit) {
                 app.audio
                     .play_at("Dig_1", x as f32 * TILE_PX, y as f32 * TILE_PX, 1.0);
                 // The client's KillWire drops nothing (`netMode != 1` gate,
-                // `WorldGen.cs:58128`).
+                // `WorldGen.cs:58128`) but still emits the five puffs
+                // (`:58132-58135`).
+                if !place {
+                    wire_kill_dust(app, x, y);
+                }
                 app.world_key = None;
             }
         }
@@ -475,6 +540,10 @@ pub(crate) fn client_tile_edit(app: &mut App, e: net::TileEdit) {
             if changed {
                 app.audio
                     .play_at("Dig_1", x as f32 * TILE_PX, y as f32 * TILE_PX, 1.0);
+                if e.kind == 9 {
+                    // `KillActuator`'s five type-50 puffs (`WorldGen.cs:58032-58035`).
+                    wire_kill_dust(app, x, y);
+                }
                 app.world_key = None;
             }
         }
@@ -509,8 +578,9 @@ pub(crate) fn client_tile_edit(app: &mut App, e: net::TileEdit) {
         }
         20 => {
             // The host's boulder relay (`:1259`): the client kills too (no
-            // drops — the `netMode != 1` gate).
-            if in_world(&app.world, x, y, 2) {
+            // drops — the `netMode != 1` gate). A `fail` leaves the tile
+            // standing, exactly like the host arm (`WorldGen.cs:63709-63737`).
+            if in_world(&app.world, x, y, 2) && !fail {
                 crate::world_sim::editing::replicated_break(app, x, y, true, false);
             }
         }
