@@ -973,19 +973,31 @@ impl Menu {
             push_font_text(r, font, top[0], top[1], scale_now, tint, &item.label);
         }
 
-        // `Main.DrawVersionNumber`: bottom-left `Mouse_Text`.
+        // `Main.DrawVersionNumber` (`Main.cs:52075-52112`): five passes at
+        // `color.A * 0.3f` (truncated to 76, `:52091`) — the four ±2 px black
+        // shadow passes (`:52094-52109`) and the colour pass whose RGB is
+        // `(255 + color.R) / 2` on all three channels (`:52086-52090`; the
+        // menu backdrop is sunlit white here). The title screen also raises
+        // the line by `upBump = 32` for the (unported) social-button row
+        // (`:51872-51876`).
         if let Some(ui) = lookups.ui_font.as_ref() {
             let text = "v1.4.5.8";
             let h = ui.line_spacing;
-            hud_text(
-                r,
-                lookups,
-                10.0,
-                screen.y - h - 2.0,
-                1.0,
-                [0.85, 0.85, 0.85, 0.7],
-                text,
-            );
+            let up_bump = if self.page == Page::Main { 32.0 } else { 0.0 };
+            let (x, y) = (10.0, screen.y - h - 2.0 - up_bump);
+            let alpha = 76.0 / 255.0;
+            for (dx, dy) in [(-2.0, 0.0), (2.0, 0.0), (0.0, -2.0), (0.0, 2.0)] {
+                hud_text(
+                    r,
+                    lookups,
+                    x + dx,
+                    y + dy,
+                    1.0,
+                    [0.0, 0.0, 0.0, alpha],
+                    text,
+                );
+            }
+            hud_text(r, lookups, x, y, 1.0, [1.0, 1.0, 1.0, alpha], text);
         }
 
         // Not-ported notices and connection state (ours, not in the original).
@@ -1478,9 +1490,9 @@ fn volume_drag_pass(
 /// The menuMode 28 drag pass (`Main.cs:51598-51652`): the parallax bar reuses
 /// the value-bar mechanics, storing `bgScroll = (int)(value * 100f)`
 /// (`Main.cs:51642`) into the 0..=100 slider. `right_hover` rides the same
-/// persistent static — the parallax block fills it (`:51639`) but has NO
-/// `PlaySound` of its own (the whole `:51578-51653` block is cue-less; the
-/// W4-g23 census correction).
+/// persistent static — the block resets it (`:51628`) and refills it while
+/// hovered (`:51639`) but has NO `PlaySound` of its own (the whole
+/// `:51578-51653` block is cue-less; the W4-g23 census correction).
 fn parallax_drag_pass(
     screen_w: f32,
     mouse: Vec2,
@@ -1489,6 +1501,11 @@ fn parallax_drag_pass(
     parallax_scroll: &mut u8,
     right_hover: &mut i32,
 ) {
+    // `IngameOptions.rightHover = -1;` (`Main.cs:51628`): the block clears the
+    // shared static every frame before re-deriving it from the pointer, like
+    // the Volume pass (`:51528`); otherwise the parallax id 3 leaks into the
+    // next Volume frame and fires a spurious hover tick.
+    *right_hover = -1;
     // `if (!Main.mouseLeft) { IngameOptions.rightLock = -1; }` (`Main.cs:51601-51603`).
     if !mouse_down {
         *grab = None;
