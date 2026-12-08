@@ -252,8 +252,27 @@ fn init_key(p: &mut [u32; 18], s: &mut [u32; 1024]) {
 /// `BCrypt.CryptRaw` (`BCrypt.cs:136-181`) — the raw (no `$2a$` wrapper)
 /// hash: `EKSKey` then `rounds × Key(key) + Key(salt)`, then 64×3 enciphers
 /// of the ciphertext block. `workFactor` is the BCrypt cost (the game uses
-/// 4 ⇒ 16 rounds).
+/// 4 ⇒ 16 rounds). The argument guards mirror `CryptRaw`'s checks
+/// (`BCrypt.cs:141-153`) so a bad round count / salt length / empty key
+/// fails loudly instead of shift-panicking, hanging, or wrapping the offset.
 pub fn crypt_raw(input_bytes: &[u8], salt_bytes: &[u8], work_factor: u32) -> [u8; 24] {
+    // `if (workFactor < 4 || workFactor > 31) throw new ArgumentException(
+    // "Bad number of rounds", "workFactor")` (`BCrypt.cs:141-144`) — also
+    // covers `(uint)(1 << workFactor) < 1` (`:149-153`); a Rust `1u32 << 32`
+    // would panic in debug and wrap to 1 in release, and `31` is 2^31 rounds.
+    if !(4..=31).contains(&work_factor) {
+        panic!("Bad number of rounds");
+    }
+    // `if (saltBytes.Length != 16) throw new ArgumentException("Bad salt
+    // Length", "saltBytes")` (`BCrypt.cs:145-148`).
+    if salt_bytes.len() != 16 {
+        panic!("Bad salt Length");
+    }
+    // `StreamToWord` divides by `data.Length` (`BCrypt.cs:70`), so an empty
+    // key throws `DivideByZeroException` there; reject it explicitly here.
+    if input_bytes.is_empty() {
+        panic!("Bad input Length");
+    }
     let mut p = [0u32; 18];
     let mut s = [0u32; 1024];
     init_key(&mut p, &mut s);
