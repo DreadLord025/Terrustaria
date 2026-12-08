@@ -23,19 +23,26 @@
 //!    reads the CURRENT `velocity.X` — the pre-AI value, verbatim.
 //!    Render adds `gfxOffY` to the draw Y (`Main.cs:25414` etc.); the
 //!    port's `render/entities.rs` NPC draw adds `n.gfx_off_y` at union.
-//! 2. **`horseman_gallop_dust`** — inside slice A's `if horseman` block
-//!    (`npc_ai_unicorn.rs`, the deferred comment after the lob), at the
-//!    C# position `NPC.cs:62421-62439`: AFTER the 480-tick lob (and its
-//!    three draws) and the `AddLight`, BEFORE the stuck-counter block
-//!    (`:62441`). The draws ride the caller's `UpdateNPCs` stream
-//!    in-step — NOT a deferred visual queue (the `player.rs` spark
-//!    queue is a different seam: its C# draws happen outside the AI).
-//!    Union threading: `unicorn_step` gains `pool: &mut DustPool` +
-//!    `ctx: &SpawnCtx` parameters, fed from the `update_npcs` tick
-//!    closure (`world_sim/npcs.rs:2687-2695`) the way `audio` is
-//!    already threaded — `app.dust` and a `SpawnCtx` built from the
-//!    camera/screen statics. `frame_row` is `npc.frame` (the port's
-//!    row-index convention), `bottom` is `(x + w/2, y + h)`
+//! 2. **`horseman_gallop_dust`** — the C# block sits inside slice A's
+//!    `if horseman` block (`npc_ai_unicorn.rs`) at `NPC.cs:62421-62439`:
+//!    AFTER the 480-tick lob (and its draws) and the `AddLight`, BEFORE
+//!    the stuck-counter block (`:62441`). The landed W-10 seam SPLITS it:
+//!    the `Next(3)` gate and the taken branch's two jitter `NextFloat`s
+//!    ARE consumed in-step on the caller's `UpdateNPCs` stream (the arm
+//!    queues `GallopDustAi`), but the `NewDustPerfect` spawn and its
+//!    seven pool-internal draws ride the sim drain (`world_sim/npcs.rs`,
+//!    the hostile-shot drain convention) AFTER the tick's whole AI pass —
+//!    the recorded placement deviation, `ANALYSIS.md` "W-10 unicorn
+//!    tails". The `pool`/`ctx` threading sketched here was NOT taken:
+//!    W-10 kept `unicorn_step` pool-free and replayed the spawn at the
+//!    drain (the dispatch's `dust`/`dust_ctx` ARE in scope, so the
+//!    in-step port is possible — it is just not what landed). Hence
+//!    `horseman_gallop_dust` below has NO production caller: it is the
+//!    same pool-side sequence as a standalone seam, kept as the reference
+//!    the drain mirrors. Wiring it in-step (the parity fix) must REPLACE
+//!    that drain replay, not add to it — doing both spawns the dust
+//!    twice. `frame_row` is `npc.frame` (LAST tick's FindFrame row, the
+//!    same value the C# reads mid-AI), `bottom` is `(x + w/2, y + h)`
 //!    (`Entity.cs:122-125`), `velocity` is `(vx, vy)`.
 //! 3. **`horseman_light`** — the C# `AddLight` (`NPC.cs:62420`) is
 //!    unconditional every Horseman AI tick; the port's light feed is
@@ -85,8 +92,14 @@
 //!    `Next(1)` (x, box clamped 5×5), `Next(1)` (y), `Next(-20, 21)`
 //!    (vx), `Next(-20, 21)` (vy), `Next(3)` (frame row),
 //!    `Next(-20, 21)` (scale), `Next(-10, 6)` (the type-6 vy re-roll).
-//!    Type 6 is not `DangerousDust` (`ChildSafety.cs:32`) — no
-//!    ChildSafety draw. The overwrites then discard the rolled
+//!    Type 6 IS `DangerousDust` (`SafeDust` is `{5, 227, 273, 237, 248,
+//!    249, 250, 251}`, `ChildSafety.cs:32`), so the 7-draw shape holds
+//!    only because the shipped default is `ChildSafety.Disabled = true`
+//!    (`:33`; the option round-trips as `GoreVisualsAllowed`,
+//!    `Main.cs:4101`/`:4349`). With the gate armed the internals add a
+//!    `Next(2)` before the type-6 tweak (a non-zero roll also draws
+//!    `NextFloat` + `Next(3)` to re-type to 16, which in turn skips the
+//!    type-6 `Next(-10, 6)`). The overwrites then discard the rolled
 //!    position/velocity, but the DRAWS stay on the stream. Higher
 //!    slots add the pressure-band draws (`Dust.cs:114-152`) and the
 //!    off-screen cull (`:97-101`) skips the internals entirely — the
@@ -99,8 +112,9 @@
 //!
 //! The light, the FindFrame arms and the gfxOffY decay draw nothing.
 
-// The functions land at the union points above; until the merge wires
-// them, only the tests call them.
+// Five of the six fns are wired at the union points above; only
+// `horseman_gallop_dust` has no production caller (the sim drain replays
+// its sequence — union point 2), so the module keeps `allow(dead_code)`.
 #![allow(dead_code)]
 
 use glam::Vec2;
@@ -198,9 +212,20 @@ pub(crate) fn hellhound_find_frame(
     (facing, counter, row)
 }
 
-/// The Horseman's gallop dust (`NPC.cs:62421-62439`) — one AI tick's
-/// arm, drawing the caller's `UpdateNPCs` stream at the exact C#
-/// position (module docs: the draw-order argument).
+/// The Horseman's gallop dust (`NPC.cs:62421-62439`) — the pool-side
+/// half of one AI tick's arm, in the exact C# draw order: the `Next(3)`
+/// gate, the two `NextFloat` jitters, then `NewDustPerfect(pos, 6,
+/// velocity)` with its seven pool-internal draws and the post-writes.
+///
+/// **No production caller.** The landed W-10 seam consumes the gate and
+/// jitters in-step in `npc_ai_unicorn::unicorn_step` (it queues
+/// `GallopDustAi`) and replays this exact spawn at the sim drain
+/// (`world_sim/npcs.rs`) after the tick's AI pass — the recorded
+/// placement deviation, `ANALYSIS.md` "W-10 unicorn tails". Wiring this
+/// function in-step (the parity fix; the dispatch's `dust`/`dust_ctx`
+/// are already in scope) therefore means REPLACING that drain replay,
+/// not adding to it: doing both would spawn the dust twice. The
+/// witnesses below are its only callers (module docs, union point 2).
 ///
 /// `frame_row` is `Npc::frame` (= the C# `frame.Y / frame.Height`, the
 /// `num4 < 1` clamp included — a loaded sheet row is never 0). `bottom`
