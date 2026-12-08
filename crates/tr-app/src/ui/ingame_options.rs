@@ -2373,16 +2373,18 @@ pub fn click(app: &mut crate::app::App, screen: Vec2, mouse: Vec2) -> bool {
                     && mouse.y > cy - 10.0
                     && mouse.y <= cy + 10.0;
                 if label_hit || band_hit {
-                    // Only the Music/Sound/Ambient/Parallax label arms set
-                    // `noSound = true` (`:413`, `:457`, `:490`, `:917`), and the
-                    // press cue is gated on `!noSound` (`:171-174`), so those
-                    // labels are silent. The zoom / UI-scale / map-scale labels
-                    // have no such arm and still tick (`:519-527`, `:561-568`,
-                    // `:766-773`) (`B4`).
+                    // Only the Music and Parallax label arms set `noSound = true`
+                    // (`:413`, `:917`), and the press cue is gated on `!noSound`
+                    // (`:171-174`), so those two labels are silent. The Sound and
+                    // Ambient label arms (`:440-447`, `:473-480`) set none — the
+                    // `:457`/`:490` writes are in the value-drag blocks
+                    // (`:454-458`, `:487-491`), not the label arms (the c0548
+                    // report's cite was wrong here) — so vanilla ticks on a
+                    // Sound/Ambient label click. The zoom / UI-scale / map-scale
+                    // labels have no such arm and still tick (`:519-527`,
+                    // `:561-568`, `:766-773`) (`B4`).
                     let label_silent = match row.act {
-                        RowAct::Bar(bar) => {
-                            matches!(bar, Bar::Music | Bar::Sound | Bar::Ambient | Bar::Parallax)
-                        }
+                        RowAct::Bar(bar) => matches!(bar, Bar::Music | Bar::Parallax),
                         // A colour bar's label is the empty string (`:1079`),
                         // so its `noSound` arm is unreachable from a click.
                         _ => false,
@@ -2401,8 +2403,8 @@ pub fn click(app: &mut crate::app::App, screen: Vec2, mouse: Vec2) -> bool {
                 );
                 if contains(mouse, hit) {
                     // `:171-174`: `flag4 && rightHover != -1 && !noSound` — a
-                    // press on the TRACK ticks (`noSound` is only set by the
-                    // bar row's LABEL branch, `:409-413`, which is not this
+                    // press on the TRACK ticks (`noSound` is only armed by the
+                    // Music/Parallax bar LABEL arms, `:413`/`:917`, not by this
                     // arm).
                     app.audio.play_menu("Menu_Tick");
                     // The grab only — the value follows in `update` while the
@@ -2466,7 +2468,8 @@ pub fn click(app: &mut crate::app::App, screen: Vec2, mouse: Vec2) -> bool {
                 ) {
                     // `:171-174`: `flag4 && rightHover != -1 && !noSound` plays
                     // tick 12 for any hovered non-bar row, the display rows
-                    // included (`noSound` is only set by the bar rows).
+                    // included (`noSound` is only armed by the Music/Parallax
+                    // bar labels and the Sound/Ambient value drags).
                     app.audio.play_menu("Menu_Tick");
                     match d {
                         DisplayRow::Fullscreen => toggle_fullscreen(app),
