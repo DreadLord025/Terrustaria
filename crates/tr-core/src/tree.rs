@@ -78,8 +78,10 @@ pub fn tree_type_drops_acorns(tree_type: TreeType) -> bool {
 }
 
 /// The wood item of a family — `KillTile_GetTreeDrops`'s switch
-/// (`WorldGen.cs:66224-66254`). The mushroom is the RNG arm (183 or nothing)
-/// and the forest keeps the default Wood (9).
+/// (`WorldGen.cs:66224-66254`). The mushroom arm is RNG-gated in the C#
+/// (`genRand.Next(2) == 0 ? 183 : 0`, `:66241-66250`): the `Next(2)` roll
+/// lives in the caller's drop ladder, so this table returns only the 183
+/// arm; the forest keeps the default Wood (9).
 pub fn wood_item_for(tree_type: TreeType) -> u16 {
     match tree_type {
         TreeType::Ash => 5215,
@@ -477,7 +479,9 @@ impl Foliage {
 }
 
 /// Finds the ground tile below a tree marker and returns its foliage data.
-/// Mirrors `WorldGen.GetCommonTreeFoliageData`'s downward search (100 tiles)
+/// Mirrors the `WorldGen.Get*TreeFoliageData` downward search (100 tiles):
+/// `GetCommonTreeFoliageData` for the forest and `GetGemTreeFoliageData` /
+/// `GetVanityTreeFoliageData` / `GetAshTreeFoliageData` for the variants,
 /// plus the world-dependent overrides of [`Foliage::for_ground_at`].
 pub fn foliage_at(
     world: &World,
@@ -493,7 +497,15 @@ pub fn foliage_at(
             let Some(t) = world.tile(tx, y + dy) else {
                 break;
             };
-            if t.active() && !is_tree(t.kind) && variant.ground_valid(t.kind as i32) {
+            // The foliage probes use the raw ground tests: `GetVanityTreeFoliageData`
+            // scans `Conversion.Grass[tile.type]` (`WorldGen.cs:62816`) without the
+            // grow test's 23/199 exclusion (`VanityTreeGroundTest`, `:30317-30328`);
+            // the gem/ash probes match `ground_valid` (`:62851`, `:62792`).
+            let ground_ok = match variant {
+                TreeVariant::Vanity => crate::tiledata::SET_GRASS.has(t.kind),
+                _ => variant.ground_valid(t.kind as i32),
+            };
+            if t.active() && ground_ok {
                 return Foliage::for_ground_at(world, x, y + dy, kind, t.kind, frame_y);
             }
         }
@@ -501,13 +513,21 @@ pub fn foliage_at(
     }
     for dy in 0..100 {
         let Some(t) = world.tile(tx, y + dy) else {
-            break;
+            return None;
         };
-        if t.active() && !is_tree(t.kind) {
+        // `GetCommonTreeFoliageData` switches on the cell's type and only the
+        // ten ground families return true (`WorldGen.cs:62898-62922`); anything
+        // else (a herb, a torch, a foreign trunk) falls through to the next cell.
+        let ground = matches!(
+            t.kind,
+            2 | 477 | 23 | 661 | 70 | 199 | 662 | 60 | 147 | 109 | 492
+        );
+        if t.active() && ground {
             return Foliage::for_ground_at(world, x, y + dy, kind, t.kind, frame_y);
         }
     }
-    Foliage::for_ground_at(world, x, y, kind, 2, frame_y)
+    // `return false` (`WorldGen.cs:63024`): no ground within 100 cells, no canopy.
+    None
 }
 
 /// Biome section of the trunk sheet (`Tiles_5.png`), the `GetTileDrawData`
@@ -534,6 +554,11 @@ pub fn trunk_sheet_offset_at(
 /// `WorldGen.GetHollowTreeFoliageStyle` (`WorldGen.cs:63027-63040`): the
 /// hallowBG switch — 4 → 19, 2/3 → 20, default 3. The port's worlds carry
 /// the `hallow_bg_style` byte (the `.wld` setBG(4) slot).
+///
+/// The C# warms `WorldGen.TreeTops.GetTreeStyle(7)` before the switch and
+/// discards the result (`:63029`); the port has no `TreeTops` style cache
+/// (it reads `world.tree_tops[*]` directly), so the warm-up has no state to
+/// touch and is intentionally omitted.
 pub fn hollow_tree_foliage_style(world: &World) -> i32 {
     match world.hallow_bg_style {
         4 => 19,
