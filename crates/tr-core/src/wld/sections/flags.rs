@@ -699,9 +699,9 @@ pub(crate) fn read(r: &mut Reader, world: &mut World, version: i32) -> Result<()
         world.lantern_night_manual = r.bool()?; // _tempLanternNightManual
         world.lantern_night_next_night_is_genuine = r.bool()?; // _tempLanternNightNextNightIsGenuine
     }
-    // WorldFile.cs:2240-2243 — `TreeTops.Load`: below 211 nothing is read. The C# reads
-    // `min(count, 13)` entries (`TreeTopsInfo.cs:63-67`), so a foreign/large
-    // count must not over-skip into the next flags field (D5-5).
+    // WorldFile.cs:2240-2243 / `TreeTops.Load` (`TreeTopsInfo.cs:56-68`): the
+    // `>=211` arm reads `min(count, 13)` entries; the pre-211 arm seeds the 13
+    // variations from the world's own styles (B1).
     if version >= 211 {
         // `TreeTopsInfo.Load` (`:56-68`): the count then `min(count, 13)`
         // i32 variations; a negative count reads none (D5-4/D5-5).
@@ -713,6 +713,24 @@ pub(crate) fn read(r: &mut Reader, world: &mut World, version: i32) -> Result<()
         for i in 0..count {
             world.tree_tops[i] = r.i32()? as u8;
         }
+    } else {
+        // `TreeTopsInfo.cs:58-62` carries no tree-top block for a pre-211 file;
+        // `CopyExistingWorldInfo` (`:222-236`) seeds the 13 variations from the
+        // styles read just above — `Main.treeStyle[0..3]` then corrupt/jungle/
+        // snow/hallow/crimson/desert/ocean/mushroom/underworld. Without this
+        // the loader leaves zeros that a re-save would persist (B1).
+        for i in 0..world.tree_style.len() {
+            world.tree_tops[i] = world.tree_style[i] as u8;
+        }
+        world.tree_tops[4] = world.corrupt_bg_style;
+        world.tree_tops[5] = world.jungle_bg_style;
+        world.tree_tops[6] = world.snow_bg_style;
+        world.tree_tops[7] = world.hallow_bg_style;
+        world.tree_tops[8] = world.crimson_bg_style;
+        world.tree_tops[9] = world.desert_bg_style;
+        world.tree_tops[10] = world.ocean_bg_style;
+        world.tree_tops[11] = world.mushroom_bg_style;
+        world.tree_tops[12] = world.underworld_bg_style;
     }
     // WorldFile.cs:2244-2278 — forced seasons, ore tiers, pets, post-1.4 bosses, the
     // unlocked spawns and the combat books.

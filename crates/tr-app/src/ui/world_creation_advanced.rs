@@ -255,7 +255,10 @@ pub fn hover_description(
     }
     if in_rect(mouse, random_rect(&info)) {
         return (
-            lang::text("UI.WorldDescriptionDefault_Title"),
+            // `Language.GetText(Description.Key + "_Title")` (`:373`):
+            // `UI.WorldCreationRandomizeSeedDescription_Title` = "Randomize"
+            // (`en-US.json:322`).
+            lang::text("UI.WorldCreationRandomizeSeedDescription_Title"),
             lang::text("UI.WorldCreationRandomizeSeedDescription"),
         );
     }
@@ -406,8 +409,10 @@ pub fn draw_screen(
         mouse,
     );
 
-    // The option grid.
+    // The option grid, clipped to the list's rect (`UIList`'s
+    // `OverflowHidden`, `UIList.cs:59`).
     let list = list_rect(&info);
+    r.push_clip(list);
     for i in 0..OPTION_TABLE.len() {
         let rect = option_rect(&list, i);
         let selected = draft.options_enabled[i];
@@ -429,11 +434,15 @@ pub fn draw_screen(
             glitch,
         );
     }
+    r.pop_clip();
 
     // The description panel (`AddDescriptionPanel`, `:309-358`): the
     // highlight slice, the title at 0.82 (PaddingLeft/Right 20,
     // PaddingTop 6), the separator at Top 22, the wrapped body at 0.7
-    // (Top 25 + PaddingTop 6).
+    // (Top 25 + PaddingTop 6). Both `UIText`s keep the default
+    // `TextOriginX 0.5` and are non-large, so `DrawSelf` centres the laid-out
+    // block in the padded width and rides it `2 * textScale` up
+    // (`UIText.cs:131-155`).
     let desc = description_rect(&info);
     uistate::draw_spliced_panel(
         r,
@@ -463,7 +472,18 @@ pub fn draw_screen(
         )
     };
     let (title, body) = hover_description(draft, &root, mouse, &joined);
-    text::hud_text(r, lookups, desc[0] + 20.0, desc[1] + 6.0, 0.82, [1.0; 4], &title);
+    // `UIText.DrawSelf` (`UIText.cs:131-155`): the title is non-large, so it
+    // rides `2 * 0.82` up and its measured block centres in the padded width.
+    let title_w = text::hud_text_width(r, lookups, &title, 0.82);
+    text::hud_text(
+        r,
+        lookups,
+        desc[0] + 20.0 + (desc[2] - 40.0 - title_w) * 0.5,
+        desc[1] + 6.0 - 2.0 * 0.82,
+        0.82,
+        [1.0; 4],
+        &title,
+    );
     panel::draw_horizontal_separator(
         r,
         lookups,
@@ -472,10 +492,18 @@ pub fn draw_screen(
         desc[2],
         color::tint(DESC_SEPARATOR),
     );
-    // The wrapped body (`IsWrapped = true`, `:354`).
-    let mut y = desc[1] + 25.0 + 6.0;
-    for line in wrap_lines(r, lookups, &body, 0.7, desc[2] - 40.0) {
-        text::hud_text(r, lookups, desc[0] + 20.0, y, 0.7, [1.0; 4], &line);
+    // The wrapped body (`IsWrapped = true`, `:354`): `DrawSelf` centres the
+    // whole laid-out block (its widest line, `ChatManager.GetStringSize`,
+    // `:189-198`) and rides it `2 * 0.7` up (`UIText.cs:136-155`).
+    let lines = wrap_lines(r, lookups, &body, 0.7, desc[2] - 40.0);
+    let body_w = lines
+        .iter()
+        .map(|line| text::hud_text_width(r, lookups, line, 0.7))
+        .fold(0.0_f32, f32::max);
+    let body_x = desc[0] + 20.0 + (desc[2] - 40.0 - body_w) * 0.5;
+    let mut y = desc[1] + 25.0 + 6.0 - 2.0 * 0.7;
+    for line in &lines {
+        text::hud_text(r, lookups, body_x, y, 0.7, [1.0; 4], line);
         y += text::line_height(lookups) * 0.7;
     }
 
@@ -513,9 +541,11 @@ fn draw_seed_button(
     option_index: usize,
     glitch: EverythingGlitch,
 ) {
-    let (fill, accent) = super::world_creation::option_button_colors(
+    // The selected inset always uses the `Lerp(color, White, 0.7) * 0.7` rim;
+    // hover only adds the separate border pass (`GroupOptionButton.cs:233-240`).
+    let (fill, rim_color) = super::world_creation::option_button_colors(
         selected,
-        hovered,
+        false,
         super::world_creation::OPTION_BUTTON_COLOR,
     );
     uistate::draw_spliced_panel(
@@ -540,7 +570,7 @@ fn draw_seed_button(
             10.0,
             10.0,
             10.0,
-            color::tint(accent),
+            color::tint(rim_color),
         );
     }
     if hovered {
@@ -556,9 +586,16 @@ fn draw_seed_button(
             [1.0; 4],
         );
     }
-    // The icon: texture-sized at `Left -1` (`:70`), the opacity rule.
+    // The icon: texture-sized at `Left -1` (`:70`). `UpdateIconOpacity` only
+    // matches `GroupOptionButton<AWorldGenerationOption>` (`:292-306`); the
+    // secret cell is a plain `UIImage` whose colour is never touched, so it
+    // stays White (`:182-187`).
     if let Some(sheet) = icon {
-        let tint = if selected || hovered { [1.0; 4] } else { [0.5; 4] };
+        let tint = if option_index == usize::MAX || selected || hovered {
+            [1.0; 4]
+        } else {
+            [0.5; 4]
+        };
         if option_index == 8 {
             // The Everything `UIImageFramed`: the live cell at its own
             // size (`UIImageFramed.cs:20-21/48`), `Left -1` (`:73`).

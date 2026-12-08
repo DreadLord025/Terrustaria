@@ -332,9 +332,19 @@ pub(crate) fn draw(
     let desc_h = kit::wrapped_height(lookups, lines.len(), 1.0, false, 20.0);
     let _ = desc_h; // VAlign 0 — the element's MinHeight grows, the top stays put
     let line_h = text::line_height(lookups);
+    // `DrawSelf` centres the wrapped block: `position.X += (inner.Width -
+    // textSize.X) * TextOriginX` with the ctor's `TextOriginX = 0.5`
+    // (`UIText.cs:84, 154`) because `UIWorkshopHub.cs:231-243` never overrides
+    // it; `textSize.X` is the widest laid-out line, so every line shifts by the
+    // same `(inner_w - block_w) * 0.5`.
+    let block_w = lines
+        .iter()
+        .map(|line| text::hud_text_width(r, lookups, line, 1.0))
+        .fold(0.0_f32, f32::max);
+    let tx = l.desc_panel[0] + 20.0 + (desc_inner_w - block_w) * 0.5;
     let mut ty = l.desc_panel[1] + 5.0 + 6.0 - 2.0; // Top 5 + PaddingTop 6 - 2*scale
     for line in &lines {
-        text::border_string(r, lookups, l.desc_panel[0] + 20.0, ty, [1.0; 4], line);
+        text::border_string(r, lookups, tx, ty, [1.0; 4], line);
         ty += line_h;
     }
 
@@ -379,9 +389,11 @@ pub(crate) fn draw(
         let mut ty = elem_y + 10.0 - 10.0 * 0.45;
         let line_h = text::death_line_height(lookups) * 0.45;
         for line in &lines {
+            // `DrawSelf`'s shadow is the four ±1.5 px passes (`UIText.cs:158`;
+            // `ChatManager.cs:333-344, 376-382`), not a single `(+1, +1)`.
             text::draw_border_string(
                 r, lookups, text::BorderFont::Death,
-                inner[0] + 80.0, ty, 0.45, &[[1.0, 1.0]], [1.0; 4], line,
+                inner[0] + 80.0, ty, 0.45, &text::BORDER_STRING_SHADOW, [1.0; 4], line,
             );
             ty += line_h;
         }

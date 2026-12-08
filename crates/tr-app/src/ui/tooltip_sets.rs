@@ -108,10 +108,14 @@ pub(super) fn can_loadout_share_at(context: i32) -> bool {
 /// favorited Money Trough 3213 refuses the piggy bank (bank index 0), the
 /// favorited Void Bag 4131 / Void Vault 5325 refuse bank4 (index 3). The
 /// tooltip prints `UI.ItemCannotBePlacedInsideItself` (`Main.cs:20659`).
-pub(super) fn blocked_from_transfer_into_chest(kind: u16, bank: Option<usize>) -> bool {
+pub(super) fn blocked_from_transfer_into_chest(
+    kind: u16,
+    favorited: bool,
+    bank: Option<usize>,
+) -> bool {
     match bank {
-        Some(0) => kind == 3213,
-        Some(3) => kind == 4131 || kind == 5325,
+        Some(0) => kind == 3213 && favorited,
+        Some(3) => (kind == 4131 || kind == 5325) && favorited,
         _ => false,
     }
 }

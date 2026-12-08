@@ -1112,7 +1112,15 @@ fn draw_card(
     let c = card_layout_for(l.inner_list(), index, entry.has_been_played, non_english);
     // K5-9/K5-10 — the v22 header flags the card's difficulty/icon read.
     let flags = WorldIconFlags::from_entry(entry);
-    let hovered = in_rect(mouse, c.card); // `MouseOver`/`MouseOut` (`:475-485`)
+    // `MouseOver` only reaches an element that `GetElementAt` returns
+    // (`UserInterface.cs:202,211`) after descending through every ancestor
+    // (`UIElement.cs:324-352`): the header appended after the container
+    // swallows the first card's top strip (`UIWorldSelect.cs:62-67`), and a
+    // card below the `UIList` viewport is not reached because the list itself
+    // fails `ContainsPoint` (`UIElement.cs:347-349`). Rest/`MouseOut` colours
+    // (`UIWorldListItem.cs:475-485`) follow the same gate.
+    let hovered =
+        in_rect(mouse, c.card) && in_rect(mouse, l.list) && !in_rect(mouse, l.header);
     let joinable = joinable(active_difficulty, entry.difficulty);
     let (bg, border) = card_colors(hovered, joinable);
     // `UIPanel.DrawSelf` (`UIPanel.cs:68-76`): background, then border.

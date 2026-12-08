@@ -31,23 +31,27 @@ use tr_core::housing::{check_room, room_needs, score_room_report, RoomScan};
 use tr_core::world::World;
 use tr_core::UnifiedRandom;
 
-use crate::npc::Npc;
+use crate::npc::{Npc, NpcKind};
 use crate::town::{room_occupancy, TownRooms};
 use crate::town_arrival::ArrivalState;
 
 /// `WorldGen.UpdatePrioritizedTownNPC` (`WorldGen.cs:71627-71641`): unless the
-/// prioritized type is the Old Man (37 — no ported kind, so the early return
-/// never fires), the first live homeless town NPC with `lookForHomeTimeout == 0`
-/// and a type other than the Travelling Merchant (368) / Truffle (160) becomes
-/// `WorldGen.prioritizedTownNPCType`. The C# writes the static every call; the
-/// port parks the kind on [`ArrivalState::prioritized`].
+/// prioritized type is already the Old Man (37), the first live homeless town
+/// NPC with `lookForHomeTimeout == 0` and a type other than the Travelling
+/// Merchant (368) / Truffle (160) becomes `WorldGen.prioritizedTownNPCType`.
+/// The C# writes the static every call; the port parks the kind on
+/// [`ArrivalState::prioritized`].
 ///
 /// The C# reads the vanilla `townNPC` flag; [`NpcKind::is_town_npc_like`] is
 /// the port's C#-faithful set (I8-1 — the housing subset used to miss every
 /// homeless seller, so the relocator never targeted them). RNG-free.
 pub(crate) fn update_prioritized_town_npc(npcs: &[Npc], state: &mut ArrivalState) {
-    // `:71629-71632`: `prioritizedTownNPCType == 37` returns. The port has no
-    // Old Man kind, so `prioritized` is never 37 — the guard is vacuous.
+    // `:71629-71632`: `prioritizedTownNPCType == 37` returns without scanning;
+    // the port parks that static on `prioritized`, and `NpcKind::OldMan` is
+    // net id 37.
+    if state.prioritized == Some(NpcKind::OldMan) {
+        return;
+    }
     for n in npcs {
         // `:71635`: active && homeless && townNPC && timeout == 0 && type
         // != 368 && type != 160. The live list holds only active NPCs.
@@ -113,15 +117,17 @@ fn spawn_town_npc_relocate(
         return None;
     }
     let (bx, by) = report.best?;
-    // `:5453-5463`: the relocation arm — home = bestX/bestY, homeless cleared,
-    // homelessDespawn cleared, NO_HOBO (8), prioritized zeroed. The caller
-    // fires the progression event (it needs `&mut App`).
+    // `:5453-5463`: the relocation arm — `townNPCCanSpawn[type]` cleared,
+    // home = bestX/bestY, homeless cleared, homelessDespawn cleared, NO_HOBO
+    // (8), prioritized zeroed. The caller fires the progression event (it
+    // needs `&mut App`).
+    state.clear_can_spawn(kind); // `:5455`
     npcs[mover].home = Some((bx, by));
     npcs[mover].homeless_despawn = false;
-    // I8-21 — `WorldGen.cs:5453-5463` writes only `homeTileX/Y`,
-    // `homeless`, `homelessDespawn`, the event-8 notification and
-    // `prioritizedTownNPCType = 0`; it does NOT call
-    // `TownManager.SetRoom`. In single player `SendData` is a no-op
+    // I8-21 — `WorldGen.cs:5453-5463` writes only
+    // `townNPCCanSpawn[type]`, `homeTileX/Y`, `homeless`, `homelessDespawn`,
+    // the event-8 notification and `prioritizedTownNPCType = 0`; it does NOT
+    // call `TownManager.SetRoom`. In single player `SendData` is a no-op
     // (`NetMessage.cs:83-86`), so the `UpdateHomeTileState` msg 60 never
     // loops back; `SetRoom` is reached only from `moveRoom` (a manual
     // banner move) or world load. Registering the relocated room here

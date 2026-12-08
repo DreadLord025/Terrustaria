@@ -663,7 +663,10 @@ pub(crate) fn kill_invalid_tree_above(world: &mut World, i: i32, j: i32, new_flo
         return;
     }
     let tree_kind = above.kind;
-    if !crate::tree::is_tree(tree_kind) && tree_kind != 323 {
+    // `WorldGen.IsTreeType` (`:86293-86300`) is `TileID.Sets.IsATreeTrunk`
+    // (`TileID.cs:487`), which includes the giant-mushroom trunk 72 — the
+    // drawing set `is_tree` omits 72 (`tree.rs:20-22`).
+    if !crate::tree::is_tree_trunk(tree_kind) && tree_kind != 323 {
         return;
     }
     // The C#'s `Conversion.Grass` (2/23/199/109/477/492) + `JungleGrass`

@@ -408,6 +408,15 @@ pub(crate) fn advance_time_with_events(
             stop_events = true;
         }
     }
+    // `Main.cs:65064-65141`: the pending EoC/mech spawn block runs on
+    // `!Main.dayTime` (the post-add clock) BEFORE `UpdateTime_StartDay`, so it
+    // still fires on the exact dawn-crossing tick. The post-advance caller
+    // (`app/frame/world.rs`) skips that tick because `day_time` has already
+    // flipped; run the C# position here as well (the external call is then a
+    // no-op — the flags are cleared / `day_time` is true).
+    if crosses_dawn(&app.world, dt) {
+        spawn_pending_night_bosses(app);
+    }
     let ((blood_moon_started, eclipse_started), boss_events) = {
         let rng = app.rngs.stream(crate::app::RngKey::UpdateTime);
         advance_time_with_bosses(
@@ -425,7 +434,10 @@ pub(crate) fn advance_time_with_events(
         apply_start_night(app, eclipse_was_up, blood_moon_started);
     } else if !was_day && app.world.day_time {
         apply_start_day(app, blood_moon_was_up, eclipse_started, force_seasons_before);
+        // `Main.cs:65388-65389`: the moon-score row, then the season-flip rows,
+        // ride AFTER the party row and the achievement fan-out (the C# order).
         moon_event_score(app, moon_score.0, moon_score.1, moon_score.2);
+        apply_force_season_rows(app, force_seasons_before);
     }
     // W4-g52 audit — the boundary `SendData(7)` re-pushes
     // (`UpdateTime_StartNight` `Main.cs:65358-65361`, `UpdateTime_StartDay`
@@ -517,64 +529,39 @@ fn crosses_dusk(world: &World, dt: f32) -> bool {
     world.day_time && t > 54000.0
 }
 
-/// The app-level `UpdateTime_StartDay` tail: the achievement fan-out, the
-/// blood-moon clear and the morning event pair (`Main.cs:65374-65387`).
+/// The dawn boundary this call is about to cross: `Main.time`'s `> 32400`
+/// test (`Main.cs:65137`) on the same post-add value
+/// [`advance_time_with_bosses`] computes. Used by
+/// [`advance_time_with_events`] so the pending EoC/mech block runs at the C#
+/// position (before `UpdateTime_StartDay`) on the exact crossing tick.
+fn crosses_dawn(world: &World, dt: f32) -> bool {
+    let rate = f64::from(world.day_rate());
+    let t = world.time + dt as f64 * 60.0 * rate;
+    !world.day_time && t > 32400.0
+}
+
+/// The app-level `UpdateTime_StartDay` tail: the morning party pair, the
+/// achievement fan-out and the blood-moon clear (`Main.cs:65374-65387`).
+///
+/// The dawn row order is the C# one: the `Game.BirthdayParty_{n}` start row
+/// (`:65374`, achievement 25) comes FIRST, then the blood-moon `BLOODBATH`
+/// (`:65385`, id 5), `YOU_CAN_DO_IT` (`:65415`, id 1) and the eclipse id 2.
+/// The `CheckForMoonEventsScoreDisplay` row (`:65388`) and the
+/// `CheckForMoonEventsStartingTemporarySeasons` flips (`:65389`) ride after
+/// this tail via the caller, so the net chat order is party → moon score →
+/// season flips (the C# order), not the old flips-first one.
 fn apply_start_day(
     app: &mut App,
     blood_moon_was_up: bool,
     eclipse_started: bool,
-    force_seasons_before: (bool, bool),
+    _force_seasons_before: (bool, bool),
 ) {
-    // `Main.cs:10928-10935` (`CheckForMoonEventsStartingTemporarySeasons`,
-    // run at `:65389`): each `force*ForToday` flip broadcasts its keyed
-    // `Misc.*Victory*` row in `ChatColors.World`. I9-20.
-    if force_seasons_before.0 != app.world.force_halloween_for_today {
-        let key = if app.world.force_halloween_for_today {
-            "Misc.StartedVictoryHalloween"
-        } else {
-            "Misc.EndedVictoryHalloween"
-        };
-        crate::chat::broadcast_death_text(
-            &mut app.chat,
-            &crate::lang::text(key),
-            crate::chat::COLOR_WORLD,
-        );
-    }
-    if force_seasons_before.1 != app.world.force_xmas_for_today {
-        let key = if app.world.force_xmas_for_today {
-            "Misc.StartedVictoryXmas"
-        } else {
-            "Misc.EndedVictoryXmas"
-        };
-        crate::chat::broadcast_death_text(
-            &mut app.chat,
-            &crate::lang::text(key),
-            crate::chat::COLOR_WORLD,
-        );
-    }
-    if blood_moon_was_up {
-        let _ = app.notify_progression_net(5);
-    }
-    // `Main.cs:65374`'s dawn row.
-    let _ = app.notify_progression_net(1);
-    // W4-c36 — `UpdateTime_StartDay`'s natural eclipse start fires progression
-    // 2 right after the flag set (`Main.cs:65420-65425`), before the
-    // Lang.misc[20] broadcast. No shipped row listens on id 2 either — the
-    // faithful no-op wire.
-    if eclipse_started {
-        let _ = app.notify_progression_net(2);
-    }
-    // The event schedulers' draws ride the same UpdateTime stream the
-    // boundary rolls consumed.
-    let rng = app.rngs.stream(crate::app::RngKey::UpdateTime);
-    // StartDay: the blood-moon row cleared above, then the world clear.
-    app.world.blood_moon = false;
-    // `WorldGen.prioritizedTownNPCType = 0` / `Main.checkForSpawns = 0`
-    // (`Main.cs:65380-65381`).
-    app.town_arrival.prioritized = None;
-    app.town_arrival.check_for_spawns = 0;
     // `UpdateTime_StartDay`'s event pair (`Main.cs:65374-65375`):
-    // `BirthdayParty.CheckMorning()` then `LanternNight.CheckMorning()`.
+    // `BirthdayParty.CheckMorning()` then `LanternNight.CheckMorning()` — the
+    // FIRST dawn rows in the C#, ahead of the blood-moon/moon-score/flip rows.
+    // The event schedulers' draws ride the same UpdateTime stream the boundary
+    // rolls consumed.
+    let rng = app.rngs.stream(crate::app::RngKey::UpdateTime);
     let party_girl = app
         .npcs
         .iter()
@@ -616,6 +603,57 @@ fn apply_start_day(
         let _ = app.notify_progression_net(25);
     }
     crate::world_events::check_morning_lanterns(&mut app.world_events);
+    // `Main.cs:65383-65387`: BLOODBATH when the ending night was a blood moon,
+    // then the world clear (`Main.bloodMoon = false`).
+    if blood_moon_was_up {
+        let _ = app.notify_progression_net(5);
+    }
+    app.world.blood_moon = false;
+    // `WorldGen.prioritizedTownNPCType = 0` / `Main.checkForSpawns = 0`
+    // (`Main.cs:65380-65381`).
+    app.town_arrival.prioritized = None;
+    app.town_arrival.check_for_spawns = 0;
+    // `Main.cs:65415`: YOU_CAN_DO_IT every dawn.
+    let _ = app.notify_progression_net(1);
+    // W4-c36 — `UpdateTime_StartDay`'s natural eclipse start fires progression
+    // 2 right after the flag set (`Main.cs:65420-65425`), before the
+    // Lang.misc[20] broadcast. No shipped row listens on id 2 either — the
+    // faithful no-op wire.
+    if eclipse_started {
+        let _ = app.notify_progression_net(2);
+    }
+}
+
+/// `Main.cs:10928-10935` (`CheckForMoonEventsStartingTemporarySeasons`, run at
+/// `:65389`): each `force*ForToday` flip broadcasts its keyed
+/// `Misc.*Victory*` row in `ChatColors.World`. I9-20. Lifted out of
+/// [`apply_start_day`] so the caller emits it AFTER the moon-score row
+/// (`:65388`), matching the C# order (party → moon score → season flips).
+fn apply_force_season_rows(app: &mut App, before: (bool, bool)) {
+    if before.0 != app.world.force_halloween_for_today {
+        let key = if app.world.force_halloween_for_today {
+            "Misc.StartedVictoryHalloween"
+        } else {
+            "Misc.EndedVictoryHalloween"
+        };
+        crate::chat::broadcast_death_text(
+            &mut app.chat,
+            &crate::lang::text(key),
+            crate::chat::COLOR_WORLD,
+        );
+    }
+    if before.1 != app.world.force_xmas_for_today {
+        let key = if app.world.force_xmas_for_today {
+            "Misc.StartedVictoryXmas"
+        } else {
+            "Misc.EndedVictoryXmas"
+        };
+        crate::chat::broadcast_death_text(
+            &mut app.chat,
+            &crate::lang::text(key),
+            crate::chat::COLOR_WORLD,
+        );
+    }
 }
 
 /// The `UpdateTime_StartNight` natural-roll broadcasts (`Main.cs:65282`,
@@ -646,9 +684,15 @@ pub(crate) fn broadcast_night_boss_events(app: &mut App, events: NightBossEvents
 
 /// `Main.UpdateTime`'s night spawn block (`Main.cs:65069-65119`): once
 /// `Main.time > 4860` the pending `WorldGen.spawnEye` / `spawnHardBoss`
-/// spawn on a qualifying player. The port runs it right after the clock
-/// advance (the exact dawn-crossing tick is skipped: the boundary reset
-/// clears the flags there, like `:65145-65146`).
+/// spawn on a qualifying player.
+///
+/// The app calls it at the C# position — under `!Main.dayTime`, before the
+/// boundary — on the exact dawn-crossing tick ([`advance_time_with_events`],
+/// via [`crosses_dawn`]) and again right after the clock advance on the other
+/// ticks (`app/frame/world.rs`). The post-advance call is a no-op on the
+/// crossing tick because `day_time` has already flipped. The C# day branch
+/// that clears the flags (`:65145-65146`) runs on the *next* tick, after this
+/// spawn block — it is not the boundary reset.
 pub(crate) fn spawn_pending_night_bosses(app: &mut App) {
     if app.world.day_time || app.world.time <= 4860.0 {
         return;
@@ -831,6 +875,7 @@ pub(crate) fn skip_to_time(app: &mut App, day: bool, time: f64) {
             };
             apply_start_day(app, blood_moon_was_up, eclipse_started, force_seasons_before);
             moon_event_score(app, moon_score.0, moon_score.1, moon_score.2);
+            apply_force_season_rows(app, force_seasons_before);
             // `UpdateTime_StartDay`'s eclipse broadcast
             // (`Main.cs:65428-65436`, `Lang.misc[20]` / `LegacyMisc.20`).
             if eclipse_started {

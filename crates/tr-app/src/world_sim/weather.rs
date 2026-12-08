@@ -240,12 +240,18 @@ pub(crate) fn update_world_weather(app: &mut App, dt: f32) {
         for _ in 0..day_rate {
             wind.update_rain(max_raining);
             // (2b) `UpdateWeather`'s cloud-count tail (`Main.cs:58952-59036`)
-            // rides the same per-iteration walk, right after the wind part.
-            app.cloud_field.update_num_clouds(
-                app.rngs.global(),
-                rain.raw_alpha(),
-                rain.cloud_bg(),
-            );
+            // rides the same per-iteration walk, right after the wind part —
+            // but the lantern-night `return` (`Main.cs:58856-58858`) aborts
+            // the whole call before it, so skip the tail whenever the lanterns
+            // are up and the wind is not creative-frozen (`Wind::update_rain`'s
+            // two early-outs, in C# order). W4-c1330.
+            if wind.frozen || !lanterns_up {
+                app.cloud_field.update_num_clouds(
+                    app.rngs.global(),
+                    rain.raw_alpha(),
+                    rain.cloud_bg(),
+                );
+            }
         }
         // E3-5: `Main.cs:64825-64831` — the first statements of
         // `Main.UpdateTime`, which runs after the dayRate `UpdateWeather`
