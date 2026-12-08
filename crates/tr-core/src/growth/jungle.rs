@@ -189,15 +189,14 @@ pub(super) fn place_jungle_plant(
 
 /// `CopyPaintAndCoating(other)` over the object cells (`:47856-47863` /
 /// `:47933-47942`) — the soil cell under the centre column is the source.
+/// Copies the paint colour + coating only (`Tile.cs:867-872`); the object
+/// cell's own slope is left untouched, so it does not inherit the soil's
+/// slope (the packed `meta` would otherwise carry the low slope bits too).
 fn copy_soil_paint(world: &mut World, sx: i32, sy: i32, cells: &[(i32, i32)]) {
-    let (meta, extras) = {
-        let si = world.index(sx, sy);
-        (world.tiles[si].meta, world.extras_at(si))
-    };
+    let si = world.index(sx, sy);
     for &(x, y) in cells {
         let di = world.index(x, y);
-        world.tiles[di].meta = meta;
-        world.set_extras_at(di, extras);
+        super::copy_paint_and_coating(world, di, si);
     }
 }
 

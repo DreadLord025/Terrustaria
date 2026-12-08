@@ -31,6 +31,26 @@ impl PackVersion {
     }
 }
 
+/// One `ResourcePackVersion` member (`ResourcePackVersion.cs:10-14`).
+/// Json.NET deserialises with `GetClosestMatchProperty`, which tries the exact
+/// name and then case-insensitively, and leaves a missing/null member at the
+/// field's default `0` (`ResourcePack.cs:128`). A present member that is not an
+/// integer makes `ToObject<ResourcePackVersion>` throw, so the caller skips the
+/// pack (`None`).
+fn version_member(ver: &serde_json::Value, name: &str) -> Option<i32> {
+    let map = ver.as_object()?;
+    match map.iter().find(|(k, _)| k.as_str().eq_ignore_ascii_case(name)) {
+        None => Some(0),
+        Some((_, value)) => {
+            if value.is_null() {
+                Some(0)
+            } else {
+                value.as_i64().map(|n| n as i32)
+            }
+        }
+    }
+}
+
 /// `ResourcePack` (`IO/ResourcePack.cs:13-152`) — the manifest fields
 /// `LoadManifest` reads (`:113-129`) plus the two mutable UI fields
 /// (`IsEnabled`/`SortingOrder`, `:60-62`). `Branding` is always `None`
@@ -72,8 +92,8 @@ impl ResourcePack {
         let author = v.get("Author")?.as_str()?.to_string();
         let ver = v.get("Version")?;
         let version = PackVersion {
-            major: ver.get("major")?.as_i64()? as i32,
-            minor: ver.get("minor")?.as_i64()? as i32,
+            major: version_member(ver, "major")?,
+            minor: version_member(ver, "minor")?,
         };
         Some(Self {
             file_name: path.file_name()?.to_string_lossy().into_owned(),
@@ -142,7 +162,10 @@ pub(crate) struct ResourcePackList {
 }
 
 /// The `Name, Version, FileName` tiebreak every view shares
-/// (`ResourcePackList.cs:26-37`).
+/// (`ResourcePackList.cs:26-37`). The C# string keys use
+/// `Comparer<string>.Default` (culture-sensitive); the port compares ordinal
+/// bytes — a deliberate deviation for determinism (locale collation is not
+/// available here).
 fn by_name_version_file(a: &ResourcePack, b: &ResourcePack) -> std::cmp::Ordering {
     a.name
         .cmp(&b.name)
@@ -213,8 +236,12 @@ impl ResourcePackList {
             return out;
         }
         // `CreatePackEntryListFromJson` (`:182-196`): a non-array or empty
-        // value is the empty entry list.
-        if let Some(entries) = saved.as_array() {
+        // value is the empty entry list. Newtonsoft deserialises the whole
+        // array as `List<ResourcePackEntry>`; an element that is not an object
+        // throws and drops the *entire* saved list (the directory pass below
+        // still runs). Mirror that: a structurally malformed element voids all
+        // saved entries instead of skipping only the bad one.
+        if let Some(entries) = saved.as_array().filter(|a| a.iter().all(|e| e.is_object())) {
             for e in entries {
                 let Some(file_name) = e.get("FileName").and_then(|v| v.as_str()) else {
                     continue; // `item.FileName == null` (`:86-89`)
@@ -233,8 +260,10 @@ impl ResourcePackList {
                 }
             }
         }
-        // `CreatePacksFromDirectories` (`:116-134`): `Directory.GetDirectories`
-        // order (alphabetical on Windows), deduped by `FileName` (`:124`).
+        // `CreatePacksFromDirectories` (`:116-134`): the C# appends in
+        // `Directory.GetDirectories` filesystem order (not guaranteed
+        // alphabetical); the port sorts for determinism, deduped by
+        // `FileName` (`:124`).
         let Ok(entries) = std::fs::read_dir(search_path) else {
             return out;
         };
