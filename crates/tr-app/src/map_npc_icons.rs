@@ -62,8 +62,10 @@ fn boss_head_type(kind: NpcKind) -> Option<i32> {
         NpcKind::DD2Betsy => 551,
         NpcKind::DD2EterniaCrystal => 548,
         NpcKind::Deerclops => 668,
-        // 68 (Dungeon Guardian), 440 (Cultist Boss Clone), 636 (Empress of
-        // Light) and 657 (Queen Slime) have table rows but no port kind yet.
+        NpcKind::DungeonGuardian => 68,
+        NpcKind::CultistBossClone => 440,
+        NpcKind::EmpressOfLight => 636,
+        NpcKind::QueenSlimeBoss => 657,
         _ => return None,
     })
 }
@@ -584,8 +586,16 @@ pub(crate) fn draw_npc_map_icons_minimap(
     let (x2, y2) = (panel_origin[0], panel_origin[1]);
     let (xoff, yoff) = (view.sub_offset[0], view.sub_offset[1]);
     let (scale, hs, a) = (view.map_scale, view.head_scale, view.alpha);
+    // `Main.cs:56165`/`:56206`: the clip is compared in the C# pre-`MapScale`
+    // transform space, so the raw inset constants must ride the same
+    // `Main.MapScale` as the already-`scale_rect`-multiplied panel. The panel
+    // is the 240 px minimap rect, so `MapScale == mw / 240`.
+    let clip_scale = mw / 240.0;
     let in_clip = |px: f32, py: f32| {
-        px > mx + 12.0 && px < mx + mw - 16.0 && py > my + 10.0 && py < my + mh - 14.0
+        px > mx + 12.0 * clip_scale
+            && px < mx + mw - 16.0 * clip_scale
+            && py > my + 10.0 * clip_scale
+            && py < my + mh - 14.0 * clip_scale
     };
     for (i, n) in npcs.iter().enumerate() {
         if town_visible(n) {

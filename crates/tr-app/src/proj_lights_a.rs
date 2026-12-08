@@ -59,9 +59,8 @@
 //! disco light reads the draw-pass `disco` snapshot (the 79 ProjLight
 //! precedent), a new feed parameter. Accounting: **61 ported sites (57 in
 //! this feed + 4 rand-armed in the sim) / 67 light contributions, 2
-//! audit-landed, 4 absent** (465 — d75's Item121 latch armed but the row is
-//! rows-only owed; 731; the phaseblade pair; 756; the 978 trio term stays
-//! site 26's unreachable third kind, not a separate site).
+//! audit-landed, 4 absent** (731; the phaseblade pair; 756; the 978 trio
+//! term stays site 26's unreachable third kind, not a separate site).
 //!
 //! **The site register (all 67, in line order):**
 //!
@@ -115,10 +114,9 @@
 //!   the 6-point ring). PORTED round 3 — rowed by W4-d9; the spawn
 //!   `ai[1] == 0` reads the ring arm (the state-driven precedent).
 //! * `:31998` — site 15, the 465 CultistBossLightningOrb's
-//!   `AddLight(Center, 0.4, 0.85, 0.9)` (aiStyle-88). Absent: 465 no row —
-//!   W4-d75's `cultist_lightning_latch` (`:31943` Item121) is ARMED on the
-//!   in-tree machine but the row (`:5382-5390`) is rows-only owed (d75's
-//!   part-5 FINAL census, `b59e3a874`).
+//!   `AddLight(Center, 0.4, 0.85, 0.9)` (aiStyle-88, unconditional before
+//!   the `alpha >= 150` wake gate). PORTED — the row landed (F8-1,
+//!   `data.rs:4700`) and its AI is wired (`ai_cultist_lightning_orb`).
 //! * `:32049` — site 16, the 466 CultistBossLightningOrbArc's
 //!   `AddLight(Center, 0.3, 0.45, 0.5)` (aiStyle-88). PORTED round 4 —
 //!   rowed by W4-d53 (`c0dc7d37f`, `:5392-5403`, the 580 shape + alpha
@@ -181,8 +179,9 @@
 //!   `AddLight(Center, num25, num26, num27)` (AI_029_GemStaffs_ActuallyGemStaffs
 //!   tail, `num24 = (type-121+86) - 85`): 121 (0.9,0,0.9), 122 (0.9,0.9,0),
 //!   123 (0,0.1,1.3), 124 (0,1,0.1), 125 (1,0.1,0.1), 126 (1.3,1.3,1.3),
-//!   597 amber (0.9,0.6,0.2). PORTED (the 7 rowed gems; the 1120
-//!   ForbiddenMinionShot's (1,1,1) default has no row).
+//!   597 amber (0.9,0.6,0.2). PORTED (the 7 rowed gems + the 1120
+//!   ForbiddenMinionShot's untinted (1,1,1) default, rowed at
+//!   `data.rs:6275`).
 //! * `:38458` — site 33, the 1105 RemoteControlCar's
 //!   `AddLight(Center, One·0.3)` (AI_205 tail). PORTED — rowed by W4-d21.
 //! * `:38707` — site 34, the 1098 PalworldDigtoise's (and the 1123 Trusty
@@ -199,10 +198,12 @@
 //!   eight direct hues, the 1101/1102 `MultiLerp(miscCounterNormalized)`
 //!   cycle) and the 1074 lights NOTHING (`type != 1074` gate).
 //! * `:39783` — site 37, the storm-lightning's
-//!   `AddLight(Center, GetLightningColor·num9)` (AI_203, types 1091/1117).
-//!   PORTED — rowed by W4-d21; the 1091's `moreLightning && noLightning`
-//!   seed-green folds to the teal default (the feed carries no micro-seed
-//!   flags; ANALYSIS records the fold).
+//!   `AddLight(Center, GetLightningColor·num9)` (AI_203, types
+//!   1091/1117/1122). PORTED — 1091/1117 rowed by W4-d21, 1122 by
+//!   `ARC_SURGE` (`data.rs:5511`, the red (255,60,60), `num = 240`); the
+//!   1091's `moreLightning && noLightning` seed-green folds to the teal
+//!   default (the feed carries no micro-seed flags; ANALYSIS records the
+//!   fold).
 //! * `:40038` — site 38, the 1078 MeteorOre's `AddLight(Center, 1,0,0)`
 //!   (AI_199). PORTED — rowed by W4-d20.
 //! * `:40046` — site 39, the 567/568 SporeTrap's
@@ -312,9 +313,10 @@ use glam::Vec2;
 use crate::entity_lights::{tile_x, tile_y, XAnchor};
 use crate::projectile::{
     proj_data, set_defaults_hostile, set_defaults_no_enchantment_visuals,
-    set_defaults_no_enchantments, Projectile, ANTI_GRAVITY_HOOK, CANNON_EXPLOSIVE, CRIMSON_HEART,
-    DEADLY_SPHERE, GEM_BOLT_AMBER, GEM_BOLT_AMETHYST, GEM_BOLT_DIAMOND, GEM_BOLT_EMERALD,
-    GEM_BOLT_RUBY, GEM_BOLT_SAPPHIRE, GEM_BOLT_TOPAZ, LUNAR_HOOK_NEBULA, LUNAR_HOOK_SOLAR,
+    set_defaults_no_enchantments, Projectile, ANTI_GRAVITY_HOOK, CANNON_EXPLOSIVE,
+    CRIMSON_HEART, CULTIST_BOSS_LIGHTNING_ORB, DEADLY_SPHERE, GEM_BOLT_AMBER,
+    GEM_BOLT_AMETHYST, GEM_BOLT_DIAMOND, GEM_BOLT_EMERALD, GEM_BOLT_RUBY,
+    GEM_BOLT_SAPPHIRE, GEM_BOLT_TOPAZ, LUNAR_HOOK_NEBULA, LUNAR_HOOK_SOLAR,
     LUNAR_HOOK_STARDUST, LUNAR_HOOK_VORTEX, MOONLORD_TURRET, NEBULA_ARCANUM, NORTH_POLE,
     ORNAMENT_HOSTILE, RAINBOW_CRYSTAL_EXPLOSION, SPARKLE_GUITAR, STARDUST_GUARDIAN,
     STORM_TIGER_1, STORM_TIGER_2, STORM_TIGER_3, TERRARIAN_BEAM, THUNDER_SPEAR_BOLT,
@@ -533,15 +535,20 @@ pub(crate) fn proj_lights_a(
                 out.push(((pt.x / 16.0) as i32, (pt.y / 16.0) as i32, [0.3, 0.75, 0.9]));
             }
         }
+    } else if p.kind == CULTIST_BOSS_LIGHTNING_ORB {
+        // `:31998` — aiStyle-88's 465 CultistBossLightningOrb: the
+        // unconditional `(0.4, 0.85, 0.9)` centre light, emitted before the
+        // `alpha >= 150` wake gate and the frame counter. Rowed (F8-1,
+        // `data.rs:4700`) with its AI wired (`ai_cultist_lightning_orb`).
+        out.push((cx, cy, [0.4, 0.85, 0.9]));
     } else if p.kind == 490 {
         // `:32362-32385` — aiStyle-89's CultistRitual tail: the light fires
-        // only when `flag43` is FALSE — `ai[1] >= 0` naming an ACTIVE NPC of
-        // type 439/454/521 (the cultist trio); the `ai[1] == -1` arm needs
-        // `alpha != 255`. The feed carries no NPC slice, so the gate folds to
-        // the slot-state half: `ai[1] >= 0` lights (the target-active/type
-        // half lands with the AI arm — the tiger/601 precedent, ANALYSIS
-        // round 3 records the fold). Rowed by W4-d9 (aiStyle 89, alpha 255).
-        if p.ai[1] >= 0.0 {
+        // only when `flag43` is FALSE. Slot-state half: `ai[1] >= 0` names
+        // the cultist trio (the NPC-active/type half still folds — the feed
+        // carries no NPC slice), and the `ai[1] == -1` arm lights when
+        // `alpha != 255` (`alpha == 255` kills, `:32363-32368`). Any
+        // `ai[1] < -1` kills without a light. Rowed by W4-d9 (aiStyle 89).
+        if p.ai[1] >= 0.0 || (p.ai[1] == -1.0 && p.alpha != 255) {
             out.push((cx, cy, [1.1, 0.9, 0.4]));
         }
     } else if p.kind == 492 {
@@ -652,7 +659,8 @@ pub(crate) fn proj_lights_a(
         // `num23 = 1f`, the per-gem switch on `num24 = (type - 121 + 86)
         // - 85` (the 597 amber remaps `num = 262` first, `:37832-37834`),
         // then `AddLight(Center, num23·num25, num23·num26, num23·num27)`.
-        // The 1120 ForbiddenMinionShot's default (1,1,1) has no row.
+        // The 1120 ForbiddenMinionShot's untinted default is (1,1,1) — its
+        // row is aiStyle 29 (`data.rs:6275`), so it reaches this tail.
         out.push((cx, cy, rgb));
     } else if p.kind == 1105 {
         // `:38458` — AI_205_RemoteControlCar's tail: `Vector3.One * 0.3f`
@@ -661,24 +669,29 @@ pub(crate) fn proj_lights_a(
         // input-bit drive. The light is RNG-free.
         out.push((cx, cy, [0.3, 0.3, 0.3]));
     } else if p.kind == 1098 || p.kind == 1123 {
-        // `:38585-38589` + `:38707` — AI_204_Digtoise: the light lives in
-        // the `flag8 = ai[0] in {1,2,3}` block (the mining states); the
-        // appear (0) / despawn (4) / petting (5) states return before it.
-        // (0.3, 0.3, 0.1) at the centre. Rowed by W4-d21 (`:10241-10250` /
-        // `:10504-10513`); its `ai_digtoise` drives the ai[0] state machine.
-        if matches!(p.ai[0] as i32, 1 | 2 | 3) {
+        // `:38585-38589` + `:38656` + `:38707` — AI_204_Digtoise: the light
+        // lives in the `flag8 = ai[0] in {1,2,3}` block (the mining states)
+        // AND behind `ai[1] > num4` (`num4 = 40`): the first ~41 frames of a
+        // mining phase increment ai[1] and return before the light
+        // (`:38725-38731`), so they are dark in C#. The appear (0) / despawn
+        // (4) / petting (5) states return before it too. (0.3, 0.3, 0.1) at
+        // the centre. Rowed by W4-d21 (`:10241-10250` / `:10504-10513`); its
+        // `ai_digtoise` drives the ai[0] state machine.
+        if matches!(p.ai[0] as i32, 1 | 2 | 3) && p.ai[1] > 40.0 {
             out.push((cx, cy, [0.3, 0.3, 0.1]));
         }
-    } else if p.kind == 1091 || p.kind == 1117 {
+    } else if p.kind == 1091 || p.kind == 1117 || p.kind == 1122 {
         // `:39780-39783` — AI_203_StormLightning's tail:
         // `GetLightningColor(type).ToVector3() * num9`, where
         // `num9 = sqrt(1 - (Remap(ai[1]/num, 0, 0.5, 0, 1) - 1)^2) * 0.3`
-        // and `num = 240` (1091 trap) / `30` (1117 weapon). Rowed by W4-d21
-        // (`:10175-10185` / `:10427-10436`); its `ai_storm_lightning` runs
-        // the ai[1] age counter. The 1091's `moreLightning && noLightning`
-        // green (`:39871-39874`) reads two micro-seed flags the feed does not
-        // carry — folded to the teal default (the colour is faithful for
-        // every classic world; ANALYSIS records the seed fold).
+        // and `num = 240` (1091 trap / 1122 ArcSurge) or `30` (1117 weapon,
+        // the only override). Rowed by W4-d21 for 1091/1117
+        // (`:10175-10185` / `:10427-10436`) and by `ARC_SURGE`
+        // (`data.rs:5511`, red (255,60,60), timeLeft 1); its
+        // `ai_storm_lightning` runs the ai[1] age counter. The 1091's
+        // `moreLightning && noLightning` green (`:39871-39874`) reads two
+        // micro-seed flags the feed does not carry — folded to the teal
+        // default (faithful for every classic world; ANALYSIS records it).
         let num = if p.kind == 1117 { 30.0 } else { 240.0 };
         let num7 = p.ai[1] / num;
         let num8 = remap(num7, 0.0, 0.5, 0.0, 1.0);
@@ -790,7 +803,10 @@ pub(crate) fn proj_lights_a(
         // * Opacity * 0.15` at the owner's MountedCenter. Rowed by W4-d19
         // (`:8857-8873` / `:10265-10281`); its `ai_final_fractal` runs the
         // orbit + the opacity window. The light reads the slot's Opacity
-        // (`1 - alpha/255`); the mounted half needs the owner anchor.
+        // (`1 - alpha/255`); the mounted half needs the owner anchor. The C#
+        // writes `this.Opacity` only after both lights (`:43175`), so the
+        // post-step read is one tick ahead (the file's post-step convention,
+        // B4).
         if p.local_ai[0] < 60.0 {
             let opacity = 1.0 - p.alpha as f32 / 255.0;
             let tc = final_fractal_trail_color(p.ai[1] as i32);
@@ -845,7 +861,10 @@ pub(crate) fn proj_lights_a(
         // `:47566-47569` — AI_166_Dove's 855 ReleaseLantern arm:
         // `(1, 0.6, 0.1) * (1 - alpha/255)` at the centre, unconditional
         // inside the lantern flag. Rowed by W4-d17 (`:8197-8205`); its
-        // `ai_dove` runs the +3 fade after timeLeft < 90.
+        // `ai_dove` runs the +3 fade after timeLeft < 90. The C# light
+        // precedes its own `alpha += 3` (`:47602-47605`); this feed reads
+        // the post-step alpha, a one-tick-ahead fade (the file's post-step
+        // convention, B4).
         let num2 = 1.0 - p.alpha as f32 / 255.0;
         out.push((cx, cy, [num2, 0.6 * num2, 0.1 * num2]));
     } else if p.kind == 1127 {
@@ -1026,7 +1045,8 @@ fn final_fractal_trail_color(sword_id: i32) -> [u8; 3] {
 /// The gem bolts' per-kind light tint (`Projectile.cs:37959-38000`): the
 /// switch arms on `num24 = num - 85` where `num = type - 121 + 86` (the 597
 /// amber is `num = 262`, `:37832-37834`), `num23 = 1f`. `None` for every
-/// non-gem kind (the 1120's `default` (1,1,1) arm has no row — absent).
+/// non-gem kind; the 1120 ForbiddenMinionShot is the untinted default
+/// (`num != 262` → num25/26/27 stay 1) and lights (1,1,1).
 fn gem_bolt_light(kind: u16) -> Option<[f32; 3]> {
     match kind {
         // case 1 (`:37976-37980`): num25 *= 0.9, num26 *= 0, num27 *= 0.9.
@@ -1043,6 +1063,10 @@ fn gem_bolt_light(kind: u16) -> Option<[f32; 3]> {
         GEM_BOLT_DIAMOND => Some([1.3, 1.3, 1.3]),
         // default with num == 262 (`:37991-37998`): 0.9 / 0.6 / 0.2.
         GEM_BOLT_AMBER => Some([0.9, 0.6, 0.2]),
+        // default with num != 262 (`:37991-38000`): the 1120
+        // ForbiddenMinionShot keeps num25/26/27 = 1 → (1,1,1). Its row is
+        // aiStyle 29 (`data.rs:6275`), so it runs the same tail.
+        1120 => Some([1.0, 1.0, 1.0]),
         _ => None,
     }
 }

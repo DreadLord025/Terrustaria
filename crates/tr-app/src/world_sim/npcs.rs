@@ -6087,7 +6087,8 @@ pub(crate) fn spawn_shimmer_release_styled(
     // `Main.cs:17754` swap), but the SHIMMER release runs under `UpdateItems`
     // (`Main.cs:17779`) — the 148 draw is the only RNG in the switch, so the
     // shimmer caller pre-draws it on `UpdateItems` and passes the resolved
-    // type (the 148 arm then draws nothing).
+    // type into `release_npc_resolved`, whose 148 arm draws nothing (the
+    // `release_npc` path would re-roll it on `UpdatePlayers`).
     let resolved = if npc_type == 148 {
         npc_type as i32
             + app
@@ -6097,7 +6098,7 @@ pub(crate) fn spawn_shimmer_release_styled(
     } else {
         npc_type as i32
     };
-    crate::bug_net::release_npc(app, x, y, resolved, style, app.local_id as u8);
+    crate::bug_net::release_npc_resolved(app, x, y, resolved, style, app.local_id as u8);
     if app.npcs.len() > before {
         // `:1777-1780` — `if (num5 >= 0) Main.npc[num5].shimmerTransparency
         // = 1f`. The release pushed the new NPC last.
@@ -6648,29 +6649,12 @@ fn slime_rain_spawns_body(app: &mut App, rng: &mut UnifiedRandom) {
     let (pcx, pcy) = player.center();
     let view_w = spawner::S_WIDTH; // `Main.MaxWorldViewSize.X` (1920)
     let view_h = spawner::S_HEIGHT; // `Main.MaxWorldViewSize.Y` (1200)
-    // `player.nearbyActiveNPCs` (`NPC.cs:77902-77924`): the screen-rect
-    // slot sum. The rect is `sWidth/2 + width` / `sHeight/2 + height`
-    // around the NPC centre (`:77903`'s rectangle2); the port's
-    // half-screen fold is the regular spawner's convention. A type-1
-    // slime during the rain counts `npcSlots * 0.65` (`:77916-77918`);
-    // every other enemy counts its `npcSlots` (1 for the ported kinds).
-    let nearby: f32 = app
-        .npcs
-        .iter()
-        .filter(|n| {
-            let (cx, cy) = n.center();
-            (cx - pcx).abs() < view_w as f32 * 0.5 && (cy - pcy).abs() < view_h as f32 * 0.5
-        })
-        .map(|n| {
-            if n.kind == NpcKind::Slime {
-                // `slimeRainNPCSlots` (`Main.cs:66803`'s 0.65f) × the
-                // type-1 `npcSlots` (1f, `NPC.cs:8510`).
-                0.65
-            } else {
-                1.0
-            }
-        })
-        .sum();
+    // `player.nearbyActiveNPCs` (`NPC.cs:77902-77924`): the `CheckActive`
+    // slot sum (`NPC.cs:77894-77924`) — the same helper the regular
+    // spawner reads (`:12989`). A type-1 slime during the rain counts
+    // `npcSlots * 0.65` (`:77916-77918`), every other enemy its `npcSlots`;
+    // the helper owns both the census rect and the discount.
+    let nearby = nearby_active_npcs(&app.npcs, true, player);
     // `:5897`: `position.Y > worldSurface*16 + y/2 || nearbyActiveNPCs >
     // 15f` → return. `position.Y` is the player's TOP (`player.y`).
     if (player.y as f64) > app.world.world_surface * 16.0 + (view_h / 2) as f64
@@ -7034,9 +7018,13 @@ fn nearby_active_npcs(
     let active_range_x = (spawner::S_WIDTH as f64 * 2.1) as f32;
     let active_range_y = (spawner::S_HEIGHT as f64 * 2.1) as f32;
     // `NPC.CheckActive`'s early returns (`:77896-77898`) happen BEFORE the
-    // census, so town NPCs and the `DoesntDespawnToInactivity` kinds never
-    // add slots. The two dynamic arms read the same per-tick flags the
-    // despawn pass builds (`:7223-7246`).
+    // census, so the `townNPC` flag's kinds, the disguised Statue Mimic
+    // (`type == 690 && ai[0] == 0`) and the `DoesntDespawnToInactivity`
+    // kinds never add slots. The flag is the C# `townNPC` boolean
+    // (`is_town_npc_flag`), NOT `isLikeATownNPC`: the Skeleton Merchant
+    // (453) carries `isLikeATownNPC` but `townNPC == false`, so it counts.
+    // The two dynamic arms read the same per-tick flags the despawn pass
+    // builds (`:7223-7246`).
     let found_134 = npcs
         .iter()
         .any(|n| n.hp > 0 && crate::npc::wire_net_id(n.kind) == 134);
@@ -7049,8 +7037,9 @@ fn nearby_active_npcs(
             n.hp > 0
                 && n.max_hp > 0
                 && n.release_owner == 255
-                && !n.kind.is_town_npc_like()
+                && !n.kind.is_town_npc_flag()
                 && !n.doesnt_despawn_to_inactivity(found_134, found_548)
+                && !(crate::npc::wire_net_id(n.kind) == 690 && n.ai[0] == 0.0)
         })
         .filter(|n| {
             let ty = crate::npc::wire_net_id(n.kind) as i32;
@@ -7159,13 +7148,22 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     // !PartyIsUp`), every town NPC dies (the 9999 strike — the port's hp=0
     // instant-kill deviation) except the five exclusions (Old Man 37, Skeleton
     // Merchant 453, Travelling Merchant 368, Town Slime Purple 680, Dryad 20 —
-    // only the last two have ported kinds), and the mech/party-girl/princess/
-    // rainbow/green unlocks + the bunny license clear. Draw-free.
+    // all five have ported kinds), and the mech/party-girl/princess/
+    // rainbow/green unlocks + the bunny license clear. Draw-free. The C#
+    // reads `townNPC`, so the census predicate is `is_town_npc_flag`
+    // (the Skeleton Merchant is `isLikeATownNPC` only, `townNPC == false`).
     if app.world.after_party_of_doom && !crate::world_events::party_is_up(&app.world_events) {
         for n in app.npcs.iter_mut() {
             if n.hp > 0
-                && n.kind.is_town_npc_like()
-                && !matches!(n.kind, NpcKind::TravellingMerchant | NpcKind::Dryad)
+                && n.kind.is_town_npc_flag()
+                && !matches!(
+                    n.kind,
+                    NpcKind::OldMan
+                        | NpcKind::SkeletonMerchant
+                        | NpcKind::TravellingMerchant
+                        | NpcKind::TownSlimePurple
+                        | NpcKind::Dryad
+                )
             {
                 n.hp = 0; // `StrikeNPCNoInteraction(9999, 10f, -direction)`
             }
@@ -7517,10 +7515,10 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     // + the report refresh before the spawn pass.
     check_invasion_progress_display(app);
     app.attack_cd = (app.attack_cd - dt).max(0.0);
-    // `Main.reforgeCooldown`'s per-tick decrement (`Main.cs:17121-17123`).
-    if app.reforge_cooldown > 0 {
-        app.reforge_cooldown -= 1;
-    }
+    // `Main.reforgeCooldown`'s decrement (`Main.cs:17121-17123`) lives at the
+    // pre-pause frame head (`in_world_pause_gates`, world.rs), NOT here: the
+    // C# ticks it above the pause gate, so a paused menu still counts it
+    // down. A copy on this gated step would double-decrement on a normal step.
     // `CoinLossRevengeSystem.Update` (:382-389) + the 60-tick purge of the
     // expired markers (`Main.cs:17758`'s call order).
     app.revenge_tick += 1;
@@ -8033,6 +8031,28 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     // captured ONCE per call before the field borrows — the fade's
     // style-12 hue clock reads it.
     let time_for_visuals = (app.anim_time as f64 * 60.0) % 216000.0;
+    // W4-g8 lane 1 batch 1 — the Mimic's pre-hardmode `SetDefaults` fold
+    // (`NPC.cs:9918-9924`): on a pre-hardmode world the chest trap spawns
+    // dmg 30 / def 12 / 300 HP / value 200 (`Item.buyPrice(0, 2)`), not the
+    // hardmode 80/30/500/100000 the kind table carries. The fold is a
+    // SPAWN-time decision (the C# runs it inside `SetDefaults`); the port
+    // applies it once at the NPC's first tick (ai all-zero, the fresh
+    // `Npc::new` state) via the override seams + the hp rescale. RNG-free.
+    // It runs as its own per-tick pass, independent of the Tumbleweed
+    // pre-passes (a pre-hardmode Mimic must fold even with no Tumbleweed
+    // alive).
+    if !app.world.hard_mode {
+        for n in app.npcs.iter_mut() {
+            if n.kind == NpcKind::Mimic && n.ai == [0.0; 4] && n.local_ai == [0.0; 4] {
+                let ratio = n.hp as f32 / n.max_hp as f32;
+                n.max_hp = 300;
+                n.hp = (300.0 * ratio) as i32;
+                n.damage_override = Some(30);
+                n.defense_override = Some(12);
+                n.value_override = Some(200.0);
+            }
+        }
+    }
     // Limit the scope of borrows to just the tick closure
     {
         let wind_target = app.wind.speed_target;
@@ -8059,26 +8079,6 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             n.gallop_zone_desert = zone_desert;
             n.gallop_zone_sandstorm = zone_sandstorm;
             n.gallop_siblings = siblings;
-    // W4-g8 lane 1 batch 1 — the Mimic's pre-hardmode `SetDefaults` fold
-    // (`NPC.cs:9918-9924`): on a pre-hardmode world the chest trap spawns
-    // dmg 30 / def 12 / 300 HP / value 200 (`Item.buyPrice(0, 2)`), not the
-    // hardmode 80/30/500/100000 the kind table carries. The fold is a
-    // SPAWN-time decision (the C# runs it inside `SetDefaults`); the port
-    // applies it once at the NPC's first tick (ai all-zero, the fresh
-    // `Npc::new` state) via the override seams + the hp rescale. RNG-free.
-    if !app.world.hard_mode {
-        for n in app.npcs.iter_mut() {
-            if n.kind == NpcKind::Mimic && n.ai == [0.0; 4] && n.local_ai == [0.0; 4] {
-                let ratio = n.hp as f32 / n.max_hp as f32;
-                n.max_hp = 300;
-                n.hp = (300.0 * ratio) as i32;
-                n.damage_override = Some(30);
-                n.defense_override = Some(12);
-                n.value_override = Some(200.0);
-            }
-            }
-            }
-
         }
         }    // The aiStyle-114 dragonflies' threat-scan pre-pass (W4-d33,
     // `NPC.cs:47817-47825`): the arm scans every `Main.npc[k]` slot
@@ -14034,25 +14034,6 @@ fn summon_dungeon_spirit(app: &mut App, npc: &Npc) {
     app.npcs.push(spirit);
 }
 
-/// The shared `Item.NewItem` emitter for the death heal feed: the
-/// heart/star seasonal remap (`Item.cs:49668-49714`) then the `Prefix(-1)`
-/// roll and the two integer velocity draws (`Item.cs:49749-49750`,
-/// `Next(-30,31)*0.1` / `Next(-40,-15)*0.1`; the phase is a render
-/// stand-in the C# never draws).
-fn emit_heal_drops(
-    items: &mut Vec<ItemDrop>,
-    rng: &mut UnifiedRandom,
-    npc: &Npc,
-    out: Vec<crate::npc_death_heals::HealDrop>,
-    tenth: bool,
-    halloween: bool,
-    xmas: bool,
-) {
-    for req in out {
-        emit_heal_drop(items, rng, npc, req, tenth, halloween, xmas);
-    }
-}
-
 /// One `Item.NewItem` in the C# order: the seasonal remap draws first
 /// (`Item.cs:49668-49714`), then `Item.Prefix(-1)` and the two integer
 /// velocity draws (`Item.cs:49749-49750`).
@@ -14190,7 +14171,11 @@ fn spawn_boss_potions_tail(app: &mut App, npc: &Npc) {
 /// life/mana roll + the per-type heart tail, the LAST call inside NPCLoot
 /// (`:78898`). The boss tail (`DoDeathEvents`, `:79505-79513`) is the
 /// separate [`spawn_boss_potions_tail`] call before `NPCLoot_DropMoney`.
-/// Every drop is an `Item.NewItem` on the `UpdateNPCs` stream.
+/// Every drop is an `Item.NewItem` on the `UpdateNPCs` stream. The C#
+/// spawns each drop inline, so its seasonal/prefix/velocity draws interleave
+/// with the count rolls that follow; this live path reimplements the order
+/// here (the same inline pattern as [`spawn_boss_potions_tail`]) instead of
+/// the deferred-`Vec` form in `npc_death_heals` (F1).
 fn spawn_heals(app: &mut App, npc: &Npc) {
     let net_id = crate::bestiary::try_entry_for_npc(npc.kind, npc.slime)
         .map(|e| e.net_id)
@@ -14200,22 +14185,11 @@ fn spawn_heals(app: &mut App, npc: &Npc) {
         .as_ref()
         .map(|p| (p.hp < p.max_hp, p.mana < p.mana_max, p.luck()))
         .unwrap_or((false, false, 0.0));
-    let heal_npc = crate::npc_death_heals::HealNpc {
-        net_id,
-        kind: net_id,
-        life_max: npc.max_hp,
-        damage: npc.damage_override.unwrap_or(npc.kind.contact_damage()),
-    };
-    let heal_player = crate::npc_death_heals::HealPlayer {
-        luck,
-        life_below_max: life_below,
-        mana_below_max: mana_below,
-    };
-    let rng = app.rngs.stream(RngKey::UpdateNpcs);
-    let mut out = Vec::new();
-    // `Main.expertMode` — the port models the classic world (the e25
-    // seam, the boss_bags constants-off note).
-    crate::npc_death_heals::drop_heals(&heal_npc, &heal_player, false, rng, &mut out);
+    let life_max = npc.max_hp;
+    let damage = npc.damage_override.unwrap_or(npc.kind.contact_damage());
+    // `Main.expertMode` — the port models the classic world (the e25 seam,
+    // the boss_bags constants-off note).
+    let expert = false;
     let (tenth, halloween, xmas) = (
         app.world
             .seeds
@@ -14227,7 +14201,201 @@ fn spawn_heals(app: &mut App, npc: &Npc) {
             .micro_seeds
             .contains(tr_core::seeds::MicroSeedFlags::ENDLESS_CHRISTMAS),
     );
-    emit_heal_drops(&mut app.items, rng, npc, out, tenth, halloween, xmas);
+    let rng = app.rngs.stream(RngKey::UpdateNpcs);
+    // `NPCLoot_DropCommonLifeAndMana` (`:79531-79557`): each star/heart is
+    // an inline `Item.NewItem`, so its draws precede the second
+    // `RollLuck(2)` gate (`:79553`).
+    // `:79534-79536`: 16/121 (else-branch) and 81 (`? 1 : 0`) all set num = 1.
+    let num = if net_id == 16 || net_id == 121 || net_id == 81 {
+        1
+    } else {
+        0
+    };
+    if num == 0 && tr_core::loot::roll_luck(rng, luck, 6) == 0 && life_max > 1 && damage > 0 {
+        if rng.next_range(0, 2) == 0 && mana_below {
+            emit_heal_drop(
+                &mut app.items,
+                rng,
+                npc,
+                crate::npc_death_heals::HealDrop { item: 184, stack: 1 },
+                tenth,
+                halloween,
+                xmas,
+            );
+        } else if rng.next_range(0, 2) == 0 && life_below {
+            emit_heal_drop(
+                &mut app.items,
+                rng,
+                npc,
+                crate::npc_death_heals::HealDrop { item: 58, stack: 1 },
+                tenth,
+                halloween,
+                xmas,
+            );
+        }
+    }
+    if num == 0
+        && tr_core::loot::roll_luck(rng, luck, 2) == 0
+        && life_max > 1
+        && damage > 0
+        && mana_below
+    {
+        emit_heal_drop(
+            &mut app.items,
+            rng,
+            npc,
+            crate::npc_death_heals::HealDrop { item: 184, stack: 1 },
+            tenth,
+            halloween,
+            xmas,
+        );
+    }
+    // `NPCLoot_DropHeals`' per-type switch (`:79101-79194`): every heart
+    // spawns inline, after its own count roll.
+    match net_id {
+        305..=314 | 329 | 330 => {
+            if tr_core::loot::roll_luck(rng, luck, 4) == 0 {
+                emit_heal_drop(
+                    &mut app.items,
+                    rng,
+                    npc,
+                    crate::npc_death_heals::HealDrop { item: 58, stack: 1 },
+                    tenth,
+                    halloween,
+                    xmas,
+                );
+            }
+        }
+        326 => {
+            if tr_core::loot::roll_luck(rng, luck, 6) == 0 {
+                emit_heal_drop(
+                    &mut app.items,
+                    rng,
+                    npc,
+                    crate::npc_death_heals::HealDrop { item: 58, stack: 1 },
+                    tenth,
+                    halloween,
+                    xmas,
+                );
+            }
+        }
+        315 => emit_heal_drop(
+            &mut app.items,
+            rng,
+            npc,
+            crate::npc_death_heals::HealDrop { item: 58, stack: 1 },
+            tenth,
+            halloween,
+            xmas,
+        ),
+        341 => {
+            let num2 = rng.next_range(5, 11);
+            for _ in 0..num2 {
+                emit_heal_drop(
+                    &mut app.items,
+                    rng,
+                    npc,
+                    crate::npc_death_heals::HealDrop { item: 58, stack: 1 },
+                    tenth,
+                    halloween,
+                    xmas,
+                );
+            }
+        }
+        338 | 339 | 340 => {
+            if tr_core::loot::roll_luck(rng, luck, 5) == 0 {
+                emit_heal_drop(
+                    &mut app.items,
+                    rng,
+                    npc,
+                    crate::npc_death_heals::HealDrop { item: 58, stack: 1 },
+                    tenth,
+                    halloween,
+                    xmas,
+                );
+            }
+        }
+        342 => {
+            if rng.next_range(0, 3) != 0 {
+                emit_heal_drop(
+                    &mut app.items,
+                    rng,
+                    npc,
+                    crate::npc_death_heals::HealDrop { item: 58, stack: 1 },
+                    tenth,
+                    halloween,
+                    xmas,
+                );
+            }
+        }
+        325 | 327 | 344 | 345 | 346 => {
+            let num2 = rng.next_range(0, 6) + 6;
+            for _ in 0..num2 {
+                emit_heal_drop(
+                    &mut app.items,
+                    rng,
+                    npc,
+                    crate::npc_death_heals::HealDrop { item: 58, stack: 1 },
+                    tenth,
+                    halloween,
+                    xmas,
+                );
+            }
+        }
+        267 => {
+            if rng.next_range(0, 2) == 0 && life_below {
+                emit_heal_drop(
+                    &mut app.items,
+                    rng,
+                    npc,
+                    crate::npc_death_heals::HealDrop { item: 58, stack: 1 },
+                    tenth,
+                    halloween,
+                    xmas,
+                );
+            }
+        }
+        13 | 14 | 15 => {
+            if rng.next_range(0, 4) == 0 && life_below {
+                emit_heal_drop(
+                    &mut app.items,
+                    rng,
+                    npc,
+                    crate::npc_death_heals::HealDrop { item: 58, stack: 1 },
+                    tenth,
+                    halloween,
+                    xmas,
+                );
+            }
+        }
+        116 | 117 | 118 | 119 => {
+            if !expert || rng.next_range(0, 5) == 0 {
+                emit_heal_drop(
+                    &mut app.items,
+                    rng,
+                    npc,
+                    crate::npc_death_heals::HealDrop { item: 58, stack: 1 },
+                    tenth,
+                    halloween,
+                    xmas,
+                );
+            }
+        }
+        139 => {
+            if rng.next_range(0, 2) == 0 {
+                emit_heal_drop(
+                    &mut app.items,
+                    rng,
+                    npc,
+                    crate::npc_death_heals::HealDrop { item: 58, stack: 1 },
+                    tenth,
+                    halloween,
+                    xmas,
+                );
+            }
+        }
+        _ => {}
+    }
 }
 /// `NPC.NPCLoot_DropCommonLifeAndMana` (`NPC.cs:79531-79557`): the
 /// heart/star drops every hostile NPC rolls on death. Returns the item

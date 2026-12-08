@@ -573,6 +573,20 @@ impl App {
         {
             return true;
         }
+        // B1 — the Journey powers chrome blocks world use exactly like the
+        // inventory: every drawn panel/strip/slider sets
+        // `Main.LocalPlayer.mouseInterface` while hovered
+        // (`UICreativeInfiniteItemsDisplay.Hover_OnUpdate` `:131-137`, the
+        // strips' `_hovered` latch `UICreativePowersMenu.cs:247-263`, the
+        // slider panels' `UpdateUseMouseInterface`
+        // `CreativePowersHelper.cs:186-192`).
+        if self.journey_available() && self.journey.enabled {
+            let (ts, ps, pis) = ui::journey::sheet_sizes(&self.lookups);
+            let l = ui::journey::layout(Vec2::new(sw, sh), true, ts, ps, pis);
+            if ui::journey::mouse_over_chrome(&l, &self.journey, self.hud_pointer()) {
+                return true;
+            }
+        }
         // L5-5 — the equipment columns (`Main.cs:41284-41289`: every
         // armour/vanity/dye/misc cell's `r.Contains` sets `mouseInterface`;
         // the misc rows :41236/:41269 and the column blocks :41434/:41471/
@@ -5048,7 +5062,9 @@ impl App {
         }
         // The ctx-3 arms are the world-chest panel's (`chest >= 0`) — banks
         // keep the STORE-1 panel and no cursor-8/9 shift route (the recorded
-        // panel-fidelity deviation; `TryPlacingInChest` refuses banks too).
+        // panel-fidelity deviation: the port's `try_placing_from` refuses
+        // banks, whereas the C# `TryPlacingInChest` deposits into the open
+        // bank via `GetCurrentContainer`).
         // While a shop is open the shop grid owns the (73, 258) rect, so the
         // chest-cell probe stands down (the chest panel does not draw).
         if chest >= 0 && !self.crafting_open && self.shop_npc.is_none() {
@@ -5070,6 +5086,15 @@ impl App {
                     self.cursor_override = CURSOR_TO_CHEST;
                 }
             }
+            return;
+        }
+        // An open BANK (`chest -2..-5`) is an open container: the C# ctx-0 arm
+        // deposits via `TryPlacingInChest` → `GetCurrentContainer`
+        // (`ItemSlot.cs:680-689`, `Player.cs:33492-33502`). The port's
+        // `try_placing_from` refuses banks (the unported bank-store follow-up),
+        // so the trash/sell tail below must NOT fire — it would dump the held
+        // stack into the trash and destroy the previous trash item (item loss).
+        if chest != crate::bank::CHEST_CLOSED {
             return;
         }
         // The tail arm — `GetAlternateClickAction`'s else-chain close

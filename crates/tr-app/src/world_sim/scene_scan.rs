@@ -371,12 +371,18 @@ fn apply_scene_forces(
     }
 }
 
-/// The per-frame scene update (`Main.Update`'s tail, in the source order):
-/// the TR_ pins, the `Sandstorm.EmitDust` (`Main.cs:17247`), the
-/// `SceneMetrics.Scan` (`Main.cs:62560`), `SceneState.Update`
-/// (`Main.cs:17816`) and the `ApplyVisuals` driver. Runs while a world is
-/// live, regardless of `TR_POST` — the C# update runs unconditionally and the
-/// driver output is simply unconsumed without the post pipeline.
+/// The per-frame scene update, fused from three C# sites: the TR_ pins; the
+/// `snowing` (`Main.cs:17238`) / `Sandstorm.EmitDust` (`:17247`) emitter pair
+/// (vanilla: post-pause, BEFORE `DoUpdateInWorld`); and the
+/// `SceneMetrics.Scan` (`Main.cs:62560` / `UpdateSceneMetrics`, vanilla
+/// draw-side from the lighting engines) + `SceneState.Update` (`:17816`) +
+/// the `ApplyVisuals` driver. The port calls the whole fusion from the gated
+/// world tail (`world.rs`'s `camera_scene_tail`), so the emitters and the
+/// scan run a sim pass later than vanilla — the B10 ordering delta, recorded
+/// rather than re-split (moving the emitters ahead of the sim would reorder
+/// the shared `Main.rand` draws). Runs while a world is live, regardless of
+/// `TR_POST` — the C# update runs unconditionally and the driver output is
+/// simply unconsumed without the post pipeline.
 ///
 /// `Sandstorm.UpdateTime` (`Main.cs:64966`) and the wind walk moved onto the
 /// shared 60 Hz world tick (M1.4-BG-22, `world_sim::weather::update_world_tick`,

@@ -611,14 +611,17 @@ pub(crate) fn nebula_arcanum_death_draws(rng: &mut dyn DropRng) {
 /// (`Projectile.cs:72394-72417`, the shared `type == 620 || type == 618`
 /// arm): the 10-iteration dust loop — per step a `Next(3)` gate
 /// (`:72403`); the taken branch (`== 0`) adds the fadeIn/scale
-/// `Next(-10, 11)` pair (`:72406-72407`). The dust TYPE is `(int)ai[0]`
+/// `Next(-10, 11)` pair (`:72405-72406`); the ELSE branch adds ONE
+/// `Next(-10, 11)` scale draw (`:72411`). The dust TYPE is `(int)ai[0]`
 /// (the 618's `Kill()` latches it to 86 at `:72398` — a state write the
-/// caller owns); the colour/scale bodies skip. ZERO further draws.
+/// caller owns); the colour/scale bodies skip. No other draws.
 pub(crate) fn nebula_shard_kill_draws(rng: &mut dyn DropRng) {
     for _ in 0..10 {
         if rng.next_range(0, 3) == 0 {
-            let _ = rng.next_range(-10, 11); // fadeIn
-            let _ = rng.next_range(-10, 11); // scale
+            let _ = rng.next_range(-10, 11); // fadeIn (`:72405`)
+            let _ = rng.next_range(-10, 11); // scale (`:72406`)
+        } else {
+            let _ = rng.next_range(-10, 11); // scale (`:72411`)
         }
     }
 }
@@ -688,8 +691,9 @@ pub(crate) fn magic_missile_death_draws(p: &Projectile, rng: &mut dyn DropRng) {
 /// (`:71427`) + `Next(1, 5)` count (`:71428`), the 0.3/0.75 decrements, then
 /// per dust a `Next(3)` gate (`:71442`): the taken branch THREE floats
 /// (`:71445-71447`), the else branch one `Next(2)` gate (`:71457`, its body
-/// rolls nothing) . Then the 20-pair tail (`:71474-71487`): per pair one
-/// fadeIn float (the first dust) and no explicit draw on the second.
+/// rolls nothing) . Then the 20-pair tail (`:71474-71487`): per pair the
+/// first dust's `NextVector2Circular(1, 1)` pair (`:71478`) + its fadeIn
+/// float (`:71480`); the second dust draws none.
 pub(crate) fn flamelash_death_draws(p: &Projectile, rng: &mut dyn DropRng) {
     for step in 0..p.old_pos.len() {
         if p.old_pos[step] == Vec2::ZERO {
@@ -843,8 +847,9 @@ pub(crate) fn spirit_flame_death_draws(rng: &mut dyn DropRng) {
 /// boost (`:72248`), the second dust's `RotatedByRandom` pair + `NextDouble`
 /// (`:72251-72252`, its velocity boost is the fixed 8f). The 20-iteration
 /// (`:72261-72268`) and 70-iteration (`:72269-72276`) tails — per step a
-/// `RotatedByRandom` pair + `NextDouble` radius (the velocity boosts are
-/// fixed). The `NewDust` internals go with the pool.
+/// `UnitX` `RotatedByRandom` pair ONLY: `Vector2.UnitX.RotatedByRandom(π)`
+/// `.RotatedBy(...)` carries no radius `NextDouble` (`:72263`/`:72272`; the
+/// velocity boosts are fixed). The `NewDust` internals go with the pool.
 pub(crate) fn onyx_bolt_death_draws(rng: &mut dyn DropRng) {
     for _ in 0..4 {
         let _ = (rng.next_float(), rng.next_float()); // RotatedByRandom
@@ -860,12 +865,12 @@ pub(crate) fn onyx_bolt_death_draws(rng: &mut dyn DropRng) {
         let _ = rng.next_double();
     }
     for _ in 0..20 {
+        // `:72263` — UnitX.RotatedByRandom: pair only, no radius draw.
         let _ = (rng.next_float(), rng.next_float());
-        let _ = rng.next_double();
     }
     for _ in 0..70 {
+        // `:72272` — UnitX.RotatedByRandom: pair only, no radius draw.
         let _ = (rng.next_float(), rng.next_float());
-        let _ = rng.next_double();
     }
 }
 
@@ -2023,13 +2028,15 @@ pub(crate) fn ai_mystic_snake_coil(
         // the explicit call-site draws stay.
         if p.local_ai[1] == 60.0 {
             for _ in 0..30 {
-                let _ = rng.next_float(); // NextFloatDirection (`:51975`)
-                let _ = rng.next_float(); // the RotatedBy angle's NextFloatDirection (`:51976`)
-                let _ = rng.next_float(); // the speed's NextFloatDirection (`:51976`)
-                // The rotated (0,-1) vector's Y is -cos(0) = -1 < 0 for
-                // EVERY draw (the angle is ×0f) — the conditional scale
-                // ALWAYS fires (`:51977-51980`).
-                let _ = rng.next_float();
+                let _ = rng.next_float(); // the X jitter's NextFloatDirection (`:51975`)
+                let _ = rng.next_float(); // the rotated-angle NextFloatDirection (`:51976`, ×0f)
+                let speed = rng.next_float_direction(); // the speed (`:51976`)
+                // `velocity.Y = -1 * (speed * 9)`: the conditional scale draw
+                // fires only when it is < 0, i.e. when `speed > 0`
+                // (`:51977-51980`).
+                if speed > 0.0 {
+                    let _ = rng.next_float(); // the Y scale (`:51979`)
+                }
             }
         }
         // `:51983-51992` — the trail dust gate: `flag = num4 > 0 &&

@@ -126,6 +126,24 @@ impl Default for LightMap {
     }
 }
 
+/// B2: a cheap, `HashMap`-iteration-order-independent hash of the light-relevant
+/// world "extras" (`Tile.wallColor` / `invisibleBlock` / `invisibleWall` /
+/// `fullbrightWall`, `World::extras`). The four setters mutate only that map and
+/// do not bump `World::revision`, so the D2 cache key must fold them in or a
+/// painted/Echo/Glow-coated tile keeps its stale light (`LightingEngine.cs:115-133`
+/// has no cache — every `ProcessScan` re-seeds). The common empty map hashes to 0.
+fn extras_cache_key(world: &World) -> u64 {
+    let mut h = 0u64;
+    for (&idx, &byte) in &world.extras {
+        // Commutative per-entry mix: independent of iteration order.
+        let entry = (idx as u64)
+            .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+            .wrapping_add((byte as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F));
+        h = h.wrapping_add(entry);
+    }
+    h
+}
+
 impl LightMap {
     pub fn new() -> Self {
         Self {
@@ -200,23 +218,37 @@ impl LightMap {
         self.get((wx / tile_px).floor() as i32, (wy / tile_px).floor() as i32)
     }
 
-    /// `Lighting.GetColor9Slice`: nine 3x3 light samples averaged with the center
-    /// tile. Slice `i` is indexed row-major (top-left first), exactly like the
-    /// original's `slices` array, which the draw pass maps onto the 4/8/4 px quad
-    /// grid of a solid block.
-    pub fn slice9(&self, x: i32, y: i32) -> [[f32; 3]; 9] {
-        let own = self.get(x, y);
+    /// `Lighting.GetColor9Slice` (`Lighting.cs:274-284`): the nine **raw** 3x3
+    /// samples with no centre blend. Slice `i` is indexed row-major (top-left
+    /// first), exactly like the original's `slices` array, which the draw pass
+    /// maps onto the 4/8/4 px quad grid of a solid block. The vanilla tile
+    /// consumer performs the single `(slice + own) * 0.5`
+    /// (`TileDrawing.cs:3578-3580`); [`Self::slice9`] folds the centre in for
+    /// the cave-background consumer, which averages inline (`Main.cs:53238-53240`).
+    pub fn slice9_raw(&self, x: i32, y: i32) -> [[f32; 3]; 9] {
         let mut out = [[0.0f32; 3]; 9];
         for dy in -1i32..=1 {
             for dx in -1i32..=1 {
-                let n = self.get(x + dx, y + dy);
-                let idx = ((dy + 1) * 3 + (dx + 1)) as usize;
-                out[idx] = [
-                    (own[0] + n[0]) * 0.5,
-                    (own[1] + n[1]) * 0.5,
-                    (own[2] + n[2]) * 0.5,
-                ];
+                out[((dy + 1) * 3 + (dx + 1)) as usize] = self.get(x + dx, y + dy);
             }
+        }
+        out
+    }
+
+    /// `Lighting.GetColor9Slice` folded with the centre tile: nine 3x3 light
+    /// samples averaged with the centre (`(neighbour + own) * 0.5`). This is
+    /// the cave-background consumer's `(color + slice) / 2` (`Main.cs:53238`);
+    /// the tile consumer must use [`Self::slice9_raw`] so its own
+    /// `(slice + own) * 0.5` (`TileDrawing.cs:3578-3580`) averages exactly once.
+    pub fn slice9(&self, x: i32, y: i32) -> [[f32; 3]; 9] {
+        let own = self.get(x, y);
+        let mut out = self.slice9_raw(x, y);
+        for s in &mut out {
+            *s = [
+                (own[0] + s[0]) * 0.5,
+                (own[1] + s[1]) * 0.5,
+                (own[2] + s[2]) * 0.5,
+            ];
         }
         out
     }
@@ -250,11 +282,12 @@ impl LightMap {
         ]
     }
 
-    /// `Lighting.GetColor4Slice`: four quadrant samples. Each quadrant takes the
-    /// **darker** of its two axis neighbours (`Lighting.cs:530-586`) averaged with
-    /// this tile (`(slice + own) * 0.5`), matching the medium-quality block draw.
-    pub fn quad4(&self, x: i32, y: i32) -> [[f32; 3]; 4] {
-        let own = self.get(x, y);
+    /// `Lighting.GetColor4Slice` (`Lighting.cs:530-586`): four **raw** quadrant
+    /// samples. Each quadrant takes the **darker** of its two axis neighbours
+    /// with no centre blend. [`Self::quad4`] folds the centre in for the
+    /// cave-background consumer; the tile consumer averages once itself
+    /// (`(slice + own) * 0.5`, `TileDrawing.cs:3618-3620`).
+    pub fn quad4_raw(&self, x: i32, y: i32) -> [[f32; 3]; 4] {
         let up = self.get(x, y - 1);
         let down = self.get(x, y + 1);
         let left = self.get(x - 1, y);
@@ -262,19 +295,28 @@ impl LightMap {
         let sum = |c: [f32; 3]| c[0] + c[1] + c[2];
         // `if (up >= left) slice = left else slice = up`: the darker neighbour wins.
         let pick = |a: [f32; 3], b: [f32; 3]| if sum(a) >= sum(b) { b } else { a };
-        let avg = |n: [f32; 3]| {
+        [
+            pick(up, left),
+            pick(up, right),
+            pick(down, left),
+            pick(down, right),
+        ]
+    }
+
+    /// `Lighting.GetColor4Slice` folded with the centre tile: four quadrant
+    /// samples, each the **darker** axis neighbour averaged with this tile
+    /// (`(slice + own) * 0.5`) — the cave-background consumer's form. The tile
+    /// consumer must use [`Self::quad4_raw`] so it averages exactly once
+    /// (`TileDrawing.cs:3618-3620`).
+    pub fn quad4(&self, x: i32, y: i32) -> [[f32; 3]; 4] {
+        let own = self.get(x, y);
+        self.quad4_raw(x, y).map(|n| {
             [
                 (own[0] + n[0]) * 0.5,
                 (own[1] + n[1]) * 0.5,
                 (own[2] + n[2]) * 0.5,
             ]
-        };
-        [
-            avg(pick(up, left)),
-            avg(pick(up, right)),
-            avg(pick(down, left)),
-            avg(pick(down, right)),
-        ]
+        })
     }
 
     /// Average brightness across the map (debug overlay).
@@ -367,7 +409,11 @@ impl LightMap {
         lights_key: u64,
     ) {
         let mut key = params.key(world.revision);
-        key.lights = lights_key;
+        // B2: the wall-paint / Echo / Glow setters mutate only `World::extras`
+        // and never bump `revision`, so fold the extras hash into the
+        // discriminator slot alongside the dynamic-light key. `lights` is only
+        // ever compared for equality, so its exact meaning is free here.
+        key.lights = lights_key.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ extras_cache_key(world);
         // The caller's visible rect (half-open, the C# `Rectangle` shape),
         // clamped to the world. Consumers mirroring `LightingEngine`'s
         // `area` export (`:252-269`) read this, not the padded compute rect.

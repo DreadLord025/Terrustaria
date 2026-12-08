@@ -7811,6 +7811,20 @@ impl Npc {
             1 if !matches!(self.kind, NpcKind::Grasshopper | NpcKind::GoldGrasshopper) => {
                 self.update_slime_family(world, player, rng)
             }
+            // F2 (c0062) wiring: the PIGRON trio (170/171/180) rides its
+            // own aiStyle-2 adapter — the `local_ai[1]` phase-latch mirror,
+            // the `wants_sound` moan cue and the `noTileCollide` integration
+            // split (`NPC.cs:52326-52423`). They were never dispatched here,
+            // so the live `ai_002_eye_family` hard-coded `no_tile_collide:
+            // false` and discarded `EyeOut`, leaving a phased Pigron still
+            // colliding and silent.
+            2 if matches!(
+                self.kind,
+                NpcKind::PigronCorruption | NpcKind::PigronHallow | NpcKind::PigronCrimson
+            ) =>
+            {
+                self.ai_002_pigron_family(world, player, rng)
+            }
             2 => self.ai_002_eye_family(world, player, rng),
             // `if (this.aiStyle == 3) { this.AI_003_Fighters(); return; }`
             // (`NPC.cs:19955-19959`). W4-d22: the plain-walker family rides
@@ -7820,6 +7834,24 @@ impl Npc {
             // its byte-identical `update_zombie` fold; the shooters, the
             // martian head-arm kinds (386/389/383/520), the frost siblings
             // and the pillar machines keep their own fns (the claim gate).
+            // F1 (c0062) wiring: the hardmode dungeon shooters (290
+            // Paladin / 291 Skeleton Sniper / 292 Tactical Skeleton / 293
+            // Skeleton Commando) are NOT in the generic walker's `claims`
+            // set (their per-type arm inside `AI_003_Fighters` is the
+            // `:59069-59800` shooter block), so without this guard they fell
+            // through to `update_kind_ai`'s `_ => {}` and never fired. The
+            // block IS their walk + fire; its shots drain into
+            // `wants_hostile_shot`.
+            3 if matches!(
+                self.kind,
+                NpcKind::Paladin
+                    | NpcKind::SkeletonSniper
+                    | NpcKind::TacticalSkeleton
+                    | NpcKind::SkeletonCommando
+            ) =>
+            {
+                self.update_dungeon_shooter(world, player, rng)
+            }
             3 if crate::npc_ai_style3::claims(self.kind)
                 || matches!(
                     self.kind,
@@ -9109,9 +9141,10 @@ impl Npc {
     /// capture there feeds the NEXT tick's `oldVelocity Г— в€’0.5` bounce
     /// kicks (`:52285-52305`). The `EyeOut` side effects are the documented
     /// skips: the family dust burst's INTERNAL draws (S1-E-1 вЂ” the arm's
-    /// `Next(40)` gate DRAW is not skipped), the Pigron moan's sound feed
-    /// (no Pigron kind yet), the 116 light (no kind yet), the phase's
-    /// noTileCollide (no Pigron kind). The off-world guard the stand-in
+    /// `Next(40)` gate DRAW is not skipped). The Pigron trio's moan feed
+    /// and `noTileCollide` phase ride their OWN `ai_002_pigron_family`
+    /// adapter (this eye-family path is eye-kinds only); the 116 light has
+    /// no kind yet. The off-world guard the stand-in
     /// carried is the port's framework shape (`world_sim/npcs.rs:1852`'s
     /// worm-tail precedent), kept verbatim.
     fn ai_002_eye_family(&mut self, world: &World, player: &Player, rng: &mut UnifiedRandom) {

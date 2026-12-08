@@ -550,6 +550,22 @@ pub(crate) fn release_plan(
     player_dir: i32,
     rng: &mut UnifiedRandom,
 ) -> ReleasePlan {
+    release_plan_core(npc_type, style, player_dir, Some(rng))
+}
+
+/// `ReleaseNPC`'s switch with the 148 variant already resolved by the
+/// caller (the shimmer path pre-draws `Next(2)` on its own stream): the
+/// 148 arm keeps the resolved type and draws nothing (`NPC.cs:80132-80135`).
+fn release_plan_resolved(npc_type: i32, style: i32, player_dir: i32) -> ReleasePlan {
+    release_plan_core(npc_type, style, player_dir, None)
+}
+
+fn release_plan_core(
+    npc_type: i32,
+    style: i32,
+    player_dir: i32,
+    rng: Option<&mut UnifiedRandom>,
+) -> ReleasePlan {
     let mut plan = ReleasePlan {
         spawn_type: npc_type,
         ai2: None,
@@ -568,8 +584,11 @@ pub(crate) fn release_plan(
             plan.ai2 = Some(style as f32);
         }
         148 => {
-            // `NPC.cs:80132-80135` — `Type + Main.rand.Next(2)`.
-            plan.spawn_type = npc_type + rng.next_range(0, 2);
+            // `NPC.cs:80132-80135` — `Type + Main.rand.Next(2)`. The
+            // resolved entry point has already drawn the roll.
+            if let Some(rng) = rng {
+                plan.spawn_type = npc_type + rng.next_range(0, 2);
+            }
         }
         614 => {
             // `NPC.cs:80136-80159`.
@@ -1055,6 +1074,33 @@ fn solid_tile(world: &tr_core::World, x: i32, y: i32) -> bool {
 /// The kind resolves through the bestiary NET id (the C# `NPC.type`
 /// space), not the port's internal protocol ids.
 pub(crate) fn release_npc(app: &mut App, x: i32, y: i32, ty: i32, style: i32, who: u8) {
+    release_npc_impl(app, x, y, ty, style, who, false);
+}
+
+/// `NPC.ReleaseNPC`'s host/SP body for a type whose 148 variant roll was
+/// already drawn by the caller (the shimmer release's `UpdateItems`
+/// pre-draw, `world_sim/npcs.rs`): identical to [`release_npc`] except
+/// the `release_plan` 148 arm does not draw again (`NPC.cs:80132-80135`).
+pub(crate) fn release_npc_resolved(
+    app: &mut App,
+    x: i32,
+    y: i32,
+    ty: i32,
+    style: i32,
+    who: u8,
+) {
+    release_npc_impl(app, x, y, ty, style, who, true);
+}
+
+fn release_npc_impl(
+    app: &mut App,
+    x: i32,
+    y: i32,
+    ty: i32,
+    style: i32,
+    who: u8,
+    already_resolved: bool,
+) {
     // `NPC.cs:80113` — `Type >= 0 && Type < NPCID.Count &&
     // (npcCatchable[Type] || who == Main.myPlayer)`: the local player
     // bypasses the whitelist in SP/host-local use; a REMOTE release
@@ -1086,8 +1132,12 @@ pub(crate) fn release_npc(app: &mut App, x: i32, y: i32, ty: i32, style: i32, wh
             .get(&(who as u32))
             .map_or(1, |p| p.facing)
     };
-    let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
-    let plan = release_plan(ty, style, player_dir, rng);
+    let plan = if already_resolved {
+        release_plan_resolved(ty, style, player_dir)
+    } else {
+        let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+        release_plan(ty, style, player_dir, rng)
+    };
     let Some((kind, slime)) = crate::npc::kind_from_net_id(plan.spawn_type) else {
         // The roster gap: a type with no `NpcKind` spawns nothing (the
         // C# spawns; the port has no model — ANALYSIS). The W4-c4

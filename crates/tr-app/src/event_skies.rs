@@ -144,6 +144,16 @@ impl EventSkies {
     /// (`MultipleSkyWorkaroundFix`), the 42-wrap frame counter, the rise +
     /// wind drift, and the reset/deactivate above Y 300.
     pub(crate) fn update_party(&mut self, day_rate: i32, wind: f32, ctx: &SkyCtx) {
+        // `SkyManager.Update` only walks `_activeSkies` (`SkyManager.cs:31-45`),
+        // so `PartySky.Update` never runs before the first `Activate`. Mirror
+        // that membership: letting the pre-activation ticks reach the
+        // `_active = true` tail (`:168`) over the empty Vec made every
+        // `Activate` take the `only_missing` branch and generate nothing
+        // (B1/F1). With this gate the first `Activate` sees `_active == false`,
+        // takes the else branch and fills the field (`PartySky.cs:247-260`).
+        if !self.party_active {
+            return;
+        }
         if !self.party_workaround && day_rate == 0 {
             return;
         }
@@ -321,8 +331,12 @@ pub(crate) fn draw_balloons_band(
             (sky_color[2] * 0.9 + 0.1) * 0.8,
             0.8,
         ];
-        let a = base[3] * tier * skies.party_opacity;
-        let color = [base[0] * tier * a, base[1] * tier * a, base[2] * tier * a, a];
+        // `:241` `color * base.Opacity`: XNA's `Color * float` scales rgb AND
+        // alpha ONCE. The `tier` byte scale already sits in `base` above, so
+        // multiplying rgb by the alpha again applied `tier·0.8` twice (B2/F3);
+        // the lantern body tint in this file is the correct convention.
+        let tint = tier * skies.party_opacity;
+        let color = [base[0] * tint, base[1] * tint, base[2] * tint, base[3] * tint];
         // `:231-233`: the parallax about the view centre + the X wrap, in
         // screen pixels relative to the view top-left.
         let par = Vec2::new(1.0 / b.depth, 0.9 / b.depth);

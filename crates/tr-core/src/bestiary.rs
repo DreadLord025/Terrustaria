@@ -1098,6 +1098,28 @@ pub fn banner_to_item(banner: i32) -> i32 {
 pub const BANNER_DAMAGE_DEALT: f32 = 1.5;
 pub const BANNER_DAMAGE_RECEIVED: f32 = 0.75;
 
+/// `ItemID.Sets.BannerStrength`'s `BannerEffect.Reduced` (`BannerEffect(0.2f)`,
+/// `ItemID.cs:15,44,1301-1302`) sampled at the Classic difficulty: the ten DD2
+/// banners (items 3837-3846) deal `1 + 0.2*0.5 = 1.1` and receive
+/// `(1 + 1/(0.2+1))/2 = 0.9166..` instead of the 1.5/0.75 default
+/// (`ItemID.cs:23-31`, the `BannerEffect(float)` ctor).
+pub const BANNER_DAMAGE_DEALT_DD2: f32 = 1.1;
+pub const BANNER_DAMAGE_RECEIVED_DD2: f32 = 0.916_666_7;
+
+/// `ItemID.Sets.BannerStrength` (`ItemID.cs:1301-1302`) sampled at the Classic
+/// difficulty for a placed banner: the DD2 bands (banner 257-266 → items
+/// 3837-3846 via [`banner_to_item`]) carry `BannerEffect.Reduced`, every other
+/// banner the default `BannerEffect(1f)`. The Expert/Master `LinearCurve` arms
+/// are deferred: the port is single-difficulty (Classic) — M6-CREATIVE-1.
+pub fn banner_effect_classic(banner: i32) -> (f32, f32) {
+    let item = banner_to_item(banner);
+    if (3837..=3846).contains(&item) {
+        (BANNER_DAMAGE_DEALT_DD2, BANNER_DAMAGE_RECEIVED_DD2)
+    } else {
+        (BANNER_DAMAGE_DEALT, BANNER_DAMAGE_RECEIVED)
+    }
+}
+
 /// `SceneMetrics.ScanTiles`' tile-91 arm (`SceneMetrics.cs:410-443`): the
 /// `NPCBannerBuff` index from the placed banner's frames — the C#'s `num3`
 /// (`frameX / 18 - 21` plus 111 per full `frameY` row, the two `-1` steps

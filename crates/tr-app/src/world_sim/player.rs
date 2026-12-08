@@ -3608,6 +3608,11 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
         }
     }
     crate::chest::tick_open(app); // `Player.HandleBeingInChestRange` (`Player.cs:25290`/:31015-31124)
+    // `Player.ChestChangeEvents` (`Player.cs:25384` / `:28760-28775`): the
+    // per-tick close edge (`chest == -1`, `lastChest >= 0`) runs
+    // `NPC.BigMimicSummonCheck`; the open edge arms the glow clear; the
+    // `lastChest` latch lands here (once), after `tick_open`'s range close.
+    crate::chest::chest_change_events(app);
     // W4-f48 parry wave — `ItemCheck_ManageRightClickFeatures_ShieldRaise`
     // (`Player.cs:31706-31738`, called at `:28283` after the movement +
     // dropItemCheck blocks, before `ItemCheckWrapped` — the port's

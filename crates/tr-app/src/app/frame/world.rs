@@ -266,6 +266,16 @@ impl App {
     /// S1-B-3 — the in-game pause gate (`Main.cs:17194-17201`). Yields the
     /// frame's `game_paused`.
     fn in_world_pause_gates(&mut self) -> bool {
+        // `Main.reforgeCooldown`'s decrement (`Main.cs:17121-17124`): the C#
+        // ticks it once per update ABOVE the pause gate (`:17194`), so an
+        // auto-paused inventory/reforge menu still counts the 60-tick
+        // top-tier lockout down. Per-update head, like the `team_cooldown`
+        // countdown (`frame.rs:215`); the world step no longer decrements it
+        // (`world_sim/npcs.rs`), which only ran while unpaused and would
+        // double-count here on a normal frame.
+        if self.reforge_cooldown > 0 {
+            self.reforge_cooldown -= 1;
+        }
                 let paused = self.can_pause_game();
                 if paused {
                     self.do_update_while_paused();
@@ -813,10 +823,17 @@ impl App {
         // SAME tail call and stream; the draw clears/sets `critter_cage` and
         // reads the tables (`TileDrawing.cs:474`/`:5672-5907`).
         let cages = &mut self.cages;
+        // Vanilla advances `Main.rand` through ONE `AnimateTiles_CritterCages`
+        // (`Main.cs:19303`); `cages` is that state (the draw reads it and the
+        // G6 key hashes it). `cage_anim` survives only for the lighting
+        // `Main.jellyfishCageMode` table (`frame/draw.rs`'s tile scan), so it
+        // ticks on a CLONE of the stream — it stays in step with `cages`
+        // without shifting every later `Main.rand` consumer by a second pass.
+        let mut cage_light_rng = rng.clone();
         step.tick(dt, |_| {
             animator.animate_tiles(wind, rng, false);
-            cage_anim.animate(critter_cage, rng);
             cages.animate_critter_cages(rng);
+            cage_anim.animate(critter_cage, &mut cage_light_rng);
         });
         step.cap_backlog();
     }
@@ -931,7 +948,8 @@ impl App {
 
     /// W4-c39 — `SkyManager.Update` (`Main.cs:17139`, `SkyManager.cs:24-46`):
     /// the party sky steps `max(1, dayRate)` times per 60 Hz tick; its
-    /// opacity ramps toward the town-NPC presence (`SceneState.cs:106`).
+    /// opacity ramps toward the town-NPC or party-monolith presence
+    /// (`SceneState.cs:106`).
     /// The lantern sky is f40's `render/lantern_sky.rs` (dropped from this
     /// half at the merge, research/114 §1b). The activation edges ride the
     /// schedulers' UpdateTime (weather.rs).
@@ -939,7 +957,16 @@ impl App {
         self.phase("event_skies");
         let wind = self.wind.speed_current;
         let day_rate = self.world.day_rate();
-        let town_present = self.scene_metrics.town_npc_count > 0;
+        // `SceneState.cs:106`: target 1 when `TownNPCCount > 0 ||
+        // PartyMonolithCount > 0`. `PartyMonolithCount` is the scene scan's
+        // tile-455 count (`SceneMetrics.cs:614`), which the port already keeps
+        // in `SceneMetrics::tile_counts` (the same `ScanTiles` window).
+        let town_present = self.scene_metrics.town_npc_count > 0
+            || self
+                .scene_metrics
+                .tile_counts
+                .get(455)
+                .is_some_and(|&count| count > 0);
         let sh = self.screen_size().1;
         let ctx = crate::event_skies::SkyCtx {
             screen_position_y: self.camera.y - sh * 0.5 / self.zoom,
@@ -949,14 +976,23 @@ impl App {
             world_surface: self.world.world_surface,
         };
         self.event_skies.ramp_party_opacity(town_present);
-        // The 60 Hz accumulator (the ambience precedent): the sky update is
-        // a per-tick walk, not a per-frame one.
-        self.event_skies_accumulator += dt;
-        const STEP: f32 = 1.0 / 60.0;
-        while self.event_skies_accumulator >= STEP {
-            self.event_skies_accumulator -= STEP;
-            for _ in 0..day_rate.max(1) {
-                self.event_skies.update_party(day_rate, wind, &ctx);
+        // `FocusHelper.PauseSkies` (`:25,33`) = `!GameplayActive` =
+        // `!(IsSelectedApplication && !Main.gamePaused)`: `PartySky.Update`
+        // returns early while the window is unfocused or the game is paused
+        // (`PartySky.cs:127-135`). `event_skies_phase` runs BEFORE the frame's
+        // `in_world_pause_gates` (F-04), so the gate must be explicit here;
+        // skipping the accumulator too keeps the pause from banking ticks that
+        // would burst on resume.
+        if self.window_focused && !self.game_paused {
+            // The 60 Hz accumulator (the ambience precedent): the sky update is
+            // a per-tick walk, not a per-frame one.
+            self.event_skies_accumulator += dt;
+            const STEP: f32 = 1.0 / 60.0;
+            while self.event_skies_accumulator >= STEP {
+                self.event_skies_accumulator -= STEP;
+                for _ in 0..day_rate.max(1) {
+                    self.event_skies.update_party(day_rate, wind, &ctx);
+                }
             }
         }
     // W4-c40: `SkyManager.Update` (`Main.cs:17139`, `SkyManager.cs:24-46`)
@@ -964,8 +1000,9 @@ impl App {
     // SandstormSky tint fade (`SandstormSky.cs:24-47`) rides the same loop
     // the ambience entities use (`AmbienceCtx::day_rate`). The manager's
     // `!IsActive()` removal (`:39-42`) is the sky's own below-zero
-    // deactivate; the `FocusHelper.PauseSkies` head is this phase's
-    // `!paused` gate (the f40 lantern-sky fold).
+    // deactivate. `FocusHelper.PauseSkies` is the explicit
+    // `window_focused && !game_paused` check on the party update above; this
+    // phase itself runs before the frame's pause gate (F-04).
     let sky_iters = self.world.day_rate().max(1);
     for _ in 0..sky_iters {
         self.sandstorm_sky.update(dt);

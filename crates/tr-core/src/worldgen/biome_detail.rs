@@ -30,7 +30,7 @@ use crate::tile::{
     FLAG_ACTIVE, FLAG_HALF_BRICK, FLAG_INACTIVE, FLAG_LIQUID_HONEY, FLAG_LIQUID_LAVA,
     FLAG_LIQUID_SHIMMER, Tile,
 };
-use crate::tiledata::{TILE_SOLID, TILE_SOLID_TOP};
+use crate::tiledata::{SET_BOULDERS, TILE_SOLID, TILE_SOLID_TOP};
 use crate::world::World;
 
 pub(crate) const TILE_VINES: u16 = 52;
@@ -59,52 +59,150 @@ fn nactive(t: &Tile) -> bool {
     t.active() && (t.flags & FLAG_INACTIVE) == 0
 }
 
-/// The fragile-ice pockets (`FragileIceOverIceBiomeWater`, `:16667-16696`):
-/// the ice band's water tiles break their ice skin — the port carves the
-/// 1-3 tile holes into the ice sheet above the water pockets, so the frozen
-/// lakes read as broken.
+/// The breakable-ice shelf over the ice-biome water
+/// (`FragileIceOverIceBiomeWater` `:16667-16696` + `MakeWateryIceThing`
+/// `:79562-79608`): every still-water cell is capped with tile 162 where the
+/// column bottoms out on snow/ice. Vanilla *creates* the 162 roof (it never
+/// deletes the existing 161 sheet), and the pass itself draws no RNG.
 ///
 /// F12: the two seed hooks run in `step_fragile_ice` (the C# calls
 /// `NotTheBees()` under `notTheBees` and re-runs `SecretSeed.DoWorldIsFrozen()`
 /// under `worldIsFrozen`, zeroing the scan start, `:16671-16681`); `y0` is the
-/// C# `num` (0 when the frozen hook fired).
-pub(crate) fn pass_fragile_ice(world: &mut World, snow_start: i32, y0: i32, rng: &mut Rng) {
+/// C# `num` (0 when the frozen hook fired). `remix` keeps lava columns
+/// eligible (`Main.remixWorld` in the inner guard, `:79564`). The pass-tail
+/// `Main.tileSolid[226] = false` / `[162] = false` poke (`:16693-16694`) is
+/// **not** modelled: the port's generated `TILE_SOLID` table keeps 162 and
+/// 226 solid (`true` — the opposite of the C# tail), and there is no mutable
+/// per-pass `tileSolid` table to clear here (the c0326 report's NOT DONE B1).
+/// Only later solidity queries for 162/226 would observe the difference.
+pub(crate) fn pass_fragile_ice(world: &mut World, y0: i32, remix: bool) {
     let y1 = world.height - 100;
     for x in 10..world.width - 10 {
-        if x < snow_start {
-            continue;
-        }
-        for y in y0..y1.min(world.height - 2) {
+        for y in y0..y1 {
             let Some(t) = world.tile(x, y) else {
                 continue;
             };
-            if t.liquid == 0 || t.active() {
+            // `:16687` — a liquid cell, lava only in the remix world.
+            if t.liquid == 0 || t.active() || (!remix && (t.flags & FLAG_LIQUID_LAVA) != 0) {
                 continue;
             }
-            // The water tile under an ice sheet: the skin opens.
-            if !active_at(world, x, y - 1) {
-                continue;
-            }
-            let above = world.tile(x, y - 1).unwrap();
-            if above.kind != TILE_ICE || rng.range(0, 4) != 0 {
-                continue;
-            }
-            let width = rng.range(1, 4);
-            for dx in 0..width {
-                let px = x + dx;
-                if px >= world.width - 2 {
-                    break;
-                }
-                if world
-                    .tile(px, y - 1)
-                    .is_some_and(|t| t.active() && t.kind == TILE_ICE)
-                {
-                    let i = world.index(px, y - 1);
-                    world.tiles[i] = Tile::default();
-                }
-            }
+            make_watery_ice_thing(world, x, y);
         }
     }
+}
+
+/// `WorldGen.MakeWateryIceThing` (`WorldGen.cs:79562-79608`): walk down to the
+/// ice/snow floor, walk back up to the top liquid row, then cap the still-water
+/// column with breakable ice 162 in both directions. No RNG.
+fn make_watery_ice_thing(world: &mut World, i: i32, j: i32) {
+    // `!InWorld(i, j, 1) || liquid <= 0 || active || (lava && !remix)`.
+    if i < 1 || i >= world.width - 1 || j < 1 || j >= world.height - 1 {
+        return;
+    }
+    if world.tile(i, j).is_none_or(|t| t.liquid == 0 || t.active()) {
+        return;
+    }
+    // Walk DOWN to the first active tile (`:79568-79576`).
+    let mut num = j;
+    loop {
+        match world.tile(i, num) {
+            Some(t) if !t.active() && t.liquid > 0 => {}
+            _ => break,
+        }
+        num += 1;
+        if num > world.height - 50 {
+            return;
+        }
+    }
+    // The floor must be snow (147) or ice (161/200/163/164) (`:79577`).
+    let Some(floor) = world.tile(i, num) else {
+        return;
+    };
+    if !floor.active() || !matches!(floor.kind, 147 | TILE_ICE | 200 | 163 | 164) {
+        return;
+    }
+    // Walk back UP through the liquid to the top of the column (`:79581-79589`).
+    num -= 1;
+    loop {
+        match world.tile(i, num) {
+            Some(t) if t.liquid > 0 => {}
+            _ => break,
+        }
+        num -= 1;
+        if num < 10 {
+            return;
+        }
+    }
+    if world.tile(i, num).is_some_and(|t| t.active()) {
+        return;
+    }
+    num += 1;
+    if world.tile(i, num).is_some_and(|t| t.active()) {
+        return;
+    }
+    // Cap to the LEFT (`:79597-79602`), then to the RIGHT (`:79603-79606`).
+    let mut num2 = i;
+    while num2 >= 1 && num2 < world.width - 1 {
+        let Some(t) = world.tile(num2, num) else {
+            break;
+        };
+        let Some(above) = world.tile(num2, num - 1) else {
+            break;
+        };
+        let Some(left) = world.tile(num2 - 1, num) else {
+            break;
+        };
+        if t.active()
+            || t.liquid == 0
+            || above.liquid != 0
+            || above.active()
+            || left.half_brick()
+        {
+            break;
+        }
+        place_breakable_ice(world, num2, num);
+        num2 -= 1;
+    }
+    let mut num2 = i + 1;
+    while num2 >= 1 && num2 < world.width - 1 {
+        let Some(t) = world.tile(num2, num) else {
+            break;
+        };
+        let Some(above) = world.tile(num2, num - 1) else {
+            break;
+        };
+        let Some(right) = world.tile(num2 + 1, num) else {
+            break;
+        };
+        if t.active()
+            || t.liquid == 0
+            || above.liquid != 0
+            || above.active()
+            || right.half_brick()
+        {
+            break;
+        }
+        place_breakable_ice(world, num2, num);
+        num2 += 1;
+    }
+}
+
+/// `WorldGen.PlaceTile(num2, num, 162, mute: true)` (`:79600`/`:79605`) → the
+/// default arm (`:60234-60236`): the inactive cell's tile/paint/slope clear,
+/// then `active(true); type = 162`. The wall and the liquid survive;
+/// `SquareTileFrame(162)` is the runtime framer's job (the same convention as
+/// the micro-biome `SetTile(162)` writes). No RNG.
+fn place_breakable_ice(world: &mut World, x: i32, y: i32) {
+    let Some(t) = world.tile_mut(x, y) else {
+        return;
+    };
+    t.flags &= !(FLAG_ACTIVE | FLAG_INACTIVE | FLAG_HALF_BRICK);
+    t.set_slope(0);
+    t.set_paint(0);
+    t.kind = 162;
+    t.frame_x = 0;
+    t.frame_y = 0;
+    t.flags |= FLAG_ACTIVE;
 }
 
 // --- the underground jungle trees --------------------------------------------
@@ -557,14 +655,33 @@ fn place_tile_jungle_plant(
     }
 }
 
+/// The C# `Utils.Clamp<T>` (`Utils.cs:223-234`): above `max` returns `max`,
+/// below `min` returns `min`, otherwise the value. Unlike `Ord::clamp` it is
+/// safe when `min > max` (possible for sub-vanilla widths): the
+/// `TooManyJungle*` boxes then collapse to an empty `..=` range instead of
+/// panicking.
+#[allow(clippy::manual_clamp)] // deliberately the C# no-panic order, not `Ord::clamp`
+fn utils_clamp(value: i32, min: i32, max: i32) -> i32 {
+    if value > max {
+        max
+    } else if value < min {
+        min
+    } else {
+        value
+    }
+}
+
 /// `WorldGen.TooManyJunglePlantsNearby` (`WorldGen.cs:73164-73187`): the
 /// ±9×±5 box `Utils.Clamp`'d into `[10, max−1−10]`, counting active 61/74
 /// tiles; true once the count exceeds `maxCount` (2).
 fn too_many_jungle_plants_nearby(world: &World, i: i32, j: i32, max_count: i32) -> bool {
-    let lo_x = (i - 9).clamp(10, world.width as i32 - 1 - 10);
-    let hi_x = (i + 9).clamp(10, world.width as i32 - 1 - 10);
-    let lo_y = (j - 5).clamp(10, world.height as i32 - 1 - 10);
-    let hi_y = (j + 5).clamp(10, world.height as i32 - 1 - 10);
+    let lo_x = utils_clamp(i - 9, 10, world.width as i32 - 1 - 10);
+    let hi_x = utils_clamp(i + 9, 10, world.width as i32 - 1 - 10);
+    let lo_y = utils_clamp(j - 5, 10, world.height as i32 - 1 - 10);
+    let hi_y = utils_clamp(j + 5, 10, world.height as i32 - 1 - 10);
+    if lo_x > hi_x || lo_y > hi_y {
+        return false;
+    }
     let mut count = 0;
     for x in lo_x..=hi_x {
         for y in lo_y..=hi_y {
@@ -821,57 +938,335 @@ pub(crate) fn pass_muds_walls_in_jungle(
     (min_x, max_x)
 }
 
-/// The vines (`ActionVines` + the grass-growth vine arms): the vines hang
-/// from the grass overhangs — the jungle vines 62 under the jungle grass,
-/// the regular vines 52 under the forest grass, both growing down to the
-/// length caps (`Next(2..70)` per family — the port caps 12 for the
-/// surface vines and 20 for the jungle).
+/// The worldgen `Vines` pass (`WorldGen.cs:20193-20446`): six per-column
+/// counter loops — surface 52/382, jungle 62 (with the 444 hive overlay),
+/// mushroom 528, ash 636, crimson 205, hallow 638. Each loop refills a `num`
+/// run of vine rows under a `GrowMoreVines` density gate, so the run lengths
+/// are `Next(1, 10)` per anchor, not a per-cell overhang roll.
+///
+/// The `remix`/`notTheBees` arms read `World.seeds` (`:20233-20236`'s remix
+/// `Next(5) == 0 → 382`, `:20259-20307`'s `notTheBees` hive block and the
+/// `:20204-20207` remix scan height).
 pub(crate) fn pass_vines(world: &mut World, rng: &mut Rng) {
-    for x in 5..world.width - 5 {
-        for y in 5..world.height - 5 {
-            let Some(t) = world.tile(x, y) else {
-                continue;
+    let (width, height) = (world.width, world.height);
+    let remix = world.seeds.contains(crate::seeds::SeedFlags::REMIX);
+    let not_the_bees = world.seeds.contains(crate::seeds::SeedFlags::NOT_THE_BEES);
+
+    // --- the surface 52/382 loop (`:20198-20242`) -------------------------
+    let surface_rows = if remix {
+        height - 200 // `:20204-20207`
+    } else {
+        world.world_surface as i32
+    }; // `num2` (`:20203`)
+    for i in 5..width - 5 {
+        let mut num = 0i32;
+        let mut vine_kind = TILE_VINES;
+        for j in 0..surface_rows {
+            if num > 0 && !active_at(world, i, j) {
+                write_vine(world, i, j, vine_kind);
+                copy_paint_from_above(world, i, j);
+                num -= 1;
+            } else {
+                num = 0;
+            }
+            let (active, kind, bottom, wall_here) = match world.tile(i, j) {
+                Some(t) => (t.active(), t.kind, t.bottom_slope(), t.wall),
+                None => continue,
             };
-            if !t.active() {
+            if !active || bottom {
                 continue;
             }
-            if world.tile(x, y + 1).is_some_and(|n| n.active()) {
+            if !(kind == TILE_GRASS || (kind == 192 && rng.range(0, 4) == 0)) {
                 continue;
             }
-            let (vine, cap) = match t.kind {
-                TILE_JUNGLE_GRASS => (TILE_JUNGLE_VINES, 20),
-                TILE_GRASS => (TILE_VINES, 12),
-                TILE_MUSHROOM_GRASS => (528, 12),
-                _ => continue,
-            };
-            // The overhang only: the grass cell must hang (the air below).
-            if rng.range(0, 3) != 0 {
+            if !crate::growth::grow_more_vines(world, i, j) {
                 continue;
             }
-            let length = rng.range(2, cap);
-            for dy in 1..=length {
-                let py = y + dy;
-                if py >= world.height - 2 || active_at(world, x, py) {
-                    break;
-                }
-                let i = world.index(x, py);
-                // The Vines pass write (`WorldGen.cs:20246-20251`, the 52 arm
-                // `:20210-20216`): `active(true)`, `type = <vine>`,
-                // `ClearSlope()` — the cell's wall, wall frame, liquid and
-                // paint stay untouched (fix/vines-destroy-walls: the old
-                // whole-Tile replacement erased the background wall under
-                // every generated vine — the mini-cave dirt walls vanished
-                // where a vine grew).
-                let t = &mut world.tiles[i];
-                t.flags |= FLAG_ACTIVE;
-                t.kind = vine;
-                // `Tile.ClearSlope` (`Tile.cs:130-134`): slope 0 + no half-brick.
-                t.set_slope(0);
-                t.flags &= !FLAG_HALF_BRICK;
-                t.frame_x = 0;
+            // `:20224-20232` — the wall (here or one below) picks 382.
+            let wall_below = world.tile(i, j + 1).map(|t| t.wall).unwrap_or(0);
+            vine_kind = TILE_VINES;
+            if matches!(wall_here, 68 | 65 | 66 | 63) || matches!(wall_below, 68 | 65 | 66 | 63) {
+                vine_kind = 382;
+            }
+            if remix && rng.range(0, 5) == 0 {
+                vine_kind = 382; // `:20233-20236`
+            }
+            if rng.range(0, 5) < 3 {
+                num = rng.range(1, 10);
             }
         }
     }
+
+    // --- the jungle 62 loop (`:20244-20367`) ------------------------------
+    for i in 5..width - 5 {
+        let mut num = 0i32;
+        for k in 5..height - 5 {
+            if num > 0 && !active_at(world, i, k) {
+                write_vine(world, i, k, TILE_JUNGLE_VINES);
+                num -= 1;
+            } else {
+                num = 0;
+            }
+            let (active, kind, bottom) = match world.tile(i, k) {
+                Some(t) => (t.active(), t.kind, t.bottom_slope()),
+                None => continue,
+            };
+            if !active || !matches!(kind, TILE_JUNGLE_GRASS | TILE_LIHZAHRD_BRICK) || bottom {
+                continue;
+            }
+            if !crate::growth::grow_more_vines(world, i, k) {
+                continue;
+            }
+            // The 444 hive overlay: the `notTheBees` arm (`:20259-20307`) takes
+            // precedence over the plain arm (`:20308-20356`).
+            let ntb_above_ok = k < height - 10
+                && world.tile(i, k - 1).is_some_and(|t| {
+                    t.active()
+                        && !t.bottom_slope()
+                        && matches!(t.kind, TILE_JUNGLE_GRASS | 444 | 230)
+                })
+                && world
+                    .tile(i + 1, k - 1)
+                    .is_some_and(|t| t.active() && !t.bottom_slope());
+            if not_the_bees && ntb_above_ok {
+                if hive_box_clear(world, i, k) {
+                    let radius = rng.range(3, 10);
+                    if count_near_kind(world, i, k, radius, 1, 444) == 0 {
+                        write_hive_box(world, i, k);
+                        continue;
+                    }
+                }
+            } else if i < width - 1
+                && k < height - 2
+                && world
+                    .tile(i + 1, k)
+                    .is_some_and(|t| t.active() && t.kind == TILE_JUNGLE_GRASS && !t.bottom_slope())
+                && rng.range(0, 40) == 0
+                && hive_box_clear(world, i, k)
+                && count_near_kind(world, i, k, 20, 1, 444) == 0
+            {
+                write_hive_box(world, i, k);
+                continue;
+            }
+            // `:20357-20365` — the 226 density cap, then the run length.
+            let allowed = kind != TILE_LIHZAHRD_BRICK || !too_many_jungle_vines_nearby(world, i, k);
+            if allowed && rng.range(0, 5) < 3 {
+                num = rng.range(1, 10);
+            }
+        }
+    }
+
+    // --- the mushroom 528 loop (`:20368-20386`) ---------------------------
+    for i in 5..width - 5 {
+        let mut num = 0i32;
+        for y in 0..height {
+            if num > 0 && !active_at(world, i, y) {
+                write_vine(world, i, y, 528);
+                num -= 1;
+            } else {
+                num = 0;
+            }
+            let (active, kind, bottom) = match world.tile(i, y) {
+                Some(t) => (t.active(), t.kind, t.bottom_slope()),
+                None => continue,
+            };
+            if active
+                && kind == TILE_MUSHROOM_GRASS
+                && rng.range(0, 5) == 0
+                && !bottom
+                && crate::growth::grow_more_vines(world, i, y)
+                && rng.range(0, 5) < 3
+            {
+                num = rng.range(1, 10);
+            }
+        }
+    }
+
+    // --- the ash 636 loop (`:20387-20405`, under 23) ----------------------
+    for i in 5..width - 5 {
+        let mut num = 0i32;
+        for y in 0..height {
+            if num > 0 && !active_at(world, i, y) {
+                write_vine(world, i, y, 636);
+                num -= 1;
+            } else {
+                num = 0;
+            }
+            let (active, kind, bottom) = match world.tile(i, y) {
+                Some(t) => (t.active(), t.kind, t.bottom_slope()),
+                None => continue,
+            };
+            if active
+                && !bottom
+                && kind == 23
+                && crate::growth::grow_more_vines(world, i, y)
+                && rng.range(0, 5) < 3
+            {
+                num = rng.range(1, 10);
+            }
+        }
+    }
+
+    // --- the crimson 205 loop (`:20406-20424`, under 199) -----------------
+    for i in 5..width - 5 {
+        let mut num = 0i32;
+        for y in 0..height {
+            if num > 0 && !active_at(world, i, y) {
+                write_vine(world, i, y, 205);
+                num -= 1;
+            } else {
+                num = 0;
+            }
+            let (active, kind, bottom) = match world.tile(i, y) {
+                Some(t) => (t.active(), t.kind, t.bottom_slope()),
+                None => continue,
+            };
+            if active
+                && !bottom
+                && kind == 199
+                && crate::growth::grow_more_vines(world, i, y)
+                && rng.range(0, 5) < 3
+            {
+                num = rng.range(1, 10);
+            }
+        }
+    }
+
+    // --- the hallow 638 loop (`:20425-20443`, under 633) ------------------
+    for i in 5..width - 5 {
+        let mut num = 0i32;
+        for y in 0..height {
+            if num > 0 && !active_at(world, i, y) {
+                write_vine(world, i, y, 638);
+                num -= 1;
+            } else {
+                num = 0;
+            }
+            let (active, kind, bottom) = match world.tile(i, y) {
+                Some(t) => (t.active(), t.kind, t.bottom_slope()),
+                None => continue,
+            };
+            if active
+                && !bottom
+                && kind == 633
+                && crate::growth::grow_more_vines(world, i, y)
+                && rng.range(0, 5) < 3
+            {
+                num = rng.range(1, 10);
+            }
+        }
+    }
+}
+
+/// The Vines write (`:20210-20216`, `:20246-20251`): `active(true)`,
+/// `type = <vine>`, `ClearSlope()`. The wall, wall frame, liquid and paint
+/// stay untouched (fix/vines-destroy-walls: the old whole-`Tile` replacement
+/// erased the background wall under every generated vine).
+fn write_vine(world: &mut World, x: i32, y: i32, kind: u16) {
+    let Some(t) = world.tile_mut(x, y) else {
+        return;
+    };
+    t.flags |= FLAG_ACTIVE;
+    t.kind = kind;
+    // `Tile.ClearSlope` (`Tile.cs:130-134`): slope 0 + no half-brick.
+    t.set_slope(0);
+    t.flags &= !FLAG_HALF_BRICK;
+}
+
+/// `Tile.CopyPaintAndCoating(Main.tile[i, j - 1])` (`:20215`): the surface
+/// vine inherits the paint/coating of the cell above it.
+fn copy_paint_from_above(world: &mut World, x: i32, y: i32) {
+    let paint = match world.tile(x, y - 1) {
+        Some(t) => t.paint(),
+        None => return,
+    };
+    let src = world.index(x, y - 1);
+    let extras = world.extras_at(src);
+    let dst = world.index(x, y);
+    world.tiles[dst].set_paint(paint);
+    world.set_extras_at(dst, extras);
+}
+
+/// The 2×2 hive-cell scan shared by both 444 arms (`:20264-20281`,
+/// `:20314-20330`): no active non-cut / 444 cell, no liquid, no house wall.
+fn hive_box_clear(world: &World, i: i32, k: i32) -> bool {
+    for l in i..i + 2 {
+        for m in k + 1..k + 3 {
+            let Some(t) = world.tile(l, m) else {
+                return false;
+            };
+            if t.active() && (!crate::tileobject::tile_cut(t.kind) || t.kind == 444) {
+                return false;
+            }
+            if t.liquid > 0 || crate::edit::wall_house(t.wall) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// The 444 hive write (`:20288-20304`, `:20337-20353`): the four cells become
+/// active 444 with the 2×2 frames `(l - i)`, `(m - k - 1)` (the preceding
+/// `KillTile` sweep is redundant — the box is fully overwritten).
+fn write_hive_box(world: &mut World, i: i32, k: i32) {
+    for l in i..i + 2 {
+        for m in k + 1..k + 3 {
+            let Some(t) = world.tile_mut(l, m) else {
+                continue;
+            };
+            t.flags |= FLAG_ACTIVE;
+            t.kind = 444;
+            t.frame_x = ((l - i) * 18) as i16;
+            t.frame_y = ((m - k - 1) * 18) as i16;
+        }
+    }
+}
+
+/// `WorldGen.CountNearBlocksTypes` (`WorldGen.cs:69560-69598`) for one kind:
+/// the active cells of `kind` in the clamped ±`radius` box, capped.
+fn count_near_kind(world: &World, i: i32, j: i32, radius: i32, cap: i32, kind: u16) -> i32 {
+    let x0 = (i - radius).clamp(0, world.width - 1);
+    let x1 = (i + radius).clamp(0, world.width - 1);
+    let y0 = (j - radius).clamp(0, world.height - 1);
+    let y1 = (j + radius).clamp(0, world.height - 1);
+    let mut count = 0;
+    for x in x0..=x1 {
+        for y in y0..=y1 {
+            if world.tile(x, y).is_some_and(|t| t.active() && t.kind == kind) {
+                count += 1;
+                if cap <= 0 || count < cap {
+                    continue;
+                }
+                return count;
+            }
+        }
+    }
+    count
+}
+
+/// `WorldGen.TooManyJungleVinesNearby` (`:73189-73212`): more than six active
+/// 62 vines in the clamped ±9/±5 box.
+fn too_many_jungle_vines_nearby(world: &World, i: i32, j: i32) -> bool {
+    let x0 = utils_clamp(i - 9, 10, world.width - 1 - 10);
+    let x1 = utils_clamp(i + 9, 10, world.width - 1 - 10);
+    let y0 = utils_clamp(j - 5, 10, world.height - 1 - 10);
+    let y1 = utils_clamp(j + 5, 10, world.height - 1 - 10);
+    if x0 > x1 || y0 > y1 {
+        return false;
+    }
+    let mut count = 0;
+    for x in x0..=x1 {
+        for y in y0..=y1 {
+            if world.tile(x, y).is_some_and(|t| t.active() && t.kind == TILE_JUNGLE_VINES) {
+                count += 1;
+                if count > 6 {
+                    return true;
+                }
+            }
+        }
+    }
+    false
 }
 
 /// `ExposedGemsInIceBiome` (`WorldGen.cs:20697-20735`): `maxTilesX · 0.25`
@@ -891,7 +1286,9 @@ pub(crate) fn pass_exposed_gems(
     snow_max_x: &[i32],
     rng: &mut Rng,
 ) {
-    let attempts = (world.width as f64 * 0.25) as i32;
+    // `for (int i = 0; (double)i < (double)maxTilesX * 0.25; i++)` (`:20702`)
+    // → ceil(0.25·W) iterations, not a truncating cast.
+    let attempts = (world.width as f64 * 0.25).ceil() as i32;
     for _ in 0..attempts {
         // `:20704` — the y band; remix swaps for `worldSurface..height-300`.
         let y = if remix {
@@ -941,17 +1338,57 @@ pub(crate) fn pass_exposed_gems(
                 if px < 40 || py < 40 || px >= world.width - 40 || py >= world.height - 40 {
                     continue;
                 }
-                if world.tile(px, py).is_some_and(|t| !t.active()) {
+                // `PlaceTile(j, k, 178, …)` (`:59691-59701`): the
+                // `CheckAndAdjustMultiDirectionalTile` anchor gate runs first
+                // (no RNG); only a gated cell draws the `Next(3)` frame row.
+                if world.tile(px, py).is_some_and(|t| !t.active())
+                    && gem_anchor_ok(world, px, py)
+                {
+                    let frame_y = (rng.range(0, 3) * 18) as i16;
                     let i = world.index(px, py);
                     let t = &mut world.tiles[i];
                     t.kind = 178;
                     t.frame_x = (style * 18) as i16;
-                    t.frame_y = 0;
+                    t.frame_y = frame_y;
                     t.flags |= FLAG_ACTIVE;
                 }
             }
         }
     }
+}
+
+/// `WorldGen.ValidAnchorForMultiDirectionalTile` (`WorldGen.cs:60297-60312`)
+/// for direction `dir` (0 above, 1 below, 2 left, 3 right): a non-boulder,
+/// non-door neighbour that is solid against the gem's face.
+fn valid_gem_anchor(world: &World, x: i32, y: i32, dir: u8) -> Option<u16> {
+    let t = world.tile(x, y)?;
+    if SET_BOULDERS.has(t.kind) || t.kind == 10 {
+        return None;
+    }
+    let ok = match dir {
+        0 => crate::edit::solid_tile_allow_top_slope(world, x, y),
+        1 => crate::edit::solid_tile_allow_bottom_slope(world, x, y),
+        2 => crate::edit::solid_tile_allow_left_slope(world, x, y),
+        3 => crate::edit::solid_tile_allow_right_slope(world, x, y),
+        _ => false,
+    };
+    ok.then_some(t.kind)
+}
+
+/// `WorldGen.CheckAndAdjustMultiDirectionalTile` (`:60314-60366`), boolean
+/// outcome only (the frame direction is discarded by the gem arm): one of the
+/// four face neighbours must be a solid, non-solid-top anchor.
+fn gem_anchor_ok(world: &World, x: i32, y: i32) -> bool {
+    // `InWorld(i, j, 2)`.
+    if x < 2 || y < 2 || x >= world.width - 2 || y >= world.height - 2 {
+        return false;
+    }
+    let solid_anchor =
+        |k: Option<u16>| k.is_some_and(|k| TILE_SOLID.has(k) && !TILE_SOLID_TOP.has(k));
+    solid_anchor(valid_gem_anchor(world, x, y + 1, 1))
+        || solid_anchor(valid_gem_anchor(world, x - 1, y, 2))
+        || solid_anchor(valid_gem_anchor(world, x + 1, y, 3))
+        || solid_anchor(valid_gem_anchor(world, x, y - 1, 0))
 }
 
 #[cfg(test)]

@@ -4303,7 +4303,11 @@ fn push_sliced(
         || own_bytes[1] > tiers.high[1]
         || own_bytes[2] > tiers.high[2]
     {
-        let mut slices = light.slice9(tx, ty);
+        // F1/B1: `GetColor9Slice` returns the RAW neighbour samples
+        // (`Lighting.cs:274-284`); the single `(slice + own) * 0.5`
+        // (`TileDrawing.cs:3578-3580`) is applied by `sliced_light` below —
+        // `light.slice9` already folds the centre and must not be used here.
+        let mut slices = light.slice9_raw(tx, ty);
         // `TileDrawing.cs:3530-3533`: a Glow-coated block replaces every slice
         // with `_glowPaintColorSlices` (`:160-...`, all `Vector3.One`).
         if fullbright {
@@ -4325,7 +4329,10 @@ fn push_sliced(
         || own_bytes[1] > tiers.medium[1]
         || own_bytes[2] > tiers.medium[2]
     {
-        let mut slices = light.quad4(tx, ty);
+        // Same as the 9-slice arm: RAW darker-neighbour samples
+        // (`Lighting.cs:530-586`), averaged once by `sliced_light`
+        // (`TileDrawing.cs:3618-3620`).
+        let mut slices = light.quad4_raw(tx, ty);
         const QUAD_POS: [(f32, f32); 4] = [(0.0, 0.0), (8.0, 0.0), (0.0, 8.0), (8.0, 8.0)];
         // `TileDrawing.cs:3611-3614`: the same Glow slice replacement.
         if fullbright {

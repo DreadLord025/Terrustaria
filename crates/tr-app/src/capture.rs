@@ -1365,8 +1365,10 @@ impl CaptureCamera {
 
 /// `DrawBytesToBuffer` (`CaptureCamera.cs:238-272`), the FNA arm
 /// (`Program.IsXna` false — the port keeps RGBA order, no BGRA swap):
-/// copy the `area` sub-rect of the source framebuffer into the output
-/// image at the same rect, row-stride aware.
+/// the chunk's image sits at the source framebuffer origin (`ptr3 = ptr2`,
+/// `:244`), so the source index is chunk-local with the framebuffer stride,
+/// while the destination is offset by `area` (`ptr4 = ptr + (... area.X << 2)`,
+/// `:245`). Row-stride aware.
 pub(crate) fn draw_bytes_to_buffer(
     source: &[u8],
     destination: &mut [u8],
@@ -1378,7 +1380,7 @@ pub(crate) fn draw_bytes_to_buffer(
     let dw = destination_width as usize;
     for i in 0..area.height as usize {
         for j in 0..area.width as usize {
-            let src = ((area.y as usize + i) * sw + (area.x as usize + j)) * 4;
+            let src = (i * sw + j) * 4;
             let dst = ((area.y as usize + i) * dw + (area.x as usize + j)) * 4;
             if src + 4 <= source.len() && dst + 4 <= destination.len() {
                 destination[dst..dst + 4].copy_from_slice(&source[src..src + 4]);

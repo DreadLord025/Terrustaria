@@ -52,9 +52,6 @@ pub fn life_suffix() -> String {
 pub fn mana_suffix() -> String {
     crate::lang::text("GameUI.PlayerManaMax")
 }
-/// The fixed play-time string: the port tracks no play time, so `num5 = 0` and
-/// `playTime` is zero — `"0" + 0 + ":00:00"` (`:376-379`; plan disposition 2).
-pub const PLAYTIME_TEXT: &str = "00:00:00";
 
 // --- Card metrics ------------------------------------------------------------
 
@@ -341,12 +338,11 @@ pub fn scroll_wheel(scroll: f32, delta: i32, view_h: f32, content_h: f32) -> f32
 /// Whether the wheel reaches the list at `mouse` — `UserInterface.Update`
 /// dispatches the wheel to `GetElementAt` (`:219-221`), and the `UIList`'s inner
 /// list answers `ContainsPoint` with `true` (`UIList.cs:16-19`), so the whole
-/// list rect (gaps included) scrolls, and the attached `UIScrollbar`
-/// (`:42`) is its own target.
-pub fn wheel_target(l: &Layout, cards: usize, mouse: Vec2) -> bool {
-    let content_h = list_content_height(cards);
+/// list rect (gaps included) scrolls. The attached `UIScrollbar` is a separate
+/// element with no `ScrollWheel` override (`UIScrollbar.cs`), so a notch over
+/// the bar bubbles to the panel/root and never scrolls the list (B5/F3).
+pub fn wheel_target(l: &Layout, _cards: usize, mouse: Vec2) -> bool {
     in_rect(mouse, l.list)
-        || (scrollbar_attaches(l.list[3], content_h) && in_rect(mouse, l.scrollbar))
 }
 
 /// What a press on the attached scrollbar does (`UIScrollbar.LeftMouseDown`,
@@ -536,10 +532,11 @@ pub fn card_layout(row_rect: [f32; 4], index: usize) -> CardLayout {
 // --- Sort / colours / labels -----------------------------------------------------
 
 /// `UICharacterSelect.UpdatePlayersList` (`UICharacterSelect.cs:146-157`):
-/// favourite desc, then `LastPlayed` (the port has no play times — the list's
-/// insertion order stands in), then Name, then filename. T2 owns the
-/// implementation; the re-export keeps one copy of the chain — the App's
-/// re-list and the favourite toggle call it through this path (Task 5).
+/// favourite desc, then `LastPlayed` desc (`PlayerFileData.cs:38`'s
+/// `lastTimePlayerWasSaved`, read by `player_file`), then Name, then filename.
+/// The implementation lives in `save_list`; this re-export keeps one copy of
+/// the chain — the App's re-list and the favourite toggle call it through this
+/// path (Task 5).
 pub use super::save_list::sort_players;
 
 /// Hover colours (`MouseOver` `:294-300` / `MouseOut` `:302-308`): the card
@@ -571,10 +568,8 @@ pub fn difficulty_text(difficulty: u8) -> (String, [u8; 4]) {
 /// `DrawSelf`'s play-time string (`UICharacterListItem.cs:376-378`):
 /// `num5 = Days*24 + Hours`, zero-padded to two digits when under 10, then
 /// `playTime.ToString("\:mm\:ss")` — `"HH:MM:SS"` with the hours riding past
-/// 24 into the day count. The port pins `00:00:00` (no play-time tracking,
-/// the documented disposition); this is the source's formatter for the
-/// tracking's landing.
-#[allow(dead_code)] // the draw pins PLAYTIME_TEXT until play-time tracking lands
+/// 24 into the day count. The card feeds it the saved `.plr` ticks (`B3`,
+/// [`save_list::PlayerEntry::play_time_ticks`]).
 pub fn playtime_text(total_seconds: u64) -> String {
     let days = total_seconds / 86_400;
     let hours = (total_seconds % 86_400) / 3_600;
@@ -884,7 +879,11 @@ fn draw_card(
     time: f32,
 ) {
     let c = card_layout(l.inner_list(), index);
-    let hovered = in_rect(mouse, c.card); // `MouseOver`/`MouseOut` (`:294-308`)
+    // The hover is the element under the pointer: `GetElementAt` only descends
+    // into a row whose ancestors contain the point (`UserInterface.cs:202-213`,
+    // `UIElement.cs:327-341`), so a row overflowing the list's bottom edge is
+    // not hovered while the pointer is outside the `UIList` (B6/F1).
+    let hovered = in_rect(mouse, c.card) && in_rect(mouse, l.list);
     let (bg, border) = card_colors(hovered);
     // `UIPanel.DrawSelf` (`UIPanel.cs:68-76`): background, then border.
     panel::draw_panel(r, lookups, lookups.ui_panel_bg, c.card, color::tint(bg));
@@ -947,8 +946,9 @@ fn draw_card(
         color::tint(diff_color),
         &diff_text,
     );
-    // Play-time panel (`:372-379`) — the fixed `00:00:00` (no play-time
-    // tracking, plan disposition 2), centred the same way.
+    // Play-time panel (`:372-379`) — the saved `playTime` formatted as
+    // `Days*24+Hours:mm:ss`, centred the same way (`UICharacterListItem.cs:
+    // 376-379`). Ticks are 100 ns, so 10_000_000 ticks = one second.
     draw_inner_panel(
         r,
         lookups,
@@ -956,14 +956,15 @@ fn draw_card(
         c.playtime_panel[1],
         c.playtime_panel[2],
     );
-    let time_w = hud_text_width(r, lookups, PLAYTIME_TEXT, 1.0);
+    let playtime = playtime_text(entry.play_time_ticks.max(0) as u64 / 10_000_000);
+    let time_w = hud_text_width(r, lookups, &playtime, 1.0);
     border_string(
         r,
         lookups,
         c.playtime_panel[0] + c.playtime_panel[2] * 0.5 - time_w * 0.5,
         c.playtime_panel[1] + 3.0,
         [1.0; 4],
-        PLAYTIME_TEXT,
+        &playtime,
     );
 
     // Children, in append order (`:66-133`).
@@ -1567,6 +1568,8 @@ mod tests {
                 path: None,
                 appearance: save_list::Appearance::default(),
                 inv_favorites: 0,
+                play_time_ticks: 0,
+                last_played: 0,
             },
             save_list::PlayerEntry {
                 name: "A".into(),
@@ -1580,6 +1583,8 @@ mod tests {
                 path: None,
                 appearance: save_list::Appearance::default(),
                 inv_favorites: 0,
+                play_time_ticks: 0,
+                last_played: 0,
             },
         ];
         sort_players(&mut players);

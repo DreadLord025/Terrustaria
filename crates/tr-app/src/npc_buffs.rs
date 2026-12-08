@@ -62,6 +62,9 @@ pub struct NpcBuffFlags {
     shadow_flame: bool,
     /// buff 204 `Oiled` (`NPC.cs:92105-92108`).
     oiled: bool,
+    /// buff 362 `markedByEelWhip` (`NPC.cs:92113-92116`) — the `Add(100, 50)`
+    /// DoT row (`:91661-91663`).
+    marked_by_eel_whip: bool,
     /// buff 398 `AcceleratePoisons` (`NPC.cs:91973-91976`).
     accelerate_poisons: bool,
     /// buff 137 `drippingSlime` (`NPC.cs:92049-92052`).
@@ -114,10 +117,12 @@ impl DotTally {
     }
 
     /// `DOTTally.AddFlamable` (`NPC.cs:102-114`): `drippingSlime` (buff 137)
-    /// doubles the fire family. The `+16` for the vampire-seed slime
-    /// (`type == 1 && ai[1] == 9`, `NPC.cs:108-111`) has no roster kind — that
-    /// ai[1] is only set on the vampireSeed spawn path (`NPC.cs:60569-60572`),
-    /// while every ported slime variant is a plain net id (`NPC.cs:7678-7746`).
+    /// doubles the fire family. The vampire-seed `+16` (`type == 1 && ai[1] == 9`,
+    /// `NPC.cs:108-111`) is NOT modelled: this tally receives no NPC `type`/`ai[1]`
+    /// input. It is a live gap, not dead code — the port's own slime spawner sets
+    /// `ai[1] = 9` under the vampirism micro-seed (`npc_ai_slime.rs:626-632`,
+    /// mirroring `NPC.cs:60569-60572`). Closing it needs a signature change
+    /// (`RISK:COMPILE`, W4 B4).
     fn add_flamable(&mut self, mut regen_loss: i32, expected: i32, flags: &NpcBuffFlags) {
         if flags.dripping_slime {
             regen_loss *= 2;
@@ -148,14 +153,16 @@ pub struct NpcBuffs {
     /// NOT part of the buff state — the `54` reader's array writes never
     /// touch it.
     pub net_sends: Vec<(i32, i32)>,
-    /// W4-c28: the expired-sweep's `flag` latch
-    /// (`UpdateNPC_BuffClearExpiredBuffs`, `NPC.cs:91896-91908`) — the quiet
-    /// per-slot `DelBuff`s set it when at least one buff expired; the ONE
-    /// `54` fires host-only at the sweep tail. The port's sweep runs inside
-    /// `update_buffs_tick` with no netMode, so the latch rides to the
-    /// App-side drain (`netglue::drain_npc_buff_sends`), which calls the
-    /// decision layer (`net_npc_sync::expired_buff_sweep`) and owns the
-    /// wire. NOT part of the buff state.
+    /// W4-c28: the host `54` latch. The C# sends the full buff list from two
+    /// places that both produce the same body: the expired sweep's `flag`
+    /// (`UpdateNPC_BuffClearExpiredBuffs`, `NPC.cs:91896-91908`) and a
+    /// non-quiet `DelBuff` (`:90019-90022`, reached by the buff-353 immune
+    /// mid-scan delete `:92137`, the town-shimmer removal `:91589` and the
+    /// water strip `:93286`/`:93298`). The port has no netMode inside the
+    /// buff engine, so both latch here and the App-side drain
+    /// (`netglue::drain_npc_buff_sends`) sends one list host-only
+    /// (`net_npc_sync::expired_buff_sweep` owns the role gate). NOT part of
+    /// the buff state.
     pub expired_send: bool,
 }
 
@@ -983,11 +990,13 @@ impl NpcBuffs {
             .map_or(0, |i| self.buff_time[i])
     }
 
-    /// `NPC.DelBuff` (`NPC.cs:90002-90023`). Unlike `Player.DelBuff` (which
-    /// compacts every non-empty slot to the front), the NPC version shifts the
-    /// tail left by one per empty slot, scanned left to right without
-    /// rescanning: `[empty, empty, C]` compacts to `[empty, C, 0]`, not
-    /// `[C, 0, 0]`. The quiet/net tail (`NPC.cs:90019-90022`) is dead code.
+    /// `NPC.DelBuff` (`NPC.cs:90002-90023`), QUIET form (the C# `quiet: true`
+    /// callers: the `AddBuff` eviction `:89974` and the expiry sweep `:91901`).
+    /// Unlike `Player.DelBuff` (which compacts every non-empty slot to the
+    /// front), the NPC version shifts the tail left by one per empty slot,
+    /// scanned left to right without rescanning: `[empty, empty, C]` compacts
+    /// to `[empty, C, 0]`, not `[C, 0, 0]`. The non-quiet default (the host
+    /// `54`, `:90019-90022`) is [`Self::del_buff_loud`].
     pub(crate) fn del_buff(&mut self, buff_index: usize) {
         self.buff_time[buff_index] = 0;
         self.buff_type[buff_index] = 0;
@@ -1001,6 +1010,16 @@ impl NpcBuffs {
                 }
             }
         }
+    }
+
+    /// `NPC.DelBuff(index)` with the default `quiet = false` (`NPC.cs:90019-90022`):
+    /// the host queues one `54` list after the shift. The port cannot test
+    /// `Main.netMode` here, so the intent latches on [`Self::expired_send`],
+    /// which the App drain sends host-only (same list body as the expiry
+    /// sweep, so a same-pass coalesce is wire-identical).
+    fn del_buff_loud(&mut self, buff_index: usize) {
+        self.del_buff(buff_index);
+        self.expired_send = true;
     }
 
     /// The buff block of `UpdateNPC` (`NPC.cs:90373-90377`), once per fixed
@@ -1046,22 +1065,26 @@ impl NpcBuffs {
         }
     }
 
-    /// The `FindBuffIndex(353)` → `DelBuff(num)` pair the town shimmer arm
-    /// runs (`NPC.cs:91586-91590`).
+    /// The `FindBuffIndex(353)` → **non-quiet** `DelBuff(num)` pair the town
+    /// shimmer arm runs (`NPC.cs:91586-91590`; the water strip calls the same
+    /// pair at `:93286`/`:93298`), so the host queues the `54` list.
     pub fn remove_buff(&mut self, buff_type: i32) {
         if let Some(i) = self.find_buff_index(buff_type) {
-            self.del_buff(i);
+            self.del_buff_loud(i);
         }
     }
 
     /// `UpdateNPC_BuffSetFlags` (`NPC.cs:91965-92149`): per non-empty slot
     /// with time left — decrement `buffTime`, then map the id to its flag
     /// (the port maps only the ids with ported effects; tipsy 25, midas 72,
-    /// ichor 69, confused 31 and the whip marks have none yet). The
-    /// vampire-slime clamps (`buffTime = 60` for buffs 24/44 when
-    /// `ai[1] == 9`, `NPC.cs:92009-92016`, `:92037-92044`) have no roster
-    /// kind. The `dripping` tail (`TryRemovingWaterPerishableEffects`,
-    /// `:92145-92148`) needs the unported NPC Wet source.
+    /// ichor 69, confused 31 and the scythe-whip mark 310 have none yet). The
+    /// vampire-slime `buffTime = 60` clamps (buffs 24/44 when `type == 1 &&
+    /// ai[1] == 9`, `NPC.cs:92009-92016`, `:92037-92044`) are NOT modelled:
+    /// this pass receives no NPC `type`/`ai[1]`. They are a live gap — the
+    /// port's spawner writes that `ai[1]` under vampirism (`npc_ai_slime.rs:626-632`),
+    /// and closing it needs a signature change (`RISK:COMPILE`, W4 B4). The
+    /// `dripping` tail (`TryRemovingWaterPerishableEffects`, `:92145-92148`)
+    /// needs the unported NPC Wet source.
     fn set_flags_tick(&mut self) -> NpcBuffFlags {
         let mut flags = NpcBuffFlags::default();
         for i in 0..NPC_MAX_BUFFS {
@@ -1088,14 +1111,18 @@ impl NpcBuffs {
                 153 => flags.shadow_flame = true,
                 204 => flags.oiled = true,
                 137 => flags.dripping_slime = true,
+                // buff 362 `markedByEelWhip` (`NPC.cs:92113-92116`) — its
+                // `Add(100, 50)` DoT row is applied in `apply_dots`.
+                362 => flags.marked_by_eel_whip = true,
                 353 => {
                     // `NPC.cs:92133-92143`: immune → DelBuff(i) MID-scan
                     // (the shift-left skips the shifted-in slot this tick,
                     // exactly like the C# — the index loop re-reads the
-                    // arrays each pass); else the shimmering flag arms the
+                    // arrays each pass); the C# call is NON-quiet, so it
+                    // latches the host `54`; else the shimmering flag arms the
                     // transparency ramp (`:91514`).
                     if self.buff_immune[353] {
-                        self.del_buff(i);
+                        self.del_buff_loud(i);
                     } else {
                         flags.shimmering = true;
                     }
@@ -1129,10 +1156,21 @@ impl NpcBuffs {
     /// `lifeRegen`/`lifeRegenCount` and drain `hp` in chunks. The
     /// `dontTakeDamage` gate (`NPC.cs:91596`) is applied by
     /// [`Self::update_buffs_tick_gated`] (the caller threads the NPC flag).
-    /// The out-of-table flags (javelined, celled,
-    /// daybreak, dryadBane, soulDrain, …) and `SuperNaturalLifeRegen`
-    /// (`:91682-91700`, `:91712`) have no sources; the spore-particle tail
-    /// (`:91758-91773`) is visual-only.
+    /// `markedByEelWhip` (362, `:91661-91663`) is ported. The stack-counted
+    /// rows (`AddStackedProjecitle`: javelined 169, tentacleSpiked 337,
+    /// bloodButchered 344, daybreak 189, celled 183, `:91653-91660`,
+    /// `:91665-91676`), the
+    /// progression-scaled `dryadBane` row (186, `GetDryadsBaneDamagePerSecond`,
+    /// `:91677-91681`, `:91776-91841`) and the `soulDrain` damage half (151,
+    /// gated on `realLife == -1`, `:91682-91685`) are NOT modelled: this
+    /// signature has no projectile pool, world-progression or `realLife`
+    /// input (the port applies those buffs upstream — javelin 169/189/337/344/183
+    /// at `projectile_ai_thrown.rs:750-770`, 186 at `projectile.rs:15129`, 362 at
+    /// `projectile.rs:25428`, 151 at `projectile.rs:25450` — so they deal no DoT
+    /// until the inputs are threaded; `RISK:COMPILE`, W4 B2/F5).
+    /// `SuperNaturalLifeRegen` (`:91686-91700`, `:91712`) likewise needs the NPC
+    /// `type`/`ai[1]`/`lavaWet` (B3). The spore-particle tail (`:91758-91773`)
+    /// is visual-only.
     fn apply_dots(&mut self, flags: &NpcBuffFlags, hp: &mut i32, max_hp: i32) {
         let mut tally = DotTally::default();
         if flags.poisoned {
@@ -1183,6 +1221,15 @@ impl NpcBuffs {
         {
             tally.add(50, 10); // NPC.cs:91649-91652 — a plain Add: not boostable
         }
+        // NPC.cs:91661-91663: `markedByEelWhip` → `Add(100, 50)`. The rows
+        // between it and `oiled` (169/337/344/189/183) need the
+        // `AddStackedProjecitle` projectile census, and the two after it
+        // (186 dryadBane, 151 soulDrain) need world progression resp. the
+        // `realLife` gate — none of those inputs exist in this signature
+        // (see the header; RISK:COMPILE, W4 B2/F5).
+        if flags.marked_by_eel_whip {
+            tally.add(100, 50); // NPC.cs:91661-91663
+        }
 
         // `NPC.lifeRegen` after `UpdateNPC_BuffFlagsReset` (`NPC.cs:92153`);
         // the port has no other NPC regen source yet, so it starts at 0.
@@ -1199,7 +1246,9 @@ impl NpcBuffs {
             regen_loss = tally.life_regen_loss - boosted + (boosted as f32 * 2.0) as i32;
         }
         life_regen -= regen_loss; // NPC.cs:91711
-        // `lifeRegen += SuperNaturalLifeRegen` (`NPC.cs:91712`): no source yet.
+        // `lifeRegen += SuperNaturalLifeRegen` (`NPC.cs:91712`) needs the NPC
+        // `type`/`ai[1]` (and `lavaWet` for the 59/174 row); this signature has
+        // none of them, so the add is still absent (`RISK:COMPILE`, W4 B3).
         if tally.expected_damage_per_second != 0 {
             num = tally.expected_damage_per_second; // NPC.cs:91713-91716
         }

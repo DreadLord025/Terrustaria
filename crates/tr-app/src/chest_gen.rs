@@ -40,8 +40,9 @@
 //! preset main takes the same `Prefix(-1)` before the band, and the family
 //! extras (surface/mid flag6, deep flag2/3/4, deepest flag8) are drawn
 //! before the band's common rows — the C#'s `:36232`/`:36245`/`:36810-36844`
-//! order. The visible slot-0 insertion (and the extras' append) still
-//! happens after the band rows, so the visible row order is unchanged.
+//! order. The visible slot-0 insertion and the extras' SPLICE right after
+//! the main/companions happen after the band rows, so the extras land before
+//! the band's common rows (B5).
 
 use crate::chest::WorldChest;
 use crate::item::{EMPTY_SLOT, ItemSlot};
@@ -596,8 +597,10 @@ fn stock_band(
             // (C# Next(2)==0), 2-5 herb stacks (C# Next(1,3)), a Next(2)
             // torch pick (C# flag2) and no 166/4423 + 2350 rows. Re-derived:
             // `:36668-36682`: flag3 → the 1/3 FossilOre 4423 (10-19),
-            // else the 1/3 Bomb 166 (10-19).
-            if ctx.mahogany || ctx.desert {
+            // else the 1/3 Bomb 166 (10-19). B6: flag3 is the `(467, 10)`
+            // style pair or the desert probe — wall 63 (`ctx.mahogany`) is
+            // NOT desert (`WorldGen.cs:36023`).
+            if (chest_kind == 467 && chest_style == 10) || ctx.desert {
                 if next(rng, 3) == 0 {
                     out.push(Row::stacked(4423, ranged(rng, 10, 20) as u32));
                 }
@@ -1086,7 +1089,8 @@ fn gold_bar(tiers: &tr_core::ores::SavedOreTiers) -> u16 {
 /// `:36810-36844`, the deepest flag8 `:37169-37189`), then the band's
 /// common rows. The port draws in that order (prefix + extras here, the
 /// common rows in `stock_band`) and only does the slot-0 insert / extras
-/// append after, so the visible row order is unchanged.
+/// SPLICE after — the extras land right after the main/companions and
+/// before the band rows (B5), not at the tail.
 fn stock_chest(
     ev: &tr_core::worldgen::chest_stock::ChestSiteEvent,
     dungeon: &mut DungeonCycle,
@@ -1185,6 +1189,10 @@ fn stock_chest(
             let mut row = Row::plain(item.0);
             roll_prefix_on(rng, &mut row);
             main_row = Some(row);
+            // `DungeonUtils.cs:366-369`: the counter advances after a
+            // successful style-0 room placement — this hook only runs after
+            // `PlaceChest` succeeded, so the advance belongs here (B2).
+            dungeon.advance(true);
         }
     } else if ctx.jungle && main_item != 0 {
         // The jungle family's main item — the `GetNextJungleChestItem`
@@ -1247,7 +1255,9 @@ fn stock_chest(
         if ctx.ice && next(rng, 5) == 0 {
             extra_rows.push(Row::plain(3199));
         }
-        if ctx.mahogany || ctx.desert {
+        // B6: flag3 is the `(467, 10)` style pair or the desert probe, not
+        // the wall-63 mahogany probe (`WorldGen.cs:36023`).
+        if (chest_kind == 467 && chest_style == 10) || ctx.desert {
             if next(rng, 7) == 0 {
                 extra_rows.push(Row::plain(4346));
             }
@@ -1290,6 +1300,7 @@ fn stock_chest(
     );
     // The slot-0 insert (visible order, after the band rows) — the main plus
     // its C# companions. The prefix was already rolled above.
+    let mut main_rows = 0usize;
     if let Some(row) = main_row {
         if ctx.dungeon && chest_style != 0 && main_item == 0 {
             rows.insert(0, row);
@@ -1301,19 +1312,31 @@ fn stock_chest(
                 // `flag11`'s companion (`:36236-36239`) — slot 1, right after
                 // the mask's slot 0; the C# writes it with no `Prefix(-1)`.
                 rows.insert(1, Row::plain(PHARAOHS_ROBE));
+                main_rows += 1;
             }
         } else {
             rows.insert(0, row);
         }
+        main_rows += 1;
         // `:36240-36243` / `:36507-36511` — the LivingWoodWand 832 main
         // carries the LeafWand 933 companion (surface slot 1 / mid slot 0),
         // gated on the main id alone (not the jungle neighbourhood).
         if main_item == 832 && !(ctx.dungeon && chest_style != 0) {
             let slot = if band == Band::Surface { 1 } else { 0 };
             rows.insert(slot, Row::plain(933));
+            main_rows += 1;
         }
     }
-    rows.extend(extra_rows);
+    // B5: the family extras splice in right after the main (+ its C#
+    // companions) and before the band's common rows — the C# writes them at
+    // `:36245`/`:36532`/`:36810`, not after the band tail. Without a main
+    // (the extra's gate implies one in the C#) keep the legacy append.
+    if !extra_rows.is_empty() {
+        let at = if main_rows > 0 { main_rows } else { rows.len() };
+        for (offset, row) in extra_rows.into_iter().enumerate() {
+            rows.insert(at + offset, row);
+        }
+    }
     // The `:37384-37470` / `:37471-37532` tails (the style rows and the
     // flag13 tablet pair) live in `stock_band` — it is the single port of
     // both kinds' blocks and already gates the 21-only arms on `chest_kind`

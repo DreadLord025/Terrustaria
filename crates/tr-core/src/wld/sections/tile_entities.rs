@@ -450,8 +450,11 @@ fn is_storable(kind: TeKind) -> bool {
 /// The wire payload → the stored payload. The one-slot item holders' triple is
 /// unconditional on the wire, so an all-zero triple is the port's air
 /// (`TeData::Item(None)`) and every other triple is stored verbatim — a
-/// bijection, so any file round-trips byte-exactly. The hat rack's presence is
-/// its bitsByte bit, so a set bit yields the triple exactly as read.
+/// bijection, so any vanilla file round-trips byte-exactly. The one exception
+/// is the `FixAgainstExploit` banned-kind wipe in [`store_item`] (the C# runs
+/// it on load, so a port re-save drops a banned triple exactly as the C# would).
+/// The hat rack's presence is its bitsByte bit, so a set bit yields the triple
+/// exactly as read.
 fn store_data(extra: &WldTeExtra) -> TeData {
     match extra {
         WldTeExtra::None => TeData::None,
@@ -484,6 +487,15 @@ fn store_data(extra: &WldTeExtra) -> TeData {
 fn store_item(item: &WldTeItem) -> Option<TeItem> {
     if item.kind == 0 && item.prefix == 0 && item.stack == 0 {
         return None; // `item.netDefaults(0)` — the air item
+    }
+    // `Item.FixAgainstExploit`'s banned arm (`Item.cs:49489-49495`), run per
+    // slot by `LoadWorld_LastMinuteFixes` → `FixAgainstExploits`
+    // (`WorldFile.cs:1870-1875`): a `ItemsThatShouldNotBeInInventory` kind is
+    // air on load (and thus on the next save). The stack-clamp and
+    // prefix-reset arms need the tr-app `registry`/`prefix` tables, which
+    // tr-core cannot depend on — those remain the follow-up.
+    if crate::wiring::ITEMS_THAT_SHOULD_NOT_BE_IN_INVENTORY.contains(&(item.kind as u16)) {
+        return None;
     }
     Some(TeItem {
         kind: item.kind as u16,
