@@ -530,6 +530,15 @@ pub(crate) fn size_plate_extra() -> f32 {
 /// `UIWorkshopSelectWorldToPublish.PopulateEntries` (`:134-149`):
 /// `Main.LoadWorlds`, drop `!IsValid`, `orderby IsFavorite descending,
 /// Name, GetFileName()` — NOT the world-select sort (no Journey key).
+///
+/// The `Name` and `GetFileName()` keys go through `Comparer<string>.Default`
+/// (culture-sensitive `String.CompareTo` through the LINQ `orderby`);
+/// `Enumerable.ThenBy` uses the same default comparer. The port compares
+/// ordinal `str`/`OsStr` bytes instead — a deliberate deviation:
+/// reproducing .NET NLS collation would need a locale/ICU dependency (not
+/// available here) and an approximation would diverge on punctuation,
+/// digits and accents, so listing order stays deterministic. The sibling
+/// `save_list::sort_worlds` documents the same deviation for the same keys.
 pub(crate) fn sort_publish_worlds(worlds: &mut [save_list::WorldEntry]) {
     worlds.sort_by(|a, b| {
         b.is_favorite
@@ -817,14 +826,29 @@ pub(crate) fn draw_import_worlds(
         if let Some(sheet) = sheet {
             crate::ui::push_whole(r, lookups, sheet, row.icon, [1.0; 4]);
         }
-        // The name (`:157-167`): White, or Gray with the load-status prefix
-        // when invalid (unreachable — the list holds subscribed metadata).
-        let (name, tint) = if entry.valid {
-            (entry.name.clone(), [1.0; 4])
+        // The name (`:157-167`): White, or Gray with
+        // `"(" + StatusID.Search.GetName(LoadStatus) + ") "` when invalid.
+        // The port's `WorldEntry` carries only `valid` (not `LoadStatus`), so
+        // `FromInvalidWorld`'s two statuses (`LaterVersion` for a version past
+        // the ceiling, `UnknownError` for every other read failure,
+        // `WorldFile.cs:199/:586`) collapse here; name the catch-all status
+        // (`StatusID.UnknownError`, `StatusID.cs:27`) rather than inventing
+        // an id. Unreachable live — the import list stays empty without Steam.
+        let (name, gray) =
+            crate::ui::char_select::card_name_text(&entry.name, if entry.valid { 0 } else { 2 });
+        let tint = if gray {
+            color::tint([128, 128, 128, 255])
         } else {
-            (format!("(Unknown) {}", entry.name), color::tint([128, 128, 128, 255]))
+            [1.0; 4]
         };
-        text::border_string(r, lookups, row.icon[0] + 60.0 + 6.0, row.icon[1] - 2.0, tint, &name);
+        text::border_string(
+            r,
+            lookups,
+            row.icon[0] + 60.0 + 6.0,
+            row.icon[1] - 2.0,
+            tint,
+            &name,
+        );
         // The workshop badge (`:168`), top-right of the card.
         if let Some(sheet) = lookups.workshop_icon {
             crate::ui::push_whole(r, lookups, &sheet, row.badge, [1.0; 4]);
