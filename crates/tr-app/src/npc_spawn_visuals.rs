@@ -7,14 +7,18 @@
 //!
 //! * [`poof_of_smoke`] — `Utils.PoofOfSmoke` (`Utils.cs:1078-1093`): the
 //!   statue-spawn / critter-catch poof (3-6 smoke gores 11-13 + ten
-//!   type-16 dust). WIRED at the statue/lamp arms (`Wiring.cs:825`/
-//!   `:2275`/`:2329`/`:2397` — the `world_sim/wiring.rs` drain) and the
-//!   bug-net catch (`NPC.cs:79884` the caught Mystic Frog's no-spot
-//!   poof, `:79913` the statue-spawned critter catch poof —
-//!   `bug_net.rs::catch_npc`); `NPC.cs:90247` (the party-hat-off
-//!   transition) is the `MakeTransitionEffectsForTextureChanges`
-//!   family, cited below (the town alt-texture seam is unported —
-//!   the `npc_ai_town.rs` shimmer-state note).
+//!   type-16 dust). WIRED at the bug-net catch only (`NPC.cs:79884` the
+//!   caught Mystic Frog's no-spot poof, `:79913` the statue-spawned
+//!   critter catch poof — `bug_net.rs::catch_npc`). The statue/lamp
+//!   refusal arms (`Wiring.cs:825`/`:2275`/`:2329`/`:2397`) are NOT
+//!   wired: the engine drops those requests before this drain (it
+//!   skips the C# refusal smoke — the `world_sim/wiring.rs` statue-arm
+//!   gap), so `world_sim/wiring.rs` never calls this module.
+//!   `NPC.cs:90247` (the party-hat-off transition) is the
+//!   `MakeTransitionEffectsForTextureChanges` family, cited below; that
+//!   function is a fold-source too and has no live caller yet (the town
+//!   alt-texture seam is unported — the `npc_ai_town.rs` shimmer-state
+//!   note).
 //! * [`big_mimic_spawn_smoke`] — `NPC.BigMimicSpawnSmoke`
 //!   (`NPC.cs:77494-77515`): the biome-mimic chest summon's 20× type-54
 //!   smoke + the 3×2 gore-99 grid, called by `BigMimicSummonCheck`
@@ -27,12 +31,14 @@
 //!   (`NPC.cs:80963-81033`): the `Transform` tail's per-kind burst
 //!   (`:81136`) — the 158↔159 gore-only arm, the 478→479 flutterfly
 //!   30× type-238 + four gores, the 406→405 ring, the 428→427 and
-//!   427→426 shimmer-fairy ladders. WIRED at the live in-place
-//!   transform tails (the 406→405 cell, the 428→427 / 427→426 vortex
-//!   ladder — `npc.rs`'s `wants_transform_visuals` drain) and the
-//!   `transform_to_kind` seam (the 382/518 carrier-gone pair, a
-//!   zero-draw parity call); the 158/159 vampire + 478/479 mothron
-//!   arms are roster-gapped (the d35/d40 kind lanes).
+//!   427→426 shimmer-fairy ladders. This copy is DEAD/DUPLICATE: the
+//!   live in-place transform tails call the separate census copy
+//!   `npc_transform_visuals::transform_visuals` (`npc.rs:13536`,
+//!   `:23664`, `:26883`, `:29236`, `:29354`), and there is no
+//!   `wants_transform_visuals` drain anywhere. This body stays as the
+//!   fold source; the merger drops it — do NOT wire both copies. The
+//!   158/159 vampire + 478/479 mothron arms are roster-gapped (the
+//!   d35/d40 kind lanes).
 //!
 //! The teleport-in family (FOLD-SOURCE, already consumed — see the
 //! KEEP-ONE note below): [`teleport_effect`] (`Main.TeleportEffect`,
@@ -126,7 +132,7 @@
 //! `main_dust.rs` (research/116 §4); the merger drops the g61 copies.
 //! The 8 poof/mimic/transform/alt-texture witnesses + the wiring-seam
 //! witnesses STAY g61's.
-#![allow(dead_code)] // The wiring round drains the poof at the bug-net/statue seams, the mimic smoke at the key-summon seam, TransformVisuals at the live transform tails and the teleport family at the statue/pad call sites; arms whose kinds are roster-gapped (the 158/159 vampire pair, the 478/479 mothron hatch, the big mimics) keep their parity code unwired until the kind lanes land.
+#![allow(dead_code)] // Code-only fold source: the live seams are `bug_net.rs` (the poof), `chest.rs` (the mimic smoke), `npc_transform_visuals.rs` (the transform tails) and g11's `teleport_dust.rs` (the teleport family); the unused copies here wait for the merger to drop them, and arms whose kinds are roster-gapped (the 158/159 vampire pair, the 478/479 mothron hatch, the big mimics) keep their parity code unwired until the kind lanes land.
 
 use crate::npc::Npc;
 use glam::Vec2;
@@ -150,8 +156,10 @@ pub struct SpawnVisualsEnv<'a, R: DustRng + GoreRng> {
     /// `Main.gore` — the shared 601-slot pool (S1-E-4).
     pub gore: &'a mut GorePool,
     /// The caller's stream (`Main.rand`'s per-consumer analogue — the
-    /// `UpdateNPCs` swap for the Transform tail, `UpdatePlayers` for
-    /// the bug-net poof, `SpawnNPC` for the statue arms).
+    /// `UpdatePlayers` swap for the bug-net poof and the chest
+    /// key-summon's mimic smoke; the statue/transform/teleport seams in
+    /// this module are fold-source and have no live caller — see the
+    /// header).
     pub rng: &'a mut R,
     /// The cue play at the C# call position: `(sound_id, style, x, y,
     /// rng)`. The leading pair carries TWO encodings and its first field
@@ -886,14 +894,14 @@ pub fn portal_color(color_index: i32) -> Color {
 /// (the `TeleportPylonType` byte enum, `TeleportPylonType.cs:3-17`),
 /// one type-43 dust (alpha 254, scale 0.5), velocity ×0.1 then
 /// Y −0.2. The colour rides the float ctor `new Color(r,g,b,1f)`
-/// (`:390`); the XNA/FNA ctor (FNA `src/Color.cs`,
-/// `Color(float,float,float,float)`) is
-/// `(byte)MathHelper.Clamp(v * 255, 0, 255)` — scale, clamp to the
-/// byte range, truncating cast (NOT a [0,1] clamp on `v`). Clamping
-/// `v` before the ×255 is output-identical for every input: both
-/// saturate at the byte bounds and truncate. So Snow/Mushroom's
-/// `b = 1.2` (`:367`/`:372`) packs 255 (`1.2·255 = 306 → 255`) and
-/// `0.05 → 12`; the `byte` closure below keeps the proven clamp.
+/// (`:390`). That ctor is NOT in `decompiled/`/`decompiled-libs/`, so
+/// its pack semantics are unverified: the port assumes the byte-range
+/// clamp `(byte)MathHelper.Clamp(v * 255, 0, 255)`, which packs
+/// Snow/Mushroom's `b = 1.2` (`:367`/`:372`) as 255 and `0.05` as 12.
+/// If the runtime instead does an unchecked `(byte)(v * 255)`, `1.2`
+/// packs 50 and the Snow/Mushroom dust blue is visibly off. The
+/// `byte` closure below is therefore an ASSUMPTION, not a proven
+/// equivalence (AMBIGUOUS — needs a pixel A/B or the real FNA source).
 ///
 /// DEPRECATED (FOLD-SOURCE — g11 research/116 §4): the surviving copy
 /// is g11's `teleport_dust.rs::pylon_spawn_in_world_dust` (the style-9
@@ -916,8 +924,8 @@ fn pylon_spawn_in_world_dust<R: DustRng + GoreRng>(
         8 => (0.7, 0.7, 0.7),           // Victory
         _ => (1.0, 1.0, 1.0),
     };
-    // Clamp-then-scale ≡ `(byte)MathHelper.Clamp(v * 255, 0, 255)` (the
-    // FNA float ctor's byte-bounds clamp; same output — see the doc).
+    // Clamp-then-scale assumes the float ctor's byte-bounds clamp (see
+    // the doc — unverified); unchecked packing would give 50 for b = 1.2.
     let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0) as u8;
     // `:390` — NewDust(TopLeft, W, H, 43, 0, 0, 254, color, 0.5).
     let idx = env.dust.new_dust(
