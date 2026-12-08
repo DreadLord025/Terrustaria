@@ -59,6 +59,18 @@ const SKELETRON_GATES: &[Gate] = &[
     Gate::Town { credit_net: 54 },
 ];
 
+/// The Tortured Soul / Demon Tax Collector's override
+/// (`BestiaryDatabaseNPCsPopulator.cs:653`): `HighestOfMultiple(Common(534,
+/// quickUnlock: false), Town(441))` — chatting with the Tax Collector
+/// unlocks the 534 card; its own kill ladder is the common half.
+const TORTURED_SOUL_GATES: &[Gate] = &[
+    Gate::Common {
+        credit_net: 534,
+        quick: false,
+    },
+    Gate::Town { credit_net: 441 },
+];
+
 /// The Dungeon Guardian's override (`BestiaryDatabaseNPCsPopulator.cs:676`):
 /// `HighestOfMultiple(own 68 quick, 35 quick, Clothier 54 town)`.
 const DUNGEON_GUARDIAN_GATES: &[Gate] = &[
@@ -143,12 +155,14 @@ const GOLD_CRITTER_PEERS: &[(i32, &[i32])] = &[
 /// The entry's provider — the populator's override walk
 /// (`ModifyEntriesThatNeedIt`) over the factory defaults.
 ///
-/// Unported override families (no `ENTRIES` row rides them, recorded for
-/// the roster waves): the Salamander/Shelly/Dad 494-506 world-roster gate
-/// (`:649-652`, `SalamanderShellyDadUICollectionInfoProvider.cs:18-66`),
-/// the Tortured Soul 534 (`:653`); the Dungeon Guardian / Old Man triples
-/// (`:676`/`:678`) are tabled below. The gold-critter collection gate
-/// (`:703-720`)
+/// Unported override family (it needs world state this table does not have):
+/// the Salamander/Shelly/Dad 494-506 world-roster gate (`:649-652`,
+/// `SalamanderShellyDadUICollectionInfoProvider.cs:18-66`) substitutes the
+/// MINIMUM state across the world's `cavernMonsterType` entries, so it
+/// cannot be expressed as a static per-id gate; 494/496/499 stay on their own
+/// kill ladder. The Tortured Soul 534 (`:653`) is tabled below; the Dungeon
+/// Guardian / Old Man triples (`:676`/`:678`) are tabled below. The
+/// gold-critter collection gate (`:703-720`)
 /// and the four critter-twin folds (`:721-730`) are TABLED below (the
 /// W4-c8 census compose) — their ids await the c8/d42 roster waves.
 pub fn gate(net_id: i32) -> Gate {
@@ -215,6 +229,7 @@ pub fn gate(net_id: i32) -> Gate {
         68 => return Gate::Highest(DUNGEON_GUARDIAN_GATES),
         37 => return Gate::Highest(OLD_MAN_GATES),
         35 => return Gate::Highest(SKELETRON_GATES),
+        534 => return Gate::Highest(TORTURED_SOUL_GATES),
         _ => {}
     }
     // The gold-critter dictionary (`:703-720`): the max(own, peers) sight
