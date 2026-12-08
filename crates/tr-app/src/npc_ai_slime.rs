@@ -66,8 +66,9 @@
 //! type 1 `ai[1] == 75`) — the `Next(12)` gate and the 3 `NextFloat` dust
 //! rolls run in-arm before the item init (source order); the light rides
 //! `Npc::wants_ai_light`, the dust request [`SlimeLanternDust`] rides
-//! [`SlimeEffects::lantern_dust`]. The remix init can latch `ai[1] = 75`
-//! (`:60565-60568`).
+//! [`SlimeEffects::lantern_dust`] and is spawned by
+//! `npc.rs::update_slime_family` (dust 228, the `fx.shots` consumer seam).
+//! The remix init can latch `ai[1] = 75` (`:60565-60568`).
 //!
 //! PORTED (I6-2): the item-content init (`:60356-60576`) +
 //! `GenerateItemInsideBody` (`:61734-61848`) — see [`init_slime_item`]. The
@@ -246,9 +247,12 @@ pub struct SlimeShot {
 /// IN-ARM by [`ai_001_slimes`]; this carries the fully-rolled position and
 /// velocity to the wrapper drain. The drain spawns dust 228 with
 /// `scale = 0.5`, `fadeIn = 1.1`, `noGravity = true`, `noLight = true` and the
-/// `:127` alpha (`:60349-60354`). NOTE: the drain wiring is a follow-up —
-/// `npc.rs` is not owned by this cluster; the glow already rides
-/// `Npc::wants_ai_light` directly from [`ai_001_slimes`].
+/// `:127` alpha (`:60349-60354`). The drain is `npc.rs::update_slime_family`
+/// (the `fx.shots` consumer seam): the request is spawned on the same
+/// `UpdateNPCs` stream right after [`ai_001_slimes`], with the pool-allocator
+/// draws landing after the AI's own draws (the gallop/shimmer dust
+/// convention). The glow itself still rides `Npc::wants_ai_light` directly
+/// from [`ai_001_slimes`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SlimeLanternDust {
     pub x: f32,

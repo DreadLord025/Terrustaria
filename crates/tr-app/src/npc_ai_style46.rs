@@ -50,7 +50,9 @@
 //!   golem body arm's precedent); the flags struct keeps the gate
 //!   complete for the pure witnesses. While `target == 255` (the
 //!   reserved empty slot the attached head spawns with) the arm uses
-//!   that slot's false flags and (0,0) centre, per `NPC.cs:31136`.
+//!   that slot's false zone flags and (0,0) centre, per `NPC.cs:31136`;
+//!   the GLOBAL `Main.getGoodWorld` term (`:31132-31135`) still rides
+//!   the live world (the empty slot only owns the zones and centre).
 //! - `this.noTileCollide = true` (`:31140`): the port models it as the
 //!   raw `position += velocity` integration at the tail (the
 //!   `integrate_no_tile_collide` shape); `Npc` has no runtime flag.
@@ -136,11 +138,22 @@ pub fn golem_head_step(
     // player (`NPC.cs:261`/`:5251-5253`/`:19524`), whose zone flags are
     // both false and whose centre is the (0,0) default: the enrage `*2`
     // therefore rides EVERY opening tick until the first `TargetClosest`
-    // inside the phase-0 fire block (`:31190`). Feeding it the session
-    // player instead shifts the whole opening (first fireball tick 300 vs
-    // 198). After that first scan `this.target` is the live player.
+    // inside the phase-0 fire block (`:31190`). The `+3` good-world term
+    // is GLOBAL (`Main.getGoodWorld`, `:31132-31135`), independent of the
+    // target slot, so it must survive the empty-slot branch: only the two
+    // zone flags and the centre Y belong to the empty target. Feeding the
+    // branch the session player's zones instead shifts the whole opening
+    // (first fireball tick 300 vs 198). After that first scan `this.target`
+    // is the live player.
     let num675 = if npc.target == 255 {
-        balance_factor(Style46Flags::default(), 0.0, world.world_surface)
+        balance_factor(
+            Style46Flags {
+                get_good_world: flags.get_good_world,
+                ..Default::default()
+            },
+            0.0,
+            world.world_surface,
+        )
     } else {
         balance_factor(flags, pcy, world.world_surface)
     };
