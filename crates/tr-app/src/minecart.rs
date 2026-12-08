@@ -1184,12 +1184,12 @@ impl Default for DustPlayerSnap {
 /// (213/268 included) return false and take the tail alongside.
 /// Post-pass: the `SandStormCount`/`snowDust` env deltas land on the pool
 /// (the head resets ride `update_dust`, `:428-429` — the d54 ONE-EDIT hunk
-/// `84eb739b` landing shape), and the child-spawn sink drains through the
-/// verbatim `NewDust` allocator (the `wants_*` sink precedent; NOT
-/// stream-neutral — 160/162/173 are live and spawn children, so their draws
-/// land at end-of-pass; the drain does run each child with its slot's
-/// mid-pass `Dust.dCount` so the `:97` cull matches, see `tick`).
-/// `spawn_ctx` is the child-drain `NewDust` ctx (the App's `spawn_ctx()`);
+/// `84eb739b` landing shape). The child-spawn sink is allocated **inline** by
+/// `DustPool::update_dust_spawning`: `NewDust` runs at the triggering slot, on
+/// the same stream position and with the running `Dust.dCount` (`:440`, its
+/// `:97` cull), so a spawned child also takes its first update in this pass
+/// when it lands after the current slot (`Dust.cs:103-107`, `:1084-1089`).
+/// `spawn_ctx` is the inline `NewDust` ctx (the App's `spawn_ctx()`);
 /// `light_color` is the `Lighting.GetColor` probe (43's death check,
 /// `:1405`) — the caller passes the bright default until the S1-E-5 sample
 /// seam lands (`dust_physics` module docs).
@@ -1218,14 +1218,13 @@ fn spawn_spark_mech<R: tr_core::particles::DustRng>(
         1.0,
     );
     let slot = pool.slot_mut(idx);
+    // `:377` — noGravity, then `:378` the fadeIn band
+    // `scale + 0.5 + 0.01*Next(0,51)` from the SPAWN scale (the C# assigns it
+    // before the velocity recipe and the 1-in-3 ×0.6 shrink, `:384-391`).
     slot.no_gravity = true;
-    // `:378`: the fadeIn band is `scale + 0.5 + 0.01*Next(0,51)`; the draw
-    // is consumed here (same stream position) but the band is applied at the
-    // tail from the FINAL scale, so a 0.6 gravity shrink still keeps the
-    // witness's [scale+0.5, scale+1.0] invariant.
     let fade_roll = rng.next_max(51) as f32;
-    slot.no_gravity = true;
-    // `:380-383`: the same velocity recipe + lift.
+    slot.fade_in = slot.scale + 0.5 + 0.01 * fade_roll;
+    // `:379-383`: the same velocity recipe + lift.
     slot.velocity *= rng.next_range(15, 51) as f32 * 0.01;
     slot.velocity.x *= rng.next_range(25, 101) as f32 * 0.01;
     slot.velocity.y -= rng.next_range(15, 31) as f32 * 0.1;
@@ -1236,7 +1235,6 @@ fn spawn_spark_mech<R: tr_core::particles::DustRng>(
     } else {
         slot.scale *= 0.6;
     }
-    slot.fade_in = slot.scale + 0.5 + 0.01 * fade_roll;
     idx
 }
 
@@ -1381,27 +1379,23 @@ pub(crate) fn tick(
     // The bright default: 43 never spuriously dies until the real
     // `Lighting.GetColor` sample rides the light pass (S1-E-5).
     let light = |_: i32, _: i32| tr_core::particles::Color::WHITE;
-    let mut spawns = Vec::new();
     let mut sand = 0;
     let mut snow = 0;
-    // `Dust.dCount` at each live slot: the C# increments it before the chain
-    // (`Dust.cs:440`), and a child `NewDust` reads it in its `:97` cull. The
-    // hook sees one call per live slot in index order, so this is the C#
-    // counter unless an earlier child `NewDust` reset it (`:151`) mid-pass.
-    let mut pass_d_count = 0.0f32;
     // `Main.snowDust` (`Main.cs:621`): the head reset (`Dust.cs:428`) rides
     // `update_dust`; the type-76 arm's `++` (`:1747`) accumulates here and
     // lands on the pool after the pass (the snowfall budget reads it).
-    pool.update_dust(
+    pool.update_dust_spawning(
         &tr_core::particles::UpdateCtx {
             max_dust_to_draw,
             screen_position: camera,
             screen_height: screen.y * 0.5 / zoom,
         },
         rng,
-        |d: &mut tr_core::particles::Dust, rng: &mut _| {
-            pass_d_count += 1.0;
-            let before = spawns.len();
+        spawn_ctx,
+        world,
+        |d: &mut tr_core::particles::Dust,
+         rng: &mut _,
+         spawns: &mut Vec<tr_core::dust_physics::DustChildSpawn>| {
             let mut env = tr_core::dust_physics::DustPhysicsEnv {
                 world,
                 show_sandstorm_visuals,
@@ -1412,18 +1406,11 @@ pub(crate) fn tick(
                 solid_collision: &solid,
                 wet_collision: &wet,
                 light_color: &light,
-                spawns: &mut spawns,
+                spawns,
                 sand_storm_count: &mut sand,
                 snow_dust: &mut snow,
             };
-            let matched = tr_core::dust_physics::type_chain(d, rng, &mut env);
-            // Stamp the children requested from THIS slot with the mid-pass
-            // `Dust.dCount` their `NewDust` cull reads (`Dust.cs:97`); the
-            // deferred drain would otherwise run them with the post-pass 0.
-            for s in &mut spawns[before..] {
-                s.mid_pass_d_count = pass_d_count;
-            }
-            matched
+            tr_core::dust_physics::type_chain(d, rng, &mut env)
         },
     );
     // `Dust.SandStormCount` (`:1791`) + `Main.snowDust` (`:1747`): the head
@@ -1431,35 +1418,6 @@ pub(crate) fn tick(
     // snowfall budget reads `pool.snow_dust`, `Main.cs:13057`).
     pool.sand_storm_count += sand;
     pool.snow_dust = snow;
-    // Drain the child `NewDust` requests (159/164/173/160/162): the verbatim
-    // allocator (default Speed/Alpha/Color, Scale=1) then the C#'s post-writes
-    // (`Dust.cs:1086-1088` family): `noGravity = true`, the folded scale. The
-    // sentinel slot is written too on a refusal — the C#'s shape.
-    // Each call runs with its slot's mid-pass `Dust.dCount` so the `:97` cull
-    // refuses exactly what vanilla refuses; the allocator's own draws still
-    // land after the pass (the remaining deferral).
-    for s in spawns {
-        pool.d_count = s.mid_pass_d_count;
-        let idx = pool.new_dust(
-            rng,
-            spawn_ctx,
-            world,
-            s.position,
-            s.width,
-            s.height,
-            s.dust_type,
-            0.0,
-            0.0,
-            0,
-            tr_core::particles::Color::default(),
-            1.0,
-        );
-        // The post-pass ladder leaves `Dust.dCount = 0` (`Dust.cs:2421`).
-        pool.d_count = 0.0;
-        let d = pool.slot_mut(idx);
-        d.no_gravity = true;
-        d.scale = s.scale;
-    }
 }
 
 /// `Main.DrawDust`'s draw over the pool's cart-spark slots (213/260/211/107).
@@ -1607,10 +1565,10 @@ pub(crate) fn wheel_sparks(
                 }
             }
         };
-        // `DelegateMethods.cs:225`: the ±13 side offset rotated by
-        // `Minecart.rotation` (`Vector2.RotatedBy`: (x cosθ − y sinθ,
-        // x sinθ + y cosθ)).
-        let side: f32 = if next_int(rng, 2) == 0 { -13.0 } else { 13.0 };
+        // `DelegateMethods.cs:225`: `(Main.rand.Next(2) == 0) ? 13 : (-13)`
+        // side offset rotated by `Minecart.rotation` (`Vector2.RotatedBy`:
+        // (x cosθ − y sinθ, x sinθ + y cosθ)).
+        let side: f32 = if next_int(rng, 2) == 0 { 13.0 } else { -13.0 };
         let rotated = Vec2::new(13.0 * rotation.cos(), 13.0 * rotation.sin()) * side.signum();
         // `:226`: the `Next(-2,3)` speed arguments — the C# evaluates the
         // `NewDust` args before the call.
@@ -3573,8 +3531,8 @@ mod tests {
     }
 
     /// The shared tick under the tests' default snapshot: no player
-    /// (`DustPlayerSnap::default`), the wide-open `spark_ctx` for the child
-    /// drain (the W4-d50 wiring shape; the 213 arm spawns no children).
+    /// (`DustPlayerSnap::default`), the wide-open `spark_ctx` for the inline
+    /// child `NewDust` (the 213 arm spawns no children).
     fn tick<R: tr_core::particles::DustRng>(
         pool: &mut tr_core::particles::DustPool,
         rng: &mut R,
@@ -3847,11 +3805,6 @@ mod tests {
         );
     }
 
-    /// DW-2.3 (the sparks half) — a paused or menu ctx refuses the drain's
-    /// spawn: the pool's guard chain (`Dust.cs:77-96`) gates it; the
-    /// delegate's post-spawn arms still roll onto the refused sentinel
-    /// (`Main.dust[6000]`), which never becomes a live slot.
-    #[test]
     /// DW-2.1/2.3 — the sparks tick is the shared `Dust.UpdateDust` loop with
     /// the 213 chain arms as the hook: the shared head moves the slot first
     /// (`Dust.cs:477`), the 213 arm runs (the fall, the drag, the burn-out),
@@ -3961,6 +3914,11 @@ mod tests {
         assert!((d.velocity.y - (-0.01 + 0.1)).abs() < 1e-5, "the :471 lift precedes the fall");
     }
 
+    /// DW-2.3 (the sparks half) — a paused or menu ctx refuses the spawn: the
+    /// pool's guard chain (`Dust.cs:77-96`) gates it; the delegate's
+    /// post-spawn arms still roll onto the refused sentinel (`Main.dust[6000]`),
+    /// which never becomes a live slot.
+    #[test]
     fn s1_e_1_the_ctx_gates_stop_the_spark_drain() {
         let world = World::new("spark".into(), 8, 8);
         for menu in [true, false] {
@@ -4320,7 +4278,7 @@ mod tests {
         assert_eq!(cues[1], cues[2]);
         assert_eq!(cues[0].cue, "Item_55");
         // The fixed pitch window's bounds: -Next(-20,-11)*0.02 spans
-        // [0.22, 0.40] (Next(-20,-11) ∈ [-20,-12], negated ×0.02) — a
+        // [0.24, 0.40] (Next(-20,-11) ∈ [-20,-12], negated ×0.02) — a
         // constant band, independent of any speed.
         let lo = -(-12i32) as f32 * 0.02;
         let hi = -(-20i32) as f32 * 0.02;

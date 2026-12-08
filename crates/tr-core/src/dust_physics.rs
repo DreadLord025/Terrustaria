@@ -50,15 +50,13 @@
 //! The minecart 213 / sand 268 hand-dispatches retired into the chain (their
 //! bodies WERE the chain's arms).
 //! Child `NewDust` spawns (159/164/173/160/162) are recorded in
-//! [`DustPhysicsEnv::spawns`] and drained by the caller after the pass (the
-//! `wants_*` sink precedent). The deferral is NOT stream-neutral: 160/162 and
-//! 173 are live (`orch_dispatch.rs`'s UFO laser / Magnet Sphere / Heat Ray /
-//! Shadowbeam call `NewDust` every beam tick), so their child `NewDust` draws
-//! land at the end of the pass instead of at the triggering slot
-//! (`Dust.cs:1084-1089`). To keep the child's `:97` off-screen cull faithful,
-//! the drain runs `new_dust` with [`DustChildSpawn::mid_pass_d_count`] (the
-//! `Dust.dCount` the `:440` increment left at that slot) instead of the
-//! post-pass 0.
+//! [`DustPhysicsEnv::spawns`] and allocated **inline** by the pool's
+//! [`crate::particles::DustPool::update_dust_spawning`] right after this
+//! chain returns for the triggering slot — the C# position
+//! (`Dust.cs:1084-1089`). The live tick uses that entry point, so the child's
+//! own `NewDust` draws stay at the triggering stream position, its `:97` cull
+//! reads the running `Dust.dCount` (`:440`), and a child that lands after the
+//! current slot is revisited by the same pass (the `for i` scan, `:103-107`).
 //!
 //! # RNG census — every `Main.rand` draw in the chain, in per-slot C# order
 //!
@@ -105,9 +103,11 @@ use glam::Vec2;
 /// A child `NewDust` the chain requests mid-pass (159/164/173/160/162). The C#
 /// calls `Dust.NewDust(pos, w, h, type)` (default Speed/Alpha/Color, Scale=1)
 /// then writes `noGravity = true` and a new `scale` (`Dust.cs:1086-1088`,
-/// `:1124-1126`, `:1153-1155`, `:1228-1230`). The caller drains the sink after
-/// the pass: `new_dust(..., scale = 1.0)` then `slot.no_gravity = true;
-/// slot.scale = spawn.scale` (the sentinel slot is written too, the C#'s shape).
+/// `:1124-1126`, `:1153-1155`, `:1228-1230`). The pool's
+/// [`crate::particles::DustPool::update_dust_spawning`] allocates each request
+/// inline, at the triggering slot: `new_dust(..., scale = 1.0)` then
+/// `slot.no_gravity = true; slot.scale = spawn.scale` (the sentinel slot is
+/// written too, the C#'s shape).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DustChildSpawn {
     pub position: Vec2,
@@ -117,14 +117,6 @@ pub struct DustChildSpawn {
     /// The post-write `scale` (already folded: `dust.scale * 2.5` / `* 1.5` /
     /// `dust.scale`).
     pub scale: f32,
-    /// `Dust.dCount` at the triggering slot (`Dust.cs:440` increments it
-    /// before the chain, and the child `NewDust` cull at `:97` reads it).
-    /// `type_chain` cannot see the pool's counter, so `tr-app`'s tick closure
-    /// stamps each request after the arm returns with its per-slot running
-    /// count (0.0 until then); the deferred drain restores this around the
-    /// `new_dust` call. Without it the child runs with the post-pass 0 and a
-    /// normal 400px margin, spawning children vanilla refuses.
-    pub mid_pass_d_count: f32,
 }
 
 /// The per-tick inputs the chain reads as `Main`/`Collision`/`Lighting` statics.
@@ -157,8 +149,9 @@ pub struct DustPhysicsEnv<'a> {
     /// solely by 43's death check). The real sample rides the light pass
     /// (S1-E-5); until that seam is wired the caller passes the bright default.
     pub light_color: &'a dyn Fn(i32, i32) -> Color,
-    /// The child-spawn sink (the census's `NewDust` requests), drained after
-    /// the pass.
+    /// The child-spawn sink (the census's `NewDust` requests); the pool's
+    /// [`crate::particles::DustPool::update_dust_spawning`] drains it inline,
+    /// at the triggering slot.
     pub spawns: &'a mut Vec<DustChildSpawn>,
     /// `Dust.SandStormCount++` (268 `:1791`) accumulated as a delta; the caller
     /// adds it to the pool after the pass (the skeleton resets the counter to 0
@@ -379,7 +372,6 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
                     height: 4,
                     dust_type: ty,
                     scale: d.scale * 2.5,
-                    mid_pass_d_count: 0.0,
                 });
             }
         }
@@ -408,7 +400,6 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
                     height: 4,
                     dust_type: ty,
                     scale: d.scale * 2.5,
-                    mid_pass_d_count: 0.0,
                 });
             }
         }
@@ -432,7 +423,6 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
                     height: 4,
                     dust_type: ty,
                     scale: d.scale,
-                    mid_pass_d_count: 0.0,
                 });
             }
         }
@@ -477,7 +467,6 @@ pub fn type_chain<R: DustRng>(d: &mut Dust, rng: &mut R, env: &mut DustPhysicsEn
                     height: 1,
                     dust_type: ty,
                     scale: d.scale * 1.5,
-                    mid_pass_d_count: 0.0,
                 });
             }
         }
