@@ -162,7 +162,11 @@ fn style83_movement_tail(npc: &mut Npc, world: &World) {
 /// the `DeathText.Slain` row. The single-variant rows (`Poisoned`, `Slain`,
 /// `Spored`) carry no `_N` suffix — the C# switch draws NOTHING for them
 /// (`Lang.cs:1069`/`:1084`/`:1126`), so the port skips the draw too.
-fn dot_death_text(pending: Option<DotDeath>, player_name: &str, rng: &mut UnifiedRandom) -> String {
+pub(crate) fn dot_death_text(
+    pending: Option<DotDeath>,
+    player_name: &str,
+    rng: &mut UnifiedRandom,
+) -> String {
     match pending {
         Some(death) => {
             // `Main.rand.Next(variants) + 1` (`Lang.cs:1057-1127`) — only
@@ -12862,13 +12866,12 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             let boss_near = !matches!(app.net, crate::app::NetRole::Off) && boss_near;
             // `KillMe` → `GetDeathText` runs inside `Player.Update` — the
             // `UpdatePlayers` swap (`Main.cs:17754`). The C# variant roll is
-            // `Main.rand.Next(n) + 1` (`Lang.cs:1057-1127`) — one integer
-            // draw per death, before the player borrow is taken.
-            let death_text = dot_death_text(
-                player.dot_death,
-                &app.player_name,
-                app.rngs.stream(RngKey::UpdatePlayers),
-            );
+            // `Main.rand.Next(n) + 1` (`Lang.cs:1057-1127`), but it happens
+            // AFTER `DropItems` (`Player.cs:38863` vs `:38919`); the draw
+            // therefore rides the death pipeline, not this pre-drop point.
+            // (Drawing it here would shift the drops' two-draw pairs on the
+            // shared stream — the audit's death-text order delta.)
+            let pending_death = player.dot_death;
             player.dot_death = None;
             // W4-c46 — `Main.expertMode` is the port's `buffs.expert_mode`
             // mirror (the `world_sim/items.rs:176` convention): the ×1.5
@@ -12887,11 +12890,14 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                 .is_some_and(|k| k == 43 || (201..=205).contains(&k) || (527..=531).contains(&k));
             player.death_source_projectile = None;
             drop(player);
-            // `Player.KillMe`'s chat broadcast: the resolved message in
-            // the Death color (`ChatColors.cs`); the ported monitor rides
-            // the App.
+            // The death pipeline runs `DropItems` → `GetDeathText` →
+            // `DropCoins` → the cursor return → `DropTombstone`
+            // (`Player.cs:38863-38945`) and returns the message resolved
+            // after the drops. `Player.KillMe`'s chat broadcast follows in
+            // the Death color (`ChatColors.cs`); the ported monitor rides the
+            // App.
+            let death_text = crate::death::on_player_death_attributed(app, dx, dy, pending_death);
             crate::chat::broadcast_death(&mut app.chat, &death_text);
-            crate::death::on_player_death(app, dx, dy, &death_text);
             if grave_self_kill {
                 let _ = app.notify_progression_net(36);
             }

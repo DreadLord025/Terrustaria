@@ -3,8 +3,9 @@
 //! `DropTombstone` (`:39091`).
 //!
 //! Softcore/journey death (`difficulty == 0 || == 3`) drops only the large
-//! gems the player carries and half the carried coins; mediumcore/hardcore
-//! drop the whole carry (the starter tools re-granted) and keep the purse.
+//! gems the player carries and half the carried coins (per coin stack);
+//! mediumcore/hardcore drop the whole carry (the starter tools re-granted) and
+//! with it the aggregate purse mirror, which is swept to 0.
 //! Every death spawns the falling tombstone projectile that places a
 //! tombstone tile on landing.
 
@@ -110,8 +111,11 @@ fn drop_items(app: &mut App, x: f32, y: f32, gems_only: bool) {
     // grid 0..49, then the coin rows 50..53, the ammo rows 54..57 and the
     // cursor mirror 58. The port splits them (`EquipSlots::coins`/`ammo`,
     // `App.mouse_item`) — each row drops in the same slot order, before the
-    // armor arrays. (The purse `App.coins` is the port's copper-total fold;
-    // the coin ROWS drop their stacks like every other slot here.)
+    // armor arrays. The coin ROWS drop their stacks like every other slot
+    // here, so the 1:1 coin storage is emptied; the aggregate `App.coins`
+    // purse mirror is swept to 0 at the tail so the spendable total cannot
+    // outlive the dropped stacks (the C# has no separate purse — all money
+    // rides these slots, `Utils.CoinsCount` `Utils.cs:1019-1045`).
     let coins = app.equip.coins;
     for (i, slot) in coins.iter().enumerate() {
         if slot.count > 0 {
@@ -205,16 +209,24 @@ fn drop_items(app: &mut App, x: f32, y: f32, gems_only: bool) {
             prefix,
         };
     }
+    // Every coin stack of the 59-slot walk is now on the ground, so the
+    // aggregate purse mirror must not survive the death: leaving it would let
+    // the player spend coins that were dropped (and re-collect them, the
+    // duplication `Player.cs:54319-54330` cannot produce — the C# coin stacks
+    // ARE the wallet). `lostCoins` already books the pre-drop total above.
+    app.coins = 0;
 }
 
-/// `Player.DropCoins` (`Player.cs:54261-54294`): per coin stack,
+/// `Player.DropCoins` (`Player.cs:54261-54296`): per coin stack,
 /// `int num2 = item.stack / 2` is KEPT and `int num3 = item.stack - num2` (the
 /// ceiling half) is dropped — `/ 4` in expert, `0` in master, the ported
-/// difficulty being classic. The return value is the dropped value
-/// (`num += num3 * denomination`), which `KillMe` books as `lostCoins`
-/// (`:38931-38936`). The port's coins live in `App.coins` (a copper total),
-/// so the purse keeps `coins / 2` and the ceiling half is split greedily into
-/// platinum/gold/silver/copper stacks.
+/// difficulty being classic. The division is PER STACK, not over an aggregate
+/// (`:54270`), and the dropped `num3` keeps the stack's denomination. The
+/// return value is the dropped value (`num += num3 * denomination`), which
+/// `KillMe` books as `lostCoins` (`:38931-38936`). The port's coin mirror is
+/// the aggregate purse (`App.coins`); the residual purse value with no stack
+/// behind it (the sell lane credits the purse and fills no row) is halved the
+/// same way and split greedily into platinum/gold/silver/copper drops.
 /// `Main.ValueToCoins` (`Main.cs:55220-55264`): the copper total → the
 /// "1 platinum 2 gold 50 silver 10 copper" string from the localized
 /// `Currency.*` names (`.ToLower()` like the C#), the zero denominations
@@ -270,26 +282,98 @@ pub fn value_to_coins(value: u64) -> String {
     text.trim_end().to_string()
 }
 
-pub fn drop_coins(app: &mut App, x: f32, y: f32) -> u64 {
-    // `:54270-54279`: `num2 = stack / 2` stays, `num3 = stack - num2` drops
-    // (classic); expert keeps `stack / 4` (`:54271-54274`), master keeps 0
-    // (`:54275-54278` — the unported difficulty). W4-c46: the expert arm is
-    // reachable through the `buffs.expert_mode` mirror. The port's purse is
-    // a copper total, so the division rides the total (the recorded fold —
-    // the C# divides each coin STACK); mediumcore/hardcore keep the whole
-    // purse (`KillMe` `:38925-38936` runs `DropCoins` for difficulty 0/3
-    // only).
-    let expert = app
-        .player
-        .as_ref()
-        .is_some_and(|p| p.buffs.expert_mode);
-    let kept = if expert { app.coins / 4 } else { app.coins / 2 };
-    let dropped = app.coins - kept;
-    if dropped == 0 {
-        return 0;
+/// One coin stack's `DropCoins` arm (`Player.cs:54270-54296`): keep
+/// `stack / 2` (`/ 4` expert; the unported master `0`), drop the ceiling half
+/// as the SAME denomination, and return `(kept, dropped_value)`.
+fn drop_coin_half(
+    app: &mut App,
+    x: f32,
+    y: f32,
+    kind: u16,
+    count: u32,
+    prefix: u16,
+    expert: bool,
+) -> (u32, u64) {
+    let kept = if expert { count / 4 } else { count / 2 };
+    let num3 = count - kept;
+    let mut value = 0u64;
+    if num3 > 0 {
+        value = crate::registry::coin_value(kind) * num3 as u64;
+        // `TryDroppingSingleItem(item, num3)` (`Player.cs:54296` → `:54371`):
+        // the same denomination, the two-draw velocity pair as every death
+        // drop.
+        try_drop_single_item(app, kind, num3, prefix, x, y);
     }
-    app.coins -= dropped;
-    let mut rest = dropped;
+    (kept, value)
+}
+
+pub fn drop_coins(app: &mut App, x: f32, y: f32) -> u64 {
+    // `:54264-54296`: the walk is `this.inventory`'s index order (grid 0..49,
+    // coin rows 50..53, cursor 58); every coin stack keeps its own floor half
+    // and drops the ceiling half. W4-c46: the expert `/4` arm is reachable
+    // through the `buffs.expert_mode` mirror. Mediumcore/hardcore keep the
+    // whole carry (the purse is swept with the dropped rows in `drop_items`);
+    // `KillMe` `:38925-38936` runs `DropCoins` for difficulty 0/3 only.
+    let expert = app.player.as_ref().is_some_and(|p| p.buffs.expert_mode);
+    let mut dropped = 0u64;
+    let mut stack_before = 0u64;
+    let mut stack_after = 0u64;
+    // Grid 0..49 (a coin stack can sit here after a chest/looting move).
+    for i in 0..app.inventory.len() {
+        let slot = app.inventory[i];
+        if slot.count == 0 || !crate::registry::is_coin(slot.kind) {
+            continue;
+        }
+        stack_before += crate::registry::coin_value(slot.kind) * slot.count as u64;
+        let (kept, value) = drop_coin_half(app, x, y, slot.kind, slot.count, slot.prefix, expert);
+        dropped += value;
+        stack_after += crate::registry::coin_value(slot.kind) * kept as u64;
+        if kept == 0 {
+            app.inventory[i] = crate::item::EMPTY_SLOT;
+        } else {
+            app.inventory[i].count = kept;
+        }
+    }
+    // The coin rows 50..53.
+    for i in 0..crate::inv::COINS {
+        let slot = app.equip.coins[i];
+        if slot.count == 0 || !crate::registry::is_coin(slot.kind) {
+            continue;
+        }
+        stack_before += crate::registry::coin_value(slot.kind) * slot.count as u64;
+        let (kept, value) = drop_coin_half(app, x, y, slot.kind, slot.count, slot.prefix, expert);
+        dropped += value;
+        stack_after += crate::registry::coin_value(slot.kind) * kept as u64;
+        if kept == 0 {
+            app.equip.coins[i] = crate::item::EMPTY_SLOT;
+        } else {
+            app.equip.coins[i].count = kept;
+        }
+    }
+    // `inventory[58]` — the cursor mirror (the 59-slot array's last cell).
+    if app.mouse_item.count > 0 && crate::registry::is_coin(app.mouse_item.kind) {
+        let slot = app.mouse_item;
+        stack_before += crate::registry::coin_value(slot.kind) * slot.count as u64;
+        let (kept, value) = drop_coin_half(app, x, y, slot.kind, slot.count, slot.prefix, expert);
+        dropped += value;
+        stack_after += crate::registry::coin_value(slot.kind) * kept as u64;
+        if kept == 0 {
+            app.mouse_item = crate::item::EMPTY_SLOT;
+        } else {
+            app.mouse_item.count = kept;
+        }
+    }
+    // The aggregate purse covers coin VALUE the stack scan never sees: the
+    // sell lane credits `App.coins` and fills no row (`App::sell_item`). That
+    // residual is halved the same way and dropped as coin stacks — in the C#
+    // the sale coins would already have been `inventory` stacks, so this is
+    // the port's recorded purse fold. The stack value the walk just halved is
+    // not re-halved: the purse is re-derived as surviving stacks + kept
+    // residual.
+    let residual = app.coins.saturating_sub(stack_before);
+    let kept_residual = if expert { residual / 4 } else { residual / 2 };
+    let dropped_residual = residual - kept_residual;
+    let mut rest = dropped_residual;
     for (coin_item, denom, cap) in [
         (74u16, 1_000_000u64, 999u64),
         (73, 10_000, 999),
@@ -301,17 +385,15 @@ pub fn drop_coins(app: &mut App, x: f32, y: f32) -> u64 {
             continue;
         }
         rest -= count * denom;
-        // `TryDroppingSingleItem` (`Player.cs:54296` → `:54373`): the coin
-        // stack drops through the same two-draw velocity pair as every
-        // death drop.
         try_drop_single_item(app, coin_item, count as u32, 0, x, y);
     }
     // The vanilla split drops the exact remainder (no denomination cap on the
-    // last tier beyond the stack limit; stacks > 999 would split — the ported
-    // coin totals stay under it).
+    // last tier beyond the stack limit; the ported coin totals stay under it).
     if rest > 0 {
         try_drop_single_item(app, 71, rest as u32, 0, x, y);
     }
+    dropped += dropped_residual;
+    app.coins = stack_after + kept_residual;
     dropped
 }
 
@@ -337,7 +419,9 @@ pub fn roll_tombstone(rng: &mut tr_core::UnifiedRandom, coins_owned: u64) -> Tom
     // the |vx| >= 2 retry with `Next(-30, 31)`, `Next(6)` and the rich
     // grave's `Next(5) + 527` — integer draws on the caller's stream.
     let mut vx = rng.next_range(-35, 36) as f32 * 0.1;
-    while vx >= -2.0 && vx <= 2.0 {
+    // `Player.cs:39113`: `num < 2f && num > -2f` — an exact ±2.0 sum exits
+    // the loop without another draw.
+    while vx > -2.0 && vx < 2.0 {
         vx += rng.next_range(-30, 31) as f32 * 0.1;
     }
     let roll = rng.next_max(6);
@@ -484,16 +568,48 @@ pub fn slain_message(player_name: &str) -> String {
     crate::lang::text_args("DeathText.Slain", &[player_name.to_string()])
 }
 
-/// The death entry point: the drops at the death spot plus the falling
-/// tombstone. `death_text` is the fully-resolved message (the C# NetworkText
-/// already carries the player name inside — `"{0} was slain..."`), so no name
-/// is prepended here.
+/// The death entry point for a caller that has already resolved the message
+/// (the literal-text tests and settled callers): the drops at the death spot
+/// plus the falling tombstone. `death_text` is the fully-resolved message (the
+/// C# NetworkText already carries the player name inside — `"{0} was
+/// slain..."`), so no name is prepended here.
 ///
 /// `(x, y)` is the death spot's TOP-LEFT (`base.position`): `KillMe`'s
 /// `DropItems`/`DropCoins` spawn at `(int)position + Width/2, Height/2`
 /// (`Player.cs:54373` → `Item.cs:49651`). The npcs-pass caller hands the
 /// pre-death position, not the centre.
 pub fn on_player_death(app: &mut App, x: f32, y: f32, death_text: &str) {
+    death_pipeline(app, x, y, Some(death_text.to_string()), None);
+}
+
+/// The C#-ordered death entry point for a caller that has NOT resolved the
+/// message yet: `KillMe` runs `DropItems` (`Player.cs:38863`) BEFORE
+/// `GetDeathText`'s `Main.rand.Next(n) + 1` variant roll (`:38919`). Resolving
+/// the text first would move that draw ahead of the drops' two-draw velocity
+/// pairs on the shared `UpdatePlayers` stream. `pending` is the
+/// `Player.dot_death` attribution; the resolved message is returned for the
+/// caller's chat broadcast.
+pub fn on_player_death_attributed(
+    app: &mut App,
+    x: f32,
+    y: f32,
+    pending: Option<DotDeath>,
+) -> String {
+    death_pipeline(app, x, y, None, pending)
+}
+
+/// `KillMe`'s in-order body (`Player.cs:38846-38945`): the coin count and the
+/// `lostCoins` booking before `DropItems` (`:38849-38853`), the drops
+/// (`:38863`), the hardcore penalty (`:38864-38867`), the death text
+/// (`:38919`), `DropCoins` (`:38925-38936`), the cursor return
+/// (`:38937-38944`) and the tombstone (`:38945`).
+fn death_pipeline(
+    app: &mut App,
+    x: f32,
+    y: f32,
+    premade: Option<String>,
+    pending: Option<DotDeath>,
+) -> String {
     // W4-c36 — `KillMe`'s achievement head (`Player.cs:38822-38828`): a trap
     // debuff source fires WATCH_YOUR_STEP ("Hit"), and a death inside the
     // rigged-chest window fires DIE_TO_DEAD_MANS_CHEST ("Do"). Both run
@@ -508,30 +624,56 @@ pub fn on_player_death(app: &mut App, x: f32, y: f32, death_text: &str) {
     if deadmans {
         let _ = app.achievements.complete_condition("DIE_TO_DEAD_MANS_CHEST", "Do");
     }
-    // `KillMe` `:38863`: `DropItems(difficulty == 0 || difficulty == 3)` —
-    // softcore/journey gems-only, mediumcore/hardcore the whole carry. The
-    // difficulty rides the session draft (`App::active_player_difficulty`,
+    // `KillMe` `:38846`: `coinsOwned = Utils.CoinsCount(inventory)` — read
+    // BEFORE any drop. `:38849-38853` books `lostCoins = coinsOwned` for
+    // EVERY difficulty first; `:38925-38936` overwrites with `DropCoins()`'s
+    // dropped value for difficulty 0/3 only. The rich-grave gate (`:38945`)
+    // and the death screen's "Dropped coins" line (`Main.cs:45333`) read the
+    // pre-drop total.
+    let coins_owned = app.coins;
+    app.lost_coins = coins_owned;
+    app.lost_coin_string = value_to_coins(app.lost_coins);
+    // `:38863` — `DropItems(difficulty == 0 || difficulty == 3)`: softcore/
+    // journey gems-only, mediumcore/hardcore the whole carry (the purse is
+    // swept with the dropped coin rows). The difficulty rides the session
+    // draft (`App::active_player_difficulty`,
     // `Main.ActivePlayerFileData.Player.difficulty`'s stand-in).
     let difficulty = app.active_player_difficulty();
     let gems_only = difficulty == 0 || difficulty == 3;
     drop_items(app, x, y, gems_only);
-    // `KillMe`'s coin bookkeeping: `:38849-38853` books `lostCoins =
-    // coinsOwned` for EVERY difficulty first; `:38925-38936` overwrites with
-    // `DropCoins()`'s dropped value for difficulty 0/3 only (softcore halves
-    // the purse, mediumcore/hardcore keep it whole). The death screen's
-    // "Dropped coins" line reads `lostCoinString` (`Main.cs:45333`). The
-    // rich-grave gate (`:38945` `DropTombstone(coinsOwned, ...)`) reads the
-    // pre-death purse, so capture it before the halving.
-    let coins_owned = app.coins;
-    // `:38849-38853`: `lostCoins = coinsOwned` books the WHOLE purse first
-    // (every difficulty — the mediumcore death screen shows it even though
-    // the purse stays); `:38925-38936` overwrites with the DROPPED value for
-    // difficulty 0/3 only.
-    app.lost_coins = coins_owned;
+    // W4-f30 — `:38864-38867`: `Main.myPlayer == whoAmI && difficulty == 2`
+    // → HardcoreDeathPenalty, AFTER `DropItems` and BEFORE `GetDeathText`.
+    // The surviving world's EXTRA_LIFE notify (35) fires here; the
+    // permadeath's ghost is set by `UpdateDead`'s gate on the timer expiry.
+    if difficulty == 2 {
+        let (notify35, _permadeath) = hardcore_death_penalty(app);
+        if notify35 {
+            let _ = app.notify_progression_net(35);
+        }
+    }
+    // `:38919` — `GetDeathText`: the variant roll happens AFTER the drops
+    // (`DropItems`, `PlayDeathSound`, the anniversary dust, ...), so a caller
+    // that deferred the message resolves it here on the same `UpdatePlayers`
+    // stream. A pre-resolved text (the literal-text tests) draws nothing.
+    let death_text = match premade {
+        Some(text) => text,
+        None => {
+            let name = app.player_name.clone();
+            crate::world_sim::npcs::dot_death_text(
+                pending,
+                &name,
+                app.rngs.stream(RngKey::UpdatePlayers),
+            )
+        }
+    };
+    app.death_text = death_text.clone();
+    // `:38925-38936` — `DropCoins` for difficulty 0/3; the dropped value
+    // overwrites `lostCoins`/`lostCoinString`. Mediumcore/hardcore keep the
+    // `coinsOwned` booking above (their purse is swept with the rows).
     if gems_only {
         app.lost_coins = drop_coins(app, x, y);
+        app.lost_coin_string = value_to_coins(app.lost_coins);
     }
-    app.lost_coin_string = value_to_coins(app.lost_coins);
     // `KillMe` `:38937-38944` — the cursor return: `inventory[58]` goes back
     // through `GetItem(ReturnItemFromSlot)` and `Main.mouseItem` reads the
     // REMAINDER (the plain `GetItem`, NOT `GetOrDropItem` — the overflow
@@ -559,24 +701,12 @@ pub fn on_player_death(app: &mut App, x: f32, y: f32, death_text: &str) {
             app.mouse_item = crate::item::EMPTY_SLOT;
         }
     }
-    app.death_text = death_text.to_string();
-    // W4-f30 — `KillMe`'s hardcore arm (`Player.cs:38864-38867`):
-    // `Main.myPlayer == whoAmI && difficulty == 2` → HardcoreDeathPenalty,
-    // AFTER the drops and BEFORE the tombstone (`:38945`). The surviving
-    // world's EXTRA_LIFE notify (35) fires here; the permadeath's ghost is
-    // set by `UpdateDead`'s gate on the timer expiry.
-    if difficulty == 2 {
-        let (notify35, _permadeath) = hardcore_death_penalty(app);
-        if notify35 {
-            let _ = app.notify_progression_net(35);
-        }
-    }
     let mut tomb = {
         let rng = app.rngs.stream(RngKey::UpdatePlayers);
         roll_tombstone(rng, coins_owned)
     };
     tomb.pos = Vec2::new(x, y);
-    tomb.text = death_text.to_string();
+    tomb.text = death_text.clone();
     // W4-f30 — `Player.DropTombstone` (`Player.cs:39108-39137`): the REAL
     // aiStyle-17 gravestone projectile. The scatter vx + the kind already
     // rolled above (`roll_tombstone`, the same `Next(-35,36)` retry / `Next(6)`
@@ -618,6 +748,7 @@ pub fn on_player_death(app: &mut App, x: f32, y: f32, death_text: &str) {
         // `:39134-39135` — the epitaph: the death text + the date line.
         p.misc_text = format!("{}\n{}", death_text, tombstone_date());
     }
+    death_text
 }
 
 /// `Player.DropTombstone`'s date line (`Player.cs:39128-39133`):
