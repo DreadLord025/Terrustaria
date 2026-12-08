@@ -1979,6 +1979,11 @@ fn p_reset_doll(p: &mut Player, doll: &DollDraw, misc: Option<&TeItem>) {
     p.leg_frame = doll.leg_frame_row;
     p.body_frame = doll.leg_frame_row;
     p.sitting = doll.sitting;
+    // `TEDisplayDoll.cs:120`: the doll's synthetic player is built with
+    // `skinColor = Color.White`, so the skin layers (`PlayerDrawLayers.cs:2091`)
+    // keep the raw sheet shading instead of the stock player skin
+    // (255, 125, 90, `player.rs:5374`).
+    p.skin_color = [255, 255, 255];
     p.invis = false;
     p.item_rotation = doll.item_rotation;
     p.frame_inputs.item_rotation = doll.item_rotation;

@@ -328,7 +328,7 @@ pub fn attack_type(net_id: i32) -> i32 {
 pub fn attack_time(net_id: i32) -> i32 {
     match net_id {
         38 | 17 | 124 | 18 | 369 | 453 | 142 | 208 | 550 => 34,
-        107 | 229 | 209 | 54 | 368 | 227 | 663 | 20 => {
+        107 | 229 | 209 | 54 | 368 | 227 | 663 | 160 | 20 => {
             if net_id == 20 {
                 600
             } else {
@@ -360,9 +360,9 @@ pub fn attack_average_chance(net_id: i32) -> i32 {
     }
 }
 
-/// `Main.tileDungeon` (`Main.cs:7992-7995`): 41/43/44/677.
+/// `Main.tileDungeon` (`Main.cs:7992-7997`): 41/43/44/677/678/679.
 pub fn tile_dungeon(kind: u16) -> bool {
-    matches!(kind, 41 | 43 | 44 | 677)
+    matches!(kind, 41 | 43 | 44 | 677 | 678 | 679)
 }
 
 /// `TileID.Sets.CanBeSatOnForNPCs` (`ID/TileID.cs:512`): chairs 15 and
@@ -2566,14 +2566,26 @@ pub fn town_npc_ai(
             npc.net_update = true;
         }
     }
-    // `:53358-53374` — the Travelling Merchant: homeless, night departure.
+    // `:53358-53374` — the Travelling Merchant: homeless on every tick (day
+    // included), night departure.
     if net_id == 368 {
+        // `:53360` — `this.homeless = true` unconditionally. The port folds
+        // the flag into `home == None`, so latch it on every tick.
+        out.home_updates.push(HomeTileUpdate {
+            homeless: true,
+            x: (cx / 16.0) as i32,
+            y: (npc.y + h + 2.0) as i32 / 16,
+        });
         if !env.day_time {
-            out.home_updates.push(HomeTileUpdate {
-                homeless: true,
-                x: (cx / 16.0) as i32,
-                y: (npc.y + h + 2.0) as i32 / 16,
-            });
+            // `:53363-53366` — the night `UpdateHomeTileState` is suppressed
+            // while the merchant is shimmering.
+            if !env.shimmering {
+                out.home_updates.push(HomeTileUpdate {
+                    homeless: true,
+                    x: (cx / 16.0) as i32,
+                    y: (npc.y + h + 2.0) as i32 / 16,
+                });
+            }
             if !flag5 && npc.ai[0] == 0.0 {
                 npc.ai[0] = 1.0;
                 npc.ai[1] = 200.0;

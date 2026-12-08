@@ -13595,13 +13595,15 @@ impl Player {
         // accumulates across ticks).
         self.aggro = 0;
         // S1-C-12 wave E — the combat family's per-tick clears the wired
-        // grants need: `minionKB = 0f` (`Player.cs:18347`) and `kbGlove
-        // = false` (`:18709`). Without them the sky-stone bundle's
-        // `minionKB += 0.5f` and the gloves' `kbGlove` would accumulate
-        // / stick after the item comes off. (`autoReuseGlove`/
+        // grants need: `minionKB = 0f` (`Player.cs:18347`), `kbGlove
+        // = false` (`:18709`) and `kbBuff = false` (`:18713`). Without them
+        // the sky-stone bundle's `minionKB += 0.5f`, the gloves' `kbGlove`
+        // and the Titan potion's `kbBuff` (`:10166`) would accumulate /
+        // stick after the item or buff lapses. (`autoReuseGlove`/
         // `meleeScaleGlove` `:18710-18711` have no port fields.)
         self.minion_kb = 0.0;
         self.kb_glove = false;
+        self.kb_buff = false;
         // W4-f28 — `ResetEffects`' rapid-attack decay (`Player.cs:18278-18285`,
         // the method's HEAD, before every clear): −0.005 per tick, floored 0.
         if self.rapid_attack_bonus > 0.0 {

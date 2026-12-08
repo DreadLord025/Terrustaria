@@ -1156,21 +1156,20 @@ pub(crate) fn shop_index_for_kind(kind: NpcKind) -> Option<u32> {
         NpcKind::Truffle => 10,
         NpcKind::Steampunker => 11,
         NpcKind::Cyborg => 14,
+        // W4-d123: `Shop(550, 21)` (`NPCInteractions.cs:508`) — the
+        // Tavernkeep's medal shop (his stock is `shop.rs`'s medal lane).
+        // This arm MUST precede the `cs_id` catch-all below: a wildcard
+        // placed first would absorb `DD2Bartender`, whose 550 is neither
+        // 229 nor 453, leaving the Tavernkeep shop unreachable.
+        NpcKind::DD2Bartender => 21,
         // The sibling lanes' kinds (type-keyed arms' shop twins):
         // `Shop(229, 17)` (`:504`, d37's Pirate), `Shop(453, 20)`
-        // (`:507`, d40's SkeletonMerchant). `Shop(550, 21)` (`:508`)
-        // is d122's row (its shop-currency lane lands the Tavernkeep
-        // mapping WITH the medal stock) — not duplicated here.
+        // (`:507`, d40's SkeletonMerchant).
         _ => match kind.cs_id() {
             229 => 17,
             453 => 20,
             _ => return None,
         },
-        // W4-d123: `Shop(550, 21)` (`NPCInteractions.cs:508`) — the
-        // Tavernkeep's medal shop. The Skeleton Merchant's `Shop(453, 20)`
-        // (`:507`) has no ported kind yet (the shop itself is ported).
-        NpcKind::DD2Bartender => 21,
-        _ => return None,
     })
 }
 
@@ -1303,6 +1302,10 @@ pub(crate) fn angler_turn_in(app: &mut App, angler_idx: usize) -> bool {
             give_angler_reward(app, angler_idx);
         }
     }
+    // `Main.cs:40248` — `Main.npcChatText = Lang.AnglerQuestChat(flag)` runs
+    // UNCONDITIONALLY, before the day flags below; its SelectRandom branch
+    // pays one bare-global draw (`LanguageManager.cs:392-410`).
+    app.npc_chat_text = angler_quest_chat(app, handed);
     if handed {
         // `:40251-40258`: the day flags — the world's `anglerQuestFinished`
         // and this player's slot in `anglerWhoFinishedToday`. W4-f45: the
@@ -1334,10 +1337,44 @@ pub(crate) fn angler_turn_in(app: &mut App, angler_idx: usize) -> bool {
     true
 }
 
+/// `Lang.AnglerQuestChat(bool turnIn)` (`Lang.cs:427-439`): the turn-in's
+/// random `AnglerQuestText.TurnIn_` line, else the finished-day
+/// `NoQuest_` line, else the `Quest_<ItemName>` line for the current quest.
+/// The first two branches are `Language.SelectRandom` (`LanguageManager.
+/// cs:392-410`): one `Next(count)` on the bare global stream, then the
+/// reverse-index pick. The third sets `Main.npcChatCornerItem` in the C# —
+/// the port carries no corner-item field, so only its text is returned.
+fn angler_quest_chat(app: &mut App, turn_in: bool) -> String {
+    let prefix = if turn_in {
+        "AnglerQuestText.TurnIn_"
+    } else if app.world.angler_quest_finished {
+        "AnglerQuestText.NoQuest_"
+    } else {
+        // `:437-438` — `GetTextValue("AnglerQuestText.Quest_" +
+        // ItemID.Search.GetName(id))`, no draw.
+        let quest_item = crate::angler::QUEST_POOL
+            .get(app.world.angler_quest as usize)
+            .copied()
+            .unwrap_or(0);
+        let const_name = crate::itemdata::NAMES
+            .get(quest_item as usize)
+            .copied()
+            .unwrap_or("");
+        return crate::lang::text(&format!("AnglerQuestText.Quest_{const_name}"));
+    };
+    // `Language.SelectRandom` pays the draw even for an empty pool.
+    let count = crate::lang::dialog_count(prefix);
+    let index = app.rngs.global().next_max(count as i32);
+    crate::lang::select_dialog(prefix, index)
+}
+
 /// The reward spawn (`Player.GetAnglerReward`, `Player.cs:56302-56311`): the
-/// four sub-rolls on `Main.rand`'s stream, each spawning at the Angler's
-/// centre (`QuickSpawnItem`'s drops).
-fn give_angler_reward(app: &mut App, angler_idx: usize) {
+/// four sub-rolls on `Main.rand`'s stream, then each line through
+/// `QuickSpawnItem(..., GiftRecieved)` → `GetOrDropItem` (`Player.cs:7187-
+/// 7200`): `GetItem` fills the inventory first, and only the overflow
+/// `RequestNewItem`s at the PLAYER's centre (the Party-Girl cake shape).
+/// The Angler's own position plays no part (the C# `this` is the player).
+fn give_angler_reward(app: &mut App, _angler_idx: usize) {
     let quests_done = app.player.as_ref().map_or(0, |p| p.angler_quests_finished);
     let hard_mode = app.world.hard_mode;
     // `GetAnglerReward`'s `questItemType` — the 5303/5302 Jellyfish arm
@@ -1433,17 +1470,24 @@ fn give_angler_reward(app: &mut App, angler_idx: usize) {
         &owned,
         app.rngs.stream(RngKey::UpdatePlayers),
     );
-    let (ax, ay) = app.npcs[angler_idx].center();
     for line in lines {
-        // The reward spawns join the turn-in's `UpdatePlayers` stream.
-        let rng = app.rngs.stream(RngKey::UpdatePlayers);
-        crate::world_sim::items::spawn_item_drop_px(
-            &mut app.items,
-            rng,
-            line.item,
-            line.stack,
-            Vec2::new(ax, ay),
-        );
+        // `QuickSpawnItem` → `GetOrDropItem` (`Player.cs:7187-7200`): fill an
+        // inventory slot first; the leftover spawns at the player's centre.
+        let pending = app.fill_pickup(line.item, 0, line.stack);
+        if pending > 0 {
+            if let Some(p) = app.player.as_ref() {
+                let (cx, cy) = p.center();
+                // The reward spawns join the turn-in's `UpdatePlayers` stream.
+                let rng = app.rngs.stream(RngKey::UpdatePlayers);
+                crate::world_sim::items::spawn_item_drop_px(
+                    &mut app.items,
+                    rng,
+                    line.item,
+                    pending,
+                    Vec2::new(cx, cy),
+                );
+            }
+        }
     }
 }
 
@@ -1503,10 +1547,11 @@ pub(crate) fn dye_trader_turn_in(app: &mut App, dye_trader_idx: usize) -> bool {
 /// The dye reward spawn (`Player.GetDyeTraderReward`, `Player.cs:56685-56732`):
 /// the 14-dye base pool, the hard-mode additions gated on the mech/Plantera/
 /// Martian/Moon Lord latches, ONE `Main.rand.Next(list.Count)` pick, then a
-/// stack-6 `QuickSpawnItem` at the Dye Trader's centre. The roll rides the
+/// stack-6 `QuickSpawnItem(..., GiftRecieved)` — inventory first, overflow at
+/// the PLAYER's centre (`Player.cs:7187-7200`). The roll rides the
 /// `UpdatePlayers` stream (the turn-in is the player's item-use interaction
 /// under the `Main.cs:17754` swap — the Angler reward's convention).
-fn give_dye_trader_reward(app: &mut App, dye_trader_idx: usize) {
+fn give_dye_trader_reward(app: &mut App, _dye_trader_idx: usize) {
     // `:56688-56692` — the base list, in the C#'s initializer order.
     let mut list: Vec<u16> = vec![
         3560, 3028, 3041, 3040, 3025, 3190, 3027, 3026, 3554, 3553, 3555, 2872, 3534, 2871,
@@ -1534,13 +1579,24 @@ fn give_dye_trader_reward(app: &mut App, dye_trader_idx: usize) {
         .stream(RngKey::UpdatePlayers)
         .next_max(list.len() as i32) as usize;
     let kind = list[pick];
-    let (dx, dy) = app.npcs[dye_trader_idx].center();
     // `:56728-56731` — `SetDefaults(num)`, `stack = 6`, the gift spawn. The
     // dyes are non-prefixable (`Item.GetRollablePrefixes` — no dye row), so
-    // `spawn_item_drop_px`'s `roll_prefix(kind, -1)` draws nothing past the
-    // velocity triplet; the spawn joins the same `UpdatePlayers` stream.
-    let rng = app.rngs.stream(RngKey::UpdatePlayers);
-    crate::world_sim::items::spawn_item_drop_px(&mut app.items, rng, kind, 6, Vec2::new(dx, dy));
+    // an overflow `spawn_item_drop_px` draws only the velocity triplet; it
+    // joins the same `UpdatePlayers` stream.
+    let pending = app.fill_pickup(kind, 0, 6);
+    if pending > 0 {
+        if let Some(p) = app.player.as_ref() {
+            let (cx, cy) = p.center();
+            let rng = app.rngs.stream(RngKey::UpdatePlayers);
+            crate::world_sim::items::spawn_item_drop_px(
+                &mut app.items,
+                rng,
+                kind,
+                pending,
+                Vec2::new(cx, cy),
+            );
+        }
+    }
 }
 
 /// `UpdateTime_StartDay`'s `Main.AnglerQuestSwap()` (`Main.cs:65373`) — the
@@ -2871,12 +2927,15 @@ fn update_worms_ctx(
                 // W4-d41 — the Dune Splicer head's own fixed-budget spawn
                 // (`NPC.cs:51259`, `num24 = Main.rand.Next(12, 21)`): ONE
                 // draw, outside the shared `:51301` budget list (the
-                // crawltipede precedent — no discarded Next(8,13)).
-                NpcKind::DuneSplicerHead => rng.next_range(12, 21) as u32,
+                // crawltipede precedent — no discarded Next(8,13)). C#'s
+                // `num24` counts the CHILDREN including the tail
+                // (`:51263`), one more than this chain's body budget.
+                NpcKind::DuneSplicerHead => rng.next_range(12, 21).saturating_sub(1) as u32,
                 // W4-d41 — the Tomb Crawler head's own fixed-budget spawn
                 // (`NPC.cs:51235`, `num19 = Main.rand.Next(6, 10)`): ONE
-                // draw, outside the shared `:51301` budget list.
-                NpcKind::TombCrawlerHead => rng.next_range(6, 10) as u32,
+                // draw, outside the shared `:51301` budget list; the count
+                // is again children-including-tail (`:51239`).
+                NpcKind::TombCrawlerHead => rng.next_range(6, 10).saturating_sub(1) as u32,
                 _ => {
                     // The budget roll (`NPC.cs:51303-51342`): EVERY head
                     // type in the `:51303` list rolls `ai[2] =

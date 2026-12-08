@@ -194,7 +194,8 @@ pub(crate) fn loot_all(
         // The FillAmmo pre-pass (`:39264-39327`): ammo kinds merge into the
         // occupied ammo rows first (`FitsAmmoSlot`, `Item.cs:1369-1376` —
         // the canonical `item::fits_ammo_slot` seam, the notAmmo family
-        // 27/71-74/169/370/408/1246/353 only fits 353).
+        // 27/71-74/169/370/408/1246/353 only fits 353), then an empty row
+        // claims the remainder (`CanFillEmptyAmmoSlot`, `:39305-39325`).
         if crate::item::fits_ammo_slot(item.kind) {
             for a in ammo.iter_mut() {
                 if item.count == 0 {
@@ -206,6 +207,18 @@ pub(crate) fn loot_all(
             }
             if item.count == 0 {
                 continue;
+            }
+            // `FillAmmo`'s empty-ammo arm (`Player.cs:39305-39325`): a kind
+            // that `CanFillEmptyAmmoSlot`s claims the first empty ammo row
+            // WHOLE (`this.inventory[j] = newItem`) before any grid pass,
+            // with its own case-7 chime (`:39321`).
+            if crate::item::can_fill_empty_ammo_slot(item.kind) {
+                if let Some(a) = ammo.iter_mut().find(|s| s.count == 0) {
+                    audio.play_pickup_sound(false, rng); // `:39321`
+                    *a = item;
+                    item.count = 0;
+                    continue;
+                }
             }
         }
         // The occupied walk: coins merge into the coin rows (pInv 50-53)
@@ -315,14 +328,17 @@ pub(crate) fn loot_all(
     }
 }
 
-/// `ChestUI.MoveCoins` (:997-1185) compacted: the container's coin stacks
-/// and the player's (un-favorited) coin stacks consolidate into the
-/// container — the denomination carry `>= 100 -> next tier` included. The
-/// pull only runs when the CONTAINER held a coin stack (`flag2`, :1044 —
+/// `ChestUI.MoveCoins` (:997-1207): the container's coin stacks and the
+/// player's (un-favorited) coin stacks consolidate into the container — the
+/// denomination carry `>= 100 -> next tier` included. The pull only runs
+/// when the CONTAINER held a coin stack (`flag2`, :1044 —
 /// `if (!flag2) return 0L;` :1048-1051 makes a coin-less container a total
-/// no-op). The port's coins live as stacks inside the 4 coin rows, so the
-/// carry walks the tallies directly; the leftovers return to the player's
-/// rows (the overflow guard, :1090-1208).
+/// no-op). The container refill is the C#'s three ordered stages: each
+/// coin-origin slot gets ITS OWN tier back (`array2`, :1090-1114), the
+/// remaining coin-origin slots take the largest tier (:1115-1147), then the
+/// free slots drain the rest largest-first (:1148-1175). The overflow
+/// returns platinum-first into the exact pInv slots the pull emptied
+/// (`list`, :1176-1196).
 pub(crate) fn move_coins(
     container: &mut [ItemSlot],
     inventory: &mut [ItemSlot; crate::item::INV],
@@ -332,26 +348,40 @@ pub(crate) fn move_coins(
     rng: &mut tr_core::UnifiedRandom,
 ) {
     // The vanilla consolidates INTO the container (`MoveCoins(pInv, cInv)`,
-    // :997-1185): pass 1 sucks the container's coin stacks into the
+    // :1002-1207): pass 1 sucks the container's coin stacks into the
     // tallies (:1011-1046) and sets `flag2` only then (:1044), pass 2 pulls
     // the player's un-favorited coin stacks — the whole 0..58 range, the
     // grid rows included (:1052-1080's `j != 58` skip); the carry rolls
-    // 100-per-tier (:1082-1089); the container's free slots refill
-    // largest-first (:1115-1147); whatever does not fit returns to the
-    // player's coin rows (:1090-1208's tail). The chime (`:1197-1200`) is
-    // `if (flag) PlaySound(7)` — `flag` sets when a player coin stack is
-    // pulled (:1075) and clears when overflow returns (:1189); one case-7
-    // draw (S1-P-i43, the Lead's faithful-cue decision).
+    // 100-per-tier (:1082-1089); the three container refill stages
+    // (:1090-1175); the pulled pInv slots get the leftovers back
+    // (:1176-1196). The chime (`:1197-1200`) is `if (flag) PlaySound(7)` —
+    // `flag` sets when a player coin stack is pulled (:1075) and clears
+    // when overflow returns (:1189); one case-7 draw (S1-P-i43, the Lead's
+    // faithful-cue decision).
+    let chest_len = container.len();
+    // `array2` (:1009-1013): the denomination each container slot held, -1
+    // for empty/non-coin, so a coin-origin slot can be refilled with ITS
+    // OWN tier before the largest-first passes.
+    let mut denom: Vec<i8> = vec![-1; chest_len];
+    // `list2` (:1007): the drained container slots the refill walks.
+    let mut free_slots: Vec<usize> = Vec::new();
+    // `list` (:1006): the exact pInv slots the pull emptied.
+    let mut pulled: Vec<usize> = Vec::new();
     let mut tallies = [0u64; 4];
     let mut container_had_coins = false; // `:1044`'s `flag2`
     let mut pulled_player_coins = false; // `:1075`'s `flag`
-    for slot in container.iter_mut() {
-        if slot.count > 0 {
-            if let Some(d) = COIN_TYPES.iter().position(|t| *t == slot.kind) {
-                tallies[d] += slot.count as u64;
-                *slot = EMPTY_SLOT;
-                container_had_coins = true;
-            }
+    for i in 0..chest_len {
+        if container[i].count == 0 || container[i].kind == 0 {
+            container[i] = EMPTY_SLOT; // `:1014-1018`
+            free_slots.push(i);
+            continue;
+        }
+        if let Some(d) = COIN_TYPES.iter().position(|t| *t == container[i].kind) {
+            tallies[d] += container[i].count as u64;
+            denom[i] = d as i8; // `:1021-1038`
+            free_slots.push(i); // `:1042`
+            container[i] = EMPTY_SLOT;
+            container_had_coins = true;
         }
     }
     // `ChestUI.cs:1048-1051` — `if (!flag2) return 0L;`: a coin-less
@@ -360,6 +390,12 @@ pub(crate) fn move_coins(
         return;
     }
     let coin_cap = |d: usize| crate::registry::max_stack(COIN_TYPES[d]);
+    let coin_slot = |d: usize, count: u32| ItemSlot {
+        kind: COIN_TYPES[d],
+        name: crate::registry::name(COIN_TYPES[d]),
+        count,
+        prefix: 0,
+    };
     for i in 0..50 {
         if inventory[i].count > 0 && !is_favorite(i) {
             if let Some(d) = COIN_TYPES
@@ -368,6 +404,7 @@ pub(crate) fn move_coins(
             {
                 tallies[d] += inventory[i].count as u64;
                 inventory[i] = EMPTY_SLOT;
+                pulled.push(i); // `:1077`
                 pulled_player_coins = true; // `:1075`
             }
         }
@@ -384,6 +421,7 @@ pub(crate) fn move_coins(
             if let Some(d) = COIN_TYPES.iter().position(|t| *t == coins[i].kind) {
                 tallies[d] += coins[i].count as u64;
                 coins[i] = EMPTY_SLOT;
+                pulled.push(50 + i); // `:1077` — the pInv coin-row index
                 pulled_player_coins = true; // `:1075`
             }
         }
@@ -393,48 +431,85 @@ pub(crate) fn move_coins(
         tallies[k + 1] += tallies[k] / 100;
         tallies[k] %= 100;
     }
-    // The container's free slots refill largest-first (:1115-1147).
-    for d in (0..4).rev() {
-        while tallies[d] > 0 {
-            let Some(free) = container
-                .iter()
-                .position(|sl| sl.kind == 0 || sl.count == 0)
-            else {
-                break;
-            };
-            let put = tallies[d].min(coin_cap(d) as u64) as u32;
-            container[free] = ItemSlot {
-                kind: COIN_TYPES[d],
-                name: crate::registry::name(COIN_TYPES[d]),
-                count: put,
-                prefix: 0,
-            };
-            tallies[d] -= put as u64;
+    // Stage A (`:1090-1114`): a slot that held a coin gets ITS OWN tier back
+    // in the same index (capped at the tier's maxStack); it then leaves
+    // `list2` regardless (`:1113`).
+    for l in 0..chest_len {
+        if denom[l] < 0 || container[l].kind != 0 {
+            continue; // `:1092`
         }
-    }
-    // The overflow returns to the player's coin rows (:1090-1208's tail).
-    for d in 0..4 {
-        while tallies[d] > 0 {
-            let row = coins
-                .iter()
-                .position(|sl| sl.count == 0 && !is_favorite(50 + d))
-                .unwrap_or(d.min(3));
-            if coins[row].count > 0 && coins[row].kind != COIN_TYPES[d] {
-                break;
-            }
-            let cap = coin_cap(d).saturating_sub(coins[row].count) as u64;
-            let put = tallies[d].min(cap) as u32;
-            if put == 0 {
-                break;
-            }
-            coins[row] = ItemSlot {
-                kind: COIN_TYPES[d],
-                name: crate::registry::name(COIN_TYPES[d]),
-                count: coins[row].count + put,
-                prefix: 0,
-            };
+        let d = denom[l] as usize;
+        if tallies[d] > 0 {
+            let put = tallies[d].min(coin_cap(d) as u64) as u32;
+            container[l] = coin_slot(d, put); // `:1100-1106`
             tallies[d] -= put as u64;
+            denom[l] = -1; // `:1107`
+        }
+        free_slots.retain(|&x| x != l); // `:1113`
+    }
+    // Stage B (`:1115-1147`): a still-empty coin-origin slot takes the
+    // largest tier that still has coins — one stack per slot.
+    for m in 0..chest_len {
+        if denom[m] < 0 || container[m].kind != 0 {
+            continue; // `:1117`
+        }
+        let mut d: i32 = 3;
+        while d >= 0 {
+            let di = d as usize;
+            if tallies[di] > 0 {
+                let put = tallies[di].min(coin_cap(di) as u64) as u32;
+                container[m] = coin_slot(di, put); // `:1127-1133`
+                tallies[di] -= put as u64;
+                denom[m] = -1; // `:1134`
+                break;
+            }
+            if tallies[di] == 0 {
+                d -= 1; // `:1137-1140`
+            }
+        }
+        free_slots.retain(|&x| x != m); // `:1146`
+    }
+    // Stage C (`:1148-1175`): each remaining free slot drains one stack,
+    // largest tier first; the slot is consumed either way (`:1174`).
+    while !free_slots.is_empty() {
+        let idx = free_slots[0];
+        let mut d: i32 = 3;
+        while d >= 0 {
+            let di = d as usize;
+            if tallies[di] > 0 {
+                let put = tallies[di].min(coin_cap(di) as u64) as u32;
+                container[idx] = coin_slot(di, put); // `:1156-1162`
+                tallies[di] -= put as u64;
+                break;
+            }
+            if tallies[di] == 0 {
+                d -= 1; // `:1165-1168`
+            }
+        }
+        free_slots.remove(0);
+    }
+    // The overflow tail (`:1176-1196`): platinum-first into the exact pInv
+    // slots the pull drained.
+    let mut d: i32 = 3;
+    while d >= 0 {
+        let Some(&idx) = pulled.first() else {
+            break; // `:1177` — `list.Count > 0`
+        };
+        let di = d as usize;
+        if tallies[di] > 0 {
+            let put = tallies[di].min(coin_cap(di) as u64) as u32;
+            {
+                let mut slots = crate::item::carry_slots_mut(inventory, coins, None);
+                if let Some(slot) = slots.get_mut(idx) {
+                    **slot = coin_slot(di, put); // `:1182-1187`
+                }
+            }
+            tallies[di] -= put as u64;
             pulled_player_coins = false; // `:1189` — overflow returned
+            pulled.remove(0); // `:1190`
+        }
+        if tallies[di] == 0 {
+            d -= 1; // `:1192-1195`
         }
     }
     if pulled_player_coins {
@@ -615,57 +690,14 @@ pub(crate) fn quick_stack(
     }
 }
 
-/// `Item.OnlyNeedOneInInventory` (`Item.cs:1176-1192`): the override set
-/// (`ItemID.Sets.OnlyNeedOneInInventoryOverride`, `ItemID.cs:1387-1444`) —
-/// 22 `true` rows (the mana stars 1522-1527, the boss/event summon items
-/// 3643/3103/3104/856/1299/4346/5391/4767/5453/5309/5454/5323/5455/6190/6195,
-/// the shadow key 329) and 6 `false` rows (the buckets 205-207/1128, the
-/// Guide Voodoo Doll 267, the Actuator 849); else `!consumable &&
-/// (useStyle != 0 || CanBeEquipped())`. `CanBeEquipped`
-/// (`Item.cs:1158-1174`) reads the armor/accessory/mount slots; the
-/// `shoot`-hook and pet-buff arms have no port fields (`ItemDef` carries no
-/// `shoot` id / vanity-light pet sets) — a cited inert slice. The Restock
-/// demand gate's reader (`ChestUI.cs:908`).
+/// `Item.OnlyNeedOneInInventory` (`Item.cs:1176-1192`): the canonical port
+/// (the override table `ItemID.cs:1387-1445` plus `!consumable &&
+/// (useStyle != 0 || CanBeEquipped())`, hook and pet arms included) lives in
+/// `item.rs` ([`crate::item::only_need_one_in_inventory`]); this wrapper
+/// keeps the `bank::` path the Restock demand gate (`ChestUI.cs:908`) and
+/// `app::journey_clicks` already read.
 pub(crate) fn only_need_one_in_inventory(kind: u16) -> bool {
-    if matches!(
-        kind,
-        1522 | 1523
-            | 1524
-            | 1525
-            | 1526
-            | 1527
-            | 3643
-            | 3103
-            | 3104
-            | 856
-            | 1299
-            | 329
-            | 4346
-            | 5391
-            | 4767
-            | 5453
-            | 5309
-            | 5454
-            | 5323
-            | 5455
-            | 6190
-            | 6195
-    ) {
-        return true;
-    }
-    if matches!(kind, 205 | 206 | 207 | 1128 | 267 | 849) {
-        return false; // the `false` override rows
-    }
-    let Some(d) = crate::registry::get(kind) else {
-        return false;
-    };
-    if d.consumable {
-        return false;
-    }
-    if d.use_style != 0 {
-        return true;
-    }
-    d.head_slot >= 0 || d.body_slot >= 0 || d.leg_slot >= 0 || d.accessory || d.mount_type >= 0
+    crate::item::only_need_one_in_inventory(kind)
 }
 
 /// `ChestUI.Restock` (:871-995): the container -> the player. The demand =

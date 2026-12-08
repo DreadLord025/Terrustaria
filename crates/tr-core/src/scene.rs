@@ -93,11 +93,12 @@ pub struct SceneMetrics {
     pub mushroom_tile_count: i32,
     /// `metrics.UndergroundForShimmering` (`SceneMetrics.cs:704`).
     pub underground_for_shimmering: bool,
-    /// `metrics.ZoneShimmer` (`SceneMetrics.cs:705`; the dungeon gate is not
-    /// ported — no dungeon zone system yet).
+    /// `metrics.ZoneShimmer` (`SceneMetrics.cs:705`; the `!ZoneDungeon` term
+    /// rides [`Self::zone_dungeon`]).
     pub zone_shimmer: bool,
-    /// `metrics.PerspectivePlayer.shimmering` via `AddPlayerEffects`
-    /// (`SceneMetrics.cs:747+`): the local player stands in shimmer liquid.
+    /// `metrics.PerspectivePlayer.shimmering` read by `SceneState`'s shimmer
+    /// visuals (`SceneState.cs:285`): buff 353's absorbed-shimmer state, not
+    /// the raw `shimmerWet` pool contact.
     pub player_shimmering: bool,
     // — the M2-BUFF-5 auras (`SceneMetrics.ScanTiles`, `:378-409`) —
     /// `HasCampfire`: a `Campfires` tile (215) with `frameY < 36` (the lit
@@ -916,9 +917,9 @@ impl SceneMetrics {
     /// is `Main.maxTilesX`; `raining` is `Main.raining`; `sandstorm_happening`
     /// is `Sandstorm.Happening`. The depth flags the heat/water filters read
     /// (`ZoneOverworldHeight`, …) derive straight from `tile_center` in the
-    /// phase-3 driver. The `drunkWorld` dungeon override (`:683-686`) and the
-    /// remix atmospherics override (`:699-701`) belong to seeds the port does
-    /// not generate.
+    /// phase-3 driver. The `drunkWorld` dungeon override (`:683-685`) is applied
+    /// by the scan driver before this call (`scene_scan::scan_scene_full`); the
+    /// remix atmospherics override (`:699-701`) is not ported.
     pub fn calculate_zones(
         &mut self,
         world_surface: f64,
@@ -1037,7 +1038,222 @@ impl SceneMetrics {
                 || wall == 223)
             && !HOUSE_WALLS.contains(&wall);
     }
+
+    /// `CalculateZones`' dual-dungeons tail (`SceneMetrics.cs:709-724`): on a
+    /// `Main.dualDungeonsSeed` world, below the surface and not in the
+    /// underworld, the vanilla downward walk re-picks the zone set from the
+    /// scan column (`NPCSpawningFlagsForDualDungeons.cs`). The walk touches no
+    /// RNG.
+    pub fn apply_dual_dungeon_zones(&mut self, world: &World) {
+        if !world
+            .micro_seeds
+            .contains(crate::seeds::MicroSeedFlags::DUAL_DUNGEONS)
+            || !self.below_surface
+            || self.zone_underworld_height
+        {
+            return;
+        }
+        let (x, y) = self.tile_center;
+        let mut flags = DualDungeonZoneFlags::default();
+        // `:712`: `for (i = 0; i < 300 && (!CanScan || !ScanZonesFor); i++)`.
+        // `CanScan` short-circuits `ScanZonesFor`, so the row only scans when
+        // its first cell is a solid, non-boulder, non-plate tile.
+        let mut i = 0;
+        while i < 300 {
+            let row = y + i;
+            if dual_dungeon_can_scan(world, x, row)
+                && dual_dungeon_scan_zones(&mut flags, world, x, row)
+            {
+                break;
+            }
+            i += 1;
+        }
+        let wall = world.tile(x, y).map(|t| t.wall).unwrap_or(0);
+        // `:715`: `ZoneDungeon = f.ZoneDungeon && Main.wallDungeon[wall]`.
+        self.zone_dungeon = flags.zone_dungeon && is_dungeon_wall(wall);
+        self.zone_snow = flags.zone_snow;
+        self.zone_glowshroom = flags.zone_glowshroom;
+        self.zone_corrupt = flags.zone_corrupt;
+        self.zone_crimson = flags.zone_crimson;
+        self.zone_jungle = flags.zone_jungle;
+        self.zone_hallow = flags.zone_hallow;
+        self.zone_lihzhard_temple = flags.zone_lihzhard_temple;
+        // `:723`: the desert wall triple gate + no house wall.
+        self.zone_underground_desert = flags.zone_underground_desert
+            && (SANDSTONE_WALLS.contains(&wall)
+                || HARDENED_SAND_WALLS.contains(&wall)
+                || wall == 223)
+            && !HOUSE_WALLS.contains(&wall);
+    }
 }
+
+/// `NPCSpawningFlagsForDualDungeons`'s nine flags (`:6-24`).
+#[derive(Clone, Copy, Debug, Default)]
+struct DualDungeonZoneFlags {
+    zone_dungeon: bool,
+    zone_snow: bool,
+    zone_glowshroom: bool,
+    zone_corrupt: bool,
+    zone_crimson: bool,
+    zone_jungle: bool,
+    zone_hallow: bool,
+    zone_lihzhard_temple: bool,
+    zone_underground_desert: bool,
+}
+
+/// `NPCSpawningFlagsForDualDungeons.CanScan` (`:26-42`): `WorldGen.SolidTile3`
+/// and the boulder / plate / dart / dummy rejects.
+fn dual_dungeon_can_scan(world: &World, x: i32, y: i32) -> bool {
+    if !crate::stray::solid_tile3(world, x, y) {
+        return false;
+    }
+    let Some(tile) = world.tile(x, y) else {
+        return false;
+    };
+    let kind = tile.kind;
+    // `:33`: `TileID.Sets.Boulders[type]`.
+    if crate::tiledata::SET_BOULDERS.has(kind) {
+        return false;
+    }
+    // `:37`: plate 48, dart trap 137, target dummy 232.
+    !matches!(kind, 48 | 137 | 232)
+}
+
+/// `NPCSpawningFlagsForDualDungeons.ScanZonesFor` (`:44-213`): the tile-type
+/// switch plus the wall-gated arms. Returns whether the row hit a zone.
+fn dual_dungeon_scan_zones(
+    f: &mut DualDungeonZoneFlags,
+    world: &World,
+    x: i32,
+    y: i32,
+) -> bool {
+    let Some(tile) = world.tile(x, y) else {
+        return false;
+    };
+    let kind = tile.kind;
+    // `:47`: `Framing.GetTileSafely(x, y - 1).wall`.
+    let wall = world.tile(x, y - 1).map(|t| t.wall).unwrap_or(0);
+    let mut result = false;
+    match kind {
+        // `:51-62`.
+        109 | 110 | 113 | 116 | 117 | 118 | 164 | 385 | 402 | 403 | 492 => {
+            f.zone_hallow = true;
+            result = true;
+        }
+        // `:65-73`.
+        147 | 148 | 161 | 162 | 206 | 224 => {
+            f.zone_snow = true;
+            result = true;
+        }
+        // `:74-83`.
+        60 | 61 | 62 | 74 | 225 | 383 | 384 => {
+            f.zone_jungle = true;
+            result = true;
+        }
+        // `:84-91`: jungle grass floor + a dual-dungeons jungle wall.
+        59 | 120 => {
+            if wall > 0 && DUAL_DUNGEONS_JUNGLE_WALLS.contains(&wall) {
+                f.zone_jungle = true;
+                result = true;
+            }
+        }
+        // `:92-98`: stone / dungeon brick only count behind the cavern wall.
+        1 | 38 => {
+            if wall > 0 && wall == CAVERN_BRICK_WALL {
+                result = true;
+            }
+        }
+        // `:99-101`.
+        191 => result = true,
+        // `:102-113`.
+        23 | 24 | 25 | 32 | 112 | 398 | 400 | 474 | 661 => {
+            f.zone_corrupt = true;
+            result = true;
+        }
+        // `:114-117`: `ZoneSnow = (ZoneCorrupt = true)`.
+        163 => {
+            f.zone_corrupt = true;
+            f.zone_snow = true;
+            result = true;
+        }
+        // `:118-121`: `ZoneSnow = (ZoneCrimson = true)`.
+        200 => {
+            f.zone_crimson = true;
+            f.zone_snow = true;
+            result = true;
+        }
+        // `:122-133`.
+        195 | 199 | 201 | 203 | 234 | 352 | 399 | 401 | 662 => {
+            f.zone_crimson = true;
+            result = true;
+        }
+        // `:134-145`: dungeon brick — the flag only when below the rock layer.
+        41 | 43 | 44 | 481 | 482 | 483 => {
+            if (y as f64) > world.rock_layer {
+                f.zone_dungeon = true;
+            }
+            result = true;
+        }
+        // `:146-149`.
+        226 => {
+            f.zone_lihzhard_temple = true;
+            result = true;
+        }
+        // `:150-156`.
+        70 | 71 | 72 | 528 => {
+            f.zone_glowshroom = true;
+            result = true;
+        }
+        _ => {}
+    }
+    // `:158-174`: the cracked-brick / brick floor arms (tile 123).
+    if kind == 123 && wall > 0 {
+        if wall == CAVERN_BRICK_WALL {
+            result = true;
+        } else if DUAL_DUNGEONS_JUNGLE_WALLS.contains(&wall) {
+            f.zone_jungle = true;
+            result = true;
+        } else if wall == TEMPLE_BRICK_WALL {
+            f.zone_lihzhard_temple = true;
+            result = true;
+        }
+    }
+    // `:175-211`: the second switch, the ebonstone/stone wall pairs and the
+    // desert sand behind a conversion wall.
+    match kind {
+        22 | 140 => {
+            if matches!(wall, 69 | 217 | 220 | 3 | 233) {
+                f.zone_corrupt = true;
+                result = true;
+            }
+        }
+        204 | 347 => {
+            if matches!(wall, 81 | 218 | 221 | 83 | 77) {
+                f.zone_crimson = true;
+                result = true;
+            }
+        }
+        53 | 112 | 116 | 234 | 396 | 397 | 398 | 399 | 400 | 401 | 402 | 403 => {
+            if HARDENED_SAND_WALLS.contains(&wall)
+                || SANDSTONE_WALLS.contains(&wall)
+                || wall == 223
+            {
+                f.zone_underground_desert = true;
+                result = true;
+            }
+        }
+        _ => {}
+    }
+    result
+}
+
+/// `DungeonGenerationStyles.Cavern.BrickWallType` (`DungeonGenerationStyles.cs:313`).
+const CAVERN_BRICK_WALL: u16 = 349;
+/// `DungeonGenerationStyles.Temple.BrickWallType` (`:765`).
+const TEMPLE_BRICK_WALL: u16 = 87;
+/// `WallID.Sets.DualDungeonsJungleBiomeWalls` (`WallID.cs:87`):
+/// `CreateBoolSet(64, 204, 205, 206, 207, 15)`.
+const DUAL_DUNGEONS_JUNGLE_WALLS: [u16; 6] = [64, 204, 205, 206, 207, 15];
 
 /// `Main.wallHouse` (`Main.cs:9741-9782`): the house walls — the
 /// underground-desert zone refuses them.
