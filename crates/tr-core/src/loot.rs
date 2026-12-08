@@ -845,15 +845,16 @@ impl ItemDropRule for CommonDrop {
         // `CommonDrop.TryDroppingItem`: the stack range is inclusive of the
         // maximum (`Next(min, max + 1)`). The luck variants swap the scaled
         // luck for 0 (NotScalingWithLuck) or for its bad side only
-        // (ScalingWithOnlyBadLuck).
-        let luck = if !self.uses_luck {
-            0.0
+        // (ScalingWithOnlyBadLuck, `CommonDropScalingWithOnlyBadLuck.cs:17`,
+        // which calls `RollOnlyBadLuck`, not `RollLuck`).
+        let roll = if !self.uses_luck {
+            info.rng.next_range(0, self.chance_denominator)
         } else if self.bad_luck_only {
-            info.luck.min(0.0)
+            roll_only_bad_luck(info.rng, info.luck, self.chance_denominator)
         } else {
-            info.luck
+            roll_luck(info.rng, info.luck, self.chance_denominator)
         };
-        if roll_luck(info.rng, luck, self.chance_denominator) < self.chance_numerator {
+        if roll < self.chance_numerator {
             let stack = info.rng.next_range(self.amount_min, self.amount_max + 1);
             out.push(drop_request(self.item, stack, false));
             DropAttemptResult {
@@ -934,15 +935,15 @@ impl ItemDropRule for CommonDropWithRerolls {
         }
     }
 
-    /// `CommonDropWithRerolls.ReportDroprates` (`CommonDropWithRerolls.cs:…`):
-    /// the chance of at least one success across the rerolls —
-    /// `1 - (1 - numerator/denominator)^rerolls`.
+    /// `CommonDropWithRerolls.ReportDroprates` (`CommonDropWithRerolls.cs:38-44`):
+    /// the chance of at least one success across `timesToRoll = rerolls + 1`
+    /// rolls — `1 - (1 - numerator/denominator)^(rerolls + 1)`.
     fn report_droprates(&self, drops: &mut Vec<DropRateInfo>, feed: &DropRateInfoChainFeed) {
         // The port's `CommonDropWithRerolls` carries no numerator (the C#'s
         // derived rule has `chanceNumerator = 1`).
         let num = 1.0 - 1.0 / self.chance_denominator as f32;
         let mut num2 = 1.0f32;
-        for _ in 0..self.rerolls {
+        for _ in 0..(self.rerolls + 1) {
             num2 *= num;
         }
         let num3 = 1.0 - num2;
@@ -991,7 +992,14 @@ impl ItemDropRule for OneFromOptionsDrop {
         info: &mut DropAttemptInfo,
         out: &mut Vec<DropRequest>,
     ) -> DropAttemptResult {
-        if roll_luck(info.rng, info.luck, self.chance_denominator) < self.chance_numerator {
+        // `OneFromOptionsNotScaledWithLuckDropRule.cs:30` draws a plain
+        // `Next(chanceDenominator)` — no luck float, no scaled range.
+        let roll = if self.uses_luck {
+            roll_luck(info.rng, info.luck, self.chance_denominator)
+        } else {
+            info.rng.next_range(0, self.chance_denominator)
+        };
+        if roll < self.chance_numerator {
             let pick = info.rng.next_range(0, self.options.len() as i32);
             if let Some(item) = self.options.get(pick as usize) {
                 out.push(drop_request(*item, 1, false));
@@ -1072,14 +1080,11 @@ impl ItemDropRule for ItemDropWithCondition {
         info: &mut DropAttemptInfo,
         out: &mut Vec<DropRequest>,
     ) -> DropAttemptResult {
-        // `ItemDropWithConditionRule.TryDroppingItem`: the condition failing
-        // inside the attempt reports `DoesntFillConditions` so
-        // `OnFailedConditions` chains fire.
-        if !self.condition.can_drop(info) {
-            return DropAttemptResult {
-                state: DropResultState::DoesntFillConditions,
-            };
-        }
+        // `ItemDropWithConditionRule.TryDroppingItem` inherits
+        // `CommonDrop.TryDroppingItem` (`CommonDrop.cs:34-48`) and does NOT
+        // re-check the condition — the resolver already ran `CanDrop` once
+        // (`ItemDropResolver.cs:25-35`). Re-checking here would roll the
+        // condition's RNG twice (e.g. the moon trophy gates).
         if roll_luck(info.rng, info.luck, self.chance_denominator) < self.chance_numerator {
             let stack = info.rng.next_range(self.amount_min, self.amount_max + 1);
             out.push(drop_request(self.item, stack, false));
@@ -2098,8 +2103,10 @@ impl ItemDropRule for DropPerPlayerOnThePlayer {
         // (`CommonCode.cs:45/:51` — NOT RollLuck), and the CommonCode
         // tail zeroes `npc.value` unconditionally (`CommonCode.cs:55`).
         let stack = info.rng.next_range(self.amount_min, self.amount_max + 1);
+        let mut hit = false;
         for _ in 0..info.active_players {
             if info.rng.next_range(0, self.chance_denominator.max(1)) < 1 {
+                hit = true;
                 out.push(DropRequest {
                     item: self.item,
                     stack,
@@ -2107,6 +2114,19 @@ impl ItemDropRule for DropPerPlayerOnThePlayer {
                     resets_money: true,
                 });
             }
+        }
+        // `CommonCode.cs:55` zeroes `npc.value` on the unconditional tail,
+        // even when every gate missed. The caller only sees the requests, so
+        // signal the side effect with an item-less request (`item = 0` is
+        // skipped by the drop loop, exactly like `DropItemFromNPC`'s
+        // `itemId > 0` guard).
+        if !hit {
+            out.push(DropRequest {
+                item: 0,
+                stack: 0,
+                scattered: false,
+                resets_money: true,
+            });
         }
         DropAttemptResult {
             state: DropResultState::Success,
