@@ -60,6 +60,11 @@ const OUR_FAVORITE_COLOR: [f32; 4] = [1.0, 231.0 / 255.0, 69.0 / 255.0, 1.0];
 /// derives from `TextureAssets.InventoryBack.Width()` (`ChestUI.cs:382`; the
 /// `52.0` fallback is `ui/slot.rs`'s `SLOT_FALLBACK_PX` precedent).
 const CELL_PX: f32 = 52.0;
+/// The built-in bitmap font's per-glyph advance (px): the `8` in `SpriteRenderer::new(…, 8, …)`
+/// (`app/loop.rs:353`) and `atlas.rs::font_sheet`'s 8-px glyph. The draw fallback
+/// (`SpriteRenderer::text_width`) multiplies the char count by this — the hit test must match
+/// (`ChestUI.cs:230` measures once and uses it for both).
+const BITMAP_GLYPH_PX: f32 = 8.0;
 /// `Main.cs:67274`: `Main.inventoryBack = new Color(220, 220, 220, 220)` — the
 /// slot background tint (`ItemSlot.cs`'s `color2` default). Shared with the
 /// inventory panel (`ui/inventory.rs` `INVENTORY_BACK`).
@@ -469,9 +474,13 @@ pub(crate) fn display_rectangle() -> [f32; 4] {
 /// cursor, `None` off-grid. The C# tests the drawn (truncated) cells, unlike
 /// the inventory panel's untruncated math (`app/clicks.rs:24-34`).
 pub(crate) fn slot_at(mouse: Vec2, scroll_row: i32) -> Option<usize> {
+    // `ChestUI.cs:368-370`: the C# clamps `StartingRowForDrawing` to `0..=…` in
+    // `DrawSlots` before `ItemSlot.Handle`; a negative row here would wrap to a
+    // huge `usize` and silently disable the whole grid.
+    let scroll_row = scroll_row.max(0) as usize;
     for i in 0..COLS {
         for j in 0..VISIBLE_ROWS {
-            let abs = i + j * COLS + scroll_row as usize * COLS;
+            let abs = i + j * COLS + scroll_row * COLS;
             if abs >= DEFAULT_MAX_ITEMS as usize {
                 continue;
             }
@@ -583,7 +592,9 @@ fn font_height(lookups: &assets::Lookups) -> f32 {
 fn button_text_width(lookups: &assets::Lookups, label: &str) -> f32 {
     match lookups.ui_font.as_ref() {
         Some(f) => text::font_width(f, label, 1.0),
-        None => 6.0 * label.chars().count() as f32,
+        // `ChestUI.cs:230`: the same measure feeds the rect and the draw; the
+        // bitmap-font fallback's advance is [`BITMAP_GLYPH_PX`], not a guess.
+        None => BITMAP_GLYPH_PX * label.chars().count() as f32,
     }
 }
 
