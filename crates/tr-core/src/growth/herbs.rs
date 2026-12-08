@@ -31,8 +31,9 @@ fn alch_gate_modulus(world: &World) -> i32 {
 /// `WorldGen.PlantAlch` (`WorldGen.cs:45901-45938`): the in-game herb-seed
 /// sprinkle behind `UpdateWorld`'s gate (`:71570-71573`). The worldgen copy
 /// (`worldgen/surface.rs::plant_alch`) rides the pass `Rng`; this is the
-/// runtime `genRand` twin. The remix world arm (`Main.remixWorld`) is a
-/// secret seed the port does not generate — the classic depth ladder only.
+/// runtime `genRand` twin. A remix world (`Main.remixWorld` ≈
+/// `SeedFlags::REMIX`) takes the single full-height y draw (`Next(20,
+/// maxTilesY - 20)`) instead of the classic depth ladder.
 pub fn plant_alch(world: &mut World, rng: &mut UnifiedRandom) {
     // The C# `Next(20, maxTilesX - 20)` throws on a sub-vanilla world; skip
     // the attempt before any draw (the worldgen-copy convention).
@@ -41,10 +42,14 @@ pub fn plant_alch(world: &mut World, rng: &mut UnifiedRandom) {
     }
     // `:45903` — the column.
     let x = rng.next_range(20, world.width - 20);
-    // `:45905` — the classic depth ladder: `Next(40)==0` → the deep band,
-    // else `Next(10)!=0` → the surface band, else anywhere.
+    // `:45905` — the depth pick: a remix world draws one full-height y; the
+    // classic world runs the ladder (`Next(40)==0` → the deep band, else
+    // `Next(10)!=0` → the surface band, else anywhere).
     let hi = world.height - 20;
-    let mut y = if rng.next_max(40) == 0 {
+    let remix = world.seeds.contains(crate::seeds::SeedFlags::REMIX);
+    let mut y = if remix {
+        rng.next_range(20, hi)
+    } else if rng.next_max(40) == 0 {
         let lo = ((world.rock_layer + world.height as f64) / 2.0) as i32;
         if hi <= lo {
             return;
