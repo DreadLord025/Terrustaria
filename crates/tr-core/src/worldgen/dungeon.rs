@@ -496,6 +496,17 @@ fn change_tile_type(t: &mut Tile, kind: u16, reset: bool) {
     t.flags &= !FLAG_HALF_BRICK;
 }
 
+/// `Tile.ClearSlope` (`Tile.cs:130-134`): `slope(0)` **and**
+/// `halfBrick(false)`. `Clear(TileDataType.Slope)` at the door/platform
+/// writes is this, not a bare `set_slope(0)` — a half-brick cell must lose
+/// its flag (`DungeonGlobalDoors.cs:170,232,276,352,359`;
+/// `DungeonGlobalPlatforms.cs:165,178`).
+#[inline]
+fn clear_slope(t: &mut Tile) {
+    t.set_slope(0);
+    t.flags &= !FLAG_HALF_BRICK;
+}
+
 /// `DungeonUtils.ChangeWallType` (`DungeonUtils.cs:1592-1603`).
 fn change_wall_type(t: &mut Tile, wall: u16, reset: bool) {
     if reset {
@@ -689,10 +700,24 @@ fn generate_hall(
         r,
         super::dungeon_room_content::CRACKED_BRICK_CHANCE,
     );
-    // `:90-103` — the wide-short variant (ForceHorizontal/errorWorld off).
+    // `:90-103` — the wide-short variant (ForceHorizontal off).
     if r.next(5) == 0 {
         width *= 2;
         num3 /= 2;
+    }
+    // `:95-102` — `SecretSeed.errorWorld`: two independent `Next(2)` draws,
+    // doubling the width then the step count. They sit AFTER the `Next(5)`
+    // variant, so skipping them shifted every later hall draw.
+    let error_world = world
+        .micro_seeds
+        .contains(crate::seeds::MicroSeedFlags::ERROR_WORLD);
+    if error_world {
+        if r.next(2) == 0 {
+            width *= 2;
+        }
+        if r.next(2) == 0 {
+            num3 *= 2;
+        }
     }
     // `:113-114`.
     let steps_saved = num3;
@@ -900,8 +925,14 @@ fn generate_hall(
         vy < world.rock_layer + 100.0
     };
     let half = (world.width / 2) as f64;
-    let flag14 = vx < half && vx > world.width as f64 * 0.25;
-    let flag15 = vx > half && vx < world.width as f64 * 0.75;
+    // `:383-387` — `SecretSeed.errorWorld` narrows the region bands to 0.4/0.6.
+    let (band_lo, band_hi) = if error_world {
+        (0.4, 0.6)
+    } else {
+        (0.25, 0.75)
+    };
+    let flag14 = vx < half && vx > world.width as f64 * band_lo;
+    let flag15 = vx > half && vx < world.width as f64 * band_hi;
     // `:395-548` — the world-bound / region override.
     if vx > (world.width - 200) as f64 {
         num2 = -1;
@@ -1723,7 +1754,7 @@ fn place_doors(
             }
             {
                 let t = tile_mut_at(world, num16, num19);
-                t.set_slope(0);
+                clear_slope(t);
                 t.kind = brick;
                 t.flags |= FLAG_ACTIVE;
             }
@@ -1751,7 +1782,7 @@ fn place_doors(
             for num21 in (num20 + 1..=start).rev() {
                 if flag3 && in_world(world, num16, num21, 0) {
                     let t = tile_mut_at(world, num16, num21);
-                    t.set_slope(0);
+                    clear_slope(t);
                     t.kind = brick;
                     t.flags |= FLAG_ACTIVE;
                 }
@@ -1780,7 +1811,7 @@ fn place_doors(
                 if flag3 && in_world(world, num16, num22, 0) {
                     let t = tile_mut_at(world, num16, num22);
                     t.flags |= FLAG_ACTIVE;
-                    t.set_slope(0);
+                    clear_slope(t);
                     t.kind = brick;
                 }
                 for dx in [1i32, 2] {
@@ -1813,7 +1844,7 @@ fn place_doors(
                 let t = tile_mut_at(world, num16 + dx, num17);
                 t.flags |= FLAG_ACTIVE;
                 t.kind = brick;
-                t.set_slope(0);
+                clear_slope(t);
             }
         }
     }
@@ -1907,7 +1938,7 @@ fn place_platforms(world: &mut World, platforms: &[DungeonPlatformRecord], platf
             let t = tile_mut_at(world, num12, num13);
             t.flags |= FLAG_ACTIVE;
             t.kind = 19;
-            t.set_slope(0);
+            clear_slope(t);
             t.frame_y = (18 * num) as i16;
             if world.frame_important.len() > 19 {
                 world.frame_important[19] = true;
@@ -1921,7 +1952,7 @@ fn place_platforms(world: &mut World, platforms: &[DungeonPlatformRecord], platf
             let t = tile_mut_at(world, num14, num13);
             t.flags |= FLAG_ACTIVE;
             t.kind = 19;
-            t.set_slope(0);
+            clear_slope(t);
             t.frame_y = (18 * num) as i16;
             if world.frame_important.len() > 19 {
                 world.frame_important[19] = true;
@@ -1945,13 +1976,14 @@ impl DungeonLootCycle {
         Self { style: 0 }
     }
 
-    fn take(&mut self, y: i32, world_surface: f64) -> (u16, i32) {
+    fn take(&mut self, y: i32, world_surface: f64, remix: bool) -> (u16, i32) {
         if self.style >= 8 {
             self.style = 0;
         }
         let (mut item, mut chest_style) = match self.style {
             1 => (156, 2),
-            2 => (157, 2),
+            // `WorldGen.cs:35816-35824`: remix worlds get 2623, not 157.
+            2 => (if remix { 2623 } else { 157 }, 2),
             3 => (163, 2),
             4 => (113, 2),
             5 => (3317, 2),
@@ -2028,7 +2060,8 @@ fn generate_regular_chest(
     if !can_generate_feature_area(world, fp, x, y, 1) {
         return false;
     }
-    let (item, style) = loot.take(y, world.world_surface);
+    let remix = world.seeds.contains(crate::seeds::SeedFlags::REMIX);
+    let (item, style) = loot.take(y, world.world_surface, remix);
     let flags = chest_flags(world);
     let placed = with_pass_rng(r, |pr| {
         super::buried_chest::add_buried_chest(
@@ -2247,6 +2280,24 @@ fn accumulated_dungeon_bounds(
         wall,
         cracked,
     })
+}
+
+/// `data.dungeonBounds.Inflate(25)` (`DungeonCrawler.cs:493`), clamped to the
+/// world: the box the Lights/Traps/Furniture/Paintings/Banners/LateDual passes
+/// sample.
+fn inflate_bounds(
+    fp: super::dungeon_features::DungeonFootprint,
+    width: i32,
+    height: i32,
+) -> super::dungeon_features::DungeonFootprint {
+    super::dungeon_features::DungeonFootprint {
+        left: (fp.left - 25).max(0),
+        right: (fp.right + 25).min(width - 1),
+        top: (fp.top - 25).max(0),
+        bottom: (fp.bottom + 25).min(height - 1),
+        wall: fp.wall,
+        cracked: fp.cracked,
+    }
 }
 
 /// The full `MakeDungeon` + the pregen setup pass over the port's world: the
@@ -2497,18 +2548,22 @@ pub fn generate_dungeon(world: &mut World, x0: i32, surface_y: i32, r: &mut Hall
         anchor_x + 4,
         anchor_y + 30,
     ));
+    // The feature tail (`:477-505`). The doors/platforms passes are driven by
+    // the room/hall records (`DungeonCrawler.cs:459-475`), and C# runs them
+    // from those records even when the accumulated bounds are empty, so they
+    // are NOT behind the `fp` guard (B15).
+    let good_world = world
+        .seeds
+        .contains(crate::seeds::SeedFlags::FOR_THE_WORTHY);
+    let drunk = world.seeds.contains(crate::seeds::SeedFlags::DRUNK);
+    let no_surface = world
+        .micro_seeds
+        .contains(crate::seeds::MicroSeedFlags::NO_SURFACE);
+    // `:477` — EarlyDual: the dual-only pass is a no-op on a classic
+    // world (`DungeonGlobalEarlyDualDungeonFeatures` gates every arm on
+    // `DungeonType.DualDungeon`).
+    // `:479` — Spikes.
     if let Some(fp) = fp {
-        let good_world = world
-            .seeds
-            .contains(crate::seeds::SeedFlags::FOR_THE_WORTHY);
-        let drunk = world.seeds.contains(crate::seeds::SeedFlags::DRUNK);
-        let no_surface = world
-            .micro_seeds
-            .contains(crate::seeds::MicroSeedFlags::NO_SURFACE);
-        // `:477` — EarlyDual: the dual-only pass is a no-op on a classic
-        // world (`DungeonGlobalEarlyDualDungeonFeatures` gates every arm on
-        // `DungeonType.DualDungeon`).
-        // `:479` — Spikes.
         super::dungeon_features::place_spikes(
             world,
             &fp,
@@ -2520,15 +2575,17 @@ pub fn generate_dungeon(world: &mut World, x0: i32, surface_y: i32, r: &mut Hall
             gen_y,
             r,
         );
-        // `:481` — Doors.
-        place_doors(
-            world,
-            &doors,
-            scroll_order_door_style(color),
-            brick,
-            wall,
-            r,
-        );
+    }
+    // `:481` — Doors.
+    place_doors(
+        world,
+        &doors,
+        scroll_order_door_style(color),
+        brick,
+        wall,
+        r,
+    );
+    if let Some(fp) = fp {
         // `:483` — Wall variants.
         super::dungeon_features::wall_variants(
             world,
@@ -2538,8 +2595,10 @@ pub fn generate_dungeon(world: &mut World, x0: i32, surface_y: i32, r: &mut Hall
             world.world_surface,
             r,
         );
-        // `:485` — Platforms.
-        place_platforms(world, &platforms, colour_platform_style(color), r);
+    }
+    // `:485` — Platforms.
+    place_platforms(world, &platforms, colour_platform_style(color), r);
+    if let Some(fp) = fp {
         // `:487` — Biome chests.
         place_biome_chests(world, &fp, entrance, r);
         // `:489` — Bookshelves (the `dungeon_room_content` port).
@@ -2594,14 +2653,7 @@ pub fn generate_dungeon(world: &mut World, x0: i32, surface_y: i32, r: &mut Hall
         place_basic_chests(world, &fp, &rooms, r);
         // `:493` — `data.dungeonBounds.Inflate(25)` before Lights/Traps/
         // Ground/Paintings/Banners; those passes sample the inflated box.
-        let fp_light = super::dungeon_features::DungeonFootprint {
-            left: (fp.left - 25).max(0),
-            right: (fp.right + 25).min(world.width - 1),
-            top: (fp.top - 25).max(0),
-            bottom: (fp.bottom + 25).min(world.height - 1),
-            wall: fp.wall,
-            cracked: fp.cracked,
-        };
+        let fp_light = inflate_bounds(fp, world.width, world.height);
         // `:495` — Lights.
         super::dungeon_features::place_lights(world, &fp_light, entrance, &styles, 1.0, r);
         // `:497` — Traps.
@@ -2657,11 +2709,38 @@ pub fn generate_dungeon(world: &mut World, x0: i32, surface_y: i32, r: &mut Hall
             1.0,
             r,
         );
-        // `:505` — LateDual: the style-0 arm is NOT a no-op on a classic
-        // world (`DungeonGlobalLateDualDungeonFeatures.cs:49-69`): it
-        // repairs doors whose bottom row sits on a 94..=105 repainted wall.
-        late_dual_style0_repair(world, &fp_light, r);
     }
+    // `:505` — LateDual: the style-0 arm is NOT a no-op on a classic world
+    // (`DungeonGlobalLateDualDungeonFeatures.cs:49-69`): it repairs doors
+    // whose bottom row sits on a 94..=105 repainted wall. C# scans the
+    // `:493`-inflated `dungeonBounds` and runs it regardless of the crawl's
+    // records; when the walk produced no rooms/halls the bounds still hold
+    // the entrance-hall steps (`LegacyEntranceDungeonHall.cs:146`), so fall
+    // back to that rect (a no-op when no door landed there).
+    let late_dual_bounds = fp.map_or_else(
+        || {
+            let (x0, y0, x1, y1) = entrance_bounds.unwrap_or((
+                anchor_x - 3,
+                anchor_y - 8,
+                anchor_x + 4,
+                anchor_y + 30,
+            ));
+            inflate_bounds(
+                super::dungeon_features::DungeonFootprint {
+                    left: x0,
+                    top: y0,
+                    right: x1,
+                    bottom: y1,
+                    wall,
+                    cracked,
+                },
+                world.width,
+                world.height,
+            )
+        },
+        |fp| inflate_bounds(fp, world.width, world.height),
+    );
+    late_dual_style0_repair(world, &late_dual_bounds, r);
     let _ = setup.entrance_strength_y;
     let _ = setup.entrance_strength_x2;
     let _ = setup.entrance_strength_y2;
@@ -3113,7 +3192,6 @@ mod tests {
         }
     }
 
-    #[test]
     /// `MakeDungeon`'s feature tail: the crawl leaves the rooms bare, then
     /// `DungeonGlobalSpikes` (`DungeonCrawler.cs:477`) fills the floors and
     /// ceilings with spike runs. A world wide enough for the `42 * maxTilesX /
@@ -3146,6 +3224,7 @@ mod tests {
         );
     }
 
+    #[test]
     fn test_dungeon_1_the_pass_carves_the_dungeon_grid() {
         // The crawler from the anchor: brick tiles, dungeon walls and
         // carved air all land inside the world bounds.
