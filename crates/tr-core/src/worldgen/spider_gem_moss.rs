@@ -462,10 +462,9 @@ fn gem_cave(world: &mut World, rng: &mut Rng, x: i32, y: i32) {
 /// `WorldGen.PlaceTight` (`WorldGen.cs:38303-38325`) → the stalactite.
 /// Generic over the pass stream ([`WorldGenRand`]) so the spider cave's
 /// `Rng` and the Stalac pass's `UnifiedRandom` share one port (W4-d106 R4).
-/// The `CheckStalactite` tail (`:38320-38323`) is the caller's responsibility:
-/// the spider pass's landed port skips it (its seats are pre-validated), the
-/// Stalac pass runs it ([`check_stalactite`]) — keeping the spider output
-/// byte-identical.
+/// The `CheckStalactite` tail (`:38320-38323`) runs for every caller; `spiders`
+/// also selects the pass's `Main.tileSolid[379]` window for the support checks
+/// (true only in `Spread.Spider`, `:3748`, where 379 is non-solid, `:17360`).
 ///
 /// KEEP-ONE GRAFTED (research-88 §3.2 / research-96 §3, the g41 stalactite
 /// 6-point FINAL; research-312 §2.1): g41's chain body wins — the validator
@@ -495,7 +494,7 @@ pub(crate) fn place_tight(
     // unsupported sac pops, a mismatched style re-rolls (the chain's only
     // RNG draw, `UpdateStalagtiteStyle` `:38665`).
     if world.tile(x, y).is_some_and(|t| t.active() && t.kind == TILE_STALACTITE) {
-        check_stalactite(world, rng, x, y);
+        check_stalactite_with(world, rng, x, y, !spiders);
     }
 }
 
@@ -638,7 +637,21 @@ fn update_stalagtite_style(world: &mut World, rng: &mut impl super::chest_stock:
 /// `WorldGen.CheckStalactite` (`WorldGen.cs:38996-39175`): the four frameY
 /// arms' support validation. A failed check kills the object's cells whose
 /// kind still matches the original (`destroyObject` kills — no cascade).
+///
+/// The worldgen caller (`PlaceTight`'s tail, `:38320-38323`) passes the pass's
+/// `Main.tileSolid[379]` window through [`check_stalactite_with`]; this wrapper
+/// is the runtime `edit::kill` entry point, where 379 is solid (boot table).
 pub(crate) fn check_stalactite(world: &mut World, rng: &mut impl super::chest_stock::WorldGenRand, x: i32, j: i32) {
+    check_stalactite_with(world, rng, x, j, true);
+}
+
+fn check_stalactite_with(
+    world: &mut World,
+    rng: &mut impl super::chest_stock::WorldGenRand,
+    x: i32,
+    j: i32,
+    bubble_solid: bool,
+) {
     let Some(tile) = world.tile(x, j) else {
         return;
     };
@@ -648,7 +661,7 @@ pub(crate) fn check_stalactite(world: &mut World, rng: &mut impl super::chest_st
     let mut num = j;
     if tile.frame_y == 72 {
         // The small hanging sac (`:39003-39036`).
-        let mut flag = !solid_tile(world, x, num - 1, true);
+        let mut flag = !solid_tile(world, x, num - 1, bubble_solid);
         if !flag && !update_stalagtite_style(world, rng, x, num) {
             flag = true;
         }
@@ -659,7 +672,7 @@ pub(crate) fn check_stalactite(world: &mut World, rng: &mut impl super::chest_st
     }
     if tile.frame_y == 90 {
         // The small rising sac (`:39037-39074`) — the boulder-seat veto.
-        let mut flag = !solid_tile(world, x, num + 1, true);
+        let mut flag = !solid_tile(world, x, num + 1, bubble_solid);
         if !flag && invalid_tile_for_piles_or_speleothems(world, x, num + 1) {
             flag = true;
         }
@@ -676,7 +689,7 @@ pub(crate) fn check_stalactite(world: &mut World, rng: &mut impl super::chest_st
         if tile.frame_y == 54 {
             num -= 1;
         }
-        let mut flag = !solid_tile(world, x, num + 2, true);
+        let mut flag = !solid_tile(world, x, num + 2, bubble_solid);
         let top = world.tile(x, num);
         let bot = world.tile(x, num + 1);
         if !top.is_some_and(|t| t.active())
@@ -708,7 +721,7 @@ pub(crate) fn check_stalactite(world: &mut World, rng: &mut impl super::chest_st
     if tile.frame_y == 18 {
         num -= 1;
     }
-    let mut flag = !solid_tile(world, x, num - 1, true);
+    let mut flag = !solid_tile(world, x, num - 1, bubble_solid);
     let top = world.tile(x, num);
     let bot = world.tile(x, num + 1);
     if !top.is_some_and(|t| t.active())
@@ -746,7 +759,13 @@ pub(crate) fn place_unchecked_stalactite(
     spiders: bool,
 ) {
     let variation = variation.clamp(0, 2);
-    let hanging = solid_tile(world, x, y - 1, true)
+    // `spiders` is true only for `Spread.Spider`'s `PlaceTight(…, spiders:true)`
+    // (`WorldGen.cs:3748`), i.e. inside the Spider Caves pass where
+    // `Main.tileSolid[379] = false` (`:17360`); outside that window 379 is
+    // solid. The two `SolidTile` seats below must see the same table state as
+    // the caller's own `solid_tile(…, false)` gate.
+    let bubble_solid = !spiders;
+    let hanging = solid_tile(world, x, y - 1, bubble_solid)
         && !world.tile(x, y).is_some_and(|t| t.active())
         && !world.tile(x, y + 1).is_some_and(|t| t.active());
     if hanging {
@@ -795,7 +814,7 @@ pub(crate) fn place_unchecked_stalactite(
     }
     // The rising branch (`:38507+`) — the stalactite on the floor.
     let rising = !spiders
-        && solid_tile(world, x, y + 1, true)
+        && solid_tile(world, x, y + 1, bubble_solid)
         && !world.tile(x, y).is_some_and(|t| t.active())
         && !world.tile(x, y - 1).is_some_and(|t| t.active());
     if rising {
