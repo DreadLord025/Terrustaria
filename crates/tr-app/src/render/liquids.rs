@@ -654,8 +654,10 @@ pub(crate) fn draw_shimmer_fall(
     d: &tr_core::waterfall::WaterfallDraw,
 ) -> u32 {
     // `Main.timeForVisualEffects` — the same wrapped tick clock the liquid
-    // shimmer pass reads.
-    let tve = (anim_time * 60.0) % 216000.0;
+    // shimmer pass reads. The product runs in f64 exactly as `draw_shimmer`
+    // does (W4-g76): the old f32 product quantised the phase by up to one ULP
+    // at 216000, so the fall sparkle desynced from the surface at large ticks.
+    let tve = ((anim_time as f64 * 60.0) % 216000.0) as f32;
     let [x, y] = d.cell;
     let corners: [[i32; 2]; 4] = [[x, y], [x + 1, y], [x, y + 1], [x + 1, y + 1]];
     let Some(uv) = lookups.waterfall_uv(d.texture as usize, d.source) else {
@@ -673,12 +675,14 @@ pub(crate) fn draw_shimmer_fall(
     let Some(suv) = lookups.waterfall_uv(d.texture as usize, spark_src) else {
         return quads;
     };
-    // `GetShimmerGlitterColor(top: true, cx, cy)` × opacity: the hue rides the
-    // same diagonal as the liquid surface, the glitter opacity is the flat
-    // 0.5 of the `top` arm.
+    // `GetShimmerGlitterColor(top: true, cx, cy)` × opacity: the glitter
+    // opacity is the flat 0.5 of the `top` arm, and the hue rides the same
+    // diagonal as the liquid surface — the `x + y/6` sum is f32, widened to
+    // double for `+ tve/30` and `/6` (`LiquidRenderer.cs:761`), so it uses the
+    // surface path's helper rather than an all-f32 add.
     let glitter: [[f32; 3]; 4] = corners.map(|[cx, cy]| {
         let g = tr_core::tile_light::hsl_to_rgb(
-            (((cx as f32 + cy as f32 / 6.0) + tve / 30.0) / 6.0) % 1.0,
+            shimmer_glitter_hue(cx as f32, cy as f32, tve),
             1.0,
             0.5,
         );
@@ -788,12 +792,15 @@ pub(crate) fn draw_tile_liquid_behind(
     liquid_alpha: &[f32; 15],
     // `Main.player[Main.myPlayer].lavaOpacity` (`TileDrawing.cs:4087`).
     lava_opacity: f32,
-    // The C# `DrawTile_LiquidBehindTile(solidLayer, ...)` argument; only the
-    // shimmer tint's `0.75` factor reads it (`:4147`).
+    // The C# `DrawTile_LiquidBehindTile(solidLayer, ...)` argument. It feeds
+    // both the shimmer tint's `0.75` factor (`:4147`) and the
+    // `DrawPartialLiquid(!solidLayer, ...)` slope-texture gate (`:4133`,
+    // `:4149` — `behindBlocks`).
     solid_layer: bool,
 ) -> u32 {
-    // `BlocksWaterDrawingBehindSelf`: chests and friends never draw water behind
-    // themselves, and while sloped they fall back to the plain liquid frame.
+    // `BlocksWaterDrawingBehindSelf` (`TileID.cs:593`): chests and friends never
+    // draw water behind themselves. The list also selects the plain-vs-slope
+    // liquid texture in `DrawPartialLiquid` (`TileDrawing.cs:4494`).
     const BLOCKS_WATER_BEHIND: [u16; 5] = [54, 541, 328, 459, 470];
     if crate::env::no_liqbehind() || crate::debug_options::hide_water() {
         return 0;
@@ -1000,7 +1007,12 @@ pub(crate) fn draw_tile_liquid_behind(
     // reused for the cross-fade pass and the main quad. `shade = false` is
     // the shimmer palette path (the C# writes the colours directly).
     let mut push_pass = |tex: usize, corners: &[[f32; 3]; 4], alpha: f32, shade: bool| -> u32 {
-        let uv = if slope != 0 && !blocks_behind {
+        // `DrawPartialLiquid` (`TileDrawing.cs:4493-4503`) draws the plain
+        // `Liquid_*` texture when `flag || num == 0`, where `flag =
+        // behindBlocks && !BlocksWaterDrawingBehindSelf` and the caller
+        // passes `behindBlocks = !solidLayer`. So a slope uses LiquidSlope
+        // whenever `solid_layer || blocks_behind`.
+        let uv = if slope != 0 && (solid_layer || blocks_behind) {
             lookups.liquid_slope_uv(tex, slope, src_y, src_h)
         } else {
             // `Liquid_*` is 16 px tall; the original's 4..20 strip relies on
