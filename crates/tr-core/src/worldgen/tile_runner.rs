@@ -20,13 +20,13 @@
 //! * the drunk extra X-velocity nudge (`:77088-77091`).
 //!
 //! Ported earlier for the M5-BIOME passes (the wall arm `:76875-76888`, the
-//! `type < 0` liquid path `:76889-76913`, the `type == 59` branches
-//! `:76963/:76995-76999/:77123-77141`). Unported, waiting for their first
-//! caller: the 367/368 wall placements (`:76914-76921`) and the `case 53`
-//! underground-desert protection (`:76934` — the port carries no
-//! `GenVars.UndergroundDesertLocation`). Deferred inside the `type < 0`
-//! fill: the remix `oceanDepths` lava split (`:76899-76905`) — the port
-//! always applies the non-remix `else if (l > lavaLine)` of `:76906-76909`.
+//! `type < 0` liquid path `:76889-76913` including the remix `oceanDepths`
+//! lava split `:76899-76909`, the 367/368 shell walls `:76914-76921`, the
+//! `type == 59` branches `:76963/:76995-76999/:77123-77141`). Unported: the
+//! `case 53` underground-desert protection (`:76934` — the port carries no
+//! `GenVars.UndergroundDesertLocation`) and the `CanBeClearedDuringGeneration`
+//! dual-dungeon guard (`:80168-80174` — no `SecretSeed.dualDungeons` state on
+//! `World`).
 
 use super::noise::Rng;
 use super::{TILE_ASH, TILE_SAND, WALL_DIRT};
@@ -39,9 +39,11 @@ use crate::world::World;
 /// The defaulted `TileRunner` parameters (`WorldGen.cs:76770`): ore calls use
 /// every default; the hellstone columns pass `add_tile`/`speed`/`no_y_change`;
 /// the M5-BIOME mud runners pass `mud_wall` and the `GenVars` depth anchors.
-/// The depth-anchor defaults (0.0) are only inert because no current caller
-/// runs `kind == 59` or a negative kind — the depth branches gate on those
-/// kinds, and the wall arm gates on `mud_wall`.
+/// The depth-anchor defaults (0.0) are inert only for callers that never read
+/// them (ore runners, every kind other than 59 / negative). Every negative-kind
+/// caller threads the real `GenVars` anchors (the JunglePass finishing touches);
+/// a kind-59 caller that still omits `water_line` (the mushroom patch) reads
+/// 0.0 and needs the pipeline's `GenVars` value threaded.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct TileRunnerOpts {
     pub add_tile: bool,
@@ -392,10 +394,25 @@ pub(crate) fn tile_runner(
                                 3 => LiquidKind::Shimmer,
                                 _ => LiquidKind::Water,
                             });
-                            // The non-remix deep-line lava split
-                            // (`:76906-76909`); the remix `oceanDepths` arm
-                            // (`:76899-76905`) is deferred — see the module doc.
-                            if (l as f64) > opts.lava_line {
+                            // The lava split (`:76899-76909`): a remix world
+                            // limits it to the two deep bands and excludes the
+                            // ocean columns (`oceanDepths`); a classic world
+                            // laves everything below `lavaLine`.
+                            if opts.flags.contains(SeedFlags::REMIX) {
+                                if (l as f64) > opts.lava_line
+                                    && ((l as f64) < opts.rock_layer - 80.0
+                                        || l > world.height - 350)
+                                    && !crate::scene::ocean_depths(
+                                        world.world_surface,
+                                        world.rock_layer,
+                                        k,
+                                        world.width,
+                                        l,
+                                    )
+                                {
+                                    tile.set_liquid_kind(LiquidKind::Lava);
+                                }
+                            } else if (l as f64) > opts.lava_line {
                                 tile.set_liquid_kind(LiquidKind::Lava);
                             }
                         }
@@ -404,6 +421,22 @@ pub(crate) fn tile_runner(
                         tile.flags &= !FLAG_ACTIVE;
                     }
                     continue;
+                }
+                // The 367/368 shell walls (`:76914-76921`): each draws its
+                // own 0.3-disc wobble and places a wall on the empty cells.
+                // No current caller passes these kinds, so the draws stay
+                // latent until the first shell caller.
+                if kind == 368 {
+                    let wobble = rng.range(-10, 11) as f64;
+                    if manhattan < strength * 0.3 * (1.0 + wobble * 0.01) {
+                        place_wall(world, k, l, 180);
+                    }
+                }
+                if kind == 367 {
+                    let wobble = rng.range(-10, 11) as f64;
+                    if manhattan < strength * 0.3 * (1.0 + wobble * 0.01) {
+                        place_wall(world, k, l, 178);
+                    }
                 }
                 // The `flag4` protection chain (`:76924-76975`).
                 let mut protected = false;
