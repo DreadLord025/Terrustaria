@@ -149,6 +149,29 @@ fn neighbour(t: &Tile) -> i32 {
     }
 }
 
+/// The partner of a team block in `Main.tileMerge` (`Main.SetupTileMerge`,
+/// `Main.cs:3617-3622`). This is the whole relation that
+/// `TileMergeAttempt(num, Main.tileMerge[num], …)` (`WorldGen.cs:83394`) reads;
+/// the generated `td::merges` table does not carry these rows (B05).
+#[inline]
+fn tile_merge_partner(kind: u16) -> Option<u16> {
+    Some(match kind {
+        426 => 727,
+        430 => 728,
+        431 => 729,
+        432 => 730,
+        433 => 731,
+        434 => 732,
+        727 => 426,
+        728 => 430,
+        729 => 431,
+        730 => 432,
+        731 => 433,
+        732 => 434,
+        _ => return None,
+    })
+}
+
 // ---------------------------------------------------------------- grass
 // `WorldGen.TileFrameCosmetic`'s grass family (WorldGen.cs:82184-84836). Grass
 // frames *against* its base dirt instead of merging with it: the base
@@ -754,8 +777,11 @@ fn grass_frame_of(x: i32, y: i32, num: i32, variant: usize, n: &mut Nb) -> (i16,
     } else {
         merge_eq(n, -2, base);
     }
-    // `TileMergeAttempt(num, Main.tileMerge[num], …)` (WorldGen.cs:83394).
-    merge_set(n, num, |v| td::merges(num as u16, v));
+    // `TileMergeAttempt(num, Main.tileMerge[num], …)` (WorldGen.cs:83394):
+    // `Main.SetupTileMerge` only fills the six team-block pairs (B05).
+    if let Some(partner) = tile_merge_partner(num as u16) {
+        merge_set(n, num, |v| v == partner);
+    }
 
     if rect.is_none()
         && (td::TILE_MERGE_DIRT.has(num as u16) || td::SET_CHECKS_FOR_MERGE.has(num as u16))
@@ -1336,15 +1362,23 @@ pub fn frame_of_variant(world: &World, x: i32, y: i32, variant: usize) -> Option
         merge(&mut n, num, |v| td::SET_DIRT.has(v));
     }
     if td::SET_DIRT.has(me) {
+        // `WorldGen.cs:81843-81895` — the dirt-family fold. C# writes two
+        // different values: `TileMergeAttempt(0, Sets.Dirt)` and `(0, 191)`
+        // (`:81858-81860`) write the literal dirt id `0` (668's framing type
+        // is normalised to 0 above), while the `tileMergeDirt`/147 side merges
+        // and the ForcedDirtMerging / MergesWithDirtInASpecialWay arms write
+        // `num` (`:81745-81700`, `:81861-81895`).
+        merge(&mut n, 0, |v| td::SET_DIRT.has(v) || v == 191);
         merge(&mut n, num, |v| {
             td::TILE_MERGE_DIRT.has(v)
                 || v == 147
-                || td::SET_DIRT.has(v)
-                || td::SET_MUD.has(v)
-                || v == 191
                 || td::SET_FORCED_DIRT_MERGING.has(v)
                 || td::SET_MERGES_WITH_DIRT_IN_A_SPECIAL_WAY.has(v)
         });
+        // `:81859` — `TileMergeAttempt(-2, SetMud, …)`: a mud neighbour is an
+        // open transition (the `-2` marker the `-2` tables below consume),
+        // NOT part of the dirt mass (F3).
+        merge(&mut n, -2, |v| td::SET_MUD.has(v));
     }
     if td::TILE_MERGE_DIRT.has(me) {
         // `WorldGen.cs:81954-81956` — `TileMergeAttempt(-2, TileID.Sets.Dirt, …)`
@@ -1354,12 +1388,25 @@ pub fn frame_of_variant(world: &World, x: i32, y: i32, variant: usize) -> Option
         // under dirt fell through to the plain interior frame.)
         merge(&mut n, -2, |v| td::SET_DIRT.has(v));
         if me == 1 {
-            // Stone blends with ash everywhere, and with mud below the rock
-            // layer (`WorldGen.cs:81957-81964`). B04: compare against the real
-            // `Main.rockLayer` (`world.rock_layer`), not a hard-coded 0.6*height.
+            // `WorldGen.cs:81957-81964` — the stone arms are
+            // `TileMergeAttemptFrametest` calls: the neighbour is re-framed and
+            // only joins when its own frame marks this cell with `-2`.
+            // * ash (57) marks stone `-2` unconditionally (`:81975-81978`), so
+            //   the test always passes; merge it directly.
+            // * mud (59) marks stone `-2` only when it sits below the rock
+            //   layer (`:81980-81984`). The frametest then only distinguishes
+            //   the mud cell's own row; the corner slots are included too.
             merge(&mut n, num, |v| td::SET_ASH.has(v));
             if y as f64 > world.rock_layer {
-                merge(&mut n, num, |v| td::SET_MUD.has(v));
+                const NB_DY: [i32; 8] = [-1, 1, 0, 0, -1, -1, 1, 1];
+                for (i, dy) in NB_DY.iter().enumerate() {
+                    if n[i] >= 0
+                        && td::SET_MUD.has(n[i] as u16)
+                        && (y + *dy) as f64 > world.rock_layer
+                    {
+                        n[i] = num;
+                    }
+                }
             }
         }
     }
@@ -1408,6 +1455,64 @@ pub fn frame_of_variant(world: &World, x: i32, y: i32, variant: usize) -> Option
     // kind (`SEED42_512` unchanged).
     if me == 162 {
         merge(&mut n, -2, |v| td::SET_ICES_SNOW.has(v));
+    }
+    // `WorldGen.cs:81968-82123` — the per-type `-2` marker arms of the
+    // non-`tileMergeDirt` switch, plus the post-switch sand/snow arms
+    // (`:82151-82175`). Each folds one specific neighbour kind into the `-2`
+    // transition marker read by the generic `-2` tables (`:83395-84241`), so
+    // the pair blends instead of keeping a hard edge (F6). The sibling
+    // `TileMergeAttemptFrametest` arms of the same switch stay unconditional
+    // through the set merges above (the documented F4 approximation).
+    match me {
+        // `:81970-81974` — ash blocks mark ash neighbours.
+        58 | 75 | 76 => merge(&mut n, -2, |v| td::SET_ASH.has(v)),
+        // `:81975-81978` — hellstone marks stone.
+        57 => merge(&mut n, -2, |v| v == 1),
+        // `:81980-81984` — mud marks stone below the rock layer.
+        59 => {
+            if y as f64 > world.rock_layer {
+                merge(&mut n, -2, |v| v == 1);
+            }
+        }
+        // `:81998-82002` — mossy/hardened mud mark mud.
+        211 | 225 | 226 => merge(&mut n, -2, |v| td::SET_MUD.has(v)),
+        // `:82010-82028` — cloud bricks mark the cloud 189.
+        196 | 460 | 717 | 718 | 719 => merge(&mut n, -2, |v| v == 189),
+        // `:82033-82038` — ice/snow bricks mark the slush 147.
+        161 | 163 | 164 | 200 | 224 => merge(&mut n, -2, |v| v == 147),
+        // `:82084-82123` — the desert pair families mark their siblings.
+        407 => merge(&mut n, -2, |v| v == 404),
+        404 => merge(&mut n, -2, |v| v == 396),
+        397 => merge(&mut n, -2, |v| v == 53),
+        396 => {
+            merge(&mut n, -2, |v| v == 397);
+            merge(&mut n, -2, |v| v == 53);
+        }
+        398 => merge(&mut n, -2, |v| v == 112),
+        400 => {
+            merge(&mut n, -2, |v| v == 398);
+            merge(&mut n, -2, |v| v == 112);
+        }
+        399 => merge(&mut n, -2, |v| v == 234),
+        401 => {
+            merge(&mut n, -2, |v| v == 399);
+            merge(&mut n, -2, |v| v == 234);
+        }
+        402 => merge(&mut n, -2, |v| v == 116),
+        403 => {
+            merge(&mut n, -2, |v| v == 402);
+            merge(&mut n, -2, |v| v == 116);
+        }
+        _ => {}
+    }
+    // `:82156-82158` — 747 marks the sand 53 (the 53→747 arm is a
+    // `TileMergeAttemptFrametest` and stays open here).
+    if me == 747 {
+        merge(&mut n, -2, |v| v == 53);
+    }
+    // `:82164-82175` — 170 and 738 mark the snow set (`Sets.Snow`, {147}).
+    if me == 170 || me == 738 {
+        merge(&mut n, -2, |v| td::SET_SNOW.has(v));
     }
     if td::TILE_MOSS.has(me) || td::SET_TILE_MOSS_BRICK.has(me) {
         merge(&mut n, num, |v| td::SET_DIRT.has(v));
@@ -1471,6 +1576,13 @@ pub fn frame_of_variant(world: &World, x: i32, y: i32, variant: usize) -> Option
     // The rule/fallback lookup only has columns 0..=2; variant 3 reads the
     // default (2) column.
     let lookup = variant.min(2);
+
+    // `WorldGen.cs:83394` — `TileMergeAttempt(num, Main.tileMerge[num], …)`.
+    // The table only ever holds the six team-block pairs (`Main.cs:3617-3622`;
+    // B05), which the generated `td::merges` relation does not carry.
+    if let Some(partner) = tile_merge_partner(me) {
+        merge(&mut n, num, |v| v == partner);
+    }
 
     // `WorldGen.cs:83395-83418` — the `-2` base-material transition table.
     // A `tileMergeDirt`/`ChecksForMerge` tile that chose no rectangle opens
@@ -1963,7 +2075,7 @@ pub fn section_tile_frame(
                 continue;
             };
             let idx = world.index(x, y);
-            let (active, kind, wall) = (t.active(), t.kind, t.wall);
+            let (active, kind) = (t.active(), t.kind);
             // `WorldGen.TileFrame`'s head (`:81330-81343`): every cell here is
             // a `Reframe` → `TileFrame(reset: true)`; the five-tile edge
             // returns, and an inactive cell is wiped before the active gate.
@@ -1981,7 +2093,13 @@ pub fn section_tile_frame(
                     torches.push((x, y));
                 }
             }
-            if wall != 0 {
+            // `WorldGen.Reframe` runs `Framing.WallFrame(resetFrame: true)`
+            // unconditionally (`:80340`), so the head runs for EVERY cell: an
+            // out-of-range wall clamps to 0, a wall-less cell drops its wall
+            // paint/coatings, and only a real wall draws the reset roll
+            // (`Framing.cs:332-395`; F5/B06).
+            if wall_frame_head(world, x, y) {
+                let wall = world.tiles[idx].wall;
                 let rolled = wall_reset_roll(&mut world.frame_rng, wall);
                 if let Some(((col, row), effective)) = wall_frame_of_variant(world, x, y, rolled) {
                     world.set_wall_frame_number(idx, effective as u8);
