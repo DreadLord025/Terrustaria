@@ -538,7 +538,7 @@ pub(crate) fn chest_button_hit(
             continue; // `ChestUI.cs:198-202`
         }
         let Some(label) = button_label(id, editing) else {
-            continue; // the label-less anchors take no clicks
+            continue; // ids outside `button_label`'s table take no clicks
         };
         let w = button_text_width(lookups, label);
         let (_, y) = button_anchor(id);
