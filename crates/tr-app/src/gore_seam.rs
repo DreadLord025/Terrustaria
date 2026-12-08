@@ -54,6 +54,14 @@ pub(crate) struct AppGoreCollision {
     /// The local `Main.player[0]` box/velocity snapshot, read at the C#'
     /// statement position inside the gore walk (J8-2). `None` = no player
     /// (menu / no session): the player-rect probes then never hit.
+    ///
+    /// LOCAL-ONLY FOLD — the C# `Gore.Update` scans all 255 `Main.player`
+    /// entries and breaks on the first `active && !dead` box that intersects
+    /// the gore (`Gore.cs:797-805`, `:853-859`). The port holds only the local
+    /// player's box, so in multiplayer a remote player standing on the gore
+    /// neither kills it nor feeds its `velocity.Length()` into the dust-burst
+    /// scale (`num19`). That is the same single-player fold used elsewhere in
+    /// the port; this note records it so the probe's contract stays truthful.
     pub player: Option<GorePlayerRect>,
 }
 
@@ -130,6 +138,8 @@ impl GoreCollision for AppGoreCollision {
         // (int)(Height*scale))`; each player rectangle is
         // `(int)position.X, (int)position.Y, width, height`. XNA
         // `Rectangle.Intersects` is the strict `<` on both axes.
+        // The C# loops `i < 255` and breaks on the first hit; this probe tests
+        // the local player only (see the `AppGoreCollision::player` note).
         let p = self.player?;
         let gx = position.x as i32;
         let gy = position.y as i32;
