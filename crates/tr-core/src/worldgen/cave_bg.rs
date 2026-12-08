@@ -7,14 +7,16 @@
 //!   `:11338` and `RandomizeBackgrounds` `:11340`, BEFORE `RandomizeMoonState`
 //!   `:11341`'s `Next(9)`) — the port draws it in `step_world_tail` on the
 //!   tail's one per-pass Knuth stream (`pipeline.rs`), ahead of the moon draw;
-//! * the boot roll (`Main.cs:6603`, `Initialize_AlmostEverything`) — runs ONCE
-//!   per process after content load (the splash path `:52572`, dedServ
-//!   `:6499`), NOT per world load; at that point no world file is loaded yet,
-//!   so `Main.maxTilesX` is still its static 0 (`Main.cs:1011` — the first
-//!   writes are `autoCreate` `:4886-4896` / the dedServ size prompt `:5301`,
-//!   both after Initialize, and `LoadWorldHeader` `WorldFile.cs:1976`). The
-//!   boot roll therefore ALWAYS takes the else arm with `maxTilesX == 0`.
-//!   The port fires it in `App::new` (research/64 §2 correction).
+//! * the boot roll's CAVE leg (`Main.cs:6603`, `Initialize_AlmostEverything`)
+//!   — runs ONCE per process after content load (the splash path `:52572`,
+//!   dedServ `:6499`), NOT per world load; at that point no world file is
+//!   loaded yet, so `Main.maxTilesX` is still its static 0 (`Main.cs:1011` —
+//!   the first writes are `autoCreate` `:4886-4896` / the dedServ size prompt
+//!   `:5301`, both after Initialize, and `LoadWorldHeader`
+//!   `WorldFile.cs:1976`). The boot roll therefore ALWAYS takes the else arm
+//!   with `maxTilesX == 0`. The port fires THIS cave leg in `App::new`
+//!   (`tr-app/src/app/mod.rs:7260-7263`); the surface leg of the boot roll
+//!   (`Main.cs:6594-6601`) is NOT wired (A9-5, see `bg_rolls.rs`).
 //!
 //! Stream note (research/64 §3): `WorldGen.genRand => Main.rand`
 //! (`WorldGen.cs:4445`) is the C# Knuth `UnifiedRandom`. Since the A1-1 rework
