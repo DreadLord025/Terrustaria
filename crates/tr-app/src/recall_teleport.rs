@@ -571,27 +571,38 @@ pub(crate) fn spawn_recall(app: &mut App) {
             p.y = py;
         }
         None => {
-            // Spawn_SetPositionAtWorldSpawn writes p.x/p.y itself; re-borrow.
+            // Spawn_SetPositionAtWorldSpawn / Spawn_SetPositionAtTeamSpawn write
+            // p.x/p.y themselves; re-borrow.
             app.player = Some(p);
-            // `else if (Main.teamBasedSpawnsSeed)` (`:37627`): the team anchor
-            // wins over the world spawn when the manager has one for the team.
-            if spawn_set_position_at_team_spawn(app).is_none() {
+            // `:37627-37634` the three-way pick: the bed arm above, else the
+            // team-based-spawns arm, else the world spawn. `Spawn_SetPositionAtTeamSpawn`
+            // has no `else` (`:37993-38011`), so a team miss (seed on but the
+            // manager has no anchor for the team) leaves the position untouched —
+            // there is NO world-spawn fallback inside that arm.
+            if app
+                .world
+                .micro_seeds
+                .contains(tr_core::seeds::MicroSeedFlags::TEAM_BASED_SPAWNS)
+            {
+                let _ = spawn_set_position_at_team_spawn(app);
+            } else {
                 let _ = spawn_set_position_at_world_spawn(app);
             }
             p = app.player.take().unwrap();
         }
     }
     // `:37635-37641` wet/wetCount/lavaWet false, netOffset zero, ResetFallDamage,
-    // velocity zero.
+    // velocity zero. `Spawn` does NOT clear `honeyWet`/`shimmerWet` and does
+    // not touch `jump` (`Player.cs:37635-37641`), so the recall leaves them
+    // alone (the movement/fluid pass recomputes wetness on the next tick).
     p.wet = false;
     p.lava_wet = false;
-    p.honey_wet = false;
-    p.shimmer_wet = false;
     p.reset_wet_count();
     p.vx = 0.0;
     p.vy = 0.0;
+    // No C# `Spawn` write; the port's movement pass derives `on_ground`
+    // (documented ambiguity in the audit, `bundle-493` line 80).
     p.on_ground = false;
-    p.reset_jump_boost();
     // `:37712-37716` ResetFallDamage: fallStart = fallStart2 = (int)(Y / 16).
     p.reset_fall_damage();
     // `:37647` oldPosition = position + BlehOldPositionFixer (-UnitY, :3235).
@@ -911,9 +922,13 @@ pub(crate) fn recall_item_check(app: &mut App, press_edge: bool) -> bool {
     if app.mine_down && !app.inventory_open && press_edge {
         // `ItemCheck_StartActualUse` → ApplyItemAnimation (`:51680`): the swing
         // lasts useAnimation; the use-start sound (mirror Item6; the recall's
-        // SkipsInitialUseSound gate keeps 2350/4870 silent here).
+        // SkipsInitialUseSound gate keeps 2350/4870 silent here). The C# then
+        // runs the countdown in the same tick (`this.itemAnimation--`,
+        // `Player.cs:42808-42814`), so the end-of-start-tick animation is one
+        // short — apply that decrement here (the port's head decay already ran
+        // before this start). The arm then fires 1 + (useAnimation - 1) times.
         app.swing_max = crate::item::use_animation_secs_of(held.kind, held.prefix);
-        app.swing = app.swing_max;
+        app.swing = (app.swing_max - ONE_TICK_SECS).max(0.0);
         start_swing_extras(app, held.kind);
         app.attack_cd = app.swing_max;
         // The C# start tick sees itemTime == 0 (StartActualUse leaves it; the
