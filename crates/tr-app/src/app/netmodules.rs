@@ -81,8 +81,8 @@ pub struct NetStores {
     pub unbreakable_walls: std::collections::HashMap<u8, bool>,
 }
 
-/// `SkyEntityType`'s wire byte — the port's declaration order until the C#'s
-/// `Terraria/GameContent/Ambience/SkyEntityType.cs` values are pinned.
+/// `SkyEntityType`'s wire byte — the C# `SkyEntityType.cs` declaration order
+/// (verified identical 0..18).
 pub fn sky_entity_type_byte(ty: SkyEntityType) -> u8 {
     match ty {
         SkyEntityType::BirdsV => 0,
@@ -108,7 +108,15 @@ pub fn sky_entity_type_byte(ty: SkyEntityType) -> u8 {
 }
 
 /// The `SkyKind` → `SkyEntityType` mapping for the relay.
+///
+/// The `SkyKind` variants are the port's rendering names, so this match MUST
+/// name the real variants: a bare identifier that is not a variant (the old
+/// `Hellbats`/`Eyeball`/`EaterOfSouls`/`Crimera` arms versus `HellBat` /
+/// `Eoc(EocVariant)`) is a catch-all binding and makes every later arm
+/// unreachable — which relayed `HellBat`, the `Eoc` family, `Meteor`,
+/// `BoneSerpent`, `Airship`, `AirBalloon` and `Wyvern` as `Hellbats`.
 fn sky_kind_to_type(k: crate::ambience::SkyKind) -> SkyEntityType {
+    use crate::ambience::EocVariant;
     use crate::ambience::SkyKind::*;
     match k {
         Butterflies => SkyEntityType::Butterflies,
@@ -121,11 +129,11 @@ fn sky_kind_to_type(k: crate::ambience::SkyKind) -> SkyEntityType {
         Gastropod => SkyEntityType::Gastropods,
         SlimeBalloons => SkyEntityType::SlimeBalloons,
         Bats => SkyEntityType::Bats,
-        Hellbats => SkyEntityType::Hellbats,
-        Eyeball => SkyEntityType::Eyeball,
+        HellBat => SkyEntityType::Hellbats,
+        Eoc(EocVariant::Eyeball) => SkyEntityType::Eyeball,
+        Eoc(EocVariant::Eos) => SkyEntityType::EaterOfSouls,
+        Eoc(EocVariant::Crimera) => SkyEntityType::Crimera,
         Meteor => SkyEntityType::Meteor,
-        EaterOfSouls => SkyEntityType::EaterOfSouls,
-        Crimera => SkyEntityType::Crimera,
         BoneSerpent => SkyEntityType::BoneSerpent,
         Airship => SkyEntityType::Airship,
         AirBalloon => SkyEntityType::AirBalloon,
