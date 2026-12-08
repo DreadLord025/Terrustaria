@@ -378,16 +378,26 @@ impl LightningGenerator {
         let mut rng = Lcg32Random::new(seed);
         let mut num = 0.0f32;
         let mut array = vec![0.0f32; self.layers];
-        let point = (
-            (target_pos.x as i32) / 16,
-            (target_pos.y as i32) / 16,
-        );
+        // `ToTileCoordinates` (`Utils.cs:1807-1810`): `(int)v >> 4` — an
+        // arithmetic shift (floor), NOT a truncating `/16` (differs for
+        // `v.x` in `(-16, 0)`, where the C# tile is `-1`).
+        let point = ((target_pos.x as i32) >> 4, (target_pos.y as i32) >> 4);
         let mut vector = start_pos;
         let mut value = target_pos - start_pos;
         let num2 = value.length();
         value /= num2;
         let value2 = Vec2::new(value.y, 0.0 - value.x);
-        let num3 = (num2 * 2.0 / step_size).max(1.0) as i32;
+        // `:89` — `(int)Math.Max(num2 * 2f / stepSize, 1f)`. `Math.Max` returns
+        // NaN when either operand is NaN, unlike `f32::max` which returns the
+        // non-NaN operand; the second operand is the finite constant `1`, so
+        // testing the first suffices. A zero-length bolt (`num2 == 0`) gives
+        // NaN here (and `(int)NaN` truncates to 0), so it walks zero steps.
+        let num3_raw = num2 * 2.0 / step_size;
+        let num3 = if num3_raw.is_nan() {
+            num3_raw
+        } else {
+            num3_raw.max(1.0)
+        } as i32;
         let mut num4 = 0i32;
         let mut positions: Vec<Vec2> = Vec::with_capacity(num3.max(0) as usize);
         let mut bolt = Bolt {
@@ -410,7 +420,7 @@ impl LightningGenerator {
             let num6 = (1.0 - num5 / num2).clamp(0.0, 1.0);
             // `:112-117` — the tile truncation: a NEW tile (not the
             // target's own) that reads solid-or-sloped or liquid-surface.
-            let vt = ((vector.x as i32) / 16, (vector.y as i32) / 16);
+            let vt = ((vector.x as i32) >> 4, (vector.y as i32) >> 4);
             if self.solid_tile_collision && vt != point && self.tile_collision(vector, world) {
                 bolt.progress_range =
                     FloatRange::new(progress_range.minimum, progress_range.lerp(num6));
@@ -499,7 +509,7 @@ impl LightningGenerator {
     /// `liquid > 0 && (int)Y % 16 > 16 * (255 - liquid) / 255` (INTEGER
     /// division on the right, the C#'s own).
     fn tile_collision(&self, pos: Vec2, world: &World) -> bool {
-        let (x, y) = ((pos.x as i32) / 16, (pos.y as i32) / 16);
+        let (x, y) = ((pos.x as i32) >> 4, (pos.y as i32) >> 4);
         if !world.in_bounds(x, y) {
             return false;
         }

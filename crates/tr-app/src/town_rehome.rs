@@ -54,7 +54,7 @@ pub(crate) fn update_prioritized_town_npc(npcs: &[Npc], state: &mut ArrivalState
         if n.kind.is_town_npc_like()
             && n.home.is_none()
             && n.look_for_home_timeout == 0
-            && !matches!(n.kind.net_id(), 368 | 160 | 453)
+            && !matches!(n.kind.net_id(), 368 | 160)
         {
             state.prioritized = Some(n.kind);
             return;
@@ -170,12 +170,10 @@ pub(crate) fn check_for_houses_near_a_player(
     let right = clamp(right, wx);
     let bottom = clamp(bottom, wy);
     // `:71661-71672`: 300 picks; the first house-wall pick runs the relocation.
-    // A degenerate rectangle (right <= left or bottom <= top, a tiny fixture
-    // world) would ask `Next(min, max)` for a reversed band — the C# would
-    // throw; the faithful reading is "no pick found a cell", so skip.
-    if right <= left || bottom <= top {
-        return None;
-    }
+    // `ClampToWorld` is monotonic, so `left <= right` and `top <= bottom` always
+    // hold (they are equal on a very small world). The C# still draws both
+    // `Next` samples for an empty band (`UnifiedRandom.cs:120-132`), so there is
+    // no degenerate short-circuit: the stream must advance identically.
     for _ in 0..300 {
         let px = rng.next_range(left, right);
         let py = rng.next_range(top, bottom);

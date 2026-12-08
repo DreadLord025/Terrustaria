@@ -447,7 +447,7 @@ pub fn rain_splash(
 /// case 102): per nearby teammate (`Distance(other) < 700`), the
 /// `player11.Center - player12.Center` direction (normalized, the NaN guard
 /// skips), the buff-type → dust-type pick (179→86, 173→90, 176→88, else
-/// 90), then `(int)(length/6)` dusts along the beam: each
+/// 90), then `ceil(length/6)` dusts along the beam: each
 /// `NewDust(player12.Center + 6*i*dir + (0, -8).RotatedBy(angle) + (-3, -3),
 /// 6, 6, type, 0, 0, 100, default, 1.5)`; `noGravity`, `velocity = Zero`,
 /// `fadeIn = num110 + 0.005` (the accumulator climbs per dust),
@@ -464,9 +464,9 @@ pub fn nebula_levelup_beam(
     world: &World,
 ) {
     let value2 = source_center - target_center; // `:3670`
-    let dir = value2.normalize_or_zero(); // `:3671`
+    let dir = value2.normalize(); // `:3671`
     if dir.x.is_nan() || dir.y.is_nan() {
-        return; // `:3672` — the HasNaNs guard.
+        return; // `:3672` — the HasNaNs guard (zero length normalises to NaN).
     }
     // `:3674-3692` — the type pick.
     let ty = match buff_type {
@@ -480,7 +480,7 @@ pub fn nebula_levelup_beam(
     let spinning = Vec2::new(0.0, -8.0); // `:3677`
     let offset = Vec2::new(-3.0, -3.0); // `:3678` vector5
     let mut fade = 0.0f32; // `:3679` num110
-    let count = (value2.length() / 6.0) as i32; // `:3693` the loop bound
+    let count = (value2.length() / 6.0).ceil() as i32; // `:3693` the loop bound (ceil)
     for i in 0..count {
         // `:3695` — the beam position, the rotated spinning point.
         let pos = target_center + dir * (6.0 * i as f32)

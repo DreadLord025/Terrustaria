@@ -886,12 +886,12 @@ pub fn trail_509(
     vel.x *= 1.0 + rng.next_range(-3, 4) as f32 * 0.01;
     if rng.next_range(0, 6) == 0 {
         // `:25576-25583`
-        let lead = rng.next_range(6, 10) as f32 * 0.1; // argument draw
+        let lead = rng.next_range(6, 10) as f32; // argument draw
         let idx = dust.new_dust(
             &mut DustDraw(rng),
             ctx,
             world,
-            pos + *vel * lead,
+            pos + *vel * lead * 0.1,
             w,
             h,
             31,
@@ -1570,8 +1570,8 @@ pub fn trail_650_scan_sparkle(
 /// One*4` (8×8 box, alpha 150, scale 0.3), fadeIn 0.75, velocity ×0.1. `f`
 /// is the DECODED localAI[0] angle (`localAI[0] % 2π − π`, pre-lerp) and
 /// `num917` the POST-step extension — the caller passes both at the C# read
-/// moment. `ToRotationVector2` is the f32 sin_cos (XNA), NOT the double
-/// `Utils.ToRotationVector2` — the C# calls the Vector2 method here.
+/// moment. `f.ToRotationVector2()` is `Utils.ToRotationVector2(this float)`
+/// (`Utils.cs:1665-1668`): `Math.Cos/Sin` evaluated in double, cast to float.
 pub fn trail_650_point_sparkle(
     center: Vec2,
     f: f32,
@@ -1581,8 +1581,9 @@ pub fn trail_650_point_sparkle(
     ctx: &SpawnCtx,
     world: &World,
 ) {
-    // `:35681` — XNA ToRotationVector2: (cos, sin) in f32.
-    let (s, c) = f.sin_cos();
+    // `:35681` — Utils.ToRotationVector2(this float): double Math.Cos/Sin, cast to f32.
+    let c = (f as f64).cos() as f32;
+    let s = (f as f64).sin() as f32;
     let pos = center + Vec2::new(c, s) * 6.0 * num917 - Vec2::ONE * 4.0;
     let idx = dust.new_dust(&mut DustDraw(rng), ctx, world, pos, 8, 8, 204, 0.0, 0.0, 150, Color::default(), 0.3);
     let d = dust.slot_mut(idx);
