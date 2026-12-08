@@ -109,7 +109,10 @@ pub(crate) struct StormInputs {
 /// `WorldGen.SpawnStormLightning` (`WorldGen.cs:71864-71922`). Returns
 /// the bolt spawn requests (the caller feeds the pool). `players` is the
 /// 255-slot roster (the port's single player + inactive padding);
-/// `existing_bolts` is the active 1091 centres (the nearby-bolt scan).
+/// `existing_bolts` is the active 1091 *centres* (the nearby-bolt scan):
+/// the C# compares `projectile.Distance(other)`, and `Entity.Distance`
+/// measures from `this.Center` (`Entity.cs:195-198`), NOT the hitbox
+/// top-left, so the caller feeds `position + size/2`.
 pub(crate) fn spawn_storm_lightning(
     world: &World,
     inputs: StormInputs,
@@ -280,7 +283,9 @@ fn try_spawn_bolt(
             return false;
         }
     }
-    // `:71990-71999`: the nearby-1091 scan (800 px).
+    // `:71990-71999`: the nearby-1091 scan (800 px). C# `Distance` is from
+    // `projectile.Center` (`Entity.cs:195-198`), so `existing_bolts` carries
+    // the bolts' centres, not their top-left positions.
     let other = Vec2::new(x as f32 * 16.0 + 8.0, y as f32 * 16.0 + 2.0);
     for &c in existing_bolts {
         if c.distance(other) < 800.0 {
