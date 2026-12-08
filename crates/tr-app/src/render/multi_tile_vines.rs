@@ -329,6 +329,27 @@ fn jar_rarity_color(rare: i32, expert: bool, disco: [u8; 3], master_color: f32) 
     }
 }
 
+/// A pixel sub-rect of a whole-sheet uv: [`tr_render::SpriteRenderer::sheets`]
+/// stores the FULL image as `[u0, v0, u1, v1]`, so the `(sx, sy, w, h)` offset
+/// is added in pixels over the atlas denominator (the `assets::uv_rect`
+/// arithmetic). C# samples `Extra[260]` with the tile's own `rectangle`
+/// (`TileDrawing.cs:9503`), i.e. one frame of the sheet, not the whole image.
+fn sheet_sub_uv(
+    sheets: &std::collections::HashMap<String, [f32; 4]>,
+    atlas_size: (u32, u32),
+    name: &str,
+    sx: i32,
+    sy: i32,
+    w: u32,
+    h: u32,
+) -> Option<[f32; 4]> {
+    let full = *sheets.get(name)?;
+    let (aw, ah) = (atlas_size.0 as f32, atlas_size.1 as f32);
+    let x0 = full[0] + sx.max(0) as f32 / aw;
+    let y0 = full[1] + sy.max(0) as f32 / ah;
+    Some([x0, y0, x0 + w as f32 / aw, y0 + h as f32 / ah])
+}
+
 /// The full per-cell draw of a hanging-object cell — the sprite, the 592
 /// glowmask, the 660 fairy-jar pair, the 698 jar lids + item icon, and the
 /// shared-seed flame tail (`TileDrawing.cs:9505-9600`). `sw` is the cell's
@@ -365,13 +386,30 @@ pub(crate) fn draw_vine_cell(
     let cell_rect_uv = uv;
     // The 660 fairy-jar bottom row (`:9505-9519`): an `Extra_260` white copy
     // BEFORE the tile draw, the tile draw itself, then the HSL glow (A=127).
-    if sw.fairy_660 {
-        if let Some(extra) = r.sheets.get("Extra_260").copied() {
-            r.push_sprite_origin_rot(
-                sw.pos, [dw, dh], extra, [1.0, 1.0, 1.0, 1.0], sw.rot, sw.origin,
-            );
-            quads += 1;
-        }
+    // C# draws `Extra[260]` with the tile's OWN `(tileFrameX + addFrX,
+    // tileFrameY + addFrY)` rectangle (`:9503`/`:9510`/`:9518`), so only that
+    // 16x16 frame of the sheet is sampled — not the whole image.
+    let extra_uv = if sw.fairy_660 {
+        let fx = (dd.frame_x_override.unwrap_or(tile.frame_x) + dd.add_fr_x) as i32;
+        let fy = (dd.frame_y_override.unwrap_or(tile.frame_y) + dd.add_fr_y) as i32;
+        sheet_sub_uv(
+            &r.sheets,
+            r.atlas_size,
+            "Extra_260",
+            fx,
+            fy,
+            dd.width as u32,
+            dd.height as u32,
+        )
+        .map(|u| flip_uv(u, dd.flip))
+    } else {
+        None
+    };
+    if let Some(extra) = extra_uv {
+        r.push_sprite_origin_rot(
+            sw.pos, [dw, dh], extra, [1.0, 1.0, 1.0, 1.0], sw.rot, sw.origin,
+        );
+        quads += 1;
     }
     // The tile draw (`:9512`) — every cell, the 660 bottom row included.
     r.push_sprite_origin_rot_paint(
@@ -380,7 +418,7 @@ pub(crate) fn draw_vine_cell(
     );
     quads += 1;
     if sw.fairy_660 {
-        if let Some(extra) = r.sheets.get("Extra_260").copied() {
+        if let Some(extra) = extra_uv {
             // `hue = ((i+j)%200 * 0.11 + timeForVisualEffects/360) % 1`
             // (`:9516`); `hslToRgb(hue, 1, 0.8)`, A=127 (`:9517`).
             let hue = (((tx + ty) % 200) as f32 * 0.11 + params.time_for_visuals / 360.0) % 1.0;
@@ -473,17 +511,21 @@ fn draw_dead_cells_jar(
     use crate::render::player_layers::flip_uv;
     let mut quads = 0u32;
     let (dw, dh) = (dd.width as f32, dd.height as f32);
-    // The TE item at the ANCHOR (`:9520`). The TeItem payload carries no
+    // `if (type2 == 698 && TileEntity.TryGetAt<TEDeadCellsDisplayJar>(...))`
+    // (`:9520`): the WHOLE lid/icon block is gated on the TE, not just the
+    // item — a jar tile whose TE is missing (broken/legacy save) draws no lids.
+    let anchor = match world.tile_entities.get_at(tlx as i16, tly as i16) {
+        Some(e) if e.kind == tr_core::tile_entities::TeKind::DeadCellsDisplayJar => e,
+        _ => return 0,
+    };
+    // The TE item at the ANCHOR (`:9522`). The TeItem payload carries no
     // rare/expert — the registry's `rare` feeds the colour (the d57 runtime
     // deferral keeps expert false); an empty jar keeps the default
     // `(150,150,255)` lid (`num12 = 1`).
-    let item = world
-        .tile_entities
-        .get_at(tlx as i16, tly as i16)
-        .and_then(|e| match &e.data {
-            tr_core::tile_entities::TeData::Item(Some(it)) if !it.is_air() => Some(*it),
-            _ => None,
-        });
+    let item = match &anchor.data {
+        tr_core::tile_entities::TeData::Item(Some(it)) if !it.is_air() => Some(*it),
+        _ => None,
+    };
     // `num9 = tileFrameX / 38` (`:9523`) — the dd-remapped frameX column.
     let remapped_fx = dd.frame_x_override.unwrap_or(tile.frame_x);
     let num9 = remapped_fx as i32 / 38;
@@ -499,18 +541,26 @@ fn draw_dead_cells_jar(
         Some(it) => (crate::registry::rare(it.kind), crate::registry::expert(it.kind)),
         None => (1, false),
     };
+    // `int num12 = 1; ... num12 = item.rare; if (item.expert) num12 = -12;`
+    // (`:9543-9551`) — the SAME folded value gates the HSL recolour AND picks
+    // the colour, so compute it once (F6).
+    let num12 = if expert { -12 } else { rare };
     let color3 = jar_rarity_color(rare, expert, params.disco, 1.0);
     let hsl = crate::ui::color::rgb_to_hsl([color3[0], color3[1], color3[2], 255]);
     let mut color4 = color3;
-    // `color3 *= 0.25f` (`:9562`) — the XNA byte scale (truncation).
+    let mut color4_a = 1.0f32;
+    // `color3 *= 0.25f` (`:9562`) — the XNA byte scale hits R,G,B AND A
+    // (`255 * 0.25 = 63.75 -> 63`), so the +92 row is 25 % opaque (`:9567`).
     let c3 = [
         (color3[0] as f32 * 0.25) as u8,
         (color3[1] as f32 * 0.25) as u8,
         (color3[2] as f32 * 0.25) as u8,
     ];
+    let c3_a = (255.0f32 * 0.25) as u8;
     // `if (num12 != -1) color4 = hslToRgb(h, clamp(s+0.5), clamp(l), 127)`
-    // (`:9563-9566`).
-    if rare != -1 {
+    // (`:9563-9566`). Otherwise `color4` keeps the UNSCALED `color3`
+    // (`:9561`, assigned before the `*= 0.25f`), i.e. A = 255.
+    if num12 != -1 {
         let s = (hsl.1 as f32 + 0.5).clamp(0.0, 1.0);
         let l = (hsl.2 as f32).clamp(0.0, 1.0);
         let rgb = tr_core::tile_light::hsl_to_rgb(hsl.0 as f32, s, l);
@@ -519,6 +569,7 @@ fn draw_dead_cells_jar(
             (rgb[1] * 255.0) as u8,
             (rgb[2] * 255.0) as u8,
         ];
+        color4_a = 127.0 / 255.0;
     }
     // The +92 row (`value3`, `:9542`, `:9567`): tinted `color3 * 0.25`. The
     // lid rects sit BELOW the 44 px base frame on the jar sheet, so they
@@ -536,7 +587,12 @@ fn draw_dead_cells_jar(
     if let Some(bottom_uv) = lid_uv(92) {
         r.push_sprite_origin_rot(
             sw.pos, [dw, dh], bottom_uv,
-            [c3[0] as f32 / 255.0, c3[1] as f32 / 255.0, c3[2] as f32 / 255.0, 1.0],
+            [
+                c3[0] as f32 / 255.0,
+                c3[1] as f32 / 255.0,
+                c3[2] as f32 / 255.0,
+                c3_a as f32 / 255.0,
+            ],
             sw.rot, sw.origin,
         );
         quads += 1;
@@ -573,11 +629,18 @@ fn draw_dead_cells_jar(
             quads += 1;
         }
     }
-    // The +46 row (`rectangle2`, `:9540`, `:9583`): tinted `color4`, A=255.
+    // The +46 row (`rectangle2`, `:9540`, `:9583`): tinted `color4`. Its alpha
+    // is 127 when the HSL recolour ran and 255 (the unscaled `color3`) when
+    // `num12 == -1`.
     if let Some(mid_uv) = lid_uv(46) {
         r.push_sprite_origin_rot(
             sw.pos, [dw, dh], mid_uv,
-            [color4[0] as f32 / 255.0, color4[1] as f32 / 255.0, color4[2] as f32 / 255.0, 1.0],
+            [
+                color4[0] as f32 / 255.0,
+                color4[1] as f32 / 255.0,
+                color4[2] as f32 / 255.0,
+                color4_a,
+            ],
             sw.rot, sw.origin,
         );
         quads += 1;
