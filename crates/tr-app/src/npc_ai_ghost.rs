@@ -26,9 +26,9 @@
 //! approach tails draw nothing.
 //!
 //! Deliberate stand-ins (the drippler module's conventions, recorded in
-//! ANALYSIS): `justHit` folds onto `hurt_cd > 0`; the Opacity fade folds onto
-//! the port's `alpha` (the −0.025/tick ≈ the alpha ramp; the deactivation at
-//! Opacity <= 0 is the `hp = 0` convention); `npcTypeNoAggro` constant-false;
+//! ANALYSIS): the Opacity fade now runs the C# direction (alpha UP, ~26
+//! ticks); the `active = false` completion still rides the port's `hp = 0`
+//! convention (no quiet-despawn field yet); `npcTypeNoAggro` constant-false;
 //! the target reads ride the single session player.
 
 use crate::npc::{Npc, NpcKind};
@@ -49,8 +49,10 @@ pub fn ghost_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut Unified
     let (cx, cy) = npc.center();
     let (pcx, pcy) = player.center();
     let dist = ((pcx - cx) * (pcx - cx) + (pcy - cy) * (pcy - cy)).sqrt();
-    // `:24682-24685` — justHit resets the dwell/dash counter.
-    if npc.hurt_cd > 0.0 {
+    // `:24682-24685` — justHit resets the dwell/dash counter. The repo's
+    // one-tick `just_hit` (`NPC.cs:6453`/`:90516`), not the ~11-tick
+    // `hurt_cd` window.
+    if npc.just_hit {
         npc.ai[2] = 0.0;
     }
     // `:24668-24681` — flag30/flag31: the Ghost has no day-flee (the 330/253/
@@ -74,13 +76,17 @@ pub fn ghost_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut Unified
                 });
             }
             flee = true;
-            // The Opacity fade folds onto alpha (the −0.025/tick ramp);
-            // Opacity <= 0 deactivates (the hp = 0 convention).
-            if npc.alpha <= 6 {
+            // `:24696-24701` — `Opacity -= 0.025f`, where
+            // `Opacity = 1 - alpha/255` and the setter clamps
+            // `(1 - value) * 255` to 0..255: alpha climbs 100 -> 255
+            // (~26 ticks) and the body DEACTIVATES at `Opacity <= 0`.
+            // The port pays the removal through `hp = 0` (no quiet-despawn
+            // field exists yet; the `active = false` fold is documented).
+            let opacity = 1.0 - npc.alpha as f32 / 255.0;
+            npc.alpha = ((1.0 - (opacity - 0.025)) * 255.0).clamp(0.0, 255.0) as u8;
+            if 1.0 - npc.alpha as f32 / 255.0 <= 0.0 {
                 npc.hp = 0;
                 npc.net_update = true;
-            } else {
-                npc.alpha = npc.alpha.saturating_sub(6);
             }
         } else {
             // `:24703-24712` — retarget; still far/dead → EncourageDespawn(10)
