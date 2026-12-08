@@ -28,13 +28,14 @@
 //! [`dust_chain_light`] is a PURE per-slot fn over the live pool's POST-move
 //! record — no RNG parameter exists, so the feed cannot move any stream (the
 //! `dust_lights.rs` witness rule). The C# computes each arm's colour MID-ARM
-//! from the scale/position of that moment; the port's pool runs the skeleton
-//! only (`particles.rs::update_dust`, the 213/268 arms via `minecart::tick`),
-//! so [`light_scale`] / [`light_position`] REPLAY the owning arm's pre-light
-//! mutations on a local copy (the `dust_lights.rs` 206/174 compensation
-//! precedent, extended to the whole chain). Every replay cites its d50
-//! `type_chain` arm; when d50's chain is wired into the `type_arm` hook the
-//! replays retire arm-by-arm (research/206 §4 — the flag-c generalisation).
+//! from the scale/position of that moment; the port's pool runs the WHOLE
+//! chain (`minecart::tick` passes `tr_core::dust_physics::type_chain` as the
+//! `type_arm` hook, `app/frame/world.rs::dust_phase`), so the record carries
+//! the END-OF-UPDATE scale. [`light_scale`]'s arm deltas and [`ramp_scale`]
+//! therefore still re-apply writes that chain has already made — the known
+//! double-count recorded under `docs/ANALYSIS.md` §flag-c; retiring them needs
+//! `type_chain` to expose the mid-arm values it already computes.
+//! [`light_position`] is the stored position: the 27/45 player push is d50's.
 //! The feed ([`feed_dust_chain_lights`]) runs in `app/frame/draw.rs`
 //! immediately after `feed_dust_lights`, in `Main.dust` slot order
 //! (`Dust.cs:431`), reading positions AFTER the move (d50 owns the move).
@@ -51,11 +52,10 @@
 //!   `:1600`, 219-223 `:2239`, 226 `:2265`, 272 `:2323-2332`) are position
 //!   mutations, not lights — d50's column.
 //! * **The 35 wet-arm alpha kill** (`:1962-1965`, `alpha > 255 → scale = 0`):
-//!   the kill is physics (d50's), but it gates the `:1994` light via the
-//!   post-wet scale, so the 35 replay evaluates the wet probe and mirrors the
-//!   DRAW-INDEPENDENT kill (`alpha > 255`) on its LOCAL copy. The `alpha ==
-//!   255` boundary splits on the `Next(2)` draw (d50's) and stays with the
-//!   physics wiring (research/206 §4).
+//!   the kill and the following `-0.01` wet shrink are d50's physics writes —
+//!   `type_chain` has already applied both, so the collector's 35 arm reads
+//!   the record's post-wet scale, the same value `:1994`'s `num73` sees. The
+//!   `alpha == 255` boundary splits on the `Next(2)` draw (d50's).
 //! * **The 43 dark-kill** (`:1435-1438`) reads the PRE-ramp terms and runs
 //!   BEFORE the light's `else` — the collector mirrors it exactly (a dark 43
 //!   emits nothing; the `active = false` write itself is d50's).
@@ -475,14 +475,20 @@ pub(crate) fn dust_chain_light(
                 [n, n * 0.3, n * 0.1],
             ));
         }
-        // `:1915-1926` — 67/92: num70 = scale cap 1 (×0.1 if noLight), (0, 0.8, 1).
+        // `:1915-1927` — 67/92: num70 = scale cap 1, THEN ×0.1 if noLight, (0, 0.8, 1).
         67 | 92 => {
-            let n = cap(if d.no_light { s * 0.1 } else { s }, 1.0);
+            let mut n = cap(s, 1.0); // `:1917-1921` — cap FIRST
+            if d.no_light {
+                n *= 0.1; // `:1922-1925` — dim AFTER the cap
+            }
             [0.0, n * 0.8, n]
         }
-        // `:1928-1939` — 185: num71 = scale cap 1 (×0.1 if noLight), (0.1, 0.7, 1).
+        // `:1928-1940` — 185: num71 = scale cap 1, THEN ×0.1 if noLight, (0.1, 0.7, 1).
         185 => {
-            let n = cap(if d.no_light { s * 0.1 } else { s }, 1.0);
+            let mut n = cap(s, 1.0); // `:1930-1934` — cap FIRST
+            if d.no_light {
+                n *= 0.1; // `:1935-1938` — dim AFTER the cap
+            }
             [n * 0.1, n * 0.7, n]
         }
         // `:1941-1950` — 107: num72 = scale*0.5 cap 1, gate `!noLightEmittance`.
