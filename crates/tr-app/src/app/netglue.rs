@@ -6338,14 +6338,16 @@ impl App {
             }
             // `case 66` тАФ a peer's Moon Leech heal (`MessageBuffer.cs:3036-3055`):
             // the client heals the subject (clamped) and raises the HealEffect
-            // text; our own echo is skipped (the local sim owns our health).
+            // text. C# applies to `Main.player[num70]` for every slot,
+            // including the local player, so the local life is healed too.
             S2c::HealPlayer(h) => {
                 if h.heal > 0 {
                     let slot = h.player_id as u32;
                     if slot == self.local_id {
-                        return;
-                    }
-                    if let Some(p) = self.remote_players.get_mut(&slot) {
+                        if let Some(p) = self.player.as_mut() {
+                            p.hp = (p.hp + h.heal as i32).min(p.max_hp);
+                        }
+                    } else if let Some(p) = self.remote_players.get_mut(&slot) {
                         p.hp = (p.hp + h.heal as i32).min(p.max_hp);
                     }
                     spawn_player_amount_text(self, slot, crate::combat_text::HEAL_LIFE, h.heal as i32);
@@ -11056,7 +11058,10 @@ fn unlock_door_effects(app: &mut App, x: i32, top: i32) {
 /// position + the stock player box). The placement draws ride the bare
 /// `Main.rand` stand-in (the message handler runs outside every swap). W4-g49.
 fn spawn_player_amount_text(app: &mut App, slot: u32, color: [u8; 4], amount: i32) {
-    let (x, y, w, h) = if slot == 0 {
+    // `HealEffect`/`ManaEffect` anchor at the subject's own rectangle, so the
+    // local branch is keyed on `local_id` (0 only for the host; a client's own
+    // slot can be any id the server assigned).
+    let (x, y, w, h) = if slot == app.local_id {
         match app.player.as_ref() {
             Some(p) => (p.x, p.y, p.width, p.height),
             None => return,
