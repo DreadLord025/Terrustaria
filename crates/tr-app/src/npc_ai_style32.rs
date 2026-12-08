@@ -67,7 +67,7 @@
 //! C# arm and are dropped (the generic despawn pass owns the kill).
 
 use crate::npc::Npc;
-use crate::npc_target::{target_closest, TargetCandidate};
+use crate::npc_target::{target_closest, TargetCandidate, NO_TARGET};
 use tr_core::World;
 
 /// The env seam — the style30/31 convention.
@@ -105,12 +105,14 @@ pub fn style32_step(npc: &mut Npc, world: &World, players: &[TargetCandidate], e
         npc.wants_limbs = true;
     }
     // `:27661-27671` — the despawn check with the re-target re-check.
-    // The C# reads `Main.player[this.target]`; an unacquired target
-    // (255) is an INACTIVE slot — `dead` reads false there, but the
-    // port's slice has one slot: the axis arm stands the target in
-    // as 0 before the step (the limb family's mapping).
+    // The C# reads `Main.player[this.target]` over its fixed 256-slot
+    // array (`Main.cs:6700-6704`); an unacquired target (255) is the
+    // INACTIVE dummy (position Zero, `dead` false). The port's slice may
+    // be shorter, so a sentinel/stale slot falls back to
+    // `npc_target::NO_TARGET` — the same inactive shape — instead of
+    // indexing (the style64/70 seam).
     let gone = |n: &Npc| -> bool {
-        let p = &players[n.target as usize];
+        let p = players.get(n.target as usize).unwrap_or(&NO_TARGET);
         p.dead || (n.x - p.x).abs() > 6000.0 || (n.y - p.y).abs() > 6000.0
     };
     if gone(npc) {
@@ -123,7 +125,10 @@ pub fn style32_step(npc: &mut Npc, world: &World, players: &[TargetCandidate], e
     if world.day_time && npc.ai[1] != 3.0 && npc.ai[1] != 2.0 {
         npc.ai[1] = 2.0;
     }
-    let p = &players[npc.target as usize];
+    // The phase reads all use the same inactive-dummy fallback: the
+    // re-target above may leave a sentinel/stale `target` (255), and the
+    // C# reads the fixed 256-slot `Main.player[this.target]` there.
+    let p = players.get(npc.target as usize).unwrap_or(&NO_TARGET);
     let (w, h) = npc.size();
     let cx = npc.x + w * 0.5;
     let cy = npc.y + h * 0.5;
