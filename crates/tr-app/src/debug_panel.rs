@@ -293,11 +293,12 @@ fn icon_frame(sheet_name: &str) -> (f32, f32) {
     }
 }
 
-/// Draws the item/NPC icon from the atlas (the 18x18 thumbnail).
+/// Draws the item/NPC icon from the atlas (the 18x18 thumbnail). The panel
+/// lives in interface space, so the quad goes into the UI batch like `fill`.
 fn icon(r: &mut SpriteRenderer, sheet_name: &str, x: f32, y: f32, size: f32) {
     let (fw, fh) = icon_frame(sheet_name);
     if let Some(uv) = r.uv(sheet_name, 0.0, 0.0, fw, fh) {
-        r.push_sprite([x, y], [size, size], uv, [1.0; 4]);
+        r.push_ui_sprite([x, y], [size, size], uv, [1.0; 4]);
     }
 }
 
@@ -653,7 +654,10 @@ pub fn handle_click(app: &mut App, mouse: Vec2) -> bool {
     if !app.debug_panel.open {
         return false;
     }
-    let (sw, sh) = app.screen_size();
+    // The draw clamps in the `Main.UIScale` space (`draw.rs` passes
+    // `ui_screen`), so the hit test must clamp there too — `screen_size` is the
+    // swapchain in pixels and `hud_pointer` is already UI space.
+    let (sw, sh) = app.hud_screen_size();
     let l = Layout::new(clamp_pos(app.debug_panel.pos, Vec2::new(sw, sh)));
     if !tr_debug::in_rect(mouse, l.panel) {
         return false;
@@ -815,7 +819,8 @@ pub fn handle_scroll(app: &mut App, delta: f32) -> bool {
     if !app.debug_panel.open {
         return false;
     }
-    let (sw, sh) = app.screen_size();
+    // Same space as `handle_click`/`draw`: the `Main.UIScale` screen.
+    let (sw, sh) = app.hud_screen_size();
     let l = Layout::new(clamp_pos(app.debug_panel.pos, Vec2::new(sw, sh)));
     let tab = app.debug_panel.tab;
     let total = row_count(&app.debug_panel, tab);
