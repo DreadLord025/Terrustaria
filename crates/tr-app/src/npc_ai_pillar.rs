@@ -84,8 +84,9 @@
 //! * **Vortex 1080-px arm** (`:39301-39345`): `ai[1] = 420 + Next(360)`,
 //!   count gate `CountNPCS(427)+3*CountNPCS(426)+CountNPCS(428) < 20`, the
 //!   100-try `Next(playerTile±20)` X-then-Y window pick with the 3-tile
-//!   tower / 8-tile player exclusion boxes, `!nactive()` + no-lava +
-//!   `SolidTiles(±2)` + LOS gates → 579 at `(X*16+8, Y*16+8)`.
+//!   tower / 8-tile player exclusion boxes, `!nactive()` + `lava()` (the C#
+//!   `Tile.lava()` type bits, no amount check) + `SolidTiles(±2)` + LOS
+//!   gates → 579 at `(X*16+8, Y*16+8)`.
 //! * **Nebula mobs** arrive via the celestial ZONE spawn pool (no direct
 //!   arm in C#) — `biome.rs` has no tower zone; a separate spawn-system
 //!   slice (audit §2.3).
@@ -794,6 +795,10 @@ pub fn pillar_ai_step(
             // :39221-39224 — `SpawnStardustMark_StardustTower`
             // (`:43821-43907`): the gate then the BFS mark tree.
             let (ccx, ccy) = (npc.x + w * 0.5, npc.y + h * 0.5);
+            // `:39221` — `Main.player[target].active` is folded true: the
+            // port has a single live local player and no `Player.active`
+            // (the `mount_dust.rs` `player_active` fold precedent), so only
+            // `!dead` needs to be read here.
             if npc.ai[1] <= 0.0
                 && !player.dead
                 && distance(pcx, pcy, ccx, ccy) < 1080.0
@@ -830,6 +835,8 @@ pub fn pillar_ai_step(
             // C# reads base.Distance / base.position HERE, after the
             // hover + clamps above — recompute the centre.
             let (cx, cy) = (npc.x + w * 0.5, npc.y + h * 0.5);
+            // `:39374` — `Main.player[target].active` folded true (single live
+            // local player; no `Player.active` in the port).
             if npc.ai[1] <= 0.0
                 && !player.dead
                 && distance(pcx, pcy, cx, cy) < 1080.0
@@ -1009,7 +1016,8 @@ fn vortex_attack_arms(
 ) {
     let (ccx, ccy) = npc.center();
     let (pcx, pcy) = player.center();
-    // `:39275` — the 3240-px arm.
+    // `:39275` — the 3240-px arm. `Main.player[target].active` is folded
+    // true (single live local player; no `Player.active` in the port).
     if npc.ai[1] <= 0.0
         && !player.dead
         && distance(pcx, pcy, ccx, ccy) < 3240.0
@@ -1051,7 +1059,8 @@ fn vortex_attack_arms(
             });
         }
     }
-    // `:39301` — the 1080-px window arm.
+    // `:39301` — the 1080-px window arm. `Main.player[target].active` is
+    // folded true (single live local player; no `Player.active` in the port).
     if npc.ai[1] <= 0.0
         && !player.dead
         && distance(pcx, pcy, ccx, ccy) < 1080.0
@@ -1091,10 +1100,14 @@ fn vortex_attack_arms(
             {
                 continue;
             }
+            // `:39325` — `Main.tile[x, y].lava()`: the C# `Tile.lava()`
+            // (`Tile.cs:345-348`) tests the type bits only (`(bTileHeader &
+            // 0x60) == 32`), so a lava-flagged cell with zero liquid still
+            // rejects the candidate (no `liquid > 0` amount guard).
             let mut ok = true;
             if world
                 .tile(x, y)
-                .is_some_and(|t| t.liquid > 0 && t.liquid_kind() == tr_core::tile::LiquidKind::Lava)
+                .is_some_and(|t| t.liquid_kind() == tr_core::tile::LiquidKind::Lava)
             {
                 ok = false;
             }
