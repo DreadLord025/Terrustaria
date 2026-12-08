@@ -1,8 +1,7 @@
 //! W4-d5 (aiStyle-43) — the CrystalLeafShot (227), `Projectile.AI`'s
 //! `else if (this.aiStyle == 43)` block (`Projectile.cs:27860-27892`) plus
 //! its `Kill()` hook (`:74524-74533`), ported 1:1 as a PURE machine
-//! (code-only mode: no compiler/tests were run on this branch; the witness
-//! tests below are written, not executed).
+//! (the witness tests below run under `cargo test`).
 //!
 //! ## Census (research/156 row 43 — was 26d, registry §3)
 //!
@@ -39,10 +38,14 @@
 //!
 //! The particle-orchestrator request is render state (no particle layer) —
 //! the hue chain is ported as [`leaf_shot_hue`] so the wiring draw can
-//! read it. The id-6 sound rides `wants_sound` as `(6, 1, …)`; the pool
-//! drain's id-6 façade is a wiring follow-up (today it plays only ids 0/2,
-//! `world_sim/projectiles.rs:460-473`) — the intent + the −1 latch are the
-//! observable state. The Kill hook's 15× dust-157 bodies + their 15
+//! read it. The id-6 sound rides `wants_sound` as `(6, 1, …)` — the int
+//! overload's default `Style = 1` (`SoundEngine.cs:89`), which case 6
+//! ignores (`LegacySoundPlayer.cs:706-716`). The pass-tail drain already
+//! selects it: `world_sim/projectiles.rs:1252-1257` routes `id == 6` to the
+//! Grass façade (`audio.rs:4312-4325`, the one `Next(-30, 31)` pitch). The
+//! remaining wiring follow-up is the 227 `proj_data` row + dispatch arm,
+//! not the cue route — the intent + the −1 latch are the observable state.
+//! The Kill hook's 15× dust-157 bodies + their 15
 //! `NextFloat` draws are W4-g65's (`projectile_death_dust.rs`'s 227 drain
 //! arm, `:74524-74534`, snapshot→drain on the live stream) — the g65
 //! body-lane supersede; `leaf_shot_kill` keeps only the id-6 cue intent.
@@ -173,7 +176,8 @@ pub fn leaf_shot_step(
     if p.sound_delay == 0 && p.kind == CRYSTAL_LEAF_SHOT {
         p.sound_delay = -1;
         // `SoundEngine.PlaySound(6, (int)X, (int)Y)` — the int overload's
-        // default style 1 (the drain's id-6 façade is the wiring follow-up).
+        // default style 1 (case 6 ignores it; the pass-tail `id == 6` arm
+        // routes the Grass façade, `world_sim/projectiles.rs:1252`).
         p.wants_sound = Some((6, 1, p.pos.x, p.pos.y, 0.0, 1.0));
         // `:27867-27874` — the 8× dust-157 burst, pool internals + the
         // POST-spawn NextFloat blend (the e3 emitter, activated).
@@ -193,7 +197,9 @@ pub fn leaf_shot_step(
 }
 
 /// `Kill()`'s type-227 hook (`Projectile.cs:74524-74533`): the sound-6 int
-/// play (draw-free). The 15× dust-157 bodies + their POST-spawn
+/// play (draw-free) — the same `(6, 1, …)` cue the AI arm queues; the
+/// drain's `id == 6` arm plays Grass (`LegacySoundPlayer.cs:706-716`). The
+/// 15× dust-157 bodies + their POST-spawn
 /// `NextFloat` blends (`:74529-74532`) are W4-g65's death drain
 /// (`projectile_death_dust.rs`'s 227 arm — snapshot→drain on the live
 /// `UpdateProjectiles` stream); the g65 body-lane supersedes this hook's
