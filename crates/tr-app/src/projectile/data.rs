@@ -4092,20 +4092,21 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 false,
                 RESET_STATE,
             ),
-            // `Projectile.cs:9199-9206` — the ice chunk: 16x16, aiStyle 1,
-            // `penetrate = -1`, `extraUpdates = 2`, `timeLeft = 220`,
-            // `alpha = 255`, water-ignoring (the Deerclops' rubble).
+            // `Projectile.cs:9089-9099` — the ice chunk (deerclops rubble):
+            // 32x32, aiStyle 1, hostile, `tileCollide = false`, water-ignoring,
+            // `timeLeft = 220`, `coldDamage`; the stock `penetrate = 1`
+            // (`:774`), `extraUpdates = 0` (`:771`) and `alpha = 0` (`:779`).
             DEERCLOPS_ICE_CHUNK => (
-                16.0,
-                16.0,
+                32.0,
+                32.0,
                 1,
-                -1,
+                1,
                 220,
-                2,
-                true,
+                0,
                 false,
                 false,
-                (false, -2, false, -1, 255, 1.0),
+                false,
+                RESET_STATE,
             ),
             // `Projectile.cs:9270-9279` — the ice spike: 32x32, aiStyle 157
             // (the sharp-tears family), tileCollide false, ignoreWater.
@@ -4122,16 +4123,15 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 // `Projectile.cs:9083` — the spike's `alpha = 255`.
                 (false, -2, false, -1, 255, 1.0),
             ),
-            // `Projectile.cs:9307-9317` — the shadow hand: 40x40, aiStyle
-            // 187, penetrate -1, tileCollide false, timeLeft 300.
-            // `InsanityShadowHostile` (`Projectile.cs:9116-9126`): 40x40,
-            // aiStyle 187, `penetrate = -1`, `timeLeft = 300`, `alpha = 255`,
-            // no tile collision, water-ignoring.
+            // `Projectile.cs:9116-9126` — the shadow hand (965): 40x40, aiStyle
+            // 187, hostile, `tileCollide = false`, water-ignoring,
+            // `timeLeft = 300`, `alpha = 255`; the block never writes
+            // `penetrate`, so the stock 1 stands (`:774`).
             SHADOW_HAND => (
                 40.0,
                 40.0,
                 187,
-                -1,
+                1,
                 300,
                 0,
                 false,
@@ -4256,9 +4256,9 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             TRAP_SPIKY_BALL => (14.0, 14.0, 14, -1, 900, 0, true, false, true, RESET_STATE),
             // `:6953-6965`: the Lunar Flare (645 — the `POISON_DART`
             // constant's name deviation is documented at its definition,
-            // S1-D-4 doc-fix; the arm is ai001 slice C's) —
-            // `tileCollide = false`, `extraUpdates = 5`, the local immunity
-            // cooldown −1.
+            // S1-D-4 doc-fix; the arm is ai001 slice C's) — 10x10, aiStyle 1,
+            // `penetrate = -1`, `tileCollide = false`, `extraUpdates = 5`,
+            // the local-immunity -1 pair.
             // `Projectile.cs:2937-2945` — the Leaf Blower petal: 14x14,
             // aiStyle 40, penetrate 1, `alpha = 255` (the AI fades it in) and
             // the 360-tick lifetime.
@@ -4284,7 +4284,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 false,
                 false,
                 false,
-                RESET_STATE,
+                (true, -1, false, -1, 0, 1.0),
             ),
             // `:2728-2740` — the Spear Trap's spear (186): 10x14, aiStyle
             // **37**, tileCollide false, ignoreWater (the overlay below),
@@ -4680,18 +4680,24 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // BYTE-EQUAL to g64 `3cdc6423` / d13 `b56db900` so the three-way
             // 813 keep-one merges clean (g64's dust-wired machine survives).
 
-            // `:6294-6305`'s VortexLightning (the 580): 14x14, aiStyle 88,
-            // extraUpdates 4, ignoreWater.
-            VORTEX_RITUAL_BOLT => (14.0, 14.0, 88, -1, 600, 4, true, false, false, RESET_STATE),
+            // `:6294-6305` — VortexLightning (the 580): 14x14, aiStyle 88,
+            // hostile, `alpha = 255`, `tileCollide = true`, `extraUpdates = 4`,
+            // `timeLeft = 600`; the block never writes `penetrate`, so the
+            // stock 1 stands (`:774`).
+            VORTEX_RITUAL_BOLT => (
+                14.0, 14.0, 88, 1, 600, 4, true, false, false,
+                (false, -2, false, -1, 255, 1.0),
+            ),
             // `Projectile.cs:5392-5403` — the CultistBossLightningOrbArc
-            // (466): the 580 shape (14x14, aiStyle 88, extraUpdates 4,
-            // ignoreWater, tileCollide true, timeLeft 600) PLUS `alpha =
-            // 255` (`:5398`). W4-d53 batch 3: the row lands for the
+            // (466): the 580 shape (14x14, aiStyle 88, `alpha = 255`
+            // (`:5398`), `extraUpdates = 4`, ignoreWater, tileCollide true,
+            // timeLeft 600); the block never writes `penetrate`, so the stock
+            // 1 stands (`:774`). W4-d53 batch 3: the row lands for the
             // TrailingMode-1 ring + the stationary trail dust; the AI_088
             // 466 branch stays unported (the dispatch's `ai_vortex_bolt`
-            // is the 580 machine — the kind-gated follow-up).
+            // is the 580 machine - the kind-gated follow-up).
             CULTIST_LIGHTNING_ORB_ARC => (
-                14.0, 14.0, 88, -1, 600, 4, true, false, false,
+                14.0, 14.0, 88, 1, 600, 4, true, false, false,
                 (false, -2, false, -1, 255, 1.0),
             ),
             // F8-1 — `Projectile.cs:5382-5391` (465): 80x80, aiStyle 88,
@@ -5464,7 +5470,10 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             ),
             // `TheEyeOfCthulhuDash` (`:10596-10608`): 100×100, aiStyle 210,
             // `timeLeft = 600`, `penetrate = -1`, local-immunity −1.
-            EYE_OF_CTHULHU_DASH => (100.0, 100.0, 210, -1, 600, 0, false, false, false, RESET_STATE),
+            EYE_OF_CTHULHU_DASH => (
+                100.0, 100.0, 210, -1, 600, 0, false, false, false,
+                (true, -1, false, -1, 0, 1.0),
+            ),
             // W4-e7 lane 23 — the Snapping Stone strike effects
             // (`Projectile.cs:10491-10503` / `:10611-10623` /
             // `:10624-10635`): 10×10, aiStyle 0 (the `:778` reset — no AI
@@ -5628,7 +5637,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 165,
                 -1,
                 TIME_LEFT_DEFAULT,
-                1,
+                2,
                 false,
                 false,
                 false, RESET_STATE),

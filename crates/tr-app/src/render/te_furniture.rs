@@ -1989,6 +1989,14 @@ fn p_reset_doll(p: &mut Player, doll: &DollDraw, misc: Option<&TeItem>) {
     // keep the raw sheet shading instead of the stock player skin
     // (255, 125, 90, `player.rs:5374`).
     p.skin_color = [255, 255, 255];
+    // `TEDisplayDoll.cs:119`: the ctor's hair style 15 (the stock
+    // `Player::spawn` default is 0, `player.rs:5372`).
+    p.hair = 15;
+    // `TEDisplayDoll.cs:356-359`: the womannequin column sets `Male = false`.
+    // The port derives `Player::male()` from `skin_variant` (`player.rs:6709`),
+    // so pick a female variant (4) for that column — the C# keeps
+    // `skinVariant = 10` and flips only `Male` (recorded deviation).
+    p.skin_variant = if doll.male { 10 } else { 4 };
     p.invis = false;
     p.item_rotation = doll.item_rotation;
     p.frame_inputs.item_rotation = doll.item_rotation;
