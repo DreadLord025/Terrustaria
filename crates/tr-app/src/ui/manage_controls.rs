@@ -432,6 +432,13 @@ pub struct ManageControlsState {
     /// The trigger the last accepted bind wrote (`PlayerInput.cs:1646-1652`
     /// writes only that one row). Consumed by [`Self::sync_action_binds`].
     pub last_bound: Option<&'static str>,
+    /// C# starts the two *inactive* tab borders `Color.Transparent`
+    /// (`UIManageControls.cs:174`, `:208`) and only paints the resting Black
+    /// from the pair's first `ManageBorder*Off` hover-out (`:836-849`,
+    /// `:876-889`). One latch per tab pair; `Cell` because the hover is read
+    /// during `draw_screen` (`&self`).
+    pub kb_tabs_hovered: std::cell::Cell<bool>,
+    pub vs_tabs_hovered: std::cell::Cell<bool>,
 }
 
 impl Default for ManageControlsState {
@@ -461,6 +468,8 @@ impl ManageControlsState {
             back_was_hover: false,
             click_cue: false,
             last_bound: None,
+            kb_tabs_hovered: std::cell::Cell::new(false),
+            vs_tabs_hovered: std::cell::Cell::new(false),
         }
     }
 
@@ -471,13 +480,11 @@ impl ManageControlsState {
 
     /// `OnActivate` (`:694-705`): the container re-styles by `Main.gameMenu`.
     /// The `ChangePoint(3002)` gamepad arm (`:706-709`) is the Stage-1
-    /// exclusion.
+    /// exclusion. The source keeps its listen/drag latches across activation
+    /// (`PlayerInput._listeningTrigger` is global and cleared only by a
+    /// completed bind, `PlayerInput.cs:1654`/`:1672`), so this must not clear
+    /// them here.
     pub fn on_activate(&mut self, game_menu: bool) {
-        // A fresh `UIManageControls` state per open: no stale listen/drag
-        // latch may survive the screen (`PlayerInput.ListenFor` is re-armed
-        // only by a row click, `UIKeybindingListItem.cs:28-41`).
-        self.listening = None;
-        self.release_drag();
         if game_menu {
             self.outer_top = Style::px(220.0);
             self.outer_height = Style::new(-220.0, 1.0);
@@ -527,15 +534,17 @@ impl ManageControlsState {
     /// `ManageBorderGamepadOn/Off`, `:828-850`) — returns
     /// `(border1, border2)`. Hovering one button paints it
     /// `Main.OurFavoriteColor`; the resting colours are Silver on the
-    /// ACTIVE tab, Black on the inactive one.
+    /// ACTIVE tab and Black on the inactive one — except the very first
+    /// frame, where the inactive border is still Transparent (the source
+    /// only paints Black from the first hover-out).
     pub fn keyboard_borders(&self, hover: Option<bool>) -> ([u8; 4], [u8; 4]) {
-        tab_borders(self.on_keyboard, hover)
+        tab_borders(self.on_keyboard, hover, &self.kb_tabs_hovered)
     }
 
     /// The gameplay/menu border pair (`:868-890`) — the same rule over
     /// `OnGameplay`.
     pub fn gameplay_borders(&self, hover: Option<bool>) -> ([u8; 4], [u8; 4]) {
-        tab_borders(self.on_gameplay, hover)
+        tab_borders(self.on_gameplay, hover, &self.vs_tabs_hovered)
     }
 
     /// `profileButtonClick` (`:912-922`) — the registry's cycle.
@@ -566,7 +575,9 @@ impl ManageControlsState {
     /// row already listening is swallowed; a non-editing profile listens for
     /// `null` (cancel). Returns whether the row is now listening.
     pub fn begin_bind(&mut self, bind: &'static str, mode: InputMode) -> bool {
-        if self.listening == Some((bind, mode)) {
+        // `:30` compares the trigger name only; a row listening under another
+        // mode is a no-op (the recorded mode is kept).
+        if self.listening.is_some_and(|(listening, _)| listening == bind) {
             return true; // `:30` — no re-arm
         }
         if !self.registry.current().allow_editing {
@@ -981,11 +992,30 @@ impl ManageControlsState {
 /// (`:828-850`, `:868-890`): `hover` = None (no hover), Some(true) (first
 /// button hovered), Some(false) (second hovered). Silver (192,192,192) marks
 /// the active tab at rest, Black the inactive; the hovered border is
-/// `Main.OurFavoriteColor` regardless.
-fn tab_borders(first_active: bool, hover: Option<bool>) -> ([u8; 4], [u8; 4]) {
+/// `Main.OurFavoriteColor` regardless. Until the pair's first hover-out the
+/// inactive border is `Color.Transparent` (`UIManageControls.cs:174`/`:208`).
+fn tab_borders(
+    first_active: bool,
+    hover: Option<bool>,
+    hovered: &std::cell::Cell<bool>,
+) -> ([u8; 4], [u8; 4]) {
     const SILVER: [u8; 4] = [192, 192, 192, 255];
     const BLACK: [u8; 4] = [0, 0, 0, 255];
-    let resting = |active: bool| if active { SILVER } else { BLACK };
+    const TRANSPARENT: [u8; 4] = [0, 0, 0, 0];
+    // Any hover (On or Off) paints the pair's resting colours from then on
+    // (`:836-849`, `:876-889`); before that the inactive border is unset.
+    if hover.is_some() {
+        hovered.set(true);
+    }
+    let resting = |active: bool| {
+        if active {
+            SILVER
+        } else if hovered.get() {
+            BLACK
+        } else {
+            TRANSPARENT
+        }
+    };
     match hover {
         None => (resting(first_active), resting(!first_active)),
         Some(true) => (OUR_FAVORITE_COLOR, resting(!first_active)),
@@ -1405,7 +1435,8 @@ pub fn scroll_max(content: &ControlsContent, list: [f32; 4]) -> f32 {
     (content.height - list_view(list)).max(0.0)
 }
 
-/// `UIList.ScrollWheel`'s `ViewPosition` step; `delta` is the wheel's rows.
+/// `UIList.ScrollWheel`'s `ViewPosition` step; `delta` is the wheel's notches
+/// (one notch = the XNA 120 px `ScrollWheelValue`).
 pub fn scroll_by(
     state: &mut ManageControlsState,
     content: &ControlsContent,
@@ -1413,7 +1444,11 @@ pub fn scroll_by(
     delta: f32,
 ) {
     let max = scroll_max(content, list);
-    state.scroll = (state.scroll - delta * 3.0 * ROW_H).clamp(0.0, max);
+    // `UIList.ScrollWheel` subtracts the raw XNA `ScrollWheelValue`
+    // (`UIList.cs:112`): one notch is 120 px (`Main.cs:17413`, the same
+    // `WHEEL_STEP` convention as `ui/char_select.rs:318`), not 3 rows.
+    state.scroll =
+        (state.scroll - delta * crate::ui::char_select::WHEEL_STEP).clamp(0.0, max);
 }
 
 /// The row text colour pair — `row_base_color` with the shared state colour
@@ -1612,7 +1647,9 @@ pub fn draw_screen(
         lookups,
         lookups.ui_panel_bg,
         l.panel,
-        crate::ui::color::tint([33, 43, 79, 204]),
+        // `UIManageControls.cs:141`: `new Color(33, 43, 79) * 0.8f` — XNA
+        // scales every channel (incl. alpha), so RGB is multiplied too.
+        crate::ui::color::tint(crate::ui::color::mul([33, 43, 79, 255], 0.8)),
     );
     crate::ui::panel::draw_panel(
         r,
@@ -1804,7 +1841,9 @@ pub fn draw_screen(
         view,
         max_view,
         scroll,
-        true,
+        // `UIScrollbar.AutoHide` defaults `false` and is never set here
+        // (`UIScrollbar.cs:29`, `UIManageControls.cs:240-247`).
+        false,
         lookups.ui_scrollbar_blue,
         // `UIScrollbar.cs:122`: the handle alpha is 1.0 only while hovered or
         // dragged. This window has no scrollbar hover latch (K3-10 tracks the
