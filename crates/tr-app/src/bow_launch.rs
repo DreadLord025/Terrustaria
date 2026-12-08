@@ -97,11 +97,16 @@ pub(crate) fn rotated_by_random(v: Vec2, max_radians: f64, rng: &mut UnifiedRand
 
 /// `Vector2.SafeNormalize(defaultValue)` (`Utils.cs:1837-1844`): the zero /
 /// NaN vector returns the default, else the unit vector.
+///
+/// The unit vector is `Vector2.Normalize`'s exact sequence: `X*X + Y*Y` in
+/// f32, `Math.Sqrt` in double, then `1f /` and the two multiplies in f32.
+/// (glam's `normalize` takes an f32 sqrt, which is <=1 ulp off.)
 pub(crate) fn safe_normalize(v: Vec2, default: Vec2) -> Vec2 {
     if v == Vec2::ZERO || v.x.is_nan() || v.y.is_nan() {
         default
     } else {
-        v.normalize()
+        let inv = 1.0 / ((v.x * v.x + v.y * v.y) as f64).sqrt() as f32;
+        Vec2::new(v.x * inv, v.y * inv)
     }
 }
 
@@ -234,7 +239,10 @@ pub(crate) fn launch_frame(
     let value = rotated_by(Vec2::X, p.full_rotation as f64);
     let mut vector = world_pos - spawn;
     if vector != Vec2::ZERO {
-        vector = vector.normalize();
+        // `Vector2.Normalize` (XNA): `1f / (float)Math.Sqrt(X*X + Y*Y)` — f32
+        // sum, double sqrt, f32 reciprocal (same as `safe_normalize`).
+        let inv = 1.0 / ((vector.x * vector.x + vector.y * vector.y) as f64).sqrt() as f32;
+        vector *= inv;
     }
     let dot = value.dot(vector);
     let new_dir = if dot > 0.0 { 1 } else { -1 };
