@@ -56,6 +56,14 @@ impl TeItem {
         self.kind == 0 || self.stack == 0
     }
 
+    /// The exact all-zero triple — the port's "no item" (`new Item()`); an
+    /// item with only a zero stack is *air* by [`Self::is_air`] but the C#
+    /// `ReadExtraData` still stores its `type`/`prefix` verbatim
+    /// (`TEItemFrame.cs:47-53`), so the C#-shape reads keep it as `Some`.
+    fn is_zero(&self) -> bool {
+        self.kind == 0 && self.prefix == 0 && self.stack == 0
+    }
+
     /// `WriteExtraData`: `short type, byte prefix, short stack` little-endian.
     pub fn write(&self, w: &mut Writer) {
         w.i16(self.kind as i16);
@@ -241,24 +249,24 @@ fn display_doll_write(
 ) {
     let mut equip_bits = 0u8;
     for bit in 0..8 {
-        if equip[bit].is_some() {
+        if equip[bit].is_some_and(|item| !item.is_air()) {
             equip_bits |= 1 << bit;
         }
     }
     let mut dye_bits = 0u8;
     for bit in 0..8 {
-        if dye[bit].is_some() {
+        if dye[bit].is_some_and(|item| !item.is_air()) {
             dye_bits |= 1 << bit;
         }
     }
     let mut misc_bits = 0u8;
-    if misc.is_some() {
+    if misc.is_some_and(|item| !item.is_air()) {
         misc_bits |= 1;
     }
-    if equip[8].is_some() {
+    if equip[8].is_some_and(|item| !item.is_air()) {
         misc_bits |= 1 << 1;
     }
-    if dye[8].is_some() {
+    if dye[8].is_some_and(|item| !item.is_air()) {
         misc_bits |= 1 << 2;
     }
     w.u8(equip_bits);
@@ -270,6 +278,7 @@ fn display_doll_write(
         .chain(dye.iter())
         .chain(std::iter::once(misc))
         .flatten()
+        .filter(|item| !item.is_air())
     {
         item.write(w);
     }
@@ -437,10 +446,12 @@ impl TeData {
     }
 
     /// `ReadExtraData(reader, gameVersion, networkSend: true)` — the inverse
-    /// of [`TeData::write_net`]. The one-slot kinds read the raw triple (an
-    /// air triple folds back to `None`), the dummy reads a `(short)`, and
-    /// the logic sensor keeps its ctor state (check 0 / off / counted 0 —
-    /// the C# `GenerateInstance` default, `TELogicSensor.cs:389-396`).
+    /// of [`TeData::write_net`]. The one-slot kinds read the raw triple (the
+    /// exact all-zero triple folds back to `None`; a `type>0, stack 0` triple
+    /// is stored verbatim, as the C# keeps it), the dummy reads a `(short)`,
+    /// and the logic sensor keeps its ctor state (`None` / off / counted 0 —
+    /// the C# `GenerateInstance` default; the network send carries no check
+    /// byte, `TELogicSensor.cs:389-396`).
     pub fn read_net(r: &mut Reader<'_>, kind: TeKind) -> Option<Self> {
         Some(match kind {
             TeKind::ItemFrame
@@ -448,11 +459,11 @@ impl TeData {
             | TeKind::FoodPlatter
             | TeKind::DeadCellsDisplayJar => {
                 let item = TeItem::read(r)?;
-                TeData::Item(if item.is_air() { None } else { Some(item) })
+                TeData::Item(if item.is_zero() { None } else { Some(item) })
             }
             TeKind::TrainingDummy => TeData::Dummy(r.i16()? as i32),
             TeKind::LogicSensor => TeData::Logic {
-                check: 0,
+                check: SENSOR_NONE,
                 on: false,
                 counted: 0,
             },
@@ -473,7 +484,8 @@ impl TeData {
     ///   119-122`), not the port's widened `i32`;
     /// * the logic sensor writes `(byte)check, bool On` and NOTHING else
     ///   (`TELogicSensor.cs:380-387`'s `!networkSend` arm — `CountedData`
-    ///   is runtime-only in the C#).
+    ///   is runtime-only in the C#). The byte is the C# enum value, so the
+    ///   internal `0..=6` index is shifted by [`sensor_check_to_wire`].
     ///
     /// The HatRack, DisplayDoll, anchor and None arms are
     /// `networkSend`-independent and ride [`TeData::write`] unchanged.
@@ -482,7 +494,7 @@ impl TeData {
             TeData::Item(item) => item.unwrap_or_default().write(w),
             TeData::Dummy(npc) => w.i16(*npc as i16),
             TeData::Logic { check, on, .. } => {
-                w.u8(*check);
+                w.u8(sensor_check_to_wire(*check));
                 w.boolean(*on);
             }
             _ => self.write(w),
@@ -491,9 +503,10 @@ impl TeData {
 
     /// `ReadExtraData(reader, gameVersion, networkSend: false)` — the inverse
     /// of [`TeData::write_cs_save`]. The one-slot kinds read the raw triple
-    /// (an air triple folds back to `None`), the dummy reads a `(short)`,
-    /// the logic sensor reads `check` + `On` and keeps `counted = 0` (the C#
-    /// ctor default).
+    /// (the exact all-zero triple folds back to `None`; a `type>0, stack 0`
+    /// triple is kept verbatim), the dummy reads a `(short)`, the logic sensor
+    /// reads the C# enum byte ([`sensor_check_from_wire`]) + `On` and keeps
+    /// `counted = 0` (the C# ctor default).
     pub fn read_cs_save(r: &mut Reader<'_>, kind: TeKind) -> Option<Self> {
         Some(match kind {
             TeKind::ItemFrame
@@ -501,11 +514,11 @@ impl TeData {
             | TeKind::FoodPlatter
             | TeKind::DeadCellsDisplayJar => {
                 let item = TeItem::read(r)?;
-                TeData::Item(if item.is_air() { None } else { Some(item) })
+                TeData::Item(if item.is_zero() { None } else { Some(item) })
             }
             TeKind::TrainingDummy => TeData::Dummy(r.i16()? as i32),
             TeKind::LogicSensor => TeData::Logic {
-                check: r.u8()?,
+                check: sensor_check_from_wire(r.u8()?),
                 on: r.boolean()?,
                 counted: 0,
             },
@@ -656,8 +669,12 @@ impl TileEntities {
             | TeKind::DeadCellsDisplayJar => TeData::Item(None),
             TeKind::HatRack => TeData::HatRack([None, None], [None, None]),
             TeKind::TrainingDummy => TeData::Dummy(-1),
+            // `TELogicSensor`'s ctor: `logicCheck = None, On = false`
+            // (`:163-165`). `None` has no `frameY / 18` index, so it rides
+            // [`SENSOR_NONE`]; the tile-derived check/`On` is written by
+            // `figure_sensor_state` (the placement seam).
             TeKind::LogicSensor => TeData::Logic {
-                check: 0,
+                check: SENSOR_NONE,
                 on: false,
                 counted: 0,
             },
@@ -752,12 +769,23 @@ impl TileEntities {
             TeKind::HatRack => TeData::HatRack([None, None], [None, None]),
             // `TETrainingDummy`'s ctor: `npc = -1`.
             TeKind::TrainingDummy => TeData::Dummy(-1),
-            // `TELogicSensor`'s ctor: `logicCheck = None, On = false`.
-            TeKind::LogicSensor => TeData::Logic {
-                check: 0,
-                on: false,
-                counted: 0,
-            },
+            // `TELogicSensor.OnPlaced` → `FigureCheckState`
+            // (`TELogicSensor.cs:46-49`, `:277-281`): `TileEntity.Place` runs
+            // `OnPlaced` after the insert (`TileEntity.cs:105-106`), so the
+            // placed sensor's check type and initial `On` come from the anchor
+            // tile's `frameY / 18`, not the ctor's `None`.
+            TeKind::LogicSensor => {
+                let (x32, y32) = (x as i32, y as i32);
+                let check = world
+                    .tile(x32, y32)
+                    .map_or(SENSOR_NONE, |t| sensor_check_from_frame(t.frame_y));
+                let on = figure_check_state_on(x32, y32, check, &[], world.day_time);
+                TeData::Logic {
+                    check,
+                    on,
+                    counted: 0,
+                }
+            }
             // `TELeashedEntityAnchorWithItem`'s ctor: no item held.
             TeKind::KiteAnchor | TeKind::CritterAnchor => TeData::Anchor(0),
             // `TEDisplayDoll`'s ctor: the empty arrays + pose 0
@@ -820,7 +848,7 @@ impl TileEntities {
     /// maps the cell to the id. Returns false when the id is past the
     /// port's sane bound (a corrupt frame, not a placement). W4-g50 seam,
     /// lifted for the W4-g51 TE apply arms.
-    pub fn add_net(&mut self, mut entity: TileEntity) -> bool {
+    pub fn add_net(&mut self, entity: TileEntity) -> bool {
         let id = entity.id;
         if id > 1_000_000 {
             return false;
@@ -834,10 +862,27 @@ impl TileEntities {
                 data: TeData::None,
             });
         }
+        let (new_x, new_y) = (entity.x, entity.y);
+        // `TileEntity.Add`'s `ByPosition[ent.Position] = ent` overwrite: the
+        // port keys the position book by id, so an overwritten slot whose old
+        // record was at a different cell must drop that stale cell — otherwise
+        // `get_at(old)` resolves to this new entity at the new position. (The
+        // C# leaves the old *object* at the old cell; the id-keyed port cannot
+        // reproduce that without a per-slot object identity, so it drops it.)
+        if let Some((old_x, old_y)) = self.by_id.get(id as usize).map(|e| (e.x, e.y)) {
+            if (old_x, old_y) != (new_x, new_y)
+                && self.by_position.get(&(old_x, old_y)) == Some(&id)
+            {
+                self.by_position.remove(&(old_x, old_y));
+            }
+        }
         self.by_id[id as usize] = entity;
+        // The port's `by_id` is a Vec indexed by id (the C# `ByID` is a
+        // dictionary), so `next_id` must stay at least `id + 1` for `place`'s
+        // `push` to keep the two in step — the C# `Add` does not touch
+        // `TileEntitiesNextID`.
         self.next_id = self.next_id.max(id + 1);
-        let (x, y) = (self.by_id[id as usize].x, self.by_id[id as usize].y);
-        self.by_position.insert((x, y), id);
+        self.by_position.insert((new_x, new_y), id);
         true
     }
 
@@ -941,7 +986,11 @@ impl TileEntities {
             }
             // The re-validation pass (`WorldFile.cs:3332-3342`).
             let (x, y) = (rec.x as i32, rec.y as i32);
-            if world.in_bounds(x, y) && rec.kind.is_tile_valid(world, x, y) {
+            // `WorldGen.InWorld(x, y, 1)` (`WorldFile.cs:3334` →
+            // `WorldGen.cs:9688-9695`): the one-tile border ring is outside
+            // the loadable world, unlike `World::in_bounds`'s fluff 0.
+            let in_world = x >= 1 && y >= 1 && x < world.width - 1 && y < world.height - 1;
+            if in_world && rec.kind.is_tile_valid(world, x, y) {
                 out.by_position.insert((rec.x, rec.y), id);
             } else {
                 // Dropped: the id keeps its slot with the payload emptied —
@@ -983,8 +1032,18 @@ fn cleared_slot(id: u32) -> TileEntity {
     }
 }
 
-/// `TELogicSensor.LogicCheckType` (`TELogicSensor.cs:9-18`): the enum values
-/// ride the tile's `frameY / 18` (`FigureCheckType` `:168-200`).
+/// `TELogicSensor.LogicCheckType` (`TELogicSensor.cs:11-21`) as the port's
+/// internal index: the value rides the tile's `frameY / 18`
+/// (`FigureCheckType` `:181-204`), so Day..Liquid are `0..=6`.
+///
+/// The C# enum itself is one-based (`None=0, Day=1, Night=2, … Liquid=7`) and
+/// the save/`10`-trailer byte is that enum value (`(byte)this.logicCheck`,
+/// `:384`), not the `frameY / 18` index. [`sensor_check_to_wire`] /
+/// [`sensor_check_from_wire`] are the boundary map; without them a vanilla
+/// Day sensor reads as Night and a Liquid sensor drops out of the state match.
+/// `None` has no `frameY / 18` value, so the port carries it as
+/// [`SENSOR_NONE`].
+pub const SENSOR_NONE: u8 = u8::MAX;
 pub const SENSOR_DAY: u8 = 0;
 pub const SENSOR_NIGHT: u8 = 1;
 pub const SENSOR_PLAYER_ABOVE: u8 = 2;
@@ -995,6 +1054,71 @@ pub const SENSOR_LIQUID: u8 = 6;
 /// The liquid grace (`TELogicSensor.cs:255-262`): the sensor stays On for 15
 /// ticks after its liquid disappears.
 const SENSOR_LIQUID_GRACE: i32 = 15;
+
+/// The internal index → the C# save/`10`-trailer byte
+/// (`(byte)this.logicCheck`, `TELogicSensor.cs:384`): the enum's `None` head
+/// plus the `frameY / 18` index. [`SENSOR_NONE`] (and any out-of-range value)
+/// writes 0.
+pub fn sensor_check_to_wire(check: u8) -> u8 {
+    match check {
+        SENSOR_DAY..=SENSOR_LIQUID => check + 1,
+        _ => 0,
+    }
+}
+
+/// The C# save byte → the internal index (`TELogicSensor.cs:393`): 1..=7 is
+/// Day..Liquid, byte 0 (or anything else) is `None`.
+pub fn sensor_check_from_wire(byte: u8) -> u8 {
+    match byte {
+        1..=7 => byte - 1,
+        _ => SENSOR_NONE,
+    }
+}
+
+/// `FigureCheckType`'s `frameY / 18` switch (`TELogicSensor.cs:181-204`):
+/// 0..=6 map to Day..Liquid; anything else leaves the pre-set
+/// `LogicCheckType.None` (the C# `switch` has no default arm).
+fn sensor_check_from_frame(frame_y: i16) -> u8 {
+    match frame_y / 18 {
+        0 => SENSOR_DAY,
+        1 => SENSOR_NIGHT,
+        2 => SENSOR_PLAYER_ABOVE,
+        3 => SENSOR_WATER,
+        4 => SENSOR_LAVA,
+        5 => SENSOR_HONEY,
+        6 => SENSOR_LIQUID,
+        _ => SENSOR_NONE,
+    }
+}
+
+/// `GetState(PlayerAbove)`'s box `(x*16 - 32 - 1, y*16 - 160 - 1, 82, 162)`
+/// vs the live player hitboxes (`TELogicSensor.cs:219-232`).
+fn player_above_box(x: i32, y: i32, player_boxes: &[(i32, i32, i32, i32)]) -> bool {
+    let (bx, by) = (x * 16 - 32 - 1, y * 16 - 160 - 1);
+    let (bw, bh) = (82, 162);
+    player_boxes
+        .iter()
+        .any(|&(px, py, pw, ph)| bx < px + pw && bx + bw > px && by < py + ph && by + bh > py)
+}
+
+/// `FigureCheckType`'s initial `On` (`TELogicSensor.cs:205`): `GetState` is
+/// called with its default `instance = null`, so every liquid kind is `false`
+/// regardless of the cell's contents; `PlayerAbove` still reads the live
+/// player boxes; `None` is `false` (`:272-273`).
+fn figure_check_state_on(
+    x: i32,
+    y: i32,
+    check: u8,
+    player_boxes: &[(i32, i32, i32, i32)],
+    day_time: bool,
+) -> bool {
+    match check {
+        SENSOR_DAY => day_time,
+        SENSOR_NIGHT => !day_time,
+        SENSOR_PLAYER_ABOVE => player_above_box(x, y, player_boxes),
+        _ => false,
+    }
+}
 
 /// `TELogicSensor.GetState` (`:202-267`): the raw state for the sensor's
 /// position and check type. `player_boxes` are the live players' hitboxes in
@@ -1012,15 +1136,7 @@ fn sensor_state(
     match check {
         SENSOR_DAY => day_time,
         SENSOR_NIGHT => !day_time,
-        SENSOR_PLAYER_ABOVE => {
-            // `:219-232`: the box `(x*16 - 33, y*16 - 161, 82, 162)` vs the
-            // player hitboxes.
-            let (bx, by) = (x * 16 - 32 - 1, y * 16 - 160 - 1);
-            let (bw, bh) = (82, 162);
-            player_boxes.iter().any(|&(px, py, pw, ph)| {
-                bx < px + pw && bx + bw > px && by < py + ph && by + bh > py
-            })
-        }
+        SENSOR_PLAYER_ABOVE => player_above_box(x, y, player_boxes),
         SENSOR_WATER | SENSOR_LAVA | SENSOR_HONEY | SENSOR_LIQUID => {
             let mut flag = false;
             if let Some(t) = world.tile(x, y) {
@@ -1056,6 +1172,14 @@ fn sensor_state(
     }
 }
 
+/// `TELogicSensor.SanityCheck` (`:315-323`): the sensor only survives while
+/// its anchor cell is an active tile 423; the C# `Kill`s it otherwise.
+fn sensor_sanity_check(world: &World, x: i16, y: i16) -> bool {
+    world
+        .tile(x as i32, y as i32)
+        .is_some_and(|t| t.active() && t.kind == 423)
+}
+
 /// `TELogicSensor.Update` + `UpdateEndInternal` (`TELogicSensor.cs:103-152`):
 /// the per-sensor state scan — the Day/Night kinds trip the wire on the
 /// rising edge only, the rest on every change — then the trips fire through
@@ -1069,6 +1193,7 @@ pub fn update_logic_sensors(
     player_boxes: &[(i32, i32, i32, i32)],
 ) {
     let mut trips: Vec<((i16, i16), bool)> = Vec::new();
+    let mut doomed: Vec<u32> = Vec::new();
     let entities: Vec<(i16, i16, u8, bool, i32, u32)> = {
         let mut out = Vec::new();
         for e in world.tile_entities.entities() {
@@ -1079,6 +1204,11 @@ pub fn update_logic_sensors(
         out
     };
     for (x, y, check, on, counted, id) in entities {
+        // `TELogicSensor.Update`'s switch has no `None` arm (`:109-132`): a
+        // `None` sensor does nothing.
+        if check == SENSOR_NONE {
+            continue;
+        }
         let mut counted = counted;
         let state = sensor_state(
             world,
@@ -1094,26 +1224,41 @@ pub fn update_logic_sensors(
             SENSOR_DAY | SENSOR_NIGHT => !on && state,
             _ => on != state,
         };
-        // The grace counter rides every scan (`CountedData` lives on the
-        // instance, not on the change); the state change rewrites the LED.
-        if on != state {
+        let changes = on != state;
+        // `ChangeState` (`:135-150`): only an attempted state change runs
+        // `SanityCheck`, and a sensor whose anchor tile is gone is killed
+        // (`SanityCheck` → `Kill`, `:315-323`) instead of flipping the LED.
+        if changes && !sensor_sanity_check(world, x, y) {
+            doomed.push(id);
+            continue;
+        }
+        if changes {
             // `ChangeState` (`:122-137`): the LED rides `frameX` 0/18.
             if let Some(t) = world.tile_mut(x as i32, y as i32) {
                 t.frame_x = if state { 18 } else { 0 };
             }
         }
+        // The grace counter rides every scan (`CountedData` lives on the
+        // instance, not on the change); the state change rewrites `On`.
         if let Some(e) = world.tile_entities.by_id_mut(id) {
             if let TeData::Logic {
                 on: o, counted: c, ..
             } = &mut e.data
             {
-                *o = state;
+                if changes {
+                    *o = state;
+                }
                 *c = counted;
             }
         }
         if trip {
             trips.push(((x, y), check == SENSOR_PLAYER_ABOVE));
         }
+    }
+    // `UpdateEndInternal` (`:96-103`): the `Kill`s collected during the scan
+    // are removed after it.
+    for id in doomed {
+        world.tile_entities.remove_by_id(id);
     }
     // `UpdateEndInternal` (`:135-152`): the trips fire after the scan; the
     // PlayerAbove trips block the teleporter iteration for their hit.
@@ -1126,10 +1271,16 @@ pub fn update_logic_sensors(
     }
 }
 
-/// `OnPlaced` (`TELogicSensor.OnPlaced` → `FigureCheckState`): the check
-/// type rides the tile's `frameY / 18`, the LED starts at the current state —
-/// no wire trip on placement. `player_boxes`/`day_time` feed the initial
-/// `GetState`.
+/// `FigureCheckState` (`TELogicSensor.cs:277-281`): the check type rides the
+/// tile's `frameY / 18` (0..=6 → Day..Liquid, else `None`), and the initial
+/// `On` is `FigureCheckType`'s `GetState` call — with its default
+/// `instance = null`, so every liquid kind starts `false` and only
+/// `PlayerAbove` reads the live player boxes. No wire trip on placement.
+///
+/// The LED (`GetFrame`'s `frameX = On ? 18 : 0`) needs `&mut World`; the
+/// production placement seam writes it after this call (see
+/// `run_tile_object_after_placement`). `place` stores the same derived
+/// check/`On` for the tile.
 pub fn figure_sensor_state(
     tes: &mut TileEntities,
     world: &World,
@@ -1141,18 +1292,8 @@ pub fn figure_sensor_state(
     let Some(t) = world.tile(x as i32, y as i32) else {
         return false;
     };
-    let check = (t.frame_y as i32 / 18).clamp(0, 6) as u8;
-    let mut counted = 0;
-    let state = sensor_state(
-        world,
-        x as i32,
-        y as i32,
-        check,
-        false,
-        &mut counted,
-        player_boxes,
-        day_time,
-    );
+    let check = sensor_check_from_frame(t.frame_y);
+    let state = figure_check_state_on(x as i32, y as i32, check, player_boxes, day_time);
     let Some(e) = tes.get_at_mut(x, y) else {
         return false;
     };
@@ -1172,12 +1313,33 @@ pub fn figure_sensor_state(
 /// spawns when a player's hitbox intersects the 32×48 box inflated by 1600
 /// px. Returns the spawn anchors in pixels `(x*16 + 16, y*16 + 48)`; the app
 /// spawns the NPC and pokes the id back with `set_dummy_npc`.
+///
+/// The spawn-only wrapper. [`Self::update_training_dummies_full`] is the
+/// faithful form: it also returns the tied NPC ids that `Deactivate` sets
+/// `active = false` on (the C# `:147-153`), and honours the `npcSlotsFull`
+/// short-circuit (`:54-57`).
 pub fn update_training_dummies(
     world: &mut World,
     player_boxes: &[(i32, i32, i32, i32)],
     npc_tied: impl Fn(i32) -> bool,
 ) -> Vec<(i32, i32)> {
+    update_training_dummies_full(world, player_boxes, npc_tied, false).0
+}
+
+/// The faithful `TETrainingDummy.Update` pass: returns the spawn anchors and
+/// the tied NPC ids to deactivate (C# `Deactivate` sets
+/// `Main.npc[npc].active = false`, `TETrainingDummy.cs:147-153`; tr-core has
+/// no NPC book, so the app applies it). `npc_slots_full` is the C# static
+/// `TETrainingDummy.npcSlotsFull` gate (`:54-57`): once a spawn fails on the
+/// NPC cap, no free dummy in the pass scans for a player.
+pub fn update_training_dummies_full(
+    world: &mut World,
+    player_boxes: &[(i32, i32, i32, i32)],
+    npc_tied: impl Fn(i32) -> bool,
+    npc_slots_full: bool,
+) -> (Vec<(i32, i32)>, Vec<i32>) {
     let mut spawns = Vec::new();
+    let mut deactivated = Vec::new();
     let entities: Vec<(i16, i16, i32)> = {
         let mut out = Vec::new();
         for e in world.tile_entities.entities() {
@@ -1189,12 +1351,19 @@ pub fn update_training_dummies(
     };
     for (x, y, npc) in entities {
         if npc != -1 {
-            // `:45-53`: the lost tie deactivates.
+            // `:45-53`: the lost tie deactivates — clear the dummy's tie and
+            // tell the app which NPC to kill (`Deactivate`'s `active = false`).
             if !npc_tied(npc) {
                 if let Some(e) = world.tile_entities.get_at_mut(x, y) {
                     e.data = TeData::Dummy(-1);
                 }
+                deactivated.push(npc);
             }
+            continue;
+        }
+        // `:54-57`: the cap short-circuit is per-entity (`return` from this
+        // dummy's `Update`), so the remaining dummies simply skip their scan.
+        if npc_slots_full {
             continue;
         }
         // `:56-74`: the spawn scan — the 32×48 box inflated by 1600 px.
@@ -1207,7 +1376,7 @@ pub fn update_training_dummies(
             spawns.push((x as i32 * 16 + 16, y as i32 * 16 + 48));
         }
     }
-    spawns
+    (spawns, deactivated)
 }
 
 /// Pokes the tied NPC id back into the dummy entity (`Activate`'s
@@ -1223,18 +1392,24 @@ pub fn set_dummy_npc(world: &mut World, x: i16, y: i16, npc: i32) -> bool {
     true
 }
 
-/// `WriteExtraData`/`ReadExtraData` round-trip for the HatRack payload:
-/// a bitsByte of the four slot-presence flags, then each present slot as the
-/// item triple (`TEHatRack.cs:59-80`).
+/// `TEHatRack.WriteExtraData` (`TEHatRack.cs:56-84`): the presence bitsByte
+/// over `!Item.IsAir` (not merely a stored slot), then each non-air slot as
+/// the item triple. An air slot (`type<=0 || stack<=0`) carries neither a bit
+/// nor a triple.
 pub fn hat_rack_write(items: &[Option<TeItem>; 2], dyes: &[Option<TeItem>; 2], w: &mut Writer) {
     let mut bits = 0u8;
     for (bit, item) in items.iter().chain(dyes.iter()).enumerate() {
-        if item.is_some() {
+        if item.is_some_and(|item| !item.is_air()) {
             bits |= 1 << bit;
         }
     }
     w.u8(bits);
-    for item in items.iter().chain(dyes.iter()).flatten() {
+    for item in items
+        .iter()
+        .chain(dyes.iter())
+        .flatten()
+        .filter(|item| !item.is_air())
+    {
         item.write(w);
     }
 }
