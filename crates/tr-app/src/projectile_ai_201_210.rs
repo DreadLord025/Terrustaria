@@ -296,9 +296,14 @@ pub(crate) fn ai_glacier_fang_shot(
     owner: Option<(f32, f32)>,
     mut player: Option<&mut crate::player::Player>,
     rng: &mut dyn DropRng,
-) {
+) -> Option<i32> {
     // `:36906` — the pre-increment charge snapshot (the trail gate reads it).
     let num = p.ai[0];
+    // `:36948` — `SetDummyItemTime(slowMagicUseTime)` every charge tick. The
+    // pool cannot write the App's swing/item timers from here, so the value
+    // rides the return (the dispatch forwards it through the golf
+    // `PlayerWrites` queue); `None` outside the charge state.
+    let mut dummy_item_time: Option<i32> = None;
     let channel = player.as_deref().is_some_and(|pl| pl.channel);
     // `:36907-36955` — the charge state.
     if channel && p.ai[1] == 0.0 {
@@ -383,11 +388,11 @@ pub(crate) fn ai_glacier_fang_shot(
                 (p.vel.y * p.direction as f32).atan2(p.vel.x * p.direction as f32) + num3,
             );
         }
-        // `SetDummyItemTime(slowMagicUseTime)` rides the app's swing timers
-        // in the live pass; the slot arm records the intent on the player's
-        // held_proj (the golf PlayerWrites precedent — the dispatch applies
-        // the timer writes). Here the charge keeps the channel alive.
-        let _ = slow_magic_use_time;
+        // `:36948` — `SetDummyItemTime(slowMagicUseTime)`: the value rides
+        // the return so the dispatch applies it via the golf `PlayerWrites`
+        // write-back (the App owns `swing`/`item_time`). This re-arms the
+        // channel's use animation (`itemAnimation = itemTime = frames`).
+        dummy_item_time = Some(slow_magic_use_time);
         // `:36950` — `ai[0] += GetSlowMagicUseRate()` (0.4 slow, else 1).
         let rate = match player.as_deref() {
             Some(pl) if pl.slow_magic_use => 1.0 / crate::regen::SLOW_MAGIC_MULTIPLIER,
@@ -502,6 +507,7 @@ pub(crate) fn ai_glacier_fang_shot(
             let _ = next_vector2_circular(rng, 4.0, 2.0);
         }
     }
+    dummy_item_time
 }
 
 /// `Utils.NextVector2Circular(hw, hh)` (`Utils.cs:1266-1269`):
@@ -535,8 +541,11 @@ fn storm_lightning_too_far(center: Vec2, target_center: Vec2) -> bool {
     center.distance(target_center) > 600.0
 }
 
-/// `Projectile.PackTargetIndex` (`Projectile.cs:39885-39896`): the NPC index
-/// rides as-is, the player index as `-2 - playerIndex`, none as -1.
+/// `Projectile.PackTargetIndex` (`Projectile.cs:39885-39896`): the NPC target
+/// rides as-is, the player index as `-2 - playerIndex`, none as -1. The C#'s
+/// value is `NPC.whoAmI` (the fixed array slot); the port stores the stable
+/// [`Npc::uid`] instead — its NPC vec compacts, so the Vec index is not a
+/// stable identity (`npc.rs:4784-4788`).
 fn pack_target_index(npc_index: i32, player_index: i32) -> f32 {
     if npc_index != -1 {
         return npc_index as f32;
@@ -548,7 +557,8 @@ fn pack_target_index(npc_index: i32, player_index: i32) -> f32 {
 }
 
 /// `Projectile.UnpackTargetIndex` (`Projectile.cs:39898-39910`): `ai[0] >= 0`
-/// is an NPC index, `<= -2` is `-ai[0] - 2` as a player index, else none.
+/// is an NPC uid (the C#'s `whoAmI`), `<= -2` is `-ai[0] - 2` as a player
+/// index, else none.
 fn unpack_target_index(ai_value: f32) -> (i32, i32) {
     let mut npc_index = -1;
     let mut player_index = -1;
@@ -597,15 +607,24 @@ pub(crate) fn ai_storm_lightning(
     let (mut npc_index, mut player_index) = unpack_target_index(p.ai[0]);
     let had_target = npc_index != -1 || player_index != -1;
     if npc_index != -1 {
-        let valid = npcs.get(npc_index as usize).is_some_and(|n| {
-            n.hp > 0 && !n.dont_take_damage && !storm_lightning_too_far(center, npc_center(n))
-        });
+        // The packed value is `NPC.whoAmI`; the port stores the stable
+        // `Npc::uid` (the vec compacts, so a raw index re-targets after a
+        // despawn). `nPC.active` is the port's `hp > 0` proxy (`Npc` has no
+        // `active` field — `npc.rs:4784-4788`).
+        let valid = npcs
+            .iter()
+            .find(|n| n.uid as i32 == npc_index)
+            .is_some_and(|n| {
+                n.hp > 0 && !n.dont_take_damage && !storm_lightning_too_far(center, npc_center(n))
+            });
         if !valid {
             npc_index = -1;
         }
     }
     if player_index != -1 {
         // The single-player fold: only index 0 maps to the local player.
+        // `player2.active` is implied by the `Some` slot (the absent player
+        // is `None`); `!dead` is the C#'s second conjunct (`:39709`).
         let valid = player_index == 0
             && player.is_some_and(|pl| {
                 !pl.dead
@@ -625,9 +644,10 @@ pub(crate) fn ai_storm_lightning(
     // `:39678-39726` — the acquire scan (no lock yet).
     if npc_index == -1 && player_index == -1 {
         // `:39681-39693` — the first NPC within num2 of the bolt's centre
-        // (the hitbox-closest-point distance), chaseable for the 1117.
+        // (the hitbox-closest-point distance), chaseable for the 1117. The
+        // lock is the stable `uid`, not the (compacting) vec index.
         let mut found = false;
-        for (i, n) in npcs.iter().enumerate() {
+        for n in npcs.iter() {
             if found {
                 break;
             }
@@ -643,7 +663,7 @@ pub(crate) fn ai_storm_lightning(
                 continue;
             }
             found = true;
-            npc_index = i as i32;
+            npc_index = n.uid as i32;
         }
         // `:39694-39720` — the player scan (not the 1117): the first live
         // player within num3, gated by the localAI[2] skip counter.
@@ -678,7 +698,7 @@ pub(crate) fn ai_storm_lightning(
     // `:39727-39738` — the target centre/velocity the MoveTowards seeks.
     let mut target_center = center;
     if npc_index != -1 {
-        if let Some(n) = npcs.get(npc_index as usize) {
+        if let Some(n) = npcs.iter().find(|n| n.uid as i32 == npc_index) {
             target_center = npc_center(n);
         }
     }
@@ -970,7 +990,7 @@ pub(crate) fn ai_remote_control_car(
         }
         // `:38170-38215` — the speed-scaled frame machine.
         let num5 = p.vel.length();
-        let mut num4 = frame_delay(num5);
+        let mut num4 = frame_delay(num5, 999999);
         if flag11 {
             num4 = 1;
         }
@@ -1085,7 +1105,7 @@ pub(crate) fn ai_remote_control_car(
         }
         // `:38360-38405` — the |X|-speed frame machine.
         let num18 = p.vel.x.abs();
-        let mut num19 = frame_delay(num18);
+        let mut num19 = frame_delay(num18, 99999999);
         if flag11 {
             num19 = 1;
         }
@@ -1154,9 +1174,11 @@ pub(crate) fn ai_remote_control_car(
 }
 
 /// The 205's speed→frame-delay ladder (`:38170-38207` / `:38360-38397`):
-/// 999999 below 0.02, then 16/12/10/8/6/3/2/1 at the cited thresholds.
-fn frame_delay(speed: f32) -> i32 {
-    let mut d = 999999;
+/// `fallback` below 0.02 (the wall ladder starts at 999999, `:38170`; the
+/// ground ladder at 99999999, `:38361`), then 16/12/10/8/6/3/2/1 at the
+/// cited thresholds.
+fn frame_delay(speed: f32, fallback: i32) -> i32 {
+    let mut d = fallback;
     if speed >= 0.02 {
         d = 16;
     }
@@ -1228,7 +1250,9 @@ fn walk_down_slope(
     for i in value..=value2 {
         for j in value3..=value3 + 1 {
             let Some(t) = world.tile(i, j) else { continue };
+            // `Collision.cs:1715` — `!nactive()`: active AND NOT actuated.
             if !t.active()
+                || t.inactive()
                 || (!tr_core::tiledata::TILE_SOLID.has(t.kind)
                     && !tr_core::tiledata::TILE_SOLID_TOP.has(t.kind))
             {
@@ -1366,9 +1390,10 @@ pub(crate) fn ai_digtoise(
         p.time_left = 0;
         return digs;
     }
-    // `:38488-38491` — the 60-tick net cadence (the update_count stand-in
-    // is the pool's; the slot arm uses ai[1]-independent whoAmI — the
-    // dispatch passes the cadence through net_update on the pool tick).
+    // `:38488-38491` — `if ((Main.GameUpdateCount + whoAmI) % 60 * 10 == 0)
+    // netUpdate = true`: the 60-tick net cadence is NOT ported (single-player
+    // only, no field here); the dispatch's 204 arm does not set `net_update`
+    // either. Recorded as a net-only divergence, not a false wiring claim.
     // `:38492-38507` — the section-load probe (the MP skip; the single-
     // player IsTileLoaded folds true, so no velocity zero).
     let point = {
@@ -1420,6 +1445,10 @@ pub(crate) fn ai_digtoise(
         if p.kind == 1098 && pl.held_item_kind == 5667 {
             flag7 = true;
         }
+        // `:38550-38552` — `(!player.active || !flag7) && owner == myPlayer`.
+        // The port reaches here with the owner slot present, so `!active` is
+        // false (the `None`/dead slot already returned); `owner == 0` is the
+        // single-player `myPlayer` fold.
         if !flag7 && p.owner == 0 {
             p.kill_time_left = p.time_left;
             p.active = false;
@@ -1636,13 +1665,15 @@ fn in_world_fluff(world: &World, x: i32, y: i32, fluff: i32) -> bool {
 }
 
 /// `WorldGen.SolidTile3` (`WorldGen.cs:70465-70485`): in-world (1-tile
-/// fluff), active, solid, non-solidTop.
+/// fluff), `nactive` (`Tile.cs:240-246` — active AND NOT actuated), solid,
+/// non-solidTop.
 fn solid_tile3(world: &World, x: i32, y: i32) -> bool {
     if !in_world_fluff(world, x, y, 1) {
         return false;
     }
     world.tile(x, y).is_some_and(|t| {
         t.active()
+            && !t.inactive()
             && tr_core::tiledata::TILE_SOLID.has(t.kind)
             && !tr_core::tiledata::TILE_SOLID_TOP.has(t.kind)
     })
@@ -1790,11 +1821,13 @@ pub(crate) fn storm_lightning_kill(
 /// returns false on a dry/out-of-world cell, aborting that walk.
 fn spawn_lightning_liquid_electrification_draws(p: &Projectile, world: &World, rng: &mut dyn DropRng) {
     let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
-    let (x0, y0) = ((center.x as i32) / 16, (center.y as i32) / 16);
+    // `Utils.cs:1807-1810` — `ToTileCoordinates` = `(int)v >> 4`
+    // (arithmetic shift, floors negatives), not `/ 16` (truncates toward 0).
+    let (x0, y0) = ((center.x as i32) >> 4, (center.y as i32) >> 4);
     for i in 1..40 {
         let angle = std::f32::consts::PI * i as f32 / 20.0;
         let end = center + crate::bow_launch::rotated_by(Vec2::X, angle as f64) * 500.0;
-        let (x1, y1) = ((end.x as i32) / 16, (end.y as i32) / 16);
+        let (x1, y1) = ((end.x as i32) >> 4, (end.y as i32) >> 4);
         // `Utils.PlotLine(p0, p1, plot)` — jump defaults true (`:2233`).
         plot_line(x0, y0, x1, y1, true, &mut |x, y| {
             // `:78545-78548` — the in-world + liquid gate.
@@ -2176,7 +2209,7 @@ mod tests {
         pl.y = p.pos.y + p.h * 0.5 - pl.height * 0.5;
         let mut rng = FastRandom::new(7);
         // No channel → the release state. The owner-0 scale fires.
-        ai_glacier_fang_shot(&mut p, 0, &w, Some((160.0, 160.0)), Some(&mut pl), &mut rng);
+        let _ = ai_glacier_fang_shot(&mut p, 0, &w, Some((160.0, 160.0)), Some(&mut pl), &mut rng);
         assert_eq!(p.ai[1], 1.0, ":36960");
         // num5 = Remap(60, 0, 60, 0, 1) = 1 → damage ×4, kb ×4, penetrate 3.
         assert_eq!(p.damage, 40, ":36974");
