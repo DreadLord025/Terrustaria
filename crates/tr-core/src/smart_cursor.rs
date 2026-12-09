@@ -7,43 +7,43 @@
 //! reachable rect and the held item; the module re-points
 //! `App.smart_cursor: Option<(i32, i32)>` when a better spot exists.
 //!
-//! Ported steps, in the C# dispatch order (`:118-156`): `Step_PumpkinSeeds`
-//! (:1027-1098), `Step_GrassSeeds` (:266-332), `Step_Moss` (:334-379),
-//! `Step_Pigronata` (:969-1025), `Step_Boulders` (:890-967),
-//! `Step_Torch` (:2795-2866 +
-//! `IsValidSpotForTorch` :2867-2936), `Step_LawnMower` (:2895-2939),
-//! `Step_PaintRoller` (:772-812), `Step_PaintBrush` (:727-770),
-//! `Step_PaintScrapper` (:678-725), `Step_Acorns` (:2032-2157),
-//! `Step_AlchemySeeds` (:492-580), `Step_PlanterBox` (:437-490),
-//! `Step_ClayPots` (:381-435), `Step_StaffOfRegrowth` (:224-264),
-//! `Step_GemCorns` (:2159-2227, over growth' `GrowTreeSettings` profiles),
-//! `Step_EmptyBuckets` (:622-676), `Step_BlocksLines` (:814-888, over the
-//! caller-passed `Lookup::smart_blocks_enabled`), `Step_Walls`
-//! (:1100-1164, over the caller-passed player hitbox and the
-//! `Collision.CanHitWithCheck` line walk), `Step_Platforms`
+//! Ported steps, in the C# dispatch order (`:118-156`): `Step_Axe`
+//! (:2582-2690, over the held item's axe power; called at :118 or at :125
+//! per `SmartAxeAfterPickaxe`), `Step_ForceCursorToAnyMinableThing`
+//! (:2229-2268, over the caller-passed gamepad state and the held item's
+//! pick/axe/hammer power), `Step_Pickaxe_MineShinies` (:2270-2348, over the
+//! held item's pick power), `Step_Pickaxe_MineSolids` (:2350-2580, over the
+//! caller-passed player state and the `hit_line` beam walker),
+//! `Step_ColoredWrenches` (:1879-2030), `Step_MulticolorWrench` (:1725-1877;
+//! the last two over the caller-passed `Lookup::tool_mode`/
+//! `actuation_rod_lock`), `Step_Hammers` (:1537-1723), `Step_ActuationRod`
+//! (:1495-1535), `Step_WireCutter` (:1455-1493), `Step_Platforms`
 //! (:1324-1389, over the [`ContinuityState`] locks and
-//! [`tile_target_desired`]'s placement gate) and the wire family
-//! (`Step_WireCutter` :1455-1493, `Step_Actuators` :582-620,
-//! `Step_ActuationRod` :1495-1535, `Step_ColoredWrenches` :1879-2030,
-//! `Step_MulticolorWrench` :1725-1877 (the last two over the caller-passed
-//! `Lookup::tool_mode`/`actuation_rod_lock`), `Step_MinecartTracks`
-//! (:1166-1322, over the caller-passed player centre), `Step_Axe`
-//! (:2582-2690, over the held item's axe power) and
-//! `Step_ForceCursorToAnyMinableThing` (:2229-2268, over the caller-passed
-//! gamepad state and the held item's pick/axe/hammer power) and
-//! `Step_Pickaxe_MineShinies` (:2270-2348, over the held item's pick power)
-//! and `Step_Pickaxe_MineSolids` (:2350-2580, over the caller-passed player
-//! state and the `hit_line` beam walker) — the seed/herb/planting family
-//! plus the paint family, gated on item id / `createTile` / `createWall`
-//! and shared with the closest-to-mouse vote.
+//! [`tile_target_desired`]'s placement gate), `Step_MinecartTracks`
+//! (:1166-1322, over the caller-passed player centre), `Step_Walls`
+//! (:1100-1164, over the caller-passed player hitbox and the
+//! `Collision.CanHitWithCheck` line walk), `Step_PumpkinSeeds` (:1027-1098),
+//! `Step_GrassSeeds` (:266-332), `Step_Moss` (:334-379),
+//! `Step_Pigronata` (:969-1025), `Step_Boulders` (:890-967),
+//! `Step_Torch` (:2795-2866 + `IsValidSpotForTorch` :2867-2936),
+//! `Step_LawnMower` (:2895-2939), `Step_BlocksLines` (:814-888, over the
+//! caller-passed `Lookup::smart_blocks_enabled`), `Step_PaintRoller`
+//! (:772-812), `Step_PaintBrush` (:727-770), `Step_PaintScrapper`
+//! (:678-725), `Step_Acorns` (:2032-2157), `Step_GemCorns` (:2159-2227, over
+//! growth' `GrowTreeSettings` profiles), `Step_EmptyBuckets` (:622-676),
+//! `Step_Actuators` (:582-620), `Step_AlchemySeeds` (:492-580),
+//! `Step_PlanterBox` (:437-490), `Step_ClayPots` (:381-435) and
+//! `Step_StaffOfRegrowth` (:224-264) — the seed/herb/planting family plus
+//! the paint family, gated on item id / `createTile` / `createWall` and
+//! shared with the closest-to-mouse vote. `Step_BlocksFilling` (:2692-2793,
+//! the C# slot :144) is not ported.
 //! The paint steps read the caller-passed
 //! `Lookup::paint_lookup`/`paint_coating_lookup`
 //! (the C#'s inventory scan is app-side, `:38-39`).
 //!
-//! Out of scope (documented in the ROADMAP row): the pickaxe/hammer/gamepad
-//! solids, `UsingSmartCursorWithContinuity`'s lock state, the
+//! Out of scope for this module (documented in the ROADMAP row): the
 //! inventory-driven paint lookup (`Player.FindPaintOrCoating`,
-//! `Player.cs:41927-41944`), and the app-side wiring (the reachable rect,
+//! `Player.cs:41927-41944`) and the app-side wiring (the reachable rect,
 //! the `App.smart_cursor` field, the settings gate).
 //!
 //! Edge convention: the C# `Main.tile` array is exactly world-sized

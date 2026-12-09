@@ -48,6 +48,25 @@ use tr_core::World;
 /// `case 236: case 238: case 702: sizeX = (num4 = 2)`).
 const SIZE: i32 = 2;
 
+/// The frame-X window in which the draw-area switch registers a 530/705 cell
+/// as a `MultiTileGrass` special. `case 530` requires `frameX < 270`
+/// (`TileDrawing.cs:636-645`); `case 705` requires `frameX % 486 < 270`
+/// (`:646-655`). A cell past that window `break`s out of the switch and falls
+/// through to `DrawSingleTile` (`:724`) — the static single-cell draw — so the
+/// 3×2 sway transform must not run on it. Every other kind in the roster
+/// registers (or skips) through a test on the cell's own frame with no window,
+/// so it is always `true` here.
+pub(crate) fn in_multi_tile_grass_window(kind: u16, frame_x: i16) -> bool {
+    match kind {
+        // `frameX < 270` (`:637`).
+        530 => frame_x < 270,
+        // `frameX % 486 < 270` (`:647`) — keep the C# sign-of-dividend `%`
+        // (`(int)frameX % 486`), not a Euclidean remainder.
+        705 => (frame_x as i32) % 486 < 270,
+        _ => true,
+    }
+}
+
 /// One bulb cell's wind transform — the `DrawNature` call's rotation and
 /// vertical offset (`TileDrawing.cs:8998-9024`). Pure world/wind state, so
 /// the maths is unit-testable without a GPU (the `VineSegment` shape).
@@ -147,6 +166,10 @@ pub(crate) fn grass_sway_2x2(
 /// `WorldGen.PlaceJunglePlant` `:47908-47932`); the bottom-centre anchor is
 /// `(topLeftX*16 + 24, topLeftY*16 + 32)`. All three take the default 0.15
 /// factor. The 530 biome-row shift rides `GetTileDrawData` (already landed).
+/// The dispatcher must gate the call with [`in_multi_tile_grass_window`]:
+/// C# only registers the 530/705 frames in the first 270 px of the sheet
+/// (`:636-655`) and draws the rest as static single cells (`DrawSingleTile`,
+/// `:724`).
 pub(crate) fn grass_sway_3x2(
     wind: &Wind,
     world: &World,

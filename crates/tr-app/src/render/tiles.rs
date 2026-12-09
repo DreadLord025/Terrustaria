@@ -2273,8 +2273,11 @@ pub(crate) fn draw_tiles(
                     tile.kind,
                     236 | 238 | 702 | 485 | 490 | 652 | 521 | 522 | 523 | 524 | 525 | 526
                         | 527 | 530 | 651 | 705 | 489 | 493 | 233 | 519
+                ) && crate::render::multi_tile_grass::in_multi_tile_grass_window(
+                    tile.kind,
+                    tile.frame_x,
                 ) {
-                    // W4-g84: the MultiTileGrass 2×2 / 3×2 family never draws
+                    // W4-g84: the MultiTileGrass 2×2 / 3×2 family does not draw
                     // through `DrawSingleTile` — C# registers the object's
                     // top-left as a MultiTileGrass special
                     // (`TileDrawing.cs:606-687`) and
@@ -2289,7 +2292,10 @@ pub(crate) fn draw_tiles(
                     // 490 weather vane, 652 echo detritus) takes `num = 0.15`;
                     // the dragonfly jars 521-527 freeze (`num = 0`,
                     // `flag = false`, `:8940-8949`); the 3×2 oasis/echo plants
-                    // 530/651/705 use the wider anchor (`:8769-8774`); the
+                    // 530/651/705 use the wider anchor (`:8769-8774`) — but
+                    // only inside their registration window, so a 530/705
+                    // cell past it (`in_multi_tile_grass_window`, `:636-655`)
+                    // falls through to `DrawSingleTile` (`:724`) here; the
                     // 489 pinwheel is 2×3 (`:8788-8791`) and the 493 golf flag
                     // 1×2 with a wind-sign flip + ∓6 px shift (`:8792-8795`,
                     // `:8983-8997`); the 233 detritus splits 3×2 / 2×2 by frame
