@@ -1627,8 +1627,11 @@ mod tests {
         assert!(!s.placement_preview);
         assert!(!s.highlight_new_items);
         assert!(s.tile_grid);
-        // `GamepadDisableInstructionsDisplay` (`:4151`, `Get` `:4427`).
-        assert!(!s.gamepad_instructions);
+        // `GamepadDisableInstructionsDisplay` (`:4151`, `Get` `:4427`): the
+        // stored flag is "disable"; the port field is "shown" (`!disable`,
+        // prints `menu[242]` "On" at `:49935`), so a config `false` reads
+        // back as shown = true.
+        assert!(s.gamepad_instructions);
         assert_eq!(s.parallax_scroll, 25);
         assert_eq!(s.frame_skip, 1);
         // The Phase 1 ordinal translation still rides on top of the renames:

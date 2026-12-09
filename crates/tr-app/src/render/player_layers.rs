@@ -5747,10 +5747,12 @@ pub(crate) fn assemble_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec
     // `PlayerDrawSet.cs:1684-1693`: the ride adjustments do NOT delete layers —
     // they overwrite the body/armour tints with `Color.Transparent`, so the
     // hard-coded-colour overlays (CTG, solar shield, electrified, forbidden
-    // ring, Safeman sun, Eyebrella, ice barrier) keep drawing. Mount 54 keeps
-    // only the `CanDrawOnVelociraptorMount` helmet/face set and the eyelid; the
-    // rest are transparent. Implement by zeroing the alpha of the hidden
-    // layers rather than dropping them from the list.
+    // ring, Safeman sun, Eyebrella, ice barrier) keep drawing. `Color.Transparent`
+    // is `(0,0,0,0)` — rgb too, not just alpha: the renderer blends premultiplied
+    // (`One, OneMinusSrcAlpha`) and the fragment carries `tint.rgb` irrespective
+    // of alpha (`sprite.wgsl:345-368`), so an alpha-0/nonzero-rgb quad would ADD
+    // the body. Mount 54 keeps only the `CanDrawOnVelociraptorMount`
+    // helmet/face set and the eyelid; the rest become fully transparent.
     let hide = mount_hide_mode(s);
     if hide != 0 {
         for l in out.iter_mut() {
@@ -5785,7 +5787,7 @@ pub(crate) fn assemble_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec
                 _ => false,
             };
             if !keep {
-                l.color[3] = 0.0;
+                l.color = [0.0, 0.0, 0.0, 0.0];
             }
         }
     }
@@ -8834,10 +8836,20 @@ mod player_draw_tests {
             is_idle: false,
         });
         let out = assemble_layers(&s, &a);
+        // `PlayerDrawSet.cs:1689-1693`: `hideEntirePlayer` sets the body/armour
+        // tints to `Color.Transparent` (0,0,0,0) but KEEPS the layers in the
+        // draw cache. Only the mount (and its hard-coded-colour overlays) stay
+        // opaque. Assert fully-transparent layers, not absence.
         assert!(
-            out.iter().all(|l| l.part == PlayerPart::Mount),
+            out.iter()
+                .all(|l| l.part == PlayerPart::Mount || l.color == [0.0, 0.0, 0.0, 0.0]),
             "the Wolf hides the whole player: {:?}",
-            out.iter().map(|l| l.part).collect::<Vec<_>>()
+            out.iter().map(|l| (l.part, l.color)).collect::<Vec<_>>()
+        );
+        assert!(
+            out.iter()
+                .any(|l| l.part == PlayerPart::Mount && l.color != [0.0, 0.0, 0.0, 0.0]),
+            "the mount itself stays opaque"
         );
         s.mount = Some(MountDraw {
             id: 54,
@@ -8850,14 +8862,25 @@ mod player_draw_tests {
         a.armor_head = vec![None, None, None, None, None, dummy(40.0, 1120.0)];
         s.head_armor = 5;
         let out = assemble_layers(&s, &a);
-        let parts: Vec<_> = out.iter().map(|l| l.part).collect();
-        assert!(!parts.contains(&PlayerPart::Head), "54 owns the head");
-        assert!(!parts.contains(&PlayerPart::EyeWhites));
-        assert!(!parts.contains(&PlayerPart::Eyes));
-        assert!(!parts.contains(&PlayerPart::TorsoSkin));
-        assert!(!parts.contains(&PlayerPart::LegsSkin));
-        assert!(!parts.contains(&PlayerPart::Hair));
-        assert!(parts.contains(&PlayerPart::Helmet), "the helmet stays");
+        // 54's `hideEntirePlayerExceptHelmetsAndFaceAccessories`
+        // (`PlayerDrawSet.cs:1684-1688`) makes the head/eyes/hair transparent
+        // (hideHair) while leaving the helmet/face set drawn (`:2049-2055`).
+        let hidden = |p: PlayerPart| {
+            out.iter()
+                .filter(|l| l.part == p)
+                .all(|l| l.color == [0.0, 0.0, 0.0, 0.0])
+        };
+        assert!(hidden(PlayerPart::Head), "54 owns the head");
+        assert!(hidden(PlayerPart::EyeWhites));
+        assert!(hidden(PlayerPart::Eyes));
+        assert!(hidden(PlayerPart::TorsoSkin));
+        assert!(hidden(PlayerPart::LegsSkin));
+        assert!(hidden(PlayerPart::Hair));
+        assert!(
+            out.iter()
+                .any(|l| l.part == PlayerPart::Helmet && l.color != [0.0, 0.0, 0.0, 0.0]),
+            "the helmet stays"
+        );
         let front = out
             .iter()
             .rposition(|l| l.part == PlayerPart::Mount)

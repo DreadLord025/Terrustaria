@@ -773,7 +773,10 @@ mod tests {
         let top = cattail_sway(&wind, &w, 10, 22, 2, 0.0);
         assert_eq!(top.pivot, [8.0, 14.0]);
         let cycle = wind.cycle(10, 20, 0.0);
-        assert_eq!(top.rot, cycle * 0.15 * 0.1);
+        // The 519 arm keeps `num = 0.07f` (`TileDrawing.cs:8920`); case 519
+        // (`:8934-8936`) overrides only the wind-place flag, never the 0.15
+        // default. num3 = 1 - 3/3 -> 0.1 (`:8964-8968`).
+        assert_eq!(top.rot, cycle * 0.07 * 0.1);
         // A wall blocking ONLY the top row (20) freezes the whole stem.
         let i = w.index(10, 20);
         w.tiles[i].wall = 1;

@@ -1164,10 +1164,13 @@ mod tests {
     }
 
     /// `EmitLivingTreeLeaf` (`TileDrawing.cs:7549-7556`): the below-spawn
-    /// fires first, the sideways `Next(2)` is UNCONDITIONAL — in dead wind
-    /// (`num = 0`) it probes the tile's own cell, which is a 192 leaf block
-    /// (walk-through), so BOTH gores spawn. The old inline arm gated the
-    /// sideways on a non-zero wind pick — the W4-d60 flagged deviation.
+    /// fires first, then the `Next(2)` sideways roll is UNCONDITIONAL. In
+    /// dead wind (`num = 0`) the sideways probe reads `Main.tile[x, y]` —
+    /// the leaf block itself, and `Main.tileSolid[192] = true`
+    /// (`Main.cs:10258`), so `WorldGen.SolidTile` (`WorldGen.cs:69965`)
+    /// REFUSES it: dead wind sheds ONLY the below leaf. The roll still steps
+    /// `_rand`, which is the W4-d60 fix — the old inline arm gated the roll
+    /// on a non-zero wind pick.
     #[test]
     fn w4_g68_dead_wind_sheds_below_and_sideways() {
         let mut w = leaf_world();
@@ -1187,15 +1190,15 @@ mod tests {
         let mut main_rand = UnifiedRandom::new(7);
         emit_living_tree_leaf(&w, 10, 10, 910, 0.0, &mut rand, &mut main_rand, &mut pool);
         let live = live_leaves(&pool);
-        assert_eq!(live.len(), 2, "below + sideways in dead wind");
-        // Below: (x*16, y*16+16); sideways num=0: (x*16+8, y*16+8).
+        // `Main.tileSolid[192] = true` (`Main.cs:10258`) => `WorldGen.SolidTile`
+        // rejects the sideways probe at the leaf's own cell, so only the below
+        // gore (:7566) survives in dead wind.
+        assert_eq!(live.len(), 1, "dead wind sheds only the below leaf");
+        // Below: (x*16, y*16+16).
         let below = pool.slot(live[0]);
         assert_eq!(below.position, Vec2::new(160.0, 176.0));
         assert_eq!(below.gore_type, 910);
         assert_eq!(below.velocity, Vec2::ZERO, "NewGorePerfect keeps zero");
-        let side = pool.slot(live[1]);
-        assert_eq!(side.position, Vec2::new(168.0, 168.0));
-        assert_eq!(side.velocity, Vec2::ZERO);
     }
 
     /// The sideways roll MISSES (`Next(2) == 1`): only the below-spawn.

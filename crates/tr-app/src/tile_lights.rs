@@ -575,12 +575,15 @@ mod tests {
 
     #[test]
     fn w4_e8_spread_light_keeps_the_c_quirks_no_bounds_positive_active() {
-        // `:801-816` — THREE kept quirks: (1) no bounds check, so an
-        // out-of-array tile within the radius is `tile == null` -> LIT;
-        // (2) the condition's `tile.active()` term is POSITIVE — an active
-        // SOLID stone lights (unlike every CastLightOpen* arm); (3) a plain
-        // absent SOLID-kind tile (default dirt, !active, !inActive, solid,
-        // not solid-top) is the one false case in bounds.
+        // `:801-816` — the two kept IN-BOUNDS quirks: (2) the condition's
+        // `tile.active()` term is POSITIVE — an active SOLID stone lights
+        // (unlike every CastLightOpen* arm); (3) a plain absent SOLID-kind tile
+        // (default dirt, !active, !inActive, solid, not solid-top) is the one
+        // false case in bounds. The old "no bounds check lights an
+        // out-of-array null tile" quirk is un-C#-possible: `Main.tile` is a raw
+        // `Tile[,]` (`Main.cs:1613`), so an off-array coord throws
+        // `IndexOutOfRangeException` rather than reading a null tile; the port
+        // refuses OOB, matching the sibling casts (c1204).
         let mut w = cast_world();
         // Quirk 2 needs a solid inside the origin's 10-tile radius; the
         // cast_world stone at (10,10) is 14.1 away and correctly fails the
@@ -593,13 +596,13 @@ mod tests {
         let mut out = Vec::new();
         // Quirk 2: the active solid stone lights.
         assert!(spread_light_open_stop(&w, 6, 6, &env(), &mut out));
-        // Quirk 1: (-1, 0) is out of the array but distance 1 <= 10.
-        assert!(spread_light_open_stop(&w, -1, 0, &env(), &mut out));
-        assert_eq!(out, vec![(6, 6, [0.3, 0.6, 0.9]), (-1, 0, [0.3, 0.6, 0.9])]);
+        // The OOB probe is refused (`Main.tile[-1, 0]` would throw in C#).
+        assert!(!spread_light_open_stop(&w, -1, 0, &env(), &mut out));
+        assert_eq!(out, vec![(6, 6, [0.3, 0.6, 0.9])]);
         // Quirk 3: the absent dirt tile at (0, 1) fails all four terms.
         assert!(!spread_light_open_stop(&w, 0, 1, &env(), &mut out));
         // The radius gate (`:803-806`): distance 15 > 10 -> false, no light.
         assert!(!spread_light_open_stop(&w, 9, 12, &env(), &mut out));
-        assert_eq!(out.len(), 2);
+        assert_eq!(out.len(), 1);
     }
 }

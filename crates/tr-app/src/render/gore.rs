@@ -619,9 +619,11 @@ mod tests {
         assert!(!draws_in_front(&g));
     }
 
-    /// W4-g12 doc-sweep: `DrawGoreBehind`'s gate (`Main.cs:21846-21854`)
-    /// is the exact complement of the front gate over the drip rows —
-    /// a slot draws in exactly one of the two passes.
+    /// W4-g12 doc-sweep: `DrawGoreBehind`'s per-slot gate (`Main.cs:21846-21854`)
+    /// is the exact complement of the front gate over the drip rows — a live
+    /// drip sits in exactly one of the two per-slot gates. (The behind PASS is
+    /// additionally gated by the one-frame latch `Main.drawBackGore`
+    /// `:63417-63421`, which is a pass-level condition, not this complement.)
     #[test]
     fn w4_g12_the_back_gate_is_the_front_gates_drip_complement() {
         let mut g = Gore {
@@ -634,20 +636,22 @@ mod tests {
             g.frame.current_row = row;
             assert_ne!(
                 draws_in_front(&g),
-                draws_in_back(&g),
-                "row {row}: exactly one pass draws a live drip"
+                is_back_slot(&g),
+                "row {row}: exactly one per-slot gate takes a live drip"
             );
-            assert_eq!(draws_in_back(&g), !(7..=9).contains(&row));
+            assert_eq!(is_back_slot(&g), !(7..=9).contains(&row));
         }
-        // Non-drip types never draw behind; inactive/type-0 never draw.
+        // Non-drip types never enter the behind gate; inactive/type-0 neither.
         g.gore_type = 1;
         g.frame.current_row = 0;
-        assert!(!draws_in_back(&g));
+        assert!(!is_back_slot(&g));
         g.gore_type = 706;
         g.active = false;
-        assert!(!draws_in_back(&g));
+        assert!(!is_back_slot(&g));
         g.active = true;
         g.gore_type = 0;
+        assert!(!is_back_slot(&g));
+        // `draws_in_back` adds the pass latch (`:63417-63421`), false here.
         assert!(!draws_in_back(&g));
     }
 

@@ -847,8 +847,11 @@ mod tests {
     }
 
     /// W4-g77 — the SPRITE draw (`Main.cs:61623`): one quad per drawing
-    /// record at `x*16 - screenPosition.X`, the plan's source rect, the
-    /// light tint at alpha 1 — and the skipped records emit nothing.
+    /// record at the cell's WORLD origin `x*16, y*16` (the C# `- screenPosition`
+    /// is the renderer's camera transform, applied by the world batch's
+    /// `sprite.wgsl` vertex shader), the plan's source rect, the light tint at
+    /// alpha 1 — and the skipped records emit nothing. (c1192: the old pin
+    /// subtracted the float camera here, double-offsetting the overlay.)
     #[test]
     fn w4_g77_the_sprite_quad_rides_the_csharp_draw_arguments() {
         let mut w = world_with(1, 5, 6); // stone, active
@@ -862,7 +865,7 @@ mod tests {
         // The <20 record draws nothing (`:61548`); the 85 one draws row 3.
         assert_eq!(quads.len(), 1);
         let q = quads[0];
-        assert_eq!(q.pos, [5.0 * TILE_PX - 13.0, 6.0 * TILE_PX - 29.0]);
+        assert_eq!(q.pos, [5.0 * TILE_PX, 6.0 * TILE_PX]);
         assert_eq!(q.src, [36.0, 54.0, 16.0, 16.0]);
         let c = style.shade(lm.get(5, 6), 5, 6, 0.0);
         assert_eq!(q.tint, [c[0], c[1], c[2], 1.0], "the opaque light tint");

@@ -1001,19 +1001,24 @@ mod tests {
     }
 
     /// J6-1: `Color.White * w` scales all four channels (`MoonlordDeathDrama.cs:223`).
-    /// Under the premultiplied `(One, OneMinusSrcAlpha)` blend the quad must be
-    /// `(w, w, w, w)`: at `w = 0.5` over black it lands on grey 0.5, not white.
+    /// XNA's `Color * float` truncates each byte product (`(int)(255 * w)`), so
+    /// at `w = 0.5` it is byte 127, not a float 0.5. Under the premultiplied
+    /// `(One, OneMinusSrcAlpha)` blend the quad must be `(c, c, c, c)`:
+    /// over black it lands on grey 127/255 ≈ 0.498, not white.
     #[test]
     fn the_death_flash_is_premultiplied_white() {
         assert_eq!(white_flash_tint(0.0), [0.0, 0.0, 0.0, 0.0]);
         assert_eq!(white_flash_tint(1.0), [1.0, 1.0, 1.0, 1.0]);
+        // `(byte)(255.0 * 0.5)` = 127 (`Color.cs` `Color.Multiply`; the XNA
+        // operator casts `(int)(value.R * scale)`).
+        let c = 127.0 / 255.0;
         let t = white_flash_tint(0.5);
-        assert_eq!(t, [0.5, 0.5, 0.5, 0.5]);
+        assert_eq!(t, [c, c, c, c]);
         // Premultiplied AlphaBlend: src.rgb + dst.rgb * (1 - src.a).
         let dst = 0.0f32;
-        assert!((t[0] + dst * (1.0 - t[3]) - 0.5).abs() < 1e-6);
+        assert!((t[0] + dst * (1.0 - t[3]) - c).abs() < 1e-6);
         // The pre-fix [1,1,1,w] gave 1.0 (pure white) — this is the regression guard.
-        assert!((1.0 + dst * (1.0 - 0.5) - 0.5).abs() > 0.4);
+        assert!((1.0 + dst * (1.0 - 0.5) - c).abs() > 0.4);
     }
 }
 

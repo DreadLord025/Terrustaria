@@ -4676,24 +4676,33 @@ mod tests {
         assert_eq!(shroom_cap_frame(36, 54), Some(0));
     }
 
-    /// W4-g12 doc-sweep: the cap draw sits BEFORE the `skip_draw`/vine
-    /// `continue`s and the cell sprite (`TileDrawing.cs:994` precedes the
-    /// `!flag` return `:1014`), uses the raw cell light and the
-    /// `(-22, -26)` anchor with the 60x42 rect at `num4 * 62`.
+    /// W4-g12 doc-sweep: the cap draw sits BEFORE the skip/vine `continue`s
+    /// and the cell sprite (`TileDrawing.cs:994` precedes the `!flag` return
+    /// `:1014`), uses the raw cell light and the `(-22, -26)` anchor with the
+    /// 60x42 rect at `num4 * 62`. The body lives in `push_shroom_cap` (f3b9be22c
+    /// extracted it); the call order and draw args are unchanged.
     #[test]
     fn w4_g12_shroom_cap_draws_before_the_skip_arms_with_the_raw_light() {
         let src = include_str!("tiles.rs");
         let body = &src[src.find("pub(crate) fn draw_tiles(").unwrap()..];
         let body = &body[..body.find("#[cfg(test)]").unwrap()];
-        let cap = body.find("shroom_cap_frame(tile.frame_x").expect("the cap hook");
+        let cap = body.find("push_shroom_cap(").expect("the cap hook");
         let skip = body.find("if dd.skip_draw").expect("the skip arm");
         assert!(cap < skip, "the cap draws before the switch's return arms");
-        let cap_block = &body[cap - 400..skip];
-        assert!(cap_block.contains("- 22.0"), "the -22 x anchor (:1005)");
-        assert!(cap_block.contains("- 26.0"), "the -26 y anchor (:1005)");
-        assert!(cap_block.contains("60.0, 42.0"), "the 60x42 rect (:1005)");
-        assert!(cap_block.contains("raw_l"), "Lighting.GetColor, not the ghosted l");
-        assert!(cap_block.contains("dd.flip"), "tileSpriteEffect rides the case flip");
+        // The call threads the RAW cell light (`:1005` `Lighting.GetColor`).
+        let call_end = cap + body[cap..].find(')').unwrap();
+        assert!(
+            body[cap..=call_end].contains("raw_l"),
+            "the raw cell light, not the ghosted light"
+        );
+        // The helper carries the C# draw args.
+        let helper = &src[src.find("fn push_shroom_cap(").unwrap()..];
+        let helper = &helper[..helper.find("/// One cell of the sunflower").unwrap()];
+        assert!(helper.contains("- 22.0"), "the -22 x anchor (:1005)");
+        assert!(helper.contains("- 26.0"), "the -26 y anchor (:1005)");
+        assert!(helper.contains("60.0, 42.0"), "the 60x42 rect (:1005)");
+        assert!(helper.contains("raw_l"), "Lighting.GetColor, not the ghosted l");
+        assert!(helper.contains("dd.flip"), "tileSpriteEffect rides the case flip");
     }
 
     /// S1-G-1f draw-order witness: the back-rope hook sits at the C#

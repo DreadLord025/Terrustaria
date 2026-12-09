@@ -1897,33 +1897,39 @@ mod tests {
         assert_eq!(gore.slot(0).position, Vec2::new(50.0 * 16.0, 50.0 * 16.0 + 16.0));
     }
 
-    /// `:6863-6880` — the 711 boulder: the Next(45) and Next(3) gates
-    /// both ride `_rand`; the boulder-2 position/movement draws ride
-    /// Main.rand (two Circular pairs = four draws).
+    /// `:6863-6880` — the 711 boulder: `Next(45)`/`Next(3)` AND the boulder-2
+    /// position/movement draws all ride `TileDrawing._rand` (the C# calls
+    /// `this._rand.NextVector2Circular` at `:6876-6877`); `Main.rand` is
+    /// untouched. Two Circular pairs = four `_rand` float draws.
     #[test]
     fn the_rainbow_boulder_requests_ride_the_two_streams() {
         let mut w = world();
         put(&mut w, 50, 50, 711, 0, 0);
-        // N45 -> 0 (boulder3), N3 -> 1 (boulder2), N1200 refuse.
-        let mut rand = ScriptRand::new().with(&[0, 1, 1]);
+        // N45 -> 0 (boulder3), N3 -> 1 (boulder2), four floats, N1200 refuse.
+        let mut rand = ScriptRand::new()
+            .with(&[0, 1, 1])
+            .with_floats(&[0.25, 0.5, 0.75, 1.0]);
         let mut main_before = UnifiedRandom::new(7);
         let (out, _, _, main_after) = run(&w, 50, 50, &ctx(), &mut rand, 7);
-        assert_eq!(rand.log, vec!["N45", "N3", "N1200"]);
+        assert_eq!(rand.log, vec!["N45", "N3", "F", "F", "F", "F", "N1200"]);
         assert_eq!(out.particles.len(), 2);
         assert_eq!(out.particles[0].kind, 49);
         assert_eq!(out.particles[0].position, Vec2::new(50.0 * 16.0 + 16.0, 50.0 * 16.0 + 16.0));
         assert_eq!(out.particles[1].kind, 48);
-        // The four Main.rand draws: angle, radius, angle, radius.
-        let a1 = main_before.next_float() * std::f32::consts::TAU;
-        let r1 = main_before.next_float();
-        let a2 = main_before.next_float() * std::f32::consts::TAU;
-        let r2 = main_before.next_float();
+        // The four `_rand` draws: angle, radius, angle, radius (`:6876-6877`).
+        let a1 = 0.25f32 * std::f32::consts::TAU;
+        let r1 = 0.5f32;
+        let a2 = 0.75f32 * std::f32::consts::TAU;
+        let r2 = 1.0f32;
         let want_pos = Vec2::new(50.0 * 16.0 + 16.0, 50.0 * 16.0 + 16.0)
             + Vec2::from_angle(a1) * Vec2::new(16.0, 16.0) * r1;
         let want_mov = Vec2::from_angle(a2) * Vec2::new(1.0, 0.5) * r2 * 0.5;
         assert_eq!(out.particles[1].position, want_pos);
         assert_eq!(out.particles[1].movement, want_mov);
-        assert_eq!(main_before, main_after, "exactly four Main.rand draws");
+        assert_eq!(
+            main_before, main_after,
+            "the boulder position/movement draws never touch Main.rand"
+        );
     }
 
     /// `:6881-6900` — the nature-fly gate: NextFloat < lerp + 0.3,
