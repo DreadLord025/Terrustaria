@@ -33,12 +33,11 @@ fn apply_proj_tracked_cue(
     let handle = SlotId::from_float(p.local_ai[2]);
     match cue {
         ProjTrackedCue::BombFuseEnsure => {
-            // The authoritative null test: a live, playing handle holds
-            // the ensure (no re-play); a reaped OR stopped slot re-plays.
-            let live = audio
-                .get_active_sound(handle)
-                .is_some_and(|s| s.is_playing());
-            if !live {
+            // The authoritative null test (`GetActiveSound(...) == null`): any
+            // addressable handle — playing OR stopped-but-not-reaped — holds
+            // the ensure (no re-play); only a reaped slot plays again.
+            let present = audio.get_active_sound(handle).is_some();
+            if !present {
                 let Some(style) = crate::tracked_sound::TrackedStyle::by_name("BombFuse") else {
                     return;
                 };
@@ -116,10 +115,8 @@ fn apply_proj_tracked_cue(
             // follow (`Volume = vol`, `Position = Center`, `Pitch = pitch`).
             // The `ProjectileAudioTracker` condition folds to the shared
             // atomic (the census fold 4, the bomb-fuse precedent).
-            let live = audio
-                .get_active_sound(handle)
-                .is_some_and(|s| s.is_playing());
-            if !live && vol != 0.0 {
+            let present = audio.get_active_sound(handle).is_some();
+            if !present && vol != 0.0 {
                 if let Some(style) = crate::tracked_sound::TrackedStyle::by_name(style) {
                     let alive = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
                     p.fuse_alive = Some(alive.clone());
@@ -1614,13 +1611,6 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             app.rngs.stream(crate::app::RngKey::UpdateWorldGen),
         );
     }
-    // S1-P-i35 — the bobber `DoASplash` drain (`Projectile.cs:53893-53905`):
-    // case 19's playing guard refuses BEFORE the one pitch draw, on the
-    // `UpdateProjectiles` stream (the C# plays inline mid-`AI_061`; the port
-    // drains at the pass tail, the S1-E-21c convention).
-    for (style, x, y) in app.projectiles.drain_splashes() {
-        app.audio.play_splash_sound(style, x, y, app.rngs.stream(crate::app::RngKey::UpdateProjectiles));
-    }
     // W4-d4 — the beach ball's `Game.BallBounceResult` broadcasts
     // (`Projectile.cs:18605-18608`, the type-155 movement arm): the C#
     // `ChatHelper.BroadcastChatMessage(..., ChatColors.ServerMessage)` runs
@@ -1638,7 +1628,6 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // golf `PlayerWrites` dummy arm, `world_sim/projectiles.rs`).
     if app.projectiles.drain_piranha_dummy() {
         app.swing = 5.0 / 60.0;
-        app.swing_max = app.swing;
         app.item_time = 5.0 / 60.0;
     }
     // W4-d10 — the Coin Portal's gold-coin fountain (`Projectile.cs:32932-
@@ -1660,7 +1649,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             vy,
             0.0,
         ));
-        if app.items.len() > 300 {
+        if app.items.len() > 400 {
             app.items.remove(0);
         }
     }
@@ -1794,7 +1783,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             0.0,
         );
         app.items.push(drop);
-        if app.items.len() > 300 {
+        if app.items.len() > 400 {
             app.items.remove(0);
         }
     }
@@ -2088,7 +2077,6 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
                         // itemTimeMax = frames + 1. The port's swing is
                         // the animation, item_time the action cadence.
                         app.swing = frames as f32 / 60.0;
-                        app.swing_max = app.swing;
                         app.item_time = frames as f32 / 60.0;
                     }
                 }

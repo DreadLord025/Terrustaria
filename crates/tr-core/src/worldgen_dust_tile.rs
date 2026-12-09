@@ -658,9 +658,12 @@ fn tile_ladder_frames2(t: &Tile, num: i32) -> i32 {
 }
 
 /// The `Main.tileSolid` walk predicate (`:68195`/`:68241`): the C#
-/// loops while the cell exists and is `!active() || !tileSolid[type]`.
-/// Out-of-world cells are `null` in the C# (the loop stops); the port's
-/// `world.tile` returns `None` there — same stop.
+/// loops while `Main.tile[x, y] != null && (!active() || !tileSolid[type])`.
+/// That `!= null` guards a fixed `Tile[,]` (`Main.cs:66984`) whose cells
+/// are never null, so it never fires; an out-of-world `y` instead throws
+/// `IndexOutOfRangeException`. The port's `world.tile` returns `None` for an
+/// out-of-bounds index and the walk stops there — a deliberate safe
+/// deviation that only differs out of bounds (never in normal play).
 fn walk_stops(world: &World, x: i32, y: i32) -> bool {
     match world.tile(x, y) {
         None => true,
@@ -1020,7 +1023,10 @@ fn tile_ladder_furniture_herbs(
         num = 16; // `:68524` — the SECOND 460 arm (`:68846`) overrides.
     }
     if kind == 530 {
-        // `:68528-68537` — the tile two below (frame-adjusted).
+        // `:68528-68537` — the tile two below (frame-adjusted). The C#
+        // dereferences `Main.tile[i, j + 2 - frameY/18]` with no guard (an OOB
+        // index throws); the port's `world.tile` `None` falls through to the
+        // sand-family default — a deliberate safe deviation, OOB only.
         let below = world.tile(i, j + 2 - fy / 18);
         num = match below.map(|b| b.kind) {
             Some(116) => 47,
@@ -2201,7 +2207,10 @@ fn tile_ladder_middle(
         num = -1;
     }
     if kind == 529 {
-        // `:67112-67121` — the tile below picks the sand family.
+        // `:67112-67121` — the tile below picks the sand family. The C#
+        // dereferences `Main.tile[i, j + 1]` with no guard (an OOB index
+        // throws); the port's `world.tile` `None` falls through to the beach
+        // ternary — a deliberate safe deviation, OOB only.
         let below = world.tile(i, j + 1);
         num = match below.map(|b| b.kind) {
             Some(116) => 47,

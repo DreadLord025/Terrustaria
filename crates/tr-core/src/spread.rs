@@ -176,7 +176,7 @@ fn convert_cell_flavor_rng(
                         if let Some(t) = world.tile_mut(x, y) {
                             t.wall = new_wall;
                         }
-                        crate::framing::reframe_area(world, x, y, 1, false);
+                        crate::framing::reframe_area(world, x, y, 1, true);
                     }
                 }
             }
@@ -192,7 +192,7 @@ fn convert_cell_flavor_rng(
                     if let Some(t) = world.tile_mut(x, y) {
                         t.frame_y = new_style * 22;
                     }
-                    crate::framing::reframe_area(world, x, y, 1, false);
+                    crate::framing::reframe_area(world, x, y, 1, true);
                 }
             } else if let Some(new_kind) = convert_tile(kind, corruption) {
                 // `:55142-55173`/`:55303-55334` — the tile ladder through
@@ -665,7 +665,9 @@ pub fn block_below_makes_sand_convert_into_hardened_sand(
     };
     // `:86574-86581`: `!tile.nactive()` → true; else the in-range non-solid
     // kind → true (the generated TILE_SOLID set carries the range gate).
-    !tile.active() || !crate::tiledata::TILE_SOLID.has(tile.kind)
+    // `nactive()` is `active() && !inactive()` (`Tile.cs:240-246`): an
+    // actuated (wire-inactive) solid counts as absent here.
+    !(tile.active() && !tile.inactive()) || !crate::tiledata::TILE_SOLID.has(tile.kind)
 }
 
 /// `WorldGen.Convert(i, j, conversionType, size)` (`WorldGen.cs:55067-55083`):
@@ -769,7 +771,7 @@ pub(crate) fn convert_cleanse_cell(
                 if let Some(t) = world.tile_mut(x, y) {
                     t.wall = new_wall;
                 }
-                crate::framing::reframe_area(world, x, y, 1, false);
+                crate::framing::reframe_area(world, x, y, 1, true);
             }
         }
     }
@@ -798,7 +800,7 @@ pub(crate) fn convert_cleanse_cell(
             if let Some(t) = world.tile_mut(x, y) {
                 t.frame_y = style * 22;
             }
-            crate::framing::reframe_area(world, x, y, 1, false);
+            crate::framing::reframe_area(world, x, y, 1, true);
         }
         return;
     }
@@ -833,7 +835,7 @@ pub(crate) fn convert_cleanse_cell(
             if let Some(t) = world.tile_mut(x, y) {
                 t.kind = new_kind;
             }
-            crate::framing::reframe_area(world, x, y, 1, false);
+            crate::framing::reframe_area(world, x, y, 1, true);
         }
     } else if kind == 32 || kind == 352 {
         // `:55656-55662` — the thorn bushes die (the netMode arm is MP-only).
@@ -869,14 +871,33 @@ fn torch_convertible(style: i32, conversion_type: u8) -> bool {
 /// Only types 1/4/11 are ported here — type 0 rides [`convert_cleanse`],
 /// the other spray types have no ported callers yet (a no-op, not a
 /// mis-conversion).
+///
+/// This entry point has no caller stream: the type-11 wall 69/70/81 surface
+/// roll (`:55783`) is the only draw in this walk, so the streamless form
+/// keeps the no-rng 64. Pass the caller's `WorldGen.genRand` stream through
+/// [`convert_sized_rng`] to get the C# 63/65 split and its `Next(10)` draw.
 pub fn convert_sized(world: &mut World, i: i32, j: i32, conversion_type: u8, size: i32) {
+    convert_sized_rng(world, i, j, conversion_type, size, None);
+}
+
+/// [`convert_sized`] with the caller's `genRand` stream: the type-11 wall
+/// 69/70/81 arm above `worldSurface` then rolls `Next(10)` → 63 (≠ 0) / 65
+/// (0) exactly as `WorldGen.cs:55780-55785`, and the stream advances.
+pub fn convert_sized_rng(
+    world: &mut World,
+    i: i32,
+    j: i32,
+    conversion_type: u8,
+    size: i32,
+    mut rng: Option<&mut UnifiedRandom>,
+) {
     if !matches!(conversion_type, 1 | 4 | 11) {
         return;
     }
     for k in (i - size)..=(i + size) {
         for l in (j - size)..=(j + size) {
             if in_world(world, k, l, 1) && (k - i).abs() + (l - j).abs() < 6 {
-                convert_powder_cell(world, k, l, conversion_type);
+                convert_powder_cell(world, k, l, conversion_type, rng.as_deref_mut());
             }
         }
     }
@@ -892,14 +913,20 @@ pub fn convert_sized(world: &mut World, i: i32, j: i32, conversion_type: u8, siz
 /// (the `convert_cleanse_cell` deviation).
 ///
 /// Deviations (ANALYSIS "The powder/fertilizer cloud (W4-d1)"): the type-11
-/// wall 69/70/81 surface roll draws `WorldGen.genRand.Next(10)` (`:55783`)
-/// — the port has no runtime genRand stream, so the shared
-/// `convert_wall_by_case(wall, 11, .., None)` takes the no-rng 64 (the
-/// `convert_cleanse_cell` precedent). The `RainbowSandAndBlackSandWalls`
+/// wall 69/70/81 surface roll draws `WorldGen.genRand.Next(10)` (`:55783`).
+/// The caller's stream is threaded through [`convert_sized_rng`] (the
+/// `convert_cleanse_cell` precedent); the streamless [`convert_sized`]
+/// wrapper keeps the no-rng 64. The `RainbowSandAndBlackSandWalls`
 /// paint arms (`:56302-56306`/`:56319-56323`/`:56335-56339`) gate on
 /// `Main.onlyShimmerOceanWorlds`, a mode the port does not generate
 /// (`worldgen/finish_seeds.rs`) — skipped.
-fn convert_powder_cell(world: &mut World, x: i32, y: i32, conversion_type: u8) {
+fn convert_powder_cell(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    conversion_type: u8,
+    mut rng: Option<&mut UnifiedRandom>,
+) {
     let Some(t) = world.tile(x, y) else {
         return;
     };
@@ -920,7 +947,15 @@ fn convert_powder_cell(world: &mut World, x: i32, y: i32, conversion_type: u8) {
             if matches!(wall, 61 | 185 | 204 | 205 | 206 | 207) {
                 None
             } else {
-                crate::growth::convert_wall_by_case(wall, 11, y, world.world_surface, None)
+                // `:55780-55785` — the 69/70/81 surface roll draws the
+                // caller stream (`Next(10)`), else the no-rng 64.
+                crate::growth::convert_wall_by_case(
+                    wall,
+                    11,
+                    y,
+                    world.world_surface,
+                    rng.as_deref_mut(),
+                )
             }
         }
         1 | 4 => {
@@ -934,7 +969,7 @@ fn convert_powder_cell(world: &mut World, x: i32, y: i32, conversion_type: u8) {
             if let Some(t) = world.tile_mut(x, y) {
                 t.wall = new_wall;
             }
-            crate::framing::reframe_area(world, x, y, 1, false);
+            crate::framing::reframe_area(world, x, y, 1, true);
         }
     }
     // The tile half — the else-if ladder in source order. The torch arm
@@ -960,7 +995,7 @@ fn convert_powder_cell(world: &mut World, x: i32, y: i32, conversion_type: u8) {
             if let Some(t) = world.tile_mut(x, y) {
                 t.frame_y = style * 22;
             }
-            crate::framing::reframe_area(world, x, y, 1, false);
+            crate::framing::reframe_area(world, x, y, 1, true);
         }
         return;
     }
@@ -1032,11 +1067,17 @@ fn convert_powder_cell(world: &mut World, x: i32, y: i32, conversion_type: u8) {
         // `Convert_ActuallyConvertTile` (`:56312-56327`): active, different,
         // the tree-above validity check, then the write + re-frame.
         if active && kind != new_kind {
-            try_kill_invalid_tree_above_legacy(world, x, y, new_kind);
+            // `:56317` — the tree cross-kill draws the caller's `genRand`
+            // when the walk was given a stream; the streamless entry keeps
+            // the seed stand-in (the tr-app caller seam).
+            match rng.as_deref_mut() {
+                Some(r) => try_kill_invalid_tree_above(world, x, y, new_kind, r),
+                None => try_kill_invalid_tree_above_legacy(world, x, y, new_kind),
+            }
             if let Some(t) = world.tile_mut(x, y) {
                 t.kind = new_kind;
             }
-            crate::framing::reframe_area(world, x, y, 1, false);
+            crate::framing::reframe_area(world, x, y, 1, true);
         }
     }
 }
@@ -1050,11 +1091,25 @@ fn convert_powder_cell(world: &mut World, x: i32, y: i32, conversion_type: u8) {
 /// 19, 20, 21, 22}, `TileID.cs:63-77`), the jungle grass 60 → 70
 /// (`Convert_ActuallyConvertTile`'s active+different + tree-above kill,
 /// `:56312-56327`) and the thorn kill (`Conversion.Thorn` = {32, 352, 69,
-/// 655}, `TileID.cs:95`). The type-3 arm draws NO RNG (the wall-80 depth
-/// rolls live in the type-0 cleanse arm only). The `SquareTileFrame` /
+/// 655}, `TileID.cs:95`). The type-3 WALL/torch ladder draws nothing; the
+/// 60→70 tree cross-kill draws the caller's `genRand` (`:56317`) through
+/// [`convert_cell_mushroom_rng`], whose streamless wrapper keeps the
+/// `world.seed` stand-in. The `SquareTileFrame` /
 /// `SquareWallFrame` calls ride the port's `reframe_area` superset (the
 /// `convert_cleanse_cell` precedent); the netMode sends are MP-only.
 pub fn convert_cell_mushroom(world: &mut World, x: i32, y: i32) {
+    convert_cell_mushroom_rng(world, x, y, None);
+}
+
+/// The stream-threaded form of [`convert_cell_mushroom`]: the 60→70 tree
+/// cross-kill rides the caller's `genRand` (`:56317`); the type-3 wall and
+/// torch arms draw nothing.
+fn convert_cell_mushroom_rng(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    mut rng: Option<&mut UnifiedRandom>,
+) {
     // `!InWorld(i2, j2, 1)` (`:55087`) — the size-0 walk's only cell gate.
     if !in_world(world, x, y, 1) {
         return;
@@ -1075,7 +1130,7 @@ pub fn convert_cell_mushroom(world: &mut World, x: i32, y: i32) {
             if let Some(t) = world.tile_mut(x, y) {
                 t.wall = new_wall;
             }
-            crate::framing::reframe_area(world, x, y, 1, false);
+            crate::framing::reframe_area(world, x, y, 1, true);
         }
     }
     // The tile half (`:55345-55358`) — the else-if ladder in source order.
@@ -1089,7 +1144,7 @@ pub fn convert_cell_mushroom(world: &mut World, x: i32, y: i32) {
                 if let Some(t) = world.tile_mut(x, y) {
                     t.frame_y = 22 * 22;
                 }
-                crate::framing::reframe_area(world, x, y, 1, false);
+                crate::framing::reframe_area(world, x, y, 1, true);
             }
             return;
         }
@@ -1101,11 +1156,17 @@ pub fn convert_cell_mushroom(world: &mut World, x: i32, y: i32) {
         // `Convert_ActuallyConvertTile`: active, different, the tree-above
         // validity check, then the write + re-frame.
         if active && kind != 70 {
-            try_kill_invalid_tree_above_legacy(world, x, y, 70);
+            // `:56317` — the tree cross-kill draws the caller's `genRand`
+            // when the walk was given a stream; the streamless entry keeps
+            // the seed stand-in (the tr-app caller seam).
+            match rng.as_deref_mut() {
+                Some(r) => try_kill_invalid_tree_above(world, x, y, 70, r),
+                None => try_kill_invalid_tree_above_legacy(world, x, y, 70),
+            }
             if let Some(t) = world.tile_mut(x, y) {
                 t.kind = 70;
             }
-            crate::framing::reframe_area(world, x, y, 1, false);
+            crate::framing::reframe_area(world, x, y, 1, true);
         }
         return;
     }
@@ -1123,8 +1184,9 @@ pub fn convert_cell_mushroom(world: &mut World, x: i32, y: i32) {
 /// shoot math `Player.cs:53487-53490`: Clentaminator 779 shoot 145 +
 /// DarkBlueSolution 783 shoot 3 = 148). The SAME square walk + Manhattan
 /// `< 6` gate as [`convert_cleanse`] — only the per-cell arm differs
-/// ([`convert_cell_mushroom`], G7, RNG-free: the type-3 wall/torch/60→70/
-/// thorn ladder draws nothing).
+/// ([`convert_cell_mushroom`]; its wall/torch ladder draws nothing, the
+/// 60→70 tree cross-kill takes the caller stream through
+/// [`convert_sized_mushroom_rng`] or the seed stand-in otherwise).
 ///
 /// MERGER CONTRACT (the projectile lane — d18 tip 8248a54b rowed the seven
 /// solution kinds 146-149/1015-1017; f25 tip d587b128d wired the `ai_spray`
@@ -1136,10 +1198,22 @@ pub fn convert_cell_mushroom(world: &mut World, x: i32, y: i32) {
 /// kind — this arm is the only missing piece. f25's 12g ledger already
 /// records "g42 owns 3".
 pub fn convert_sized_mushroom(world: &mut World, i: i32, j: i32, size: i32) {
+    convert_sized_mushroom_rng(world, i, j, size, None);
+}
+
+/// [`convert_sized_mushroom`] with the caller's `genRand` stream, threaded
+/// into the per-cell tree cross-kill.
+pub fn convert_sized_mushroom_rng(
+    world: &mut World,
+    i: i32,
+    j: i32,
+    size: i32,
+    mut rng: Option<&mut UnifiedRandom>,
+) {
     for k in (i - size)..=(i + size) {
         for l in (j - size)..=(j + size) {
             if in_world(world, k, l, 1) && (k - i).abs() + (l - j).abs() < 6 {
-                convert_cell_mushroom(world, k, l);
+                convert_cell_mushroom_rng(world, k, l, rng.as_deref_mut());
             }
         }
     }
@@ -1335,7 +1409,7 @@ fn convert_hallow_cell_halves_rng(
                 if let Some(t) = world.tile_mut(x, y) {
                     t.wall = new_wall;
                 }
-                crate::framing::reframe_area(world, x, y, 1, false);
+                crate::framing::reframe_area(world, x, y, 1, true);
             }
         }
     }
@@ -1351,7 +1425,7 @@ fn convert_hallow_cell_halves_rng(
             if let Some(t) = world.tile_mut(x, y) {
                 t.frame_y = 20 * 22;
             }
-            crate::framing::reframe_area(world, x, y, 1, false);
+            crate::framing::reframe_area(world, x, y, 1, true);
         }
     } else {
         // `Main.tileMoss[type] || Conversion.Stone[type]` (`:55220`) — the
@@ -1383,7 +1457,7 @@ fn convert_hallow_cell_halves_rng(
                 if let Some(t) = world.tile_mut(x, y) {
                     t.kind = new_kind;
                 }
-                crate::framing::reframe_area(world, x, y, 1, false);
+                crate::framing::reframe_area(world, x, y, 1, true);
             }
         } else if CONV_THORN.contains(&kind) {
             // `:55248-55255` — the thorn bushes die (the netMode arm is MP).
@@ -1407,7 +1481,7 @@ fn convert_hallow_cell_halves_rng(
             if let Some(t) = world.tile_mut(x, y) {
                 t.kind = 0;
             }
-            crate::framing::reframe_area(world, x, y, 1, false);
+            crate::framing::reframe_area(world, x, y, 1, true);
         }
     }
 }
@@ -1423,14 +1497,31 @@ fn convert_hallow_cell_halves_rng(
 /// `WorldGen.Convert(i, j, conversionType, size)` for the spray types 5/6/7
 /// (`WorldGen.cs:55067-55083` walk): the square walk with the Manhattan
 /// `< 6` gate, each cell through [`convert_spray_cell`].
+///
+/// This entry point has no caller stream: the tree cross-kill falls back to
+/// the `world.seed` stand-in. Pass the caller's `WorldGen.genRand` stream
+/// through [`convert_sized_spray_rng`] for the C# draw accounting (`:56317`).
 pub fn convert_sized_spray(world: &mut World, i: i32, j: i32, conversion_type: u8, size: i32) {
+    convert_sized_spray_rng(world, i, j, conversion_type, size, None);
+}
+
+/// [`convert_sized_spray`] with the caller's `genRand` stream, threaded into
+/// the per-cell tree cross-kill.
+pub fn convert_sized_spray_rng(
+    world: &mut World,
+    i: i32,
+    j: i32,
+    conversion_type: u8,
+    size: i32,
+    mut rng: Option<&mut UnifiedRandom>,
+) {
     if !matches!(conversion_type, 5 | 6 | 7) {
         return;
     }
     for k in (i - size)..=(i + size) {
         for l in (j - size)..=(j + size) {
             if in_world(world, k, l, 1) && (k - i).abs() + (l - j).abs() < 6 {
-                convert_spray_cell(world, k, l, conversion_type);
+                convert_spray_cell_rng(world, k, l, conversion_type, rng.as_deref_mut());
             }
         }
     }
@@ -1448,6 +1539,18 @@ pub fn convert_sized_spray(world: &mut World, i: i32, j: i32, conversion_type: u
 /// sets). The `RainbowSandAndBlackSandWalls` paint arms are the documented
 /// skip; the re-frame is the `reframe_area` superset.
 pub fn convert_spray_cell(world: &mut World, x: i32, y: i32, conversion_type: u8) {
+    convert_spray_cell_rng(world, x, y, conversion_type, None);
+}
+
+/// The stream-threaded form of [`convert_spray_cell`]: the tree cross-kill
+/// rides the caller's `genRand` (`:56317`); the wall ladder draws nothing.
+fn convert_spray_cell_rng(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    conversion_type: u8,
+    mut rng: Option<&mut UnifiedRandom>,
+) {
     let Some(t) = world.tile(x, y).copied() else {
         return;
     };
@@ -1472,7 +1575,7 @@ pub fn convert_spray_cell(world: &mut World, x: i32, y: i32, conversion_type: u8
             if let Some(t) = world.tile_mut(x, y) {
                 t.wall = new_wall;
             }
-            crate::framing::reframe_area(world, x, y, 1, false);
+            crate::framing::reframe_area(world, x, y, 1, true);
         }
     }
     // The torch arm (`:55379`/`:55425`/`:55493`): the default style set,
@@ -1488,7 +1591,7 @@ pub fn convert_spray_cell(world: &mut World, x: i32, y: i32, conversion_type: u8
             if let Some(t) = world.tile_mut(x, y) {
                 t.frame_y = style * 22;
             }
-            crate::framing::reframe_area(world, x, y, 1, false);
+            crate::framing::reframe_area(world, x, y, 1, true);
         }
         return;
     }
@@ -1577,11 +1680,17 @@ pub fn convert_spray_cell(world: &mut World, x: i32, y: i32, conversion_type: u8
     if let Some(new_kind) = new_kind {
         // `Convert_ActuallyConvertTile` (`:56312-56327`).
         if active && kind != new_kind {
-            try_kill_invalid_tree_above_legacy(world, x, y, new_kind);
+            // `:56317` — the tree cross-kill draws the caller's `genRand`
+            // when the walk was given a stream; the streamless entry keeps
+            // the seed stand-in (the tr-app caller seam).
+            match rng.as_deref_mut() {
+                Some(r) => try_kill_invalid_tree_above(world, x, y, new_kind, r),
+                None => try_kill_invalid_tree_above_legacy(world, x, y, new_kind),
+            }
             if let Some(t) = world.tile_mut(x, y) {
                 t.kind = new_kind;
             }
-            crate::framing::reframe_area(world, x, y, 1, false);
+            crate::framing::reframe_area(world, x, y, 1, true);
         }
     } else if CONV_THORN.contains(&kind) && kind != 69 {
         // `:55400-55407`/`:55437-55444`/`:55518-55525` — the thorn kill
@@ -1664,7 +1773,7 @@ fn convert_chlorophyte_cell_rng(
             if let Some(t) = world.tile_mut(x, y) {
                 t.kind = 211;
             }
-            crate::framing::reframe_area(world, x, y, 1, false);
+            crate::framing::reframe_area(world, x, y, 1, true);
         }
         return;
     }
@@ -1689,7 +1798,7 @@ fn convert_chlorophyte_cell_rng(
             if let Some(t) = world.tile_mut(x, y) {
                 t.kind = new_kind;
             }
-            crate::framing::reframe_area(world, x, y, 1, false);
+            crate::framing::reframe_area(world, x, y, 1, true);
         }
     } else if matches!(kind, 24 | 32 | 201 | 205 | 352 | 636) {
         // `:55707-55718` / `:55750-55761` — the thorn/evil kinds die (the
@@ -1815,7 +1924,7 @@ pub fn convert_biome_cell(world: &mut World, x: i32, y: i32, conversion_type: u8
             if let Some(t) = world.tile_mut(x, y) {
                 t.wall = new_wall;
             }
-            crate::framing::reframe_area(world, x, y, 1, false);
+            crate::framing::reframe_area(world, x, y, 1, true);
         }
     }
     // `:56013-56016` etc. — the tiles-off break skips the whole tile half.
@@ -1836,7 +1945,7 @@ pub fn convert_biome_cell(world: &mut World, x: i32, y: i32, conversion_type: u8
             if let Some(t) = world.tile_mut(x, y) {
                 t.frame_y = style * 22;
             }
-            crate::framing::reframe_area(world, x, y, 1, false);
+            crate::framing::reframe_area(world, x, y, 1, true);
         }
         return;
     }
@@ -1966,7 +2075,7 @@ fn actually_convert_tile_rng(
         if let Some(t) = world.tile_mut(x, y) {
             t.kind = new_kind;
         }
-        crate::framing::reframe_area(world, x, y, 1, false);
+        crate::framing::reframe_area(world, x, y, 1, true);
     }
 }
 
@@ -1999,8 +2108,9 @@ pub(crate) fn convert_wall_hallow(wall: u16) -> Option<u16> {
 ///
 /// Deviations: `Skyblock.lowTiles` (`:76171-76174`) has no ported runtime
 /// state on this branch (the f24 skyblock lane owns it) — a classic world
-/// always enters. The per-conversion `SquareTileFrame` rides the port's
-/// `framing::reframe_area` convention (the `grow_moss_arm` precedent).
+/// always enters. The per-conversion `SquareTileFrame` (`:76256` etc.) is
+/// tile-only with the default `resetFrame: true`, so the port calls
+/// `framing::reframe_tiles_area` (never the wall half).
 pub fn gerunner(
     world: &mut World,
     i: i32,
@@ -2088,7 +2198,7 @@ pub fn gerunner(
                         if let Some(t) = world.tile_mut(m, n) {
                             t.kind = k;
                         }
-                        crate::framing::reframe_area(world, m, n, 1, true);
+                        crate::framing::reframe_tiles_area(world, m, n, 1, true);
                     }
                 } else if !corruption {
                     // The crimson ladder (`:76304-76362`).
@@ -2123,7 +2233,7 @@ pub fn gerunner(
                         if let Some(t) = world.tile_mut(m, n) {
                             t.kind = k;
                         }
-                        crate::framing::reframe_area(world, m, n, 1, true);
+                        crate::framing::reframe_tiles_area(world, m, n, 1, true);
                     }
                 } else {
                     // The corruption ladder (`:76364-76423`).
@@ -2158,7 +2268,7 @@ pub fn gerunner(
                         if let Some(t) = world.tile_mut(m, n) {
                             t.kind = k;
                         }
-                        crate::framing::reframe_area(world, m, n, 1, true);
+                        crate::framing::reframe_tiles_area(world, m, n, 1, true);
                     }
                 }
             }
