@@ -1781,32 +1781,15 @@ pub(crate) const EXECUTED_PIPELINE: &[Step] = &[
     // d103-owned (cave_walls.rs / statues.rs) — g37's passes_b copies dropped;
     // the d103 slots sit after `waterfalls`/`life crystals` below.
     step!("cave houses", "Buried Chests", step_cave_houses),
-    // The vanilla slot (`WorldGen.cs:20916-20938`): the Micro Biomes
-    // pass's dead-man's-chest block runs FIRST among the port's grouped
-    // micro steps — before the thin-ice block (`:20941`) — W4-c29's
-    // `DeadMansChestBiome` port.
-    step!("dead man's chests", "Micro Biomes", step_dead_mans_chests),
-    // The vanilla slot (`WorldGen.cs:20941-20973`): the Micro Biomes
-    // pass's thin-ice block runs after the dead-man's-chest block
-    // (`:20922`) and before the sword shrines (`:20979`) — S1-K-2 wave C's
-    // `ThinIceBiome` port.
-    step!("thin ice", "Micro Biomes", step_thin_ice),
-    step!("campsites", "Micro Biomes", step_campsites),
+    // The vanilla `ShellPilesMarblePilesAndSpikePits` pass (`WorldGen.cs:16266`)
+    // carries the `SpikePitBiome` block; the port splits the pass into this
+    // step and `shell piles` below. Both run before the Micro Biomes family
+    // (`:20901`).
     step!("spike pits", "Shell Piles", step_spike_pits),
-    step!("sword shrines", "Micro Biomes", step_sword_shrines),
-    // The vanilla slot (`WorldGen.cs:21066-21100`): the Micro Biomes pass's
-    // explosives block runs after the campsites (`:21031`) and before the
-    // mahogany block (`:21105`) — S1-K-2 wave B's `MiningExplosivesBiome`
-    // port. (The port's campsites step sits earlier in the grouped chain.)
-    step!("mining explosives", "Micro Biomes", step_mining_explosives),
-    // The vanilla slot (`WorldGen.cs:21105-21123`): the Micro Biomes pass's
-    // mahogany block runs after the sword shrines (`:20979`) and the
-    // campsites (`:21031`) — S1-K-2 wave A's `MahoganyTreeBiome` port.
-    step!("mahogany trees", "Micro Biomes", step_mahogany_trees),
-    // The vanilla slot (`WorldGen.cs:19995`): after the micro-biomes the port
-    // grouped here and immediately before the plants pass (`:20122`) — the
-    // M5-STRUCT-5 webs/speleothems pass, which runs over whatever walls the
-    // spider and hive passes left.
+    // The vanilla slot (`WorldGen.cs:19995`): the M5-STRUCT-5
+    // webs/speleothems pass, which runs over whatever walls the spider and
+    // hive passes left. It precedes the Micro Biomes family (`:20901`), whose
+    // six steps sit at their vanilla slot below.
     step!("webs and honey", "Webs And Honey", step_webs_and_honey),
     step!(
         "mushroom and jungle plants",
@@ -2006,6 +1989,20 @@ pub(crate) const EXECUTED_PIPELINE: &[Step] = &[
     // `pass_rng("Dye Plants")`.
     step!("dye plants", "Dye Plants", step_dye_plants),
     step!("surface flora", "Weeds", step_surface_flora),
+    // The vanilla Micro Biomes slot (`WorldGen.cs:20901-21245`): the six
+    // micro-biome blocks run AFTER the cave-walls pass (`:17711`) — its
+    // `Spread.Wall` sweep would otherwise wipe the mahogany wall-78
+    // interiors — and after the vegetation family, immediately before
+    // Settle Liquids Part 2 (`:21246`). The internal order keeps the C#'s:
+    // dead-man's chests (`:20916`), thin ice (`:20941`), campsites
+    // (`:21031`), sword shrines (`:20979`), mining explosives (`:21066`)
+    // and the mahogany block (`:21105`).
+    step!("dead man's chests", "Micro Biomes", step_dead_mans_chests),
+    step!("thin ice", "Micro Biomes", step_thin_ice),
+    step!("campsites", "Micro Biomes", step_campsites),
+    step!("sword shrines", "Micro Biomes", step_sword_shrines),
+    step!("mining explosives", "Micro Biomes", step_mining_explosives),
+    step!("mahogany trees", "Micro Biomes", step_mahogany_trees),
     // The vanilla Settle Liquids Again slot (`WorldGen.cs:21246`): after the
     // Micro Biomes family (`:20901`) and immediately before Cactus (`:21310`)
     // — W4-d106 R2. The port slots it right before the cacti step (the Cactus
@@ -6146,7 +6143,9 @@ mod tests {
         // `:12500`).
         // M5-SEED-1: + `wavy caves` + `constant lava layer` + `seed finish`.
         // S1-K-2 wave A: + `mahogany trees` (vanilla "Micro Biomes",
-        // `WorldGen.cs:21105`) after `sword shrines`.
+        // `WorldGen.cs:21105`). The Micro Biomes family sits at its vanilla
+        // slot (`:20901`), after `cave walls` (`:17711`) and before
+        // `settle liquids again` (`:21246`).
         // S1-K-2 wave B: + `mining explosives` (vanilla "Micro Biomes",
         // `WorldGen.cs:21066`) between `sword shrines` and `mahogany trees`.
         // S1-K-2 wave C: + `thin ice` (vanilla "Micro Biomes",
@@ -6295,13 +6294,7 @@ mod tests {
                 "lihzahrd temple",
                 "temple part 2",
                 "cave houses",
-                "dead man's chests",
-                "thin ice",
-                "campsites",
                 "spike pits",
-                "sword shrines",
-                "mining explosives",
-                "mahogany trees",
                 "webs and honey",
                 "mushroom and jungle plants",
                 "jungle plants",
@@ -6343,6 +6336,12 @@ mod tests {
                 "herbs",
                 "dye plants",
                 "surface flora",
+                "dead man's chests",
+                "thin ice",
+                "campsites",
+                "sword shrines",
+                "mining explosives",
+                "mahogany trees",
                 "settle liquids again",
                 "cacti",
                 "tile cleanup",
@@ -6943,17 +6942,20 @@ mod tests {
     }
 
     /// S1-K-2 wave A: `mahogany trees` sits in the Micro Biomes pass's
-    /// vanilla slot тАФ after `sword shrines` (`WorldGen.cs:20979`) and
-    /// before `webs and honey` (the port's grouped neighbour; the mahogany
-    /// block itself is `:21105`). Wave B slots `mining explosives`
-    /// (`:21066`) between them.
+    /// vanilla slot (`WorldGen.cs:20901` / `:21105`) — after `sword shrines`
+    /// (`:20979`), `webs and honey` (`:19995`) and the cave-walls pass
+    /// (`:17711`) — and immediately before `settle liquids again` (`:21246`).
+    /// Wave B slots `mining explosives` (`:21066`) between the shrines and
+    /// the mahogany block.
     #[test]
     fn s1_k_2_the_mahogany_step_sits_after_the_sword_shrines() {
         let names = executed_pass_names();
         let pos = |n: &str| names.iter().position(|s| *s == n).unwrap();
         assert_eq!(pos("mining explosives"), pos("sword shrines") + 1);
         assert_eq!(pos("mahogany trees"), pos("mining explosives") + 1);
-        assert_eq!(pos("mahogany trees") + 1, pos("webs and honey"));
+        assert!(pos("webs and honey") < pos("mahogany trees"));
+        assert!(pos("cave walls") < pos("mahogany trees"));
+        assert_eq!(pos("mahogany trees") + 1, pos("settle liquids again"));
     }
 
     /// W4-g44: `floating island houses` rides with `floating islands` in
@@ -6998,17 +7000,18 @@ mod tests {
     }
 
     /// W4-c29: `dead man's chests` sits in the Micro Biomes pass's FIRST
-    /// vanilla slot — the block (`WorldGen.cs:20916-20938`) runs before
-    /// the thin ice (`:20941`); the port groups it right after the cave
-    /// houses.
+    /// vanilla block — the block (`WorldGen.cs:20916-20938`) runs before
+    /// the thin ice (`:20941`); the port keeps it at the head of the Micro
+    /// Biomes slot (`:20901`), right before `thin ice`.
     #[test]
     fn w4_c29_the_dead_mans_chests_step_leads_the_micro_group() {
         let names = executed_pass_names();
         let pos = |n: &str| names.iter().position(|s| *s == n).unwrap();
-        assert_eq!(pos("dead man's chests"), pos("cave houses") + 1);
+        assert_eq!(pos("dead man's chests"), pos("surface flora") + 1);
         assert_eq!(pos("dead man's chests") + 1, pos("thin ice"));
         assert!(pos("dead man's chests") < pos("mining explosives"));
         assert!(pos("dead man's chests") < pos("mahogany trees"));
+        assert!(pos("cave walls") < pos("dead man's chests"));
     }
 
     /// W4-d105 lane 5 (#37): `guide` sits in its vanilla slot — after the
