@@ -126,17 +126,19 @@ pub fn quick_find_home(
     Some((bx, by))
 }
 
-/// One scan spot: the room check + the furniture needs + the room score —
-/// the `SpawnTownNPC` chain's shape (`WorldGen.cs:5419-5438`): the room
-/// check at exactly `(x, y)`, `RoomNeeds`, then `ScoreRoom(-1, type)` and
-/// the `hiScore > 0` gate. Returns the room's **best** home spot —
-/// `WorldGen.bestX/bestY` — not the scan's centre. (No
-/// `IsRoomConsideredOccupiedForNPCIndex` here: `SpawnTownNPC` runs the
-/// separate `IsRoomConsideredAlreadyOccupied` gate on the new-spawn arm
-/// alone, `:5486`.)
+/// One scan spot: the room check + the furniture needs + the stinkbug gate +
+/// the room score — the `SpawnTownNPC` chain's shape
+/// (`WorldGen.cs:5419-5438`): the room check at exactly `(x, y)`,
+/// `RoomNeeds`, the `IsTownPet[num] && HasRoom(num)` stinkbug gate
+/// (`:5430-5434`), then `ScoreRoom(-1, type)` and the `hiScore > 0` gate.
+/// Returns the room's **best** home spot — `WorldGen.bestX/bestY` — not the
+/// scan's centre. (No `IsRoomConsideredOccupiedForNPCIndex` here:
+/// `SpawnTownNPC` runs the separate `IsRoomConsideredAlreadyOccupied` gate on
+/// the new-spawn arm alone, `:5486`.)
 fn scan_spot(
     world: &World,
     npcs: &[Npc],
+    rooms: &TownRooms,
     x: i32,
     y: i32,
     ignore: Option<usize>,
@@ -144,6 +146,17 @@ fn scan_spot(
 ) -> Option<(i32, i32)> {
     let scan = check_room(world, x, y).ok()?;
     if !room_needs(&scan.house_tiles) {
+        return None;
+    }
+    // `:5430-5434`: a stinkbug/echo-stinkbug room is refused unless the
+    // asking NPC is a town pet that already holds a registered room
+    // (`flag = IsTownPet[num] && TownManager.HasRoom(num, out roomPosition)`).
+    // Stricter than `MoveTownNPC`'s own gate (`:4777`, any pet), which the
+    // relocation has already passed — this is the tail that keeps a
+    // roomless pet out of an infested room.
+    if (scan.has_stinkbug || scan.has_echo_stinkbug)
+        && !(is_town_pet(asking_net_id) && rooms.has_room(asking_net_id).is_some())
+    {
         return None;
     }
     let (occupied, shared_room_x) = room_occupancy(&scan, npcs, ignore, asking_net_id);
@@ -628,16 +641,18 @@ pub fn is_town_pet(net_id: i32) -> bool {
 
 /// One scan spot through the public seam — `SpawnTownNPC`'s re-check
 /// (`WorldGen.cs:5419-5438`): the room check, the furniture gate, the
+/// `IsTownPet[num] && HasRoom(num)` stinkbug gate (`:5430-5434`), the
 /// occupancy and the score at exactly `(x, y)`, returning the scored spot.
 pub fn scored_home_at(
     world: &World,
     npcs: &[Npc],
+    rooms: &TownRooms,
     x: i32,
     y: i32,
     ignore: Option<usize>,
     asking_net_id: i32,
 ) -> Option<(i32, i32)> {
-    scan_spot(world, npcs, x, y, ignore, asking_net_id)
+    scan_spot(world, npcs, rooms, x, y, ignore, asking_net_id)
 }
 
 /// `WorldGen.MoveTownNPC`'s verdict plus the two `builtHouseWith*` statics
@@ -888,14 +903,18 @@ pub fn try_moving_npc(
     // so the NPC's own old home no longer occupies the target room.
     npcs[n].home = None;
     npcs[n].look_for_home_timeout = 0;
-    // `SpawnTownNPC(x, y)` (`:4853`): the scored spot at the click point.
-    match scored_home_at(world, npcs, x, y, None, net_id) {
+    // `SpawnTownNPC(x, y)` (`:4853`): the scored spot at the click point,
+    // including the `IsTownPet[num] && HasRoom(num)` stinkbug gate
+    // (`:5430-5434`). `rooms` still holds this NPC's old registration here,
+    // which is exactly what `HasRoom` reads on the vanilla path.
+    match scored_home_at(world, npcs, rooms, x, y, None, net_id) {
         Some(spot) => move_room(rooms, &mut npcs[n], spot),
         None => {
             // The blocked arm still runs `SetRoom(type, homeTileX,
             // homeTileY)` (`:4854`) with the unchanged home tiles, and the
-            // NPC stays homeless. Unreachable after a passing
-            // `MoveTownNPC` at the same point, kept for the 1:1 shape.
+            // NPC stays homeless. Reached when `SpawnTownNPC` refuses a
+            // roomless pet's infested room (`:5430-5434`, the stinkbug gate)
+            // or on the residual re-check race; kept for the 1:1 shape.
             rooms.set_room(net_id, old_home.0, old_home.1);
         }
     }
