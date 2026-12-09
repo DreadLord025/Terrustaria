@@ -744,16 +744,22 @@ pub fn load(world: &Path) -> Option<SavedPlayer> {
                     let Ok(effective) = toks[1].parse::<i32>() else {
                         continue;
                     };
-                    // Both halves clamp to the C# read bound: the permanent
-                    // `statLifeMax`/`statManaMax` (`Player.cs:55221-55230`)
-                    // and the port's effective half (the derived
-                    // `statLifeMax2`/`statManaMax2`, never stored by C#), so
-                    // an edited sidecar cannot raise `max_hp`/`mana_max`
-                    // past 500/200.
+                    // The permanent `statLifeMax`/`statManaMax` half clamps to
+                    // the C# read bound (`Player.cs:55220-55224`,
+                    // `:55226-55229`); the derived effective half
+                    // (`statLifeMax2`/`statManaMax2`) is never read from a file
+                    // or clamped by C# - it is reset to the permanent value in
+                    // ResetEffects (`:18388-18389`) and then legitimately
+                    // raised past 500/200 by gear and buffs (the Mana Crystal
+                    // gates `statManaMax < 200` then does `statManaMax2 += 20`
+                    // `:45276-45280`; armor rows `:11890`/`:13350`/`:13724`/
+                    // `:13973` add another +20; Life Force `:10200` adds up to
+                    // +100 life; `:25925` writes 400 mana), so it rides through
+                    // unchanged - clamping it would drop real reloaded caps.
                     if life_max.is_none() {
-                        life_max = Some((base.min(500), effective.min(500)));
+                        life_max = Some((base.min(500), effective));
                     } else if mana_max.is_none() {
-                        mana_max = Some((base.min(200), effective.min(200)));
+                        mana_max = Some((base.min(200), effective));
                     }
                 }
                 SET_TOKENS => {
