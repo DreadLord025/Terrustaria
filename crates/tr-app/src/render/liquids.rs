@@ -2,7 +2,7 @@
 //! opaque background layer and the translucent foreground layer) plus the
 //! liquid mask drawn behind blocks standing in water (`DrawTile_LiquidBehindTile`).
 use crate::assets;
-use crate::render::tiles::{bilerp_corners, solid_full, sub_uv_frac};
+use crate::render::tiles::{bilerp_corners, sub_uv_frac};
 use tr_core::lighting::{LightMap, LightStyle};
 use tr_core::tiledata as td;
 use tr_core::{TILE_PX, World};
@@ -80,8 +80,8 @@ pub(crate) fn draw_waters(
             liquid_alpha[j]
         };
         quads += draw_liquids(
-            r, world, lookups, atlas, light, style, anim_time, liquid_frames, draws, pass,
-            j, alpha, true, lava_opacity,
+            r, lookups, light, style, anim_time, liquid_frames, draws, pass, j, alpha, true,
+            lava_opacity,
         );
         fading = true;
     }
@@ -89,9 +89,7 @@ pub(crate) fn draw_waters(
     let alpha = if fading { liquid_alpha[water_style] } else { 1.0 };
     quads += draw_liquids(
         r,
-        world,
         lookups,
-        atlas,
         light,
         style,
         anim_time,
@@ -104,9 +102,34 @@ pub(crate) fn draw_waters(
         lava_opacity,
     );
     // `if (!waterOnly) { LiquidRenderer.Instance.DrawShimmer(...); }`.
-    quads += draw_shimmer(
-        r, world, lookups, atlas, light, style, anim_time, liquid_frames.0, draws, pass,
-    );
+    quads += draw_shimmer(r, lookups, anim_time, liquid_frames.0, draws, pass);
+    // `Main.DrawTileInWater` (the submerged lily-pad redraw) is issued through
+    // `Main.spriteBatch`, which the C# flushes AFTER the liquid `tileBatch`
+    // (`LiquidRenderer.cs:664`, `:707`): every pad must be pushed after ALL of
+    // this pass's water/shimmer quads, never before its own record's quad.
+    // The C# repeats the draw once per style call (the `liquidAlpha`
+    // cross-fade loop); the pad is opaque and identical, so one push per
+    // visible cell is pixel-equal. Tint is `Lighting.GetColor(x, y)`
+    // (`Main.cs:57549`) through the port's mode-shader stand-in
+    // `style.shade` (the shroom-cap convention); `draw_offset` is
+    // Vec2::ZERO in the port's world-pixel quads.
+    if let Some(a) = atlas {
+        for d in draws {
+            if !d.visible || d.src_w <= 0 || d.src_h <= 0 {
+                continue;
+            }
+            quads += draw_tile_in_water(
+                r,
+                world,
+                lookups,
+                a,
+                style.shade(light.get(d.x, d.y), d.x, d.y, anim_time),
+                [0.0, 0.0],
+                d.x,
+                d.y,
+            );
+        }
+    }
     quads
 }
 
@@ -121,9 +144,7 @@ pub(crate) fn draw_waters(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_liquids(
     r: &mut SpriteRenderer,
-    world: &World,
     lookups: &assets::Lookups,
-    atlas: Option<&tr_render::Atlas>,
     light: &LightMap,
     style: &LightStyle,
     anim_time: f32,
@@ -156,25 +177,12 @@ pub(crate) fn draw_liquids(
             2 => (11, 0.95),
             _ => (water_style, 0.60),
         };
-        // `Main.DrawTileInWater(drawOffset, i, j)` — the submerged pad
-        // redraw BEFORE the water quad (`LiquidRenderer.cs:664`, W4-g12
-        // render-sweep-2: the earlier "only caller is retro oldDrawWater"
-        // reading was wrong, this LIVE record path calls it too). The
-        // tint is `Lighting.GetColor(x, y)` (`Main.cs:57549`) through the
-        // port's mode-shader stand-in `style.shade` (the shroom-cap
-        // convention); `draw_offset` is Vec2::ZERO in world-pixel quads.
-        if let Some(a) = atlas {
-            quads += draw_tile_in_water(
-                r,
-                world,
-                lookups,
-                a,
-                style.shade(light.get(d.x, d.y), d.x, d.y, anim_time),
-                [0.0, 0.0],
-                d.x,
-                d.y,
-            );
-        }
+        // `Main.DrawTileInWater(drawOffset, i, j)` is the submerged pad redraw
+        // (`LiquidRenderer.cs:664`). It is emitted by [`draw_waters`] after the
+        // whole pass, because the C# writes it to `Main.spriteBatch`, which
+        // flushes after the liquid `tileBatch` (W4-g12 render-sweep-2: the
+        // earlier "only caller is retro oldDrawWater" reading was wrong, this
+        // LIVE record path calls it too).
         let corners = light.corner4(d.x, d.y);
         // `DrawNormalLiquids`: surface tiles snap to the still frame at y=1280,
         // everything else advances inside its 80 px block.
@@ -257,20 +265,17 @@ pub(crate) fn draw_liquids(
 /// `rgb/max(r,g,b)` with `alpha = max(r,g,b)` — the same source contribution
 /// with a slightly dimmed backdrop under the sparkle (documented deviation).
 ///
-/// `Main.DrawTileInWater` (the tile-518 submerged redraw) runs here per
-/// visible shimmer cell BEFORE the base quad (`LiquidRenderer.cs:707`,
-/// W4-g12 render-sweep-2): the earlier "only caller is the retro
-/// `oldDrawWater` pass" reading was wrong — the LIVE record path calls it
-/// too (`:664` in `DrawNormalLiquids`, `:707` here). The retro sprite
-/// pass (`Main.cs:57667`) stays unported; g13 owns its dust feeds.
-#[allow(clippy::too_many_arguments)]
+/// `Main.DrawTileInWater` (the tile-518 submerged redraw) covers every
+/// visible shimmer cell too (`LiquidRenderer.cs:707`); it is emitted by
+/// [`draw_waters`] after the whole pass, because the C# writes the pad to
+/// `Main.spriteBatch`, which flushes after the liquid `tileBatch` (W4-g12
+/// render-sweep-2: the earlier "only caller is the retro `oldDrawWater` pass"
+/// reading was wrong — the LIVE record path calls it too, `:664` in
+/// `DrawNormalLiquids`, `:707` here). The retro sprite pass
+/// (`Main.cs:57667`) stays unported; g13 owns its dust feeds.
 pub(crate) fn draw_shimmer(
     r: &mut SpriteRenderer,
-    world: &World,
     lookups: &assets::Lookups,
-    atlas: Option<&tr_render::Atlas>,
-    light: &LightMap,
-    style: &LightStyle,
     anim_time: f32,
     anim_frame: i32,
     draws: &[tr_core::liquid_draw::LiquidDraw],
@@ -287,24 +292,11 @@ pub(crate) fn draw_shimmer(
         if !d.visible || d.liquid_type != 3 || d.src_w <= 0 || d.src_h <= 0 {
             continue;
         }
-        // `Main.DrawTileInWater(drawOffset, num3, num4)` — the submerged
-        // pad redraw BEFORE the shimmer base quad (`LiquidRenderer.cs:707`;
-        // the cell coords are the record's, `:703-704`). The tint is
-        // `Lighting.GetColor(x, y)` (`Main.cs:57549`) through the port's
-        // mode-shader stand-in `style.shade` (the shroom-cap convention);
-        // `draw_offset` is Vec2::ZERO in the port's world-pixel quads.
-        if let Some(a) = atlas {
-            quads += draw_tile_in_water(
-                r,
-                world,
-                lookups,
-                a,
-                style.shade(light.get(d.x, d.y), d.x, d.y, anim_time),
-                [0.0, 0.0],
-                d.x,
-                d.y,
-            );
-        }
+        // `Main.DrawTileInWater(drawOffset, num3, num4)` is the submerged pad
+        // redraw (`LiquidRenderer.cs:707`; the cell coords are the record's,
+        // `:703-704`). It is emitted by [`draw_waters`] after the whole pass,
+        // because the C# writes it to `Main.spriteBatch`, which flushes after
+        // the liquid `tileBatch`.
         // `val = Math.Min(1f, Opacity * (isBackgroundDraw ? 1f : 0.75f))`
         // (`LiquidRenderer.cs:700-702`).
         let val = shimmer_base_val(d.opacity, pass == LiquidPass::Background);
@@ -361,10 +353,12 @@ fn shimmer_glitter_corner(top: bool, x: i32, y: i32, tve: f32, opacity: f32) -> 
     [g[0] * o * opacity, g[1] * o * opacity, g[2] * o * opacity]
 }
 
-/// `WorldGen.SolidTile(x, y)` (`WorldGen.cs:70111-70131`) for the
-/// submerged-redraw probe: `nactive` (active, non-actuated), solid,
-/// non-solidTop, non-halfBrick, slopeless. Out-of-world reads false
-/// (the C# try/catch).
+/// `WorldGen.SolidTile(x, y)` (`WorldGen.cs:70111-70131`): `nactive` (active,
+/// non-actuated), solid, non-solidTop, non-halfBrick, slopeless. Out-of-world
+/// reads false (the C# try/catch; in-bounds tiles are never null in a loaded
+/// world). Used by the submerged-redraw ceiling clamp and the behind-mask
+/// geometry probes (`!WorldGen.SolidTile(...)` — the port's `solid_full`
+/// helper omits `!inactive()` and must not be used here).
 fn solid_tile_probe(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
         return false;
@@ -378,9 +372,8 @@ fn solid_tile_probe(world: &World, x: i32, y: i32) -> bool {
 }
 
 /// `Main.DrawTileInWater` (`Main.cs:57536-57551`, W4-g12 doc-sweep): the
-/// retro `oldDrawWater` pass redraws a submerged LILY PAD (tile 518)
-/// OVER the water quad so the pad floats on the surface instead of
-/// drowning under it. `num = tile.liquid / 16 - 3` (byte integer
+/// submerged LILY PAD (tile 518) redraw — the pad floats on the surface
+/// instead of drowning under it. `num = tile.liquid / 16 - 3` (byte integer
 /// divide), clamped to 8 under a solid ceiling (`WorldGen.SolidTile(x,
 /// y - 1) && num > 8`); the sprite is the tile's own 16x16 frame at
 /// `(x*16, y*16 - num) + drawOffset`, tinted `Lighting.GetColor(x, y)`,
@@ -388,10 +381,12 @@ fn solid_tile_probe(world: &World, x: i32, y: i32) -> bool {
 ///
 /// WIRED (W4-g12 render-sweep-2): the LIVE record path calls it per
 /// visible liquid cell — [`draw_liquids`] (`LiquidRenderer.cs:664`) and
-/// [`draw_shimmer`] (`:707`), before each water/shimmer quad; the tile
-/// pass skips wet pads (`TileDrawing.cs:872-875`, the tiles.rs twin), so
-/// this redraw is their ONLY sprite. The retro `oldDrawWater` sprite
-/// pass (`Main.cs:57667`) stays unported (g13 owns its dust feeds).
+/// [`draw_shimmer`] (`:707`) — and pushes it AFTER that pass's water/shimmer
+/// quads, because the C# writes it to `Main.spriteBatch`, which flushes
+/// after the liquid `tileBatch`; the tile pass skips wet pads
+/// (`TileDrawing.cs:872-875`, the tiles.rs twin), so this redraw is their
+/// ONLY sprite. The retro `oldDrawWater` sprite pass (`Main.cs:57667`)
+/// stays unported (g13 owns its dust feeds).
 /// `draw_offset` is the C#'s `-screenPosition + offScreenRange` vector —
 /// the port's world-pixel equivalent is `Vec2::ZERO` (the GPU transform
 /// applies). The tint is `Lighting.GetColor(x, y)` (`Main.cs:57549`)
@@ -934,7 +929,7 @@ pub(crate) fn draw_tile_liquid_behind(
         // `num14`: how far the liquid surface sits inside the cell (0 at 255).
         let offset = ((256 - level) / 32) * 2;
         let sy = if above.liquid == 0
-            && (slope != 0 || tile.half_brick() || !solid_full(world, tx, ty - 1))
+            && (slope != 0 || tile.half_brick() || !solid_tile_probe(world, tx, ty - 1))
         {
             0
         } else {
@@ -983,10 +978,10 @@ pub(crate) fn draw_tile_liquid_behind(
     if tile.half_brick() && above.liquid > 0 && tile.wall > 0 {
         opacity = 0.0;
     }
-    if slope == 4 && left.liquid == 0 && !solid_full(world, tx - 1, ty) {
+    if slope == 4 && left.liquid == 0 && !solid_tile_probe(world, tx - 1, ty) {
         opacity = 0.0;
     }
-    if slope == 3 && right.liquid == 0 && !solid_full(world, tx + 1, ty) {
+    if slope == 3 && right.liquid == 0 && !solid_tile_probe(world, tx + 1, ty) {
         opacity = 0.0;
     }
     if opacity <= 0.0 || src_w == 0 || src_h == 0 {
@@ -1015,9 +1010,15 @@ pub(crate) fn draw_tile_liquid_behind(
         let uv = if slope != 0 && (solid_layer || blocks_behind) {
             lookups.liquid_slope_uv(tex, slope, src_y, src_h)
         } else {
-            // `Liquid_*` is 16 px tall; the original's 4..20 strip relies on
-            // texture clamp, which for these uniform body rows is the same as
-            // cropping.
+            // `DrawPartialLiquid` asks for `liquidSize = (src_x, src_y, w, h)`
+            // 1:1. The `Liquid_0..13` sheets are 16 rows tall, so a full-height
+            // mask (`src_y = 4, src_h = 16`) would sample rows 4..20; XNA's
+            // clamp sampler repeats row 15 for the last four (rows 4..15 are a
+            // single uniform body colour on every strip — verified from the
+            // retail `.xnb`). Cropping to the sheet bottom is therefore
+            // pixel-identical, and it keeps the atlas sample inside the sheet.
+            // `Liquid_14` is 72 rows and its mask band is uniform white, so the
+            // same crop is also exact there.
             let h = src_h.min(16u32.saturating_sub(src_y as u32)).max(1);
             lookups.liquid_part_uv(tex, src_x, src_y, src_w, h)
         };
