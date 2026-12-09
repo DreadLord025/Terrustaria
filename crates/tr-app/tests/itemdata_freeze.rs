@@ -23,7 +23,7 @@ use std::path::PathBuf;
 /// columns — noMelee/noUseGraphic/noWet/shootsEveryUse, flame, sentry,
 /// the shop flags, alpha/stringColor, the equip slots, etc. — plus the
 /// `REDIRECTS` and `INFECTED_SEED_SHOOT_SPEED` tables).
-const DATA_FNV1A64: u64 = 0x9ecd_1e17_a138_9c92;
+const DATA_FNV1A64: u64 = 0xe90a_dbb7_9a36_61c9;
 /// `ItemID.Count` (`ItemID.cs:14861`) — the number of `ItemDef` rows.
 const ROWS: usize = 6196;
 
