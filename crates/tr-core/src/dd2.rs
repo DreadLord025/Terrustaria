@@ -41,10 +41,11 @@ pub fn enemies_for_wave(wave: i32) -> (&'static [u16], i32) {
 /// `DD2Event.Difficulty_1_GetRequiredWaveKills` (`:977-1009`) — the wave's
 /// kill budget. Wave 5 caps `currentKillCount` at 139 (`:992-996`, unless
 /// the Dark Mage is downed) and wave 6 is the win sentinel (`:397`'s
-/// `return` after `StartVictoryScene`).
+/// `return` after `StartVictoryScene`). Only the `-1` wave returns 0
+/// (`:981-982`); wave 0 takes the `default: return 10` arm (`:1006-1007`).
 pub fn required_wave_kills(wave: i32, current_kills: &mut i32, dark_mage_t1: bool) -> i32 {
     match wave {
-        0 => 0,
+        -1 => 0,
         1 => 60,
         2 => 80,
         3 => 100,
@@ -235,10 +236,11 @@ pub fn enemies_for_wave_t3(wave: i32) -> (&'static [u16], i32) {
 
 /// `DD2Event.Difficulty_2_GetRequiredWaveKills` (`:1162-1197`) — the
 /// tier-2 budgets: 60/80/100/120/140/180/220 (the wave-7's 219 cap unless
-/// the Ogre is downed, `:1181-1184`), the wave-8 win sentinel.
+/// the Ogre is downed, `:1181-1184`), the wave-8 win sentinel. The `-1`
+/// wave is the only 0 (`:1164-1165`); wave 0 is the `default` 10.
 pub fn required_wave_kills_t2(wave: i32, current_kills: &mut i32, ogre_t2: bool) -> i32 {
     match wave {
-        0 => 0,
+        -1 => 0,
         1 => 60,
         2 => 80,
         3 => 100,
@@ -260,10 +262,11 @@ pub fn required_wave_kills_t2(wave: i32, current_kills: &mut i32, ogre_t2: bool)
 /// tier-3 budgets: 60/80/100/120/140/180 then the wave-7 Betsy HP bucket
 /// (`100 - life/max*100`), the wave-8 win sentinel. `betsy` is the
 /// Betsy's live life ratio (`NPC.FindFirstNPC(551)`, `:1487-1494`):
-/// `None` — no Betsy on the field — takes the C#'s `return 1` arm.
+/// `None` — no Betsy on the field — takes the C#'s `return 1` arm. The
+/// `-1` wave is the only 0 (`:1472-1473`); wave 0 is the `default` 10.
 pub fn required_wave_kills_t3(wave: i32, current_kills: &mut i32, betsy: Option<f32>) -> i32 {
     match wave {
-        0 => 0,
+        -1 => 0,
         1 => 60,
         2 => 80,
         3 => 100,
@@ -275,7 +278,10 @@ pub fn required_wave_kills_t3(wave: i32, current_kills: &mut i32, betsy: Option<
                 // `NPC.FindFirstNPC(551) == -1` → the wave's budget is 1.
                 return 1;
             };
-            *current_kills = (100.0 - ratio * 100.0).max(0.0) as i32;
+            // `:1493`: the percentage truncates FIRST, then the subtraction
+            // — `100 - (int)(ratio * 100)`, not `(100 - ratio * 100) as i32`
+            // (a 40.7 % Betsy reads 60, never 59).
+            *current_kills = 100 - (ratio * 100.0) as i32;
             100
         }
         8 => 1,
@@ -380,11 +386,14 @@ impl LaneSpawn {
         }
     }
 
-    /// The squire pair: the squire always, the second body on its roll.
+    /// The squire pair (`DD2Event.cs:1309-1313`): the rolled second body
+    /// (the bomber 556/557) spawns FIRST when it hits (`num7`), the squire
+    /// (553/554) always spawns SECOND (`num8`) — the C# text order is
+    /// `if (Next(N) == 0) num7 = 556; num8 = 553;`.
     pub fn pair(squire: u16, second: Option<u16>) -> Self {
         LaneSpawn {
-            first: Some(squire),
-            second,
+            first: second,
+            second: Some(squire),
             third: None,
         }
     }
