@@ -1286,7 +1286,7 @@ fn try_granting_make_a_wish_set(app: &mut App) {
             piece.shimmered = true;
             piece.shimmer_wet = true;
             piece.wet = true;
-            app.items.push(piece);
+            push_world_drop(&mut app.items, piece);
         }
         // `:604-607` — the `HeroicisSetSpawnSound` particle broadcast is the
         // RainbowBoulder cue at the coin's centre (`ParticleOrchestrator.cs:
