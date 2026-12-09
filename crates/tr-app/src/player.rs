@@ -6507,12 +6507,13 @@ impl Player {
             self.stop_sleeping();
             return;
         };
-        // `:103-106`: the same exit mask as sitting (`controlUp` rides the
-        // port's merged jump binding — W/ArrowUp feed `control_jump`).
+        // `:103-106`: the exit mask (`controlUp` rides the port's merged
+        // jump binding; `pulley` is the rope stand-up gate).
         if self.control_left
             || self.control_right
             || self.control_jump
             || self.control_down
+            || self.pulley
             || self.cart_mounted
             || self.mount.is_active()
             || target_direction != self.facing
@@ -6520,22 +6521,17 @@ impl Player {
             self.stop_sleeping();
             return;
         }
-        // `:103-106`: the same exit mask as sitting (`controlUp` rides the
-        // port's merged jump binding — W/ArrowUp feed `control_jump`).
-        if self.control_left
-            || self.control_right
-            || self.control_jump
-            || self.control_down
-            || self.cart_mounted
-            || self.mount.is_active()
-            || target_direction != self.facing
-        {
-            self.stop_sleeping();
-            return;
+        // `:107-128`: a damaging / fishing / `ForcesBreaksSleeping` held item
+        // breaks the sleep while a swing is active. The port has no
+        // ForcesBreaksSleeping table, so the damaging/fishing halves stand in.
+        if item_in_use {
+            if let Some(def) = crate::registry::get(self.held_item_kind) {
+                if (def.damage > 0 && !def.no_melee) || def.fishing_pole > 0 {
+                    self.stop_sleeping();
+                    return;
+                }
+            }
         }
-        // `:107-128`: a damaging/fishing/`ForcesBreaksSleeping` held item
-        // breaks the sleep — the item stats land with M3-ITEM; the swing
-        // itself already reset the counter above.
         // `:129-132`: the 2-players-per-tile stack (`Main.sleepingManager`)
         // is the multiplayer registry — SP no-op. `:133-137`: the offset
         // refresh — the port stores the style; the renderer derives the
@@ -20186,11 +20182,10 @@ impl Player {
         self.stop_petting_animal();
         self.sit_up();
         self.stop_sleeping();
-        // `:37425-37431` — the shimmering / shimmerWet strip. The port has no
-        // `Player.shimmering` (the absorbed state, S1-E-16), so only the
-        // ported `shimmer_wet` half fires; the `shimmering = false` write and
-        // the buff-353 clear ride that state's own task (ANALYSIS).
-        if self.shimmer_wet {
+        // `:37425-37431` — the shimmering / shimmerWet strip: either state
+        // clears both flags, the water flag and buff 353.
+        if self.shimmering || self.shimmer_wet {
+            self.shimmering = false;
             self.shimmer_wet = false;
             self.wet = false;
             self.clear_buff_type(353);
@@ -22261,9 +22256,10 @@ impl Player {
             // `Player.cs:19868-19902`: the rolling wheel sparks + Item55 —
             // the arm's gate is the direction-OPPOSITE sign (`velocity.X >=
             // 0f`): the sound + sparks fire while braking a rightward roll or
-            // at rest, not while accelerating left. (`itemAnimation == 0`
-            // holds — the port's item swing never gates movement.)
+            // at rest, not while accelerating left. The C# also requires
+            // `itemAnimation == 0` (`:19868`).
             if self.cart_mounted
+                && !self.item_animation_active
                 && !self.on_wrong_ground
                 && self.on_track
                 && self.vy == 0.0
@@ -22304,8 +22300,10 @@ impl Player {
                 }
             }
             // `Player.cs:19926-19958`: the mirror arm — the gate is
-            // `velocity.X <= 0f` (braking a leftward roll or at rest).
+            // `velocity.X <= 0f` (braking a leftward roll or at rest) plus
+            // `itemAnimation == 0`.
             if self.cart_mounted
+                && !self.item_animation_active
                 && !self.on_wrong_ground
                 && self.on_track
                 && self.vy == 0.0
@@ -22331,8 +22329,9 @@ impl Player {
             }
         } else if self.control_left && self.vx > -self.acc_run_speed && self.dash_delay >= 0 {
             // `:19960-19972`: the over-max refine — the inner gate carries the
-            // airborne-wings term (`wingsLogic > 0`; carts zero it above).
-            if self.vy == 0.0 || self.wings_logic > 0 {
+            // airborne-wings and mount.CanFly terms (`wingsLogic > 0 ||
+            // mount.CanFly`; carts zero the former above).
+            if self.vy == 0.0 || self.wings_logic > 0 || self.mount.can_fly() {
                 if self.vx > self.run_slowdown {
                     self.vx -= self.run_slowdown;
                 }
@@ -22357,7 +22356,7 @@ impl Player {
             }
         } else if self.control_right && self.vx < self.acc_run_speed && self.dash_delay >= 0 {
             // `:19992-20005`: the mirror arm.
-            if self.vy == 0.0 || self.wings_logic > 0 {
+            if self.vy == 0.0 || self.wings_logic > 0 || self.mount.can_fly() {
                 if self.vx < -self.run_slowdown {
                     self.vx += self.run_slowdown;
                 }
@@ -22471,7 +22470,8 @@ impl Player {
         let mut floor = None;
         for tx in [x, x - 1, x + 1] {
             if let Some(t) = world.tile(tx, y) {
-                if t.active() && tr_core::tiledata::TILE_SOLID.has(t.kind) {
+                // `nactive()` (`Tile.cs:240-247`): active AND not actuated.
+                if t.active() && !t.inactive() && tr_core::tiledata::TILE_SOLID.has(t.kind) {
                     floor = Some(*t);
                     break;
                 }
