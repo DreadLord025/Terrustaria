@@ -1439,6 +1439,11 @@ mod tests {
         fill(&mut app.world, cx - 90, cy - 40, cx + 90, cy + 40, 147);
         app.camera = Vec2::new(cx as f32 * 16.0, cy as f32 * 16.0);
         app.rain.set_raining_for_test(true);
+        // `SceneState.MoveTowards` (`SceneState.cs:472-491`) SNAPS on the load
+        // frame (`skipTransitions`), which would jump the loop to 1.0 on the
+        // first tick; the witness pins the +0.01 ramp, so start past the load
+        // frame like the live game does from tick 2 on.
+        app.scene_state.skip_transitions = false;
         let mut blizzard = 0.0f32;
         for _ in 0..5 {
             update_scene(&mut app, 1.0 / 60.0, SCREEN);

@@ -17134,12 +17134,29 @@ mod tests {
             .unwrap();
         assert_eq!(idx, ai);
         let before = app.items.len();
+        let owned_before = app
+            .inventory
+            .iter()
+            .filter(|s| s.kind != 0 && s.count > 0)
+            .count();
         assert!(angler_turn_in(&mut app, idx), "the hand-in runs");
         assert_eq!(app.inventory[0].count, 2, "the stack drops one");
         assert_eq!(app.player.as_ref().unwrap().angler_quests_finished, 1);
         assert!(app.world.angler_quest_finished, "the day closes");
         assert!(app.world.angler_quest_turned_in, "the player's slot");
-        assert!(app.items.len() > before, "the reward drops spawn");
+        // `QuickSpawnItem` → `GetOrDropItem` (`Player.cs:7195-7203`) fills the
+        // inventory FIRST; only the overflow `RequestNewItem`s at the player's
+        // centre. The rig's empty slots take the reward, so the world list may
+        // stay unchanged.
+        let owned_after = app
+            .inventory
+            .iter()
+            .filter(|s| s.kind != 0 && s.count > 0)
+            .count();
+        assert!(
+            owned_after > owned_before || app.items.len() > before,
+            "the reward is granted (inventory first, overflow drops)"
+        );
         // W4-g21 — the turn-in's two cues (`Main.cs:40230`, `:40243`): the
         // sound-12 tick plays FIRST (before the day gate), the sound-24
         // `Chat` cue only inside the hand-in arm. A second click on the same
@@ -17192,13 +17209,14 @@ mod tests {
                 "the alive summoner blocks the roll"
             );
         }
-        // The reward lands at the Angler's centre.
-        let (ax, ay) = app.npcs[idx].center();
+        // Any overflow drop rides the PLAYER's centre (`GetOrDropItem`'s
+        // `base.Center`, `Player.cs:7201`), not the Angler's.
+        let (px, py) = app.player.as_ref().unwrap().center();
         assert!(
             app.items
                 .iter()
-                .any(|d| (d.pos.x - ax).abs() < 40.0 && (d.pos.y - ay).abs() < 40.0),
-            "the drops ride the Angler"
+                .all(|d| (d.pos.x - px).abs() < 40.0 && (d.pos.y - py).abs() < 40.0),
+            "overflow drops ride the player centre"
         );
         // The same-day refusal.
         let count = app.player.as_ref().unwrap().angler_quests_finished;
@@ -17315,24 +17333,33 @@ mod tests {
         d.hp = d.max_hp;
         app.npcs.push(d);
         let played = app.audio.played_count();
-        let before_items = app.items.len();
         assert!(dye_trader_turn_in(&mut app, 0), "the plant handed in");
         // MenuTick (12) + Chat (24) = two plays; the reward spawn is silent.
         assert_eq!(app.audio.played_count(), played + 2, "the tick + the Chat");
         assert_eq!(app.inventory[0].count, 1, "the stack drops one");
-        assert!(app.items.len() > before_items, "the dye reward spawned");
-        let drop = app.items.last().unwrap();
-        assert_eq!(drop.count, 6, "the reward is a stack of 6");
+        // `GetDyeTraderReward`'s `QuickSpawnItem` → `GetOrDropItem`
+        // (`Player.cs:7195-7203`): the stack-6 dye fills the first empty
+        // inventory slot; only an overflow would spawn at the player centre.
+        let dye = app
+            .inventory
+            .iter()
+            .find(|s| s.kind != 0 && s.kind != 3385)
+            .expect("the dye reward filled a slot");
+        assert_eq!(dye.count, 6, "the reward is a stack of 6");
         // The pick is one of the hard-mode pool's dyes.
         assert!(
             matches!(
-                drop.kind,
+                dye.kind,
                 3560 | 3028 | 3041 | 3040 | 3025 | 3190 | 3027 | 3026 | 3554 | 3553 | 3555
                     | 2872 | 3534 | 2871 | 3039 | 3038 | 3598 | 3597 | 3600 | 3042 | 3533
                     | 3561
             ),
             "a base/hard-mode dye, kind {}",
-            drop.kind
+            dye.kind
+        );
+        assert!(
+            app.items.is_empty(),
+            "no overflow — the inventory took the stack (`:7195-7203`)"
         );
         assert!(
             app.npc_chat_text.starts_with("Brilliant")
@@ -17359,10 +17386,11 @@ mod tests {
     }
 
     /// W4-d79 — the dye reward's RNG order: ONE `Next(list.Count)` pick on
-    /// `UpdatePlayers` (`Player.cs:56727`), then the spawn's velocity triplet
-    /// (`Item.NewItem`'s three `NextFloat`s; the dyes are non-prefixable so no
-    /// prefix draws). The Chat cue (`:40016`) and the MenuTick draw nothing;
-    /// the quest-text draw rides the bare global stream, NOT `UpdatePlayers`.
+    /// `UpdatePlayers` (`Player.cs:56727`); the dye stack then fills the
+    /// inventory via `GetOrDropItem` (no spawn draws — only an overflow
+    /// `RequestNewItem` would draw the velocity pair). The Chat cue
+    /// (`:40016`) and the MenuTick draw nothing; the quest-text draw rides
+    /// the bare global stream, NOT `UpdatePlayers`.
     #[test]
     fn w4_d79_the_dye_reward_draws_ride_update_players_in_order() {
         use tr_core::unified_random::UnifiedRandom;
@@ -17390,15 +17418,14 @@ mod tests {
         *app.rngs.stream(crate::app::RngKey::UpdatePlayers) = UnifiedRandom::new(seed);
         let mut witness = UnifiedRandom::new(seed);
         let pick = witness.next_max(14); // the base pool's count (`:56727`)
-        let _r1 = witness.next_float(); // the spawn velocity triplet
-        let _r2 = witness.next_float();
-        let _r3 = witness.next_float();
+        // No spawn draws: the stack fills an inventory slot (`GetOrDropItem`,
+        // `Player.cs:7195-7203`), so only the pick is spent.
         let global_before = app.rngs.global().peek();
         assert!(dye_trader_turn_in(&mut app, 0));
         assert_eq!(
             app.rngs.stream(crate::app::RngKey::UpdatePlayers).peek(),
             witness.peek(),
-            "exactly the pick + the three spawn floats, in the C# order"
+            "exactly the pick, in the C# order"
         );
         // The quest-text draw consumed the bare global stream (one Next).
         assert_ne!(app.rngs.global().peek(), global_before, "the line drew");
@@ -17406,7 +17433,12 @@ mod tests {
             3560u16, 3028, 3041, 3040, 3025, 3190, 3027, 3026, 3554, 3553, 3555, 2872, 3534,
             2871,
         ];
-        assert_eq!(app.items.last().unwrap().kind, base[pick as usize]);
+        let dye = app
+            .inventory
+            .iter()
+            .find(|s| s.kind != 0 && s.kind != 3386)
+            .expect("the dye filled a slot");
+        assert_eq!(dye.kind, base[pick as usize]);
     }
 
     /// `UpdateTime_StartDay`'s `Main.AnglerQuestSwap()` (`Main.cs:65373`): the
@@ -22640,9 +22672,10 @@ mod crystal_summon_tests {
             "the crystal's centre (`:937`)"
         );
         // RNG census: the summon's gates draw nothing (the arena walker is
-        // zero-RNG, S1-E-12d); the five `Item.NewItem` calls draw the pinned
-        // triplet each (`spawn_item_drop_px`), 3822 non-prefixable so no
-        // prefix roll — 15 draws total on the use-path's stream.
+        // zero-RNG, S1-E-12d); each of the five `Item.NewItem` calls draws the
+        // velocity PAIR `Next(-30,31)*0.1` / `Next(-40,-15)*0.1`
+        // (`Item.cs:49749-49750`), and `Prefix(-1)` draws nothing for 3822
+        // (`Item.cs:511-518`, not prefixable) — 2 draws per drop, 10 total.
         let mut fresh = tr_core::UnifiedRandom::new(0x5E17);
         let mut control = base_app();
         *control.rngs.stream(crate::app::RngKey::UpdatePlayers) =
@@ -22664,13 +22697,14 @@ mod crystal_summon_tests {
             prefix: 0,
         };
         assert!(crate::world_sim::editing::use_etherian_crystal(&mut control));
-        for _ in 0..15 {
-            fresh.next_float();
+        for _ in 0..5 {
+            fresh.next_range(-30, 31);
+            fresh.next_range(-40, -15);
         }
         assert_eq!(
             *control.rngs.stream(crate::app::RngKey::UpdatePlayers),
             fresh,
-            "5 drops x 3 draws (velocity/phase triplet); the gates draw nothing"
+            "5 drops x 2 draws (the velocity pair); the gates draw nothing"
         );
     }
 
@@ -23926,15 +23960,18 @@ mod dd2_victory_tests {
         assert_eq!(drops[1].pos.x, 170.0 * TILE_PX + 20.0 + 1.0);
     }
 
+    /// W4-g13 (doc-sweep) — the medal spawn census: each `Item.NewItem`
+    /// (`Item.cs:49654-49772`) draws only the velocity PAIR
+    /// `Next(-30,31)`/`Next(-40,-15)` (`:49749-49750`); `Prefix(-1)` draws
+    /// nothing (3817 is not prefixable, `:511-518`). 2 draws × stack count,
+    /// all on the caller's `UpdateNpcs` stream; the scan itself is RNG-free.
     #[test]
     fn the_medal_spawn_census_is_the_newitem_triplet_per_stack() {
         // RNG census (`Item.cs:49654-49772`): 3817 is not in
         // `ItemID.Sets.ItemNoGravity` (`ItemID.cs:1320`), so each
-        // `Item.NewItem` draws the velocity pair (`:49749-49750`) — the
-        // port's pinned triplet + phase rides `spawn_item_drop_px` — and
+        // `Item.NewItem` draws the velocity pair (`:49749-49750`), and
         // `Prefix(0)` draws nothing (`Item.cs:511-514`'s early return;
-        // 3817 has no rollable table either). 3 draws × stack count, all
-        // on the caller's `UpdateNpcs` stream; the scan itself is RNG-free.
+        // 3817 has no rollable table either).
         let mut app = base_app();
         crystal(&mut app);
         let mut second = Npc::new(
@@ -23953,13 +23990,15 @@ mod dd2_victory_tests {
         dd2_drop_medals(&mut app, 0);
         assert!(medal_stacks(&app).is_empty());
         dd2_drop_medals(&mut app, 60);
-        for _ in 0..(2 * 3) {
-            expect.next_float();
+        // Two LIVE crystals -> two stacks, TWO draws each (the velocity pair).
+        for _ in 0..2 {
+            expect.next_range(-30, 31);
+            expect.next_range(-40, -15);
         }
         assert_eq!(
             *app.rngs.stream(RngKey::UpdateNpcs),
             expect,
-            "2 stacks x 3 draws; the scan + the zero guard draw nothing"
+            "2 stacks x 2 draws; the scan + the zero guard draw nothing"
         );
     }
 

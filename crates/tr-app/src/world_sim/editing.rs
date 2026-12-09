@@ -15014,10 +15014,12 @@ mod tests {
         // changed; the value stays inside the ±15 % band + defence.)
         assert_eq!(sword, 7, "the sword's 7 through DamageVar − defence = {sword}");
         // The Iron Pickaxe (damage 5, knockback 2.0) with the cursor on the
-        // NPC over air: the vanilla's `!noMelee && damage > 0` gate runs the
-        // melee arm for the tools too — over an idle cursor cell the tool
-        // hits (`ItemCheck`'s tile-first order only diverts the hit when the
-        // cursor sits on a tile the tool can work).
+        // NPC: the vanilla's `!noMelee && damage > 0` gate runs the
+        // melee arm for the tools too — `ItemCheck_MeleeHitNPCs`
+        // (`Player.cs:44241-44253`) has NO cursor-cell gate, so the tool
+        // strikes whether the cursor sits on air or a workable tile
+        // (`ItemCheck_UseMiningTools` `:43593` runs earlier and does not
+        // consume the tick).
         let mut b = melee_app();
         b.inventory[b.selected].kind = 1;
         let hp_b = b.npcs[0].hp;
@@ -15028,8 +15030,9 @@ mod tests {
         let pick = hp_b - b.npcs[0].hp;
         // (Same stream re-pin — see the sword's note above.)
         assert_eq!(pick, 5, "the pick's 5 through DamageVar − defence = {pick}");
-        // The same pick over a tile under the cursor mines instead — the
-        // tile arm runs (the pick's power clears the stone under it).
+        // The same pick with the cursor over a workable stone cell: the
+        // melee-hit block still runs cursor-free (`:44241`), so the NPC takes
+        // the same strike; the mining arm is a separate, non-consuming arm.
         let mut c = melee_app();
         c.inventory[c.selected].kind = 1;
         let ci = c.world.index(30, 260); // the cursor cell (the camera anchor)
@@ -15037,7 +15040,10 @@ mod tests {
         c.world.tiles[ci].flags |= FLAG_ACTIVE;
         let hp_c = c.npcs[0].hp;
         mine_frames(&mut c, 1);
-        assert_eq!(c.npcs[0].hp, hp_c, "the tile target runs, not the NPC hit");
+        assert!(
+            c.npcs[0].hp < hp_c,
+            "the melee-hit block runs cursor-free (:44241-44253)"
+        );
     }
 
     /// H6-5 — `ProcessHitAgainstNPC`'s `OnHit` seam (`Player.cs:44392-44395`)
@@ -21343,9 +21349,13 @@ mod tests {
             false,
         );
         assert_eq!(quads.len(), 1, "one WALL crack, no tile hits");
+        // The crack quad is authored in WORLD pixels (`CrackRecord::pos` =
+        // `x*16, y*16`); the sprite pipeline subtracts the camera in the
+        // vertex shader (`sprite.wgsl`), so the per-sprite `_camera` argument
+        // is deliberately unused (`render/tile_cracks.rs` head note).
         assert_eq!(
             quads[0].pos,
-            [30.0 * TILE_PX - app.camera.x, 260.0 * TILE_PX - app.camera.y]
+            [30.0 * TILE_PX, 260.0 * TILE_PX]
         );
         assert_eq!(quads[0].src[1], 18.0, "52 damage → row 1");
         assert_eq!(
@@ -30620,7 +30630,8 @@ mod s1_p_i08_throw_tests {
     /// swing (`Player.cs:48897-48913`): `flag11 = chlorophyteBladeCounter
     /// <= 0` → ×1.5 damage (the float multiply truncates), ×1.25
     /// knockback, velocity `(dir, 0)`, and the counter adds
-    /// `itemAnimation · 3` (the prefixed max 32 at the use-start tick).
+    /// `itemAnimation · 3` — the LIVE 31 at `ItemCheck_Shoot` (max 32,
+    /// decremented once in the same tick).
     /// BATCH-D: the 1126 slash row landed with d19 - the spawn is LIVE
     /// (the counter write + the launch decision unchanged). The per-tick drain
     /// (`:42830-42833`) decrements while positive.
@@ -30640,16 +30651,18 @@ mod s1_p_i08_throw_tests {
         });
         assert_eq!(app.player.as_ref().unwrap().chlorophyte_blade_counter, 0);
         fire_once(&mut app);
-        // The empowered use: counter += 32·3 = 96, then the SAME tick's
-        // update_editing drain runs BEFORE the use (the :42830 slot sits
-        // ahead of ItemCheck) — the write lands after it: 96.
+        // The empowered use: `StartActualUse` (`Player.cs:42784` →
+        // `:51678`) writes `itemAnimation = useAnimation` (32), and the SAME
+        // tick's decrement (`:42806-42808`) runs before `ItemCheck_Shoot`
+        // (`:43570`), so the shot reads 31: `counter += 31·3 = 93`
+        // (`:48910`, `itemAnimation * 3` — `itemAnimationMax - 1`).
         assert_eq!(
-            app.player.as_ref().unwrap().chlorophyte_blade_counter, 96,
-            "itemAnimation(32) * 3 (:48910)"
+            app.player.as_ref().unwrap().chlorophyte_blade_counter, 93,
+            "itemAnimation(31) * 3 (:48910)"
         );
         // The next tick drains one (:42831-42833).
         fire_once(&mut app);
-        assert_eq!(app.player.as_ref().unwrap().chlorophyte_blade_counter, 95);
+        assert_eq!(app.player.as_ref().unwrap().chlorophyte_blade_counter, 92);
         // BATCH-D: the 1126 row merged (d19) - the empowered slash now
         // spawns through the row-gated seam (the s5 contract: the 190
         // arm's drain_claymore_spores children feed on it).
@@ -31072,7 +31085,13 @@ mod s1_p_i08_throw_tests {
         update_editing(&mut app, 1.0 / 60.0, DRINK_SCREEN);
         assert!(app.world.combat_book_volume_two_was_used, "`:45342`");
         assert_eq!(app.inventory[app.selected].count, 0);
-        assert_eq!(app.inventory[app.selected].kind, 0, "the last book TurnToAir");
+        // `Player.cs:43319-43323` — the consumable decrement only arms
+        // `itemTime`; the type lingers with stack 0 and `IsAir` true until
+        // the swing ends, when `:42829-42833` calls `TurnToAir`.
+        assert_eq!(
+            app.inventory[app.selected].kind, 5336,
+            "the last book airs only when the swing ends (:42829-42833)"
+        );
     }
 
     /// The Peddler's Satchel 5343 raises the world flag (`:45375`) and the

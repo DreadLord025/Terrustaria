@@ -2104,6 +2104,11 @@ mod tests {
             );
         }
         trip_and_tick(&mut app);
+        // The untouched (0,0) request is the projectile CENTRE
+        // (`Projectile.cs:10876-10877`), so the 14x14 ball's top-left is
+        // (-7,-7).
+        let (half_w, half_h) = crate::projectile::proj_data(crate::projectile::TRAP_SPIKY_BALL)
+            .map_or((7.0, 7.0), |d| (d.w * 0.5, d.h * 0.5));
         let artifacts: Vec<_> = app
             .projectiles
             .slots()
@@ -2111,8 +2116,8 @@ mod tests {
             .filter(|p| {
                 p.active
                     && p.kind == crate::projectile::TRAP_SPIKY_BALL
-                    && p.pos.x.abs() < 0.01
-                    && p.pos.y.abs() < 0.01
+                    && (p.pos.x + half_w).abs() < 0.01
+                    && (p.pos.y + half_h).abs() < 0.01
             })
             .collect();
         assert_eq!(artifacts.len(), 1, "the vanilla tail artifact spawns once");
@@ -2159,7 +2164,11 @@ mod tests {
         assert_eq!(app.items.len(), 11, "the heart drops despite the noise");
         let heart = app.items.last().unwrap();
         assert_eq!(heart.kind, 58, "the C# ItemID.Heart");
-        let anchor_y = (20.0 + 3.0) * 16.0 - 16.0;
+        // `Wiring.cs:2385`: `Item.NewItem(source, num140, num141 - 16, 0, 0,
+        // 58)` — the zero-size rect centres at `(num140, num141 - 16)`, and
+        // `spawn_item_drop_centre` then places the 16x16 box at `centre -
+        // SIZE/2` (`Item.NewItem`'s `position = X - width*0.5`).
+        let anchor_y = (20.0 + 3.0) * 16.0 - 16.0 - crate::item::SIZE * 0.5;
         assert!(
             (heart.pos.y - anchor_y).abs() < 0.01,
             "the item anchor: {} vs {}",
@@ -2176,8 +2185,10 @@ mod tests {
     /// `Item.NewItem`'s remap at the statue drain (`Item.cs:49668-49714`
     /// via `Wiring.cs:2385`/`:2404`): the Halloween season drops the
     /// Candy Apple 1734 / Soul Cake 1735, the Christmas season the
-    /// Candy Cane 1867 / Sugar Plum 1868 — deterministically, no wiring
-    /// draw. The classic out-of-season world keeps 58/184 (the dw_4_3 pin).
+    /// Candy Cane 1867 / Sugar Plum 1868 — deterministically, no remap
+    /// roll. The classic out-of-season world keeps 58/184 (the dw_4_3 pin).
+    /// The FOLLOWING `Item.NewItem` still draws its `Prefix` + velocity pair
+    /// (`:49730`/`:49749-49750`) on the same stream.
     /// W4-f39: the remap reads the RESOLVED `World.halloween`/`xmas` (the
     /// endless seed produces them via `forceHalloweenForever`); the test
     /// sets the resolved flag the seed would yield.
@@ -2189,27 +2200,41 @@ mod tests {
             // Halloween alone.
             let mut app = app_with(105, statue_style * 36, 0);
             app.world.halloween = true;
-            // F-12: the statue remap rides the `UpdateWorldGen` stream.
+            // F-12: the statue remap rides the `UpdateWorldGen` stream. The
+            // single-season remap is draw-free (`Item.cs:49692-49713`), but
+            // the `Item.NewItem` spawn itself carries the `Prefix` roll and
+            // the velocity pair (`:49730`/`:49749-49750`) on that stream.
             let key = crate::app::RngKey::UpdateWorldGen;
-            let peek = app.rngs.stream(key).peek();
+            let mut expect = app.rngs.stream(key).clone();
+            let _ = crate::prefix::roll_prefix(halloween_kind, -1, &mut expect);
+            let _ = expect.next_range(-30, 31);
+            let _ = expect.next_range(-40, -15);
             trip_and_tick(&mut app);
             assert_eq!(app.items.len(), 1);
             assert_eq!(app.items[0].kind, halloween_kind, "style {statue_style} halloween");
-            assert_eq!(app.rngs.stream(key).peek(), peek, "the deterministic remap draws nothing");
+            assert_eq!(
+                *app.rngs.stream(key),
+                expect,
+                "the deterministic remap draws nothing; the spawn carries Prefix + the velocity pair"
+            );
             // Christmas alone.
             let mut app = app_with(105, statue_style * 36, 0);
             app.world.xmas = true;
-            let peek = app.rngs.stream(key).peek();
+            let mut expect = app.rngs.stream(key).clone();
+            let _ = crate::prefix::roll_prefix(xmas_kind, -1, &mut expect);
+            let _ = expect.next_range(-30, 31);
+            let _ = expect.next_range(-40, -15);
             trip_and_tick(&mut app);
             assert_eq!(app.items[0].kind, xmas_kind, "style {statue_style} christmas");
-            assert_eq!(app.rngs.stream(key).peek(), peek);
+            assert_eq!(*app.rngs.stream(key), expect);
         }
     }
 
     /// Both seasons: ONE `Next(2)` on the wiring stream per statue drop
     /// (`Item.cs:49683`/`:49687` — `NextFromList`, `Utils.cs:1213-1216`),
-    /// consumed AFTER the caps passed. The anniversary seed wins with a
-    /// `Next(3)` (`:49672`/`:49676`).
+    /// consumed AFTER the caps passed, then the `Item.NewItem` spawn's
+    /// `Prefix` + velocity pair (`:49730`/`:49749-49750`). The anniversary
+    /// seed wins with a `Next(3)` (`:49672`/`:49676`).
     #[test]
     fn s1_p_i52_the_both_seasons_statue_drop_draws_once_on_the_wiring_stream() {
         use tr_core::unified_random::UnifiedRandom;
@@ -2221,10 +2246,15 @@ mod tests {
         *app.rngs.stream(key) = UnifiedRandom::new(11);
         let mut twin = UnifiedRandom::new(11);
         let want = [1734u16, 1867][twin.next_max(2) as usize];
+        // The `Item.NewItem` spawn follows the pick on the same stream:
+        // `Prefix` (`Item.cs:49730`) then the velocity pair (`:49749-49750`).
+        let _ = crate::prefix::roll_prefix(want, -1, &mut twin);
+        let _ = twin.next_range(-30, 31);
+        let _ = twin.next_range(-40, -15);
         trip_and_tick(&mut app);
         assert_eq!(app.items.len(), 1);
         assert_eq!(app.items[0].kind, want, "the Next(2) pick");
-        assert_eq!(app.rngs.stream(key).peek(), twin.peek(), "exactly one draw");
+        assert_eq!(app.rngs.stream(key).peek(), twin.peek(), "the pick + the spawn draws");
         // The anniversary world: Next(3), list {1734, 1867, 58}.
         let mut app = app_with(105, 37 * 36, 0);
         app.world
@@ -2233,6 +2263,9 @@ mod tests {
         *app.rngs.stream(key) = UnifiedRandom::new(11);
         let mut twin = UnifiedRandom::new(11);
         let want = [1734u16, 1867, 58][twin.next_max(3) as usize];
+        let _ = crate::prefix::roll_prefix(want, -1, &mut twin);
+        let _ = twin.next_range(-30, 31);
+        let _ = twin.next_range(-40, -15);
         trip_and_tick(&mut app);
         assert_eq!(app.items[0].kind, want, "the anniversary Next(3) pick");
         assert_eq!(app.rngs.stream(key).peek(), twin.peek());
@@ -2455,6 +2488,11 @@ mod tests {
             live, 5,
             "both requests are blocked, but the shared tail still emits the (0,0) artifact"
         );
+        // `Projectile.NewProjectile` centres the box on the passed point
+        // (`Projectile.cs:10876-10877`: `position = X - width*0.5`), so the
+        // untouched (0,0) request lands the 14x14 ball's top-left at (-7,-7).
+        let (half_w, half_h) = crate::projectile::proj_data(crate::projectile::TRAP_SPIKY_BALL)
+            .map_or((7.0, 7.0), |d| (d.w * 0.5, d.h * 0.5));
         let artifact = app
             .projectiles
             .slots()
@@ -2462,10 +2500,10 @@ mod tests {
             .find(|p| {
                 p.active
                     && p.kind == crate::projectile::TRAP_SPIKY_BALL
-                    && p.pos.x.abs() < 0.01
-                    && p.pos.y.abs() < 0.01
+                    && (p.pos.x + half_w).abs() < 0.01
+                    && (p.pos.y + half_h).abs() < 0.01
             })
-            .expect("the blocked-cap artifact at the untouched vector3 (0,0)");
+            .expect("the blocked-cap artifact centred on the untouched vector3 (0,0)");
         assert_eq!(artifact.damage, 0, "damage4 stayed 0 (`:1766`)");
         assert!(
             artifact.vel.x.abs() < 0.01 && artifact.vel.y.abs() < 0.01,
@@ -2493,9 +2531,11 @@ mod tests {
     /// row + the W4-d4 machine, keep-one union) with the C#'s stock
     /// friendly/hostile FALSE — the spawn site flips the pool's
     /// friendly-true default off (`Projectile.cs:2741-2751` sets neither
+    /// `Projectile.cs:2741-2751` sets neither
     /// flag; the jet's damage rides its 188 children). frameX 18 → +1 X:
-    /// the jet spawns at `(10*16+8+10, 20*16+8)` = (178, 328) with
-    /// velocity (5, 0), damage 40, knockback 2. WRITTEN NOT RUN (code-only).
+    /// the jet CENTRE is `(10*16+8+10, 20*16+8)` = (178, 328); the 6x6 box
+    /// lands at (175, 325) (`Projectile.cs:10876-10877`) with velocity (5, 0),
+    /// damage 40, knockback 2. WRITTEN NOT RUN (code-only).
     #[test]
     fn w4_g43_the_flame_trap_spawns_the_jet_friendly_false() {
         let mut app = app_with(137, 18, 2 * 18);
@@ -2506,7 +2546,10 @@ mod tests {
             .iter()
             .find(|p| p.active && p.kind == crate::projectile::FLAMETHROWER_TRAP)
             .expect("the 187 jet spawns (the style-2 trap fires)");
-        assert_eq!(jet.pos, Vec2::new(178.0, 328.0), "the +10 px X offset");
+        // `Wiring.cs:1778`: `vector3 = (i*16+8+10*num111, j*16+8)`, the
+        // frameX-18 arm → center (178, 328); `Projectile.NewProjectile`
+        // subtracts the 6x6 half-box (`Projectile.cs:10876-10877`) → (175, 325).
+        assert_eq!(jet.pos, Vec2::new(175.0, 325.0), "the centred +10 px X offset");
         assert_eq!(jet.vel, Vec2::new(5.0, 0.0), "the flame speed 5");
         assert_eq!(jet.damage, 40);
         assert_eq!(jet.knock_back, 2.0, "the shared trap knockback 2f");

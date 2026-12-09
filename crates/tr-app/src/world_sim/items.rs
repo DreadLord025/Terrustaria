@@ -2586,19 +2586,21 @@ mod spawn_rng_tests {
     use crate::player::Player;
     use tr_core::UnifiedRandom;
 
-    /// DW-4.2 (with DW-4.1): `Item.NewItem`'s draws — the velocity/phase
-    /// triplet then the `Prefix(-1)` roll — ride the CALLER's stage stream as
-    /// one stream (`Item.cs:49654-49727`'s `Main.rand`, `Item.cs:527`'s
-    /// `Prefix`); the port's pinned draw order stays, the stream joins. Four
-    /// draws exactly.
+    /// DW-4.2 (with DW-4.1): `Item.NewItem`'s draws — the `Prefix(-1)` roll
+    /// (`Item.cs:49730`) then the velocity PAIR (`:49749-49750`, integer
+    /// `Next` calls on the 0.1 lattice) — ride the CALLER's stage stream as
+    /// one stream; the stream joins, the C# order is preserved.
     #[test]
     fn the_spawn_draws_ride_the_callers_stream() {
         let mut app = flow_app(None, vec![], vec![]);
         *app.rngs.stream(RngKey::UpdateItems) = UnifiedRandom::new(4242);
-        // The twin: the same four draws replayed directly.
+        // The twin: the same draws replayed directly, in `Item.NewItem`'s
+        // order — `Prefix` first (`:49730`), then the two velocity ints
+        // (`:49749-49750`).
         let mut expect = UnifiedRandom::new(4242);
-        let _ = (expect.next_float(), expect.next_float(), expect.next_float());
         let expected_prefix = crate::prefix::roll_prefix(1, -1, &mut expect);
+        let _ = expect.next_range(-30, 31);
+        let _ = expect.next_range(-40, -15);
 
         let rng = app.rngs.stream(RngKey::UpdateItems);
         spawn_item_drop_px(&mut app.items, rng, 1, 1, Vec2::new(5.0, 5.0));
@@ -2607,7 +2609,7 @@ mod spawn_rng_tests {
         assert_eq!(
             *app.rngs.stream(RngKey::UpdateItems),
             expect,
-            "four draws exactly: the triplet, then the prefix roll"
+            "the prefix roll, then the velocity pair (Item.cs:49730/49749-49750)"
         );
     }
 
@@ -2869,8 +2871,9 @@ mod lava_burn_tests {
 
     /// W4-g15 lane 5 — the reservation gate (`WorldItem.cs:683` / `:159`):
     /// a drop reserved for ANOTHER peer neither burns in lava nor combines
-    /// with its neighbours. The port's `net_reserved` map carries the MP
-    /// reservation; SP leaves it empty (the gate is vacuous there).
+    /// with its neighbours (and a differently-reserved neighbour is NOT
+    /// protected). The port's `net_reserved` map carries the MP reservation;
+    /// SP leaves it empty (the gate is vacuous there).
     #[test]
     fn w4_g15_a_foreign_reserved_drop_neither_burns_nor_combines() {
         let mut app = flow_app(None, vec![], vec![]);
@@ -2889,9 +2892,12 @@ mod lava_burn_tests {
         ));
         app.net_reserved.insert(0, (3, 15));
         update_items(&mut app, 1.0 / 60.0);
-        assert_eq!(app.items.len(), 2, "the reserved drop did not burn");
-        assert_eq!(app.items[0].count, 5, "and did not combine");
-        assert_eq!(app.items[1].count, 3);
+        // The foreign reservation protects slot 0 (`WorldItem.cs:683`), but
+        // the UNRESERVED twin is a different owner: `TryCombiningIntoNearbyItems`
+        // requires EQUAL reservations (`:167`) and `CheckLavaDeath` only skips
+        // the reserved drop (`:683`), so the unreserved 3-stack burns.
+        assert_eq!(app.items.len(), 1, "only the reserved drop survived the lava");
+        assert_eq!(app.items[0].count, 5, "and did not combine (:167)");
         // The reservation cleared: the next tick burns BOTH (the player is
         // far outside the grab rectangle, so the grab pass never touches
         // them — the lava check is the only consumer).

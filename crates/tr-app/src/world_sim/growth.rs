@@ -701,10 +701,10 @@ mod tests {
     #[test]
     fn the_walker_seam_queues_and_drains_on_the_phase_stream() {
         // The C# re-arms `npcSpawnPeriod = 20 * worldUpdateRate` at `:71549`,
-        // so a fixture-set period is overwritten by the 4 picks this
-        // 400x300 world produces. Start the delay 4 short of 20 so the last
-        // pick fires (`:74871-74873`), resets the counter and queues one
-        // request for the drain.
+        // so a fixture-set period is overwritten by the 4 overground + 2
+        // underground picks this 400x300 world produces. Start the delay 4
+        // short of 20 so the 4th overground pick fires (`:74871-74873`),
+        // resets the counter and queues one request for the drain.
         let arm = |app: &mut crate::app::App| {
             app.town_spawn.npc_spawn_delay = 16;
         };
@@ -714,7 +714,12 @@ mod tests {
         // The gate fired on the inactive picks: the queue drained (empty now)
         // and the counter reset per fire.
         assert!(app.town_spawn_requests.is_empty(), "the drain emptied the queue");
-        assert_eq!(app.town_spawn.npc_spawn_delay, 0);
+        // `WorldGen.UpdateWorld` runs BOTH the overground `:71568` loop
+        // (`ceil(400·300·3e-5) = 4` picks) and the underground `:71619` loop
+        // (`ceil(400·300·1.5e-5) = 2` picks), six `TrySpawningTownNPC`
+        // increments (`:74871`). The `++` hits the period-20 gate on the 4th
+        // (reset 0), then the 2 underground picks leave 2.
+        assert_eq!(app.town_spawn.npc_spawn_delay, 2);
 
         // The twin: the same picks through the seam, counting the pushes.
         let mut twin = fresh_app();

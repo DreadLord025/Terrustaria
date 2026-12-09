@@ -6089,7 +6089,11 @@ impl Player {
             on_fire3: false,
             on_frost_burn: false,
             on_frost_burn2: false,
-            stat_life_max2: 0,
+            // `Player.cs:1926`: the field initializer is `statLifeMax2 = 100`
+            // (ResetEffects `:18388` re-derives it from `statLifeMax` each
+            // tick). The old 0 made a direct `Player::spawn` clamp heals to 0
+            // before the first ResetEffects ticks.
+            stat_life_max2: 100,
             luck_needs_sync: false,
             buff_life_regen: 0,
             pending_frame_emotes: Vec::new(),

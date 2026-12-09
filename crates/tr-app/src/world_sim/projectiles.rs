@@ -4022,19 +4022,23 @@ mod w4_d80_dd2_one_shot_tests {
     /// The style rows resolve through `soundid.rs` (the trackable names).
     #[test]
     fn w4_d80_the_dd2_one_shot_styles_resolve() {
-        for (name, cue, variations) in [
-            ("DD2_BetsyFireballShot", "dd2_betsy_fireball_shot", 3u32),
-            ("DD2_BetsyFireballImpact", "dd2_betsy_fireball_impact", 3),
-            ("DD2_FlameburstTowerShot", "dd2_flameburst_tower_shot", 3),
-            ("DD2_PhantomPhoenixShot", "dd2_phantom_phoenix_shot", 3),
-            ("DD2_SkyDragonsFuryShot", "dd2_sky_dragons_fury_shot", 3),
-            ("DD2_ExplosiveTrapExplode", "dd2_explosive_trap_explode", 3),
-            ("DD2_SkeletonSummoned", "dd2_skeleton_summoned", 1),
+        for (name, cue, variations, max_tracked) in [
+            ("DD2_BetsyFireballShot", "dd2_betsy_fireball_shot", 3u32, 0),
+            ("DD2_BetsyFireballImpact", "dd2_betsy_fireball_impact", 3, 0),
+            // `SoundID.cs:1605`: `CreateTrackable(..., 3, SoundType.Sound, 6)`
+            // — the only DD2 row with a tracked-instance cap.
+            ("DD2_FlameburstTowerShot", "dd2_flameburst_tower_shot", 3, 6),
+            ("DD2_PhantomPhoenixShot", "dd2_phantom_phoenix_shot", 3, 0),
+            ("DD2_SkyDragonsFuryShot", "dd2_sky_dragons_fury_shot", 3, 0),
+            ("DD2_ExplosiveTrapExplode", "dd2_explosive_trap_explode", 3, 0),
+            ("DD2_SkeletonSummoned", "dd2_skeleton_summoned", 1, 0),
         ] {
             let style = crate::tracked_sound::TrackedStyle::by_name(name).unwrap_or_else(|| panic!("{name}"));
             assert_eq!(style.cue, cue, "{name}");
             assert_eq!(style.variations, variations, "{name}");
-            assert_eq!(style.max_tracked_instances, 0, "{name} uncapped");
+            // `LegacySoundStyle.MaxTrackedInstances` (`SoundID.cs:1603-1687`):
+            // the default ctor arg is 0 (uncapped); only 1605 passes 6.
+            assert_eq!(style.max_tracked_instances, max_tracked, "{name}");
         }
     }
 

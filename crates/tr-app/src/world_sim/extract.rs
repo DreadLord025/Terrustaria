@@ -376,8 +376,9 @@ mod tests {
     /// home is `PlaceThing_ItemInExtractinator` inside `Player.PlaceThing` ←
     /// `Player.ItemCheck` (`Player.cs:39591`, `:43613`) under the
     /// `UpdatePlayers` swap (`Main.cs:17754`). One extraction's stream end
-    /// state equals the direct replay (the roll chain, then the spawn
-    /// triplet + prefix), and the other stage streams stay pristine.
+    /// state equals the direct replay (the Grab pitch, then the roll chain,
+    /// then the spawn's prefix + velocity pair), and the other stage streams
+    /// stay pristine.
     #[test]
     fn test_dw_4_3_extract_rides_the_update_players_stream() {
         let (mut a, tx, ty) = extract_world(219);
@@ -387,24 +388,19 @@ mod tests {
         use_extractinator(&mut a, tx, ty, pos);
         assert!(!a.items.is_empty(), "the extraction spawned its drop");
 
-        // The twin: the roll chain, then the W4-e10 Grab chime's ONE
-        // case-7 `Next(-10, 11)` pitch draw (`Player.cs:41694`,
-        // `LegacySoundPlayer.cs:725` — after the gate, before the drop),
-        // then the spawn's velocity triplet + prefix — the exact order
+        // The twin: the case-7 Grab pitch draw FIRST (the C# order is
+        // `ApplyItemTime` → `PlaySound(7)` → `ExtractinatorUse`,
+        // `Player.cs:41690-41697`; W4-d79 re-pin), then the roll chain, then
+        // the spawn's prefix + velocity pair — the exact order
         // `use_extractinator` runs.
-        // The twin: the case-7 Grab pitch draw FIRST (the C# plays
-        // `PlaySound(7)` before `ExtractinatorUse`, `Player.cs:41694-41695` —
-        // W4-d79 re-pin), then the roll chain, then the spawn's velocity
-        // triplet + prefix — the exact order `use_extractinator` runs.
         let (mut twin, _, _) = extract_world(219);
         let held = twin.inventory[twin.selected].kind;
         let tile = twin.world.tile(tx, ty).unwrap();
         let mode = tr_core::extract::extractinator_mode(held);
         let mut rng = tr_core::UnifiedRandom::new(4242);
-        let _ = rng.next_range(-10, 11); // `LegacySoundPlayer.cs:725`
+        let _pitch = rng.next_range(-10, 11); // the Grab chime (`LegacySoundPlayer.cs:725`)
         let (it, stack) =
             tr_core::extract::roll_extractinator_drop(mode, tile.kind, twin.world.hard_mode, &mut rng);
-        let _pitch = rng.next_range(-10, 11); // the Grab chime's case-7 draw
         let mut twin_items = Vec::new();
         items::spawn_item_drop_px(&mut twin_items, &mut rng, it as u16, stack.max(1) as u32, pos);
         assert_eq!(
@@ -415,7 +411,7 @@ mod tests {
         assert_eq!(
             a.items.last().unwrap().vel,
             twin_items.last().unwrap().vel,
-            "the same velocity triplet"
+            "the same velocity pair"
         );
         assert_eq!(
             a.rngs.stream(crate::app::RngKey::UpdatePlayers).clone(),
