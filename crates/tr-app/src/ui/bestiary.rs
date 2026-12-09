@@ -6181,26 +6181,29 @@ fn stat_row(
     /// W4-c10 roster tail — the twelve critters' portrait arms: each
     /// entry resolves its own sheet slot (the table grew 189 → 201), the
     /// frame height rides the kind's own strip (2/5/7/3/13/2/6/2/2/4/4/4
-    /// rows, `Main.cs:67082`) and the anchor box is the `SetDefaults`
-    /// size. The fixture sheet is 448 px tall (8×56). WRITTEN, NOT RUN
-    /// (code-only mode).
+    /// rows, `Main.cs:67082`). The worm/grub arms report the sheet's own
+    /// frame, not the SetDefaults anchor: `SetFrameSize` rewrites
+    /// `frame` to `(texture.Width, texture.Height / npcFrameCount)`
+    /// (`NPC.cs:66661-66669`) and that rect is what `DrawNPCDirect`
+    /// draws. The fixture sheet is 22x448.
     #[test]
     fn w4_c10_tail_the_critter_portraits_rest_their_set_defaults_boxes() {
         let lk = full_bestiary_lookups();
-        // (net id, rows, box w, box h).
+        // (net id, rows, frame w, frame h). The Six gold critters keep
+        // literal SetDefaults boxes; the worm/grub arms ride the sheet.
         let rows = [
-            (357, 2.0, 10.0, 4.0),
+            (357, 2.0, 22.0, 224.0),
             (442, 5.0, 14.0, 14.0),
             (443, 7.0, 18.0, 20.0),
             (444, 3.0, 10.0, 10.0),
             (445, 13.0, 12.0, 10.0),
             (446, 2.0, 14.0, 10.0),
             (447, 6.0, 14.0, 12.0),
-            (448, 2.0, 10.0, 4.0),
-            (484, 2.0, 10.0, 4.0),
-            (485, 4.0, 10.0, 4.0),
-            (486, 4.0, 10.0, 4.0),
-            (487, 4.0, 10.0, 4.0),
+            (448, 2.0, 22.0, 224.0),
+            (484, 2.0, 22.0, 224.0),
+            (485, 4.0, 22.0, 112.0),
+            (486, 4.0, 22.0, 112.0),
+            (487, 4.0, 22.0, 112.0),
         ];
         for (net_id, count, bw, bh) in rows {
             let entry = crate::bestiary::ENTRIES
@@ -6225,25 +6228,23 @@ fn stat_row(
 
     /// W4-c10 — the waterfowl family's portrait arms: the eight entries
     /// resolve their own sheet slot (the `BESTIARY_NPC_SHEET_IDS` table
-    /// grew 181 → 189 to match the vec), the frame height rides the
-    /// 15-row strip (`Main.npcFrameCount`, `Main.cs:67082`) and the anchor
-    /// box is the `SetDefaults` size — walkers 22x26, swimmers 28x22
-    /// (`NPC.cs:13615-13660`/`:16741-16762`/`:16811-16832`). The fixture
-    /// sheet is 448 px tall (8×56), so the 15-row frame height is
-    /// 448/15 — the small-kinds `sheet.height / count` shape. WRITTEN,
-    /// NOT RUN (code-only mode).
+    /// grew 181 → 189 to match the vec) and draw the sheet's own frame —
+    /// `SetFrameSize` sets `(texture.Width, texture.Height /
+    /// npcFrameCount)` (`NPC.cs:66661-66669`), an INTEGER division, so the
+    /// 22x448 fixture gives 22x29. The 22x26/28x22 SetDefaults rects
+    /// (`NPC.cs:13615-13660`/`:16741-16762`) are only the anchor hitbox.
     #[test]
     fn w4_c10_the_waterfowl_portraits_rest_their_set_defaults_boxes() {
         let lk = full_bestiary_lookups();
         for (net_id, bw, bh, kind) in [
-            (362, 22.0, 26.0, NpcKind::Duck),
-            (363, 28.0, 22.0, NpcKind::Duck2),
-            (364, 22.0, 26.0, NpcKind::DuckWhite),
-            (365, 28.0, 22.0, NpcKind::DuckWhite2),
-            (602, 22.0, 26.0, NpcKind::Seagull),
-            (603, 28.0, 22.0, NpcKind::Seagull2),
-            (608, 22.0, 26.0, NpcKind::Grebe),
-            (609, 28.0, 22.0, NpcKind::Grebe2),
+            (362, 22.0, 29.0, NpcKind::Duck),
+            (363, 22.0, 29.0, NpcKind::Duck2),
+            (364, 22.0, 29.0, NpcKind::DuckWhite),
+            (365, 22.0, 29.0, NpcKind::DuckWhite2),
+            (602, 22.0, 29.0, NpcKind::Seagull),
+            (603, 22.0, 29.0, NpcKind::Seagull2),
+            (608, 22.0, 29.0, NpcKind::Grebe),
+            (609, 22.0, 29.0, NpcKind::Grebe2),
         ] {
             // 603/609 lack `ENTRIES` rows (the merge dropped the Seagull2/
             // Grebe2 variants); the sheet table still carries the ids, so
@@ -6264,7 +6265,9 @@ fn stat_row(
             assert!(entry_sheet(&lk, &entry).is_some(), "net {net_id} sheet");
             let (_sheet_i, frame_h, w, h, tint) = portrait_data(&entry, &lk);
             assert_eq!((w, h), (bw, bh), "net {net_id} box");
-            assert_eq!(frame_h, 448.0 / 15.0, "net {net_id} the 15-row frame");
+            // `frame.Height = texture.Height / npcFrameCount` (`NPC.cs:66666`)
+            // is int division: 448/15 = 29.
+            assert_eq!(frame_h, 29.0, "net {net_id} the 15-row frame");
             assert!(tint.iter().all(|c| c.is_finite()), "net {net_id} tint");
         }
         // The table and the vec stay the same length (the drift guard).

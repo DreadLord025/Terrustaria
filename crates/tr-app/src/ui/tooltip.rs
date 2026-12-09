@@ -2298,9 +2298,21 @@ mod tests {
         let helmet = crate::registry::get(123).expect("the meteor helmet row");
         let world = tr_core::World::new("t".into(), 10, 10);
         let mut player = crate::player::Player::spawn(&world);
-        player.equipped[0] = 123;
-        player.equipped[1] = 124;
-        player.equipped[2] = 125;
+        // The worn arm reads `GetEffectiveArmor(0..2)` (`Player.cs:5690-5710`
+        // via `ArmorSetBonus.QueryContext`), i.e. the LIVE `armor_items`
+        // slots, not the `equipped` kind mirror.
+        let set = |p: &mut crate::player::Player, slot: usize, kind: u16| {
+            p.equipped[slot] = kind;
+            p.armor_items[slot] = crate::item::ItemSlot {
+                kind,
+                name: crate::registry::name(kind),
+                count: u32::from(kind != 0),
+                prefix: 0,
+            };
+        };
+        set(&mut player, 0, 123);
+        set(&mut player, 1, 124);
+        set(&mut player, 2, 125);
         // Unworn (grid context 0): the grey (130,130,130,190) single piece.
         let rows = item_tooltip_lines(
             123,
@@ -2323,7 +2335,7 @@ mod tests {
             "{rows:?}"
         );
         // Worn but incomplete: the grey (130,130,130,255) found/needed row.
-        player.equipped[2] = 0;
+        set(&mut player, 2, 0);
         let rows = item_tooltip_lines(
             123,
             helmet,

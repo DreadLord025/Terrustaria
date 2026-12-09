@@ -1115,11 +1115,16 @@ mod tests {
         assert_eq!(mixed.len(), 2);
         assert_eq!(mixed[0].name, "Player 1");
         assert_eq!(mixed[1], session);
-        // `.plr` files exist but cannot be read, so none are listed
-        // (`Player.cs:55862-55881`'s null skip).
+        // An unreadable `.plr` lists as the gray `UnknownError` card: the
+        // `LoadPlayer` catch builds a placeholder (`Player.cs:55105-55122`)
+        // that `GetFileData` still returns (`:55867-55884`).
         let dir = temp_dir("tr-savelist-players");
         std::fs::write(dir.join("somebody.plr"), b"unreadable").unwrap();
-        assert!(list_players(Some(&dir), None, 0).is_empty());
+        let damaged = list_players(Some(&dir), None, 0);
+        assert_eq!(damaged.len(), 1);
+        assert_eq!(damaged[0].name, "somebody");
+        assert_eq!(damaged[0].load_status, 2, "StatusID.UnknownError");
+        assert!(!damaged[0].playable && damaged[0].deletable);
         // A missing player directory is not an error either.
         let missing = dir.join("absent-players");
         assert!(list_players(Some(&missing), None, 0).is_empty());
@@ -1166,8 +1171,12 @@ mod tests {
         std::fs::write(dir.join("junk.plr"), b"garbage").unwrap();
 
         let listed = list_players(Some(&dir), None, 0);
-        assert_eq!(listed.len(), 1, "only the readable file lists");
+        assert_eq!(listed.len(), 2, "the readable file + the gray corrupt card");
         assert_eq!(listed[0].name, "Belsin");
+        // `junk.plr` is the `UnknownError` placeholder (`Player.cs:55105-55122`).
+        assert_eq!(listed[1].name, "junk");
+        assert_eq!(listed[1].load_status, 2);
+        assert!(!listed[1].playable);
         assert_eq!(listed[0].difficulty, 2);
         assert_eq!((listed[0].life_max, listed[0].mana_max), (400, 100));
         assert!(listed[0].playable && listed[0].deletable);
@@ -1194,14 +1203,14 @@ mod tests {
             last_played: 0,
         };
         let replaced = list_players(Some(&dir), Some(session.clone()), 0);
-        assert_eq!(replaced.len(), 1);
+        assert_eq!(replaced.len(), 2);
         assert!(replaced[0].deletable && replaced[0].path.is_some());
 
         // A different-named session entry stays alongside.
         let mut other = session.clone();
         other.name = "Hero".into();
         let both = list_players(Some(&dir), Some(other), 0);
-        assert_eq!(both.len(), 2);
+        assert_eq!(both.len(), 3);
 
         std::fs::remove_dir_all(&dir).unwrap();
     }

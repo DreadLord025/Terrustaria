@@ -1486,10 +1486,21 @@ mod w4_f28_tests {
         let rows = item_tooltip_lines(100, def(100), TooltipContext::default());
         let set_row = rows.iter().find(|(t, _)| t.starts_with("Set Bonus:")).expect("the set row");
         assert_eq!(set_row.1, [130.0 / 255.0, 130.0 / 255.0, 130.0 / 255.0, 190.0 / 255.0]);
-        // Worn with the full set: the green (1/1… 3/3) equipped row.
-        p.equipped[0] = 102;
-        p.equipped[1] = 101;
-        p.equipped[2] = 100;
+        // Worn with the full set: the green (1/1… 3/3) equipped row. The worn
+        // arm reads `GetEffectiveArmor(0..2)` (`ArmorSetBonus.QueryContext`,
+        // `Player.cs:5690-5710`), i.e. the LIVE `armor_items` slots.
+        let set = |p: &mut crate::player::Player, slot: usize, kind: u16| {
+            p.equipped[slot] = kind;
+            p.armor_items[slot] = crate::item::ItemSlot {
+                kind,
+                name: crate::registry::name(kind),
+                count: u32::from(kind != 0),
+                prefix: 0,
+            };
+        };
+        set(&mut p, 0, 102);
+        set(&mut p, 1, 101);
+        set(&mut p, 2, 100);
         let ctx = TooltipContext {
             player: Some(&p),
             flags: HoverFlags { worn_armor: true, ..Default::default() },
@@ -1677,12 +1688,15 @@ mod w4_f28_tests {
         let c = tooltip_name_color(0, true, 1, &TooltipWorld::STOCK);
         assert_eq!(c, [1.0, 0.6, 0.0, 1.0]);
         // diff 2: the hardcore red, over the master pulse too.
+        // `new Color(1, 0.15f, 0.1f)` (`Main.cs:66765-66766`) truncates each
+        // channel to a byte: 0.15*255=38.25 -> 38, 0.1*255=25.5 -> 25.
+        let hc = [1.0, 38.0 / 255.0, 25.0 / 255.0, 1.0];
         let c = tooltip_name_color(-13, false, 2, &TooltipWorld { master_color: 0.5, ..TooltipWorld::STOCK });
-        assert_eq!(c, [1.0, 0.15, 0.1, 1.0]);
+        assert_eq!(c, hc);
         // The tooltip rows carry it through the context.
         let ctx = TooltipContext { diff: 2, ..Default::default() };
         let rows = item_tooltip_lines(4, def(4), ctx);
-        assert_eq!(rows[0].1, [1.0, 0.15, 0.1, 1.0]);
+        assert_eq!(rows[0].1, hc);
         // Any other diff value keeps the rarity colour (the C# has only
         // the two arms).
         let c = tooltip_name_color(0, false, 3, &TooltipWorld::STOCK);

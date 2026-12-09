@@ -2347,10 +2347,10 @@ mod tests {
         assert_eq!(g0, lerp_rgb(base, [0, 128, 0, 255], 0.18));
         let r0 = row_color(0);
         assert_eq!(r0[0], ((g0[0] as u32 * 111) / 255) as u8);
-        // `Color.Lerp` lerps alpha too (`UIManageControls.cs:340`): 204 →
-        // 213, so the row alpha is 213*111/255 = 92.
-        assert_eq!(r0[3], ((g0[3] as u32 * 111) / 255) as u8);
-        assert_eq!(r0[3], 92);
+        // `MultiplyRGBA(new Color(111, 111, 111))` (`UIManageControls.cs:356`)
+        // uses the 3-arg Color ctor whose A is 255 (`Utils.cs:1995-1998`), so
+        // the lerped alpha 213 survives instead of shrinking to 92.
+        assert_eq!(r0[3], 213);
         // An unknown index keeps the base (the switch has no default arm).
         assert_eq!(group_panel_color(9), base);
     }
@@ -2372,7 +2372,10 @@ mod tests {
         assert_eq!(s.active_mode(), InputMode::Keyboard);
         let silver = [192, 192, 192, 255];
         let black = [0, 0, 0, 255];
-        assert_eq!(s.keyboard_borders(None), (silver, black));
+        // Before any hover the borders rest at the ctor colours: Silver for
+        // the active keyboard tab and `Color.Transparent` for the inactive
+        // gamepad one (`UIManageControls.cs:166,174`).
+        assert_eq!(s.keyboard_borders(None), (silver, [0, 0, 0, 0]));
         assert_eq!(
             s.keyboard_borders(Some(false)),
             (silver, OUR_FAVORITE_COLOR)
@@ -2670,9 +2673,12 @@ mod tests {
         let c = place(&s, l.list);
         let max = scroll_max(&c, l.list);
         scroll_by(&mut s, &c, l.list, -1.0);
+        // `UIList.ScrollWheel` subtracts the raw `ScrollWheelDeltaForUI`
+        // (`UIList.cs:112`, `PlayerInput.cs:898-899`) - one XNA notch is
+        // 120 px, not three 30 px rows.
         assert!(
-            (s.scroll - 3.0 * ROW_H).abs() < 1e-4,
-            "one notch = three rows"
+            (s.scroll - crate::ui::char_select::WHEEL_STEP).abs() < 1e-4,
+            "one notch = the 120 px wheel delta"
         );
         for _ in 0..100 {
             scroll_by(&mut s, &c, l.list, -100.0);

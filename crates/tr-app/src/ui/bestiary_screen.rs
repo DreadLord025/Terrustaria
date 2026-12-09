@@ -653,14 +653,16 @@ mod tests {
     fn the_info_page_sits_beside_the_grid() {
         let _lang = lang_ready();
         // The side-by-side layout: the space's right edge + 12 = the info
-        // page's left edge; the page is 12 px TALLER than the middle.
+        // page's left edge. `Height (12, 1)` is clamped by the default
+        // `MaxHeight = Fill` to the middle's height, so the +12 never shows
+        // (`UIElement.cs:35,315-316`).
         let panel = layout::panel_rect(SCREEN);
         let space = layout::bestiary_space(&panel);
         let info = layout::info_page_rect(&panel);
         assert_eq!(info[0], space[0] + space[2] + 12.0);
         assert_eq!(info[2], 230.0);
         let mid = layout::middle_rect(&panel);
-        assert_eq!(info[3], mid[3] + 12.0);
+        assert_eq!(info[3], mid[3]);
         assert_eq!(info[1], mid[1]);
     }
 }

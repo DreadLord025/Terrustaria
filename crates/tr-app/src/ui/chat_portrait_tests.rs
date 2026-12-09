@@ -52,9 +52,10 @@ fn the_provider_resolves_the_roster_and_the_conditions() {
         );
     }
     // The packing expansion covers every resolvable name exactly once
-    // (21 stems + 21 shimmer twins + the Zoologist b pair = 44).
+    // (26 `NPCPortraits` rows + 26 shimmer twins + the Zoologist b pair
+    // = 54; `NPCID.cs:5894-6073`).
     let packed = packed_sheet_names();
-    assert_eq!(packed.len(), 44);
+    assert_eq!(packed.len(), 54);
     let mut sorted = packed.clone();
     sorted.sort();
     sorted.dedup();

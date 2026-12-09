@@ -3533,18 +3533,24 @@ mod tests {
         let mut s = Settings::default();
         s.quick_trash = false;
         s.disable_left_shift_trash = false;
-        advance_cycle(&mut s, Cycle::QuickTrash);
-        assert!(
-            s.quick_trash && s.disable_left_shift_trash,
-            "Disabled -> Left Control"
-        );
+        // `IngameOptions.cs:846-859`'s three-branch ladder on
+        // `(DisableQuickTrash, DisableLeftShiftTrashCan)`:
+        // (F,F) Left Control -> (T,F) Disabled -> (F,T) Left Shift -> (F,F).
         advance_cycle(&mut s, Cycle::QuickTrash);
         assert!(
             s.quick_trash && !s.disable_left_shift_trash,
+            "Left Control -> Disabled"
+        );
+        advance_cycle(&mut s, Cycle::QuickTrash);
+        assert!(
+            !s.quick_trash && s.disable_left_shift_trash,
             "-> Left Shift"
         );
         advance_cycle(&mut s, Cycle::QuickTrash);
-        assert!(!s.quick_trash, "-> Disabled");
+        assert!(
+            !s.quick_trash && !s.disable_left_shift_trash,
+            "-> Left Control"
+        );
 
         s.frame_skip = 0;
         advance_cycle(&mut s, Cycle::FrameSkip);

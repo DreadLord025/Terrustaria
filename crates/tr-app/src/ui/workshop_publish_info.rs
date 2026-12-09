@@ -1771,16 +1771,19 @@ mod tests {
         let l = form_layout(Vec2::new(1600.0, 900.0), 4);
         assert_eq!(l.outer, [500.0, 200.0, 600.0, 700.0]);
         assert_eq!(l.panel, [500.0, 200.0, 600.0, 600.0]);
-        assert_eq!(l.list_container, [500.0, 200.0, 600.0, 522.0]);
-        assert_eq!(l.list, [505.0, 202.0, 590.0, 518.0]);
-        assert_eq!(l.scrollbar, [1080.0, 206.0, 20.0, 510.0]);
-        assert_eq!(l.separator, [500.0, 733.0, 600.0, 4.0]);
-        assert_eq!(l.description, [500.0, 738.0, 600.0, 64.0]);
+        // The UIPanel's default 12 px padding (`UIPanel.cs:32`) shrinks every
+        // child: `Recalculate` lays children out in `Parent.GetInnerDimensions()`
+        // (`UIElement.cs:287`). `_uiListRect` is then `Height -78` of that.
+        assert_eq!(l.list_container, [512.0, 212.0, 576.0, 498.0]);
+        assert_eq!(l.list, [517.0, 214.0, 566.0, 494.0]);
+        assert_eq!(l.scrollbar, [1068.0, 218.0, 20.0, 486.0]);
+        assert_eq!(l.separator, [512.0, 721.0, 576.0, 4.0]);
+        assert_eq!(l.description, [512.0, 726.0, 576.0, 64.0]);
         assert_eq!(l.back, [500.0, 810.0, 290.0, 50.0]);
         assert_eq!(l.publish, [810.0, 810.0, 290.0, 50.0]);
-        // The spacer at 202, then 5 px before each child.
+        // The spacer at 214, then 5 px before each child.
         let tops: Vec<f32> = l.list_items.iter().map(|r| r[1]).collect();
-        assert_eq!(tops, vec![202.0, 207.0, 276.0, 361.0, 458.0]);
+        assert_eq!(tops, vec![214.0, 219.0, 288.0, 373.0, 470.0]);
         // `tag_panel_height(4) = 44*ceil(4/3) = 88`, plus 44 + 4.
         assert_eq!(l.list_items[4][3], 136.0, "88 + 44 + 4 with 4 tags");
         // No overflow with 4 tags: 64 + 80 + 92 + 136 + 5*5.
@@ -1801,17 +1804,17 @@ mod tests {
         let p0 = publicity_rect(l.list_items[3], 0);
         let p1 = publicity_rect(l.list_items[3], 1);
         let p2 = publicity_rect(l.list_items[3], 2);
-        assert_eq!(p0[1], 409.0, "the inner panel starts at the plate bottom - 44");
+        assert_eq!(p0[1], 421.0, "the inner panel starts at the plate bottom - 44");
         assert_eq!(p0[3], 34.0);
-        assert!((p0[2] - 184.733_3).abs() < 0.01, "98%/3 of 590 - 8: {}", p0[2]);
-        assert!((p0[0] - 516.8).abs() < 0.01, "2% left inset: {}", p0[0]);
-        assert!((p1[0] - 707.633_3).abs() < 0.01, "centred: {}", p1[0]);
-        assert!((p2[0] - 898.466_7).abs() < 0.01, "right edge inset: {}", p2[0]);
+        assert!((p0[2] - 176.893_3).abs() < 0.01, "98%/3 of 566 - 8: {}", p0[2]);
+        assert!((p0[0] - 528.32).abs() < 0.01, "2% left inset: {}", p0[0]);
+        assert!((p1[0] - 711.553_3).abs() < 0.01, "centred: {}", p1[0]);
+        assert!((p2[0] - 894.786_7).abs() < 0.01, "right edge inset: {}", p2[0]);
         let t1 = tag_rect(l.list_items[4], 4, 1);
-        assert_eq!(t1[1], 506.0, "row 0 of the 44 px tag inner");
-        assert!((t1[0] - 707.633_3).abs() < 0.01);
+        assert_eq!(t1[1], 518.0, "row 0 of the 44 px tag inner");
+        assert!((t1[0] - 711.553_3).abs() < 0.01);
         let t3 = tag_rect(l.list_items[4], 4, 3);
-        assert_eq!(t3[1], 550.0, "row 1 at +44");
+        assert_eq!(t3[1], 562.0, "row 1 at +44");
     }
 
     /// `GroupOptionButton` title/icon colours (`GroupOptionButton.cs:
@@ -1881,12 +1884,12 @@ mod tests {
         // 319`: detached 500+(600-590)/2, attached 500+(575-565)/2).
         let tall = form_layout(Vec2::new(1600.0, 900.0), 15);
         let items = effective_items(&tall, true);
-        assert_eq!(items[1][0], tall.list_items[1][0], "x stays 505");
-        assert_eq!(items[1][0], 505.0);
+        assert_eq!(items[1][0], tall.list_items[1][0], "x stays 517");
+        assert_eq!(items[1][0], 517.0);
         assert_eq!(items[1][2], tall.list_items[1][2] - 25.0);
         let container = effective_container(&tall, true);
-        assert_eq!(container[2], 575.0, "ListBackground ends before the bar");
-        // The bar's 20 px column (1080..1100) is its own target, not a tag.
+        assert_eq!(container[2], 551.0, "ListBackground ends before the bar");
+        // The bar's 20 px column (1068..1088) is its own target, not a tag.
         assert_eq!(click_at(&tall, 15, 0.0, Vec2::new(1085.0, 600.0)), None);
         // Unique hover ids: adjacent tags and the other elements all differ.
         let t0 = hit_id(&l, 4, 0.0, Vec2::new(tag_rect(l.list_items[4], 4, 0)[0] + 10.0,
@@ -1918,11 +1921,11 @@ mod tests {
             None,
         );
         let l = form_layout(Vec2::new(1600.0, 900.0), s.tags.len());
-        // The 15-tag content overflows by only 11 px, so the first notch
-        // clamps at content - viewport.
-        assert_eq!(l.content_height - l.list[3], 11.0);
+        // The 15-tag content overflows by 35 px, so the first notch clamps
+        // at content - viewport.
+        assert_eq!(l.content_height - l.list[3], 35.0);
         assert!(wheel(&l, &mut s, Vec2::new(600.0, 400.0), -1));
-        assert_eq!(s.scroll, 11.0);
+        assert_eq!(s.scroll, 35.0);
         // A huge up-scroll clamps at 0.
         wheel(&l, &mut s, Vec2::new(600.0, 400.0), 100);
         assert_eq!(s.scroll, 0.0);

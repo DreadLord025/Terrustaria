@@ -570,15 +570,12 @@ mod tests {
             accum: 0.0,
             last_sample: None,
         };
-        let a = 0.8f32;
+        // `Main.cs:52490` builds an XNA `Color` with `(byte)` casts on every
+        // channel: 10*0.8=8, 20*0.8=16, 30*0.8=24 and
+        // 255*(0.8*0.3+0.7)=239.7 -> 239 (c0401/w4-11 quantisation).
         assert_eq!(
             c.color(),
-            [
-                10.0 / 255.0 * a,
-                20.0 / 255.0 * a,
-                30.0 / 255.0 * a,
-                a * 0.3 + 0.7
-            ]
+            [8.0 / 255.0, 16.0 / 255.0, 24.0 / 255.0, 239.0 / 255.0]
         );
     }
 

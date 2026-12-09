@@ -487,8 +487,10 @@ mod tests {
         assert_eq!(list_rect(&inner, false), [562.0, 214.0, 480.0, 218.0]);
         assert_eq!(list_rect(&inner, true), [562.0, 214.0, 455.0, 218.0]);
         assert_eq!(row_rect(&list_rect(&inner, false), 1), [562.0, 259.0, 480.0, 40.0]);
-        // The description: VAlign 1 of 298, H 60 → y 440; +2 → 442, h 56.
-        assert_eq!(description_rect(&panel), [560.0, 442.0, 480.0, 56.0]);
+        // The description: VAlign 1 of 298, H 60 → y 440; +2 → 442. The
+        // highlight's 56 px height clamps to the container's 48 px inner
+        // height (`UIElement.cs:35,315-316`).
+        assert_eq!(description_rect(&panel), [560.0, 442.0, 480.0, 48.0]);
         assert_eq!(apply_rect(&root), [680.0, 509.0, 240.0, 50.0]);
     }
 
@@ -522,9 +524,13 @@ mod tests {
         toggle_row(&mut draft, &rows[0]);
         assert!(!draft.has_entered_special_seed());
         let rows = interface_rows(&draft);
-        // The removed text leaves the interface (the port's tracker is
-        // the draft's lists — the C#'s settings tracker keeps it).
-        assert!(rows.is_empty());
+        // The C# leaves the row in the list and only greys it
+        // (`UIWorldCreationAdvancedSecretSeedsList.cs:223-227`): the source
+        // is the persistent `SeedsForInterface` tracker, so the text parks
+        // disabled instead of disappearing.
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].unlock_text, "pumpkinseason");
+        assert!(!rows[0].enabled);
         // Re-enable through a fresh row.
         let row = SeedRow { id: "halloweenGen", unlock_text: "pumpkinseason".into(), enabled: false };
         toggle_row(&mut draft, &row);

@@ -1358,7 +1358,9 @@ mod tests {
         assert_eq!(menu_ui_scale(720.0), 1.0, "the < 1 floor");
         assert_eq!(menu_ui_scale(1080.0), 1.2);
         assert_eq!(menu_ui_scale(1440.0), 1.6);
-        assert_eq!(menu_pointer(glam::Vec2::new(800.0, 450.0), 1440.0), glam::Vec2::new(500.0, 281.25));
+        // `Main.mouseY = (int)(original * invScale)` (`PlayerInput.cs:2548-2549`)
+        // truncates: 450/1.6 = 281.25 -> 281.
+        assert_eq!(menu_pointer(glam::Vec2::new(800.0, 450.0), 1440.0), glam::Vec2::new(500.0, 281.0));
         assert_eq!(
             menu_pointer(glam::Vec2::new(800.0, 450.0), 900.0),
             glam::Vec2::new(800.0, 450.0),

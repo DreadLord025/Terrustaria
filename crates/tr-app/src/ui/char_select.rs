@@ -1853,10 +1853,12 @@ mod tests {
         let short = resolved_layout(SCREEN, 100.0, 2);
         assert_eq!(scrollbar_press(&short, 2, over_bar(300.0)), None);
         // The wheel reaches the list over a gap (`UIInnerList.ContainsPoint` is
-        // `true`, `UIList.cs:16-19`) and over the attached bar, but not over
-        // the header/Back/New outside the list rect.
+        // `true`, `UIList.cs:16-19`), but NOT over the attached bar: the
+        // scrollbar is appended to the container (not the list) and has no
+        // `ScrollWheel` override, so there the event bubbles to the panel
+        // (`UIElement.cs:536-546`). Nor over the header/Back/New.
         assert!(wheel_target(&l, 8, Vec2::new(500.0, 400.0)));
-        assert!(wheel_target(&l, 8, over_bar(400.0)));
+        assert!(!wheel_target(&l, 8, over_bar(400.0)));
         assert!(!wheel_target(&l, 8, Vec2::new(500.0, 830.0)));
     }
 

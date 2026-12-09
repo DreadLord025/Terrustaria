@@ -2939,6 +2939,10 @@ mod tests {
         let mut m = JourneyMenu::default();
         m.anim_left = 58;
         m.research_complete = true;
+        // `RefreshElementsOrder` appends the display (whose OnUpdate decrements
+        // the timer) only for options 1/2 (`UICreativePowersMenu.cs:436-446`);
+        // the timer freezes off-page (B10), so the test must sit on research.
+        m.category = CATEGORY_RESEARCH;
         let mut rng = tr_core::UnifiedRandom::new(7);
         let cues = std::cell::RefCell::new(Vec::new());
         let mut play = |c: &str| cues.borrow_mut().push(c.to_string());
