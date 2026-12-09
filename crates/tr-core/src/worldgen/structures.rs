@@ -3201,11 +3201,7 @@ fn pile_place_tile(world: &mut World, x: i32, y: i32, kind: u16, style: i32, no_
         t.flags &= !FLAG_HALF_BRICK;
         world.set_invisible_block(x, y, false);
     } else if crate::tiledata::SET_RESETS_HALF_BRICK_PLACEMENT_ATTEMPT.has(kind)
-        && !world
-            .frame_important
-            .get(kind as usize)
-            .copied()
-            .unwrap_or(false)
+        && !crate::tileobject::frame_important(kind)
     {
         // `:59477-59482`: the active non-frame-important seat resets the
         // half-brick attempt (the `!active` disjunct is dead in this branch).
