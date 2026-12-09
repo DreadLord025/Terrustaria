@@ -6,6 +6,7 @@
 
 use glam::Vec2;
 use tr_core::{World, TILE_PX};
+use tr_core::particles::Color;
 
 use crate::achievements;
 use crate::app::{App, RngKey};
@@ -2571,7 +2572,7 @@ fn death_hit_effect_dispatch(app: &mut App, npc: &mut Npc) {
         app.rngs.stream(RngKey::UpdateNpcs),
         &app.world,
     );
-    let _out_d = crate::npc_hit_effect_d::hit_effect_d(
+    let out_d = crate::npc_hit_effect_d::hit_effect_d(
         npc,
         ty,
         hit_dir as f32,
@@ -2582,6 +2583,179 @@ fn death_hit_effect_dispatch(app: &mut App, npc: &mut Npc) {
         app.rngs.stream(RngKey::UpdateNpcs),
         &app.world,
     );
+    // W7-c0857 — the roster/world seams the arm computed (`NPC.cs:85689-
+    // 85702`, `:86996-87006`, `:87384-87408`, `:87420-87422`). The C# runs
+    // them inline inside `HitEffect`; the port's batched-death order
+    // (S1-E-21c) puts the same draws right here on `UpdateNPCs`.
+    apply_hit_effect_outcome_d(app, npc, &out_d);
+}
+
+/// `HitEffectOutcomeD`'s consumer (W7-c0857): King Slime's `Next(4)+4`
+/// blue slimes, the Maggot Zombie's `Next(2)+2` maggots, the WoF 113
+/// underworld screen sweep and the Hungry's NPC-116. `x`/`y` on the
+/// spawn requests are the C# `NewNPC` `Bottom` (bottom-centre) point.
+fn apply_hit_effect_outcome_d(
+    app: &mut App,
+    npc: &Npc,
+    out: &crate::npc_hit_effect_d::HitEffectOutcomeD,
+) {
+    let (w, h) = npc.size();
+    // `:85689-85702` — King Slime: `num445 = Next(4) + 4` NPC-1 blue
+    // slimes, each `Next(width-32)`/`Next(height-32)` position, velocity
+    // `Next(-15,16)*0.1, Next(-30,1)*0.1`, `ai[0] = -1000*Next(3)`,
+    // `ai[1] = -1` (X then Y then velocity then ai[0]).
+    {
+        let rng = app.rngs.stream(RngKey::UpdateNpcs);
+        if let Some((ax, ay)) = out.king_slime_spawns {
+            let count = rng.next_max(4) + 4;
+            for _ in 0..count {
+                let sx = (ax + rng.next_max(w as i32 - 32) as f32) as i32;
+                let sy = (ay + rng.next_max(h as i32 - 32) as f32) as i32;
+                let vx = rng.next_range(-15, 16) as f32 * 0.1;
+                let vy = rng.next_range(-30, 1) as f32 * 0.1;
+                let ai0 = -1000.0 * rng.next_max(3) as f32;
+                spawn_hit_effect_child(
+                    &mut app.npcs,
+                    NpcKind::Slime,
+                    sx as f32,
+                    sy as f32,
+                    vx,
+                    vy,
+                    ai0,
+                    -1.0,
+                );
+            }
+        }
+        // `:86996-87006` — Maggot Zombie: `Next(2) + 2` NPC-606 maggots.
+        // Per spawn the C# draws velocity X, velocity Y, THEN the
+        // `Next(height/2)` Y offset; X is `pos.X + width/2` (int half).
+        if let Some((ax, ay)) = out.maggot_zombie_spawns {
+            let count = rng.next_max(2) + 2;
+            for i in 0..count {
+                let vx = rng.next_range(-10, 10) as f32 * 0.2;
+                let vy = -3.5 - rng.next_range(5, 10) as f32 * 0.3 - i as f32 * 0.5;
+                let sy = ay as i32 + rng.next_max(h as i32 / 2) + 10;
+                let sx = (ax + (w as i32 / 2) as f32) as i32;
+                spawn_hit_effect_child(
+                    &mut app.npcs,
+                    NpcKind::Maggot,
+                    sx as f32,
+                    sy as f32,
+                    vx,
+                    vy,
+                    0.0,
+                    0.0,
+                );
+            }
+        }
+    }
+    // `:87384-87408` — the WoF 113 underworld screen sweep (no NPCs).
+    if out.wof_screen_sweep.is_some() {
+        wof_screen_sweep(app, npc);
+    }
+    // `:87420-87422` — Hungry 115: ONE NPC-116 at
+    // `(pos.X + width/2, pos.Y + height)` (no draws).
+    if let Some((sx, sy)) = out.hungry_spawn {
+        spawn_hit_effect_child(
+            &mut app.npcs,
+            NpcKind::TheHungryII,
+            sx,
+            sy,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+        );
+    }
+}
+
+/// `NPC.NewNPC`'s tail for one `HitEffectOutcomeD` spawn: `x`/`y` are the
+/// C# `Bottom` (bottom-centre) point, `Npc::new` takes the top-left.
+/// `NewNPC` stamps every spawn with the 937-tick `timeLeft`
+/// (`NPC.cs:80772`), and `net_update` matches the port's full-spawn drain.
+fn spawn_hit_effect_child(
+    npcs: &mut Vec<Npc>,
+    kind: NpcKind,
+    x: f32,
+    y: f32,
+    vx: f32,
+    vy: f32,
+    ai0: f32,
+    ai1: f32,
+) {
+    let (w, h) = kind.size();
+    let mut n = Npc::new(kind, x - w * 0.5, y - h, 1, 0.0);
+    n.hp = n.max_hp;
+    n.vx = vx;
+    n.vy = vy;
+    n.ai[0] = ai0;
+    n.ai[1] = ai1;
+    n.net_update = true;
+    n.stamp_new_npc_window();
+    npcs.push(n);
+}
+
+/// `NPC.cs:87384-87408` — the 113 Wall of Flesh's underworld screen sweep:
+/// the local player's `position.Y / 16 > maxTilesY - 250` gate, X from
+/// `pos.X - (direction > 0 ? 80 : 0)` over 140 px in 46 px steps, Y from
+/// `screenPosition.Y` over `screenWidth` in 50 px steps (the C# reuses
+/// `screenWidth` for the vertical span — kept verbatim), 5 dust-5 per cell
+/// (`Next(-60,61)*0.1` each axis) + one gore `Next(140,143)` whose velocity
+/// draws precede the type pick.
+fn wof_screen_sweep(app: &mut App, npc: &Npc) {
+    let underworld = app
+        .player
+        .as_ref()
+        .is_some_and(|p| p.y / 16.0 > (app.world.height - 250) as f32);
+    if !underworld {
+        return;
+    }
+    let screen_y = app.camera.y as i32;
+    let screen_bottom = screen_y + app.screen_size().0 as i32;
+    let mut start_x = npc.x as i32;
+    if npc.facing > 0 {
+        start_x -= 80;
+    }
+    let end_x = start_x + 140;
+    let ctx = app.spawn_ctx();
+    let rng = app.rngs.stream(RngKey::UpdateNpcs);
+    let mut y = screen_y;
+    while y < screen_bottom {
+        let mut x = start_x;
+        while x < end_x {
+            for _ in 0..5 {
+                let sx = rng.next_range(-60, 61) as f32 * 0.1;
+                let sy = rng.next_range(-60, 61) as f32 * 0.1;
+                app.dust.new_dust(
+                    rng,
+                    &ctx,
+                    &app.world,
+                    Vec2::new(x as f32, y as f32),
+                    32,
+                    32,
+                    5,
+                    sx,
+                    sy,
+                    0,
+                    Color::default(),
+                    1.0,
+                );
+            }
+            let vx = rng.next_range(-80, 81) as f32 * 0.1;
+            let vy = rng.next_range(-60, 21) as f32 * 0.1;
+            let ty = rng.next_range(140, 143);
+            app.gore.new_gore(
+                rng,
+                &app.world,
+                Vec2::new(x as f32, y as f32),
+                Vec2::new(vx, vy),
+                ty,
+                1.0,
+            );
+            x += 46;
+        }
+        y += 50;
+    }
 }
 
 /// W4-d80 — one drained tracked-sound intent (`NpcSoundCue`'s DD2 arms):
