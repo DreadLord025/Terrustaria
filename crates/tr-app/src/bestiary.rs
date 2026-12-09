@@ -505,12 +505,14 @@ pub fn try_entry_for_npc(
         NpcKind::GiantWormBody | NpcKind::GiantWormTail => NpcKind::GiantWormHead,
         NpcKind::BoneSerpentBody | NpcKind::BoneSerpentTail => NpcKind::BoneSerpentHead,
         NpcKind::EaterOfWorldsBody | NpcKind::EaterOfWorldsTail => NpcKind::EaterOfWorldsHead,
-        // The Destroyer's segments + the Probe fold onto the head
-        // (`BestiaryDatabaseNPCsPopulator.cs:688-690`: {135,134},{136,134},
-        // {139,134}).
-        NpcKind::TheDestroyerBody | NpcKind::TheDestroyerTail | NpcKind::Probe => {
-            NpcKind::TheDestroyer
-        }
+        // The Destroyer's body/tail segments fold onto the head's entry (the
+        // C# suppresses a segment's death processing — `NPC.cs:78042`'s
+        // `realLife != whoAmI` — so only 134 ever credits). The Probe 139 is
+        // NOT folded: `ContentSamples.ModifyNPCIds` (`:963-1081`) has no
+        // `[139]` remap, so its death credits the inert "Probe" id (no entry
+        // reads it). The populator's `{139,134}` (`:690`) is the entry-139
+        // *provider* mapping, not a kill-credit fold.
+        NpcKind::TheDestroyerBody | NpcKind::TheDestroyerTail => NpcKind::TheDestroyer,
         // W-A2-3: the leech links fold like every other worm family (the
         // vanilla credits the whole leech to 117).
         NpcKind::LeechBody | NpcKind::LeechTail => NpcKind::LeechHead,
@@ -640,12 +642,11 @@ pub fn entry_for_npc(kind: NpcKind, variant: SlimeVariant) -> &'static BestiaryE
         NpcKind::BoneSerpentBody | NpcKind::BoneSerpentTail => NpcKind::BoneSerpentHead,
         NpcKind::GiantWormBody | NpcKind::GiantWormTail => NpcKind::GiantWormHead,
         NpcKind::EaterOfWorldsBody | NpcKind::EaterOfWorldsTail => NpcKind::EaterOfWorldsHead,
-        // The Destroyer's segments (Hide=true, `NPCID.cs:2192-2205`) and
-        // the Probe (`BestiaryDatabaseNPCsPopulator.cs:690`: {139,134})
-        // fold onto the head's entry.
-        NpcKind::TheDestroyerBody | NpcKind::TheDestroyerTail | NpcKind::Probe => {
-            NpcKind::TheDestroyer
-        }
+        // The Destroyer's body/tail segments (Hide=true, `NPCID.cs:2192-2205`)
+        // fold onto the head's entry. The Probe 139 is NOT folded: it has no
+        // bestiary entry (its own credit id is inert, see `try_entry_for_npc`)
+        // and its only C# tie is the entry-139 provider, not a credit fold.
+        NpcKind::TheDestroyerBody | NpcKind::TheDestroyerTail => NpcKind::TheDestroyer,
         // W-A2-3: the leech links fold onto 117 like every other worm.
         NpcKind::LeechBody | NpcKind::LeechTail => NpcKind::LeechHead,
         // The wyvern segments fold onto the head's entry (`NPCID.cs`:

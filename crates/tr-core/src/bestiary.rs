@@ -1120,6 +1120,11 @@ pub fn banner_effect_classic(banner: i32) -> (f32, f32) {
     }
 }
 
+/// `ItemID.Count` (`ItemID.cs:14861`) — the length of the
+/// `ItemID.Sets.BannerStrength` array (`new SetFactory(ItemID.Count)`,
+/// `ItemID.cs:329`), i.e. the `IndexInRange` bound the C# buff gate tests.
+const ITEM_ID_COUNT: i32 = 6196;
+
 /// `SceneMetrics.ScanTiles`' tile-91 arm (`SceneMetrics.cs:410-443`): the
 /// `NPCBannerBuff` index from the placed banner's frames — the C#'s `num3`
 /// (`frameX / 18 - 21` plus 111 per full `frameY` row, the two `-1` steps
@@ -1131,6 +1136,9 @@ pub fn banner_effect_classic(banner: i32) -> (f32, f32) {
 /// `MouseText_DrawBuffTooltip` `Main.cs:21360-21388`) index the same space
 /// the kill tally writes. The blank cells (`frameX < 396 && frameY < 54`)
 /// and the sheet's holes (`num` 311/312) are skipped before the shift.
+/// The C#'s `BannerToItem`/`BannerStrength` gate (`:437-442`) is applied
+/// here too, so a decode whose banner item is outside the strength table
+/// yields `None` instead of a phantom buff.
 pub fn banner_num_from_frame(frame_x: i16, frame_y: i16) -> Option<i32> {
     // `num` (`SceneMetrics.cs:412-416`): the place-style space index —
     // `frameX / 18` plus 111 (= 90 + 21) per full row of 54.
@@ -1160,6 +1168,16 @@ pub fn banner_num_from_frame(frame_x: i16, frame_y: i16) -> Option<i32> {
     }
     if num >= 312 {
         num3 -= 1;
+    }
+    // `SceneMetrics.cs:437-442`: the buff only rises for a banner item
+    // inside `ItemID.Sets.BannerStrength` (`IndexInRange`) with its
+    // `Enabled` flag set. Every entry in the table is enabled — the default
+    // is `BannerEffect(1f)` and the DD2 band `BannerEffect.Reduced`, both
+    // `strength != 0` (`ItemID.cs:23-32`); only `BannerEffect.None` is
+    // disabled and no banner maps to it — so the array-range test is the
+    // live half of the C# gate.
+    if !(0..ITEM_ID_COUNT).contains(&banner_to_item(num3)) {
+        return None;
     }
     Some(num3)
 }

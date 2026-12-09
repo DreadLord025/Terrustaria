@@ -958,7 +958,7 @@ pub fn progress_bar_rect(panel: &[f32; 4]) -> [f32; 4] {
 pub fn completion_percent_text(fraction: f32) -> String {
     crate::lang::text_args(
         "BestiaryInfo.PercentCollected",
-        &[prettify_percent_display(fraction)],
+        &[prettify_completion_percent(fraction)],
     )
 }
 
@@ -1878,7 +1878,7 @@ fn portrait_data(
         // The hungry (3 frames) / the leech segments (1).
         (NpcKind::Hungry, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 3.0)
+                .map(|s| (s.height / 3) as f32)
                 .unwrap_or(30.0);
             (sheet_i, h, 30.0, h, white)
         }
@@ -1889,7 +1889,7 @@ fn portrait_data(
         // (the 100x110 frames).
         (NpcKind::EyeOfCthulhu, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 6.0)
+                .map(|s| (s.height / 6) as f32)
                 .unwrap_or(110.0);
             (sheet_i, h, 100.0, h, white)
         }
@@ -1900,7 +1900,7 @@ fn portrait_data(
             // The 4-frame sheet's frame height rides the sheet itself
             // (`draw_npcs`'s `t.h / 4`).
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 4.0)
+                .map(|s| (s.height / 4) as f32)
                 .unwrap_or(24.0);
             (sheet_i, h, 38.0, h, white)
         }
@@ -1968,7 +1968,7 @@ fn portrait_data(
         // height rides the sheet itself (`draw_npcs`'s generic anchor).
         (NpcKind::Bee | NpcKind::BeeSmall, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 4.0)
+                .map(|s| (s.height / 4) as f32)
                 .unwrap_or(12.0);
             (sheet_i, h, h, h, white)
         }
@@ -1976,7 +1976,7 @@ fn portrait_data(
         // The Desert Djinn: the 16-frame NPC_533 strip's own row height.
         (NpcKind::DesertDjinn, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 16.0)
+                .map(|s| (s.height / 16) as f32)
                 .unwrap_or(62.0);
             (sheet_i, h, 30.0, h, white)
         }
@@ -1991,7 +1991,7 @@ fn portrait_data(
         // frame height rides the sheet itself (the Goldfish's shape).
         (NpcKind::Bunny | NpcKind::PartyBunny, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 7.0)
+                .map(|s| (s.height / 7) as f32)
                 .unwrap_or(20.0);
             (sheet_i, h, 18.0, h, white)
         }
@@ -2042,7 +2042,7 @@ fn portrait_data(
         ) => {
             let rows = entry.kind.humanoid_frame_count();
             let (fw, fh) = entry_sheet(lookups, entry)
-                .map(|s| (s.width as f32, s.height as f32 / rows as f32))
+                .map(|s| (s.width as f32, (s.height / rows) as f32))
                 .unwrap_or((38.0, 48.0));
             (sheet_i, fh, fw, fh, white)
         }
@@ -2081,19 +2081,19 @@ fn portrait_data(
         // The frost trio: the 4/5/7-frame strips over the 26x40 frames.
         (NpcKind::SnowmanGangsta, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 4.0)
+                .map(|s| (s.height / 4) as f32)
                 .unwrap_or(40.0);
             (sheet_i, h, 26.0, h, white)
         }
         (NpcKind::SnowBalla, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 5.0)
+                .map(|s| (s.height / 5) as f32)
                 .unwrap_or(40.0);
             (sheet_i, h, 26.0, h, white)
         }
         (NpcKind::MysterySnowman, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 7.0)
+                .map(|s| (s.height / 7) as f32)
                 .unwrap_or(40.0);
             (sheet_i, h, 26.0, h, white)
         }
@@ -2104,27 +2104,27 @@ fn portrait_data(
         | (NpcKind::MartianEngineer, _)
         | (NpcKind::GigaZapper, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 9.0)
+                .map(|s| (s.height / 9) as f32)
                 .unwrap_or(40.0);
             (sheet_i, h, 18.0, h, white)
         }
         (NpcKind::MartianWalker, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 8.0)
+                .map(|s| (s.height / 8) as f32)
                 .unwrap_or(110.0);
             (sheet_i, h, 34.0, h, white)
         }
         // The probe: the 8-frame NPC_399 strip over the 42x72 frames.
         (NpcKind::MartianProbe, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 8.0)
+                .map(|s| (s.height / 8) as f32)
                 .unwrap_or(72.0);
             (sheet_i, h, 42.0, h, white)
         }
         // The drone: the 2-frame NPC_388 strip over the 40x30 frames.
         (NpcKind::MartianDrone, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 2.0)
+                .map(|s| (s.height / 2) as f32)
                 .unwrap_or(30.0);
             (sheet_i, h, 40.0, h, white)
         }
@@ -2132,7 +2132,7 @@ fn portrait_data(
         // 20x50 frames.
         (NpcKind::MartianTurret, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 2.0)
+                .map(|s| (s.height / 2) as f32)
                 .unwrap_or(50.0);
             (sheet_i, h, 20.0, h, white)
         }
@@ -2145,21 +2145,21 @@ fn portrait_data(
         // frames.
         (NpcKind::BrainScrambler | NpcKind::RayGunner, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 9.0)
+                .map(|s| (s.height / 9) as f32)
                 .unwrap_or(40.0);
             (sheet_i, h, 18.0, h, white)
         }
         // The rider: the 5-frame NPC_390 strip over the 18x40 frames.
         (NpcKind::ScutlixRider, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 5.0)
+                .map(|s| (s.height / 5) as f32)
                 .unwrap_or(40.0);
             (sheet_i, h, 18.0, h, white)
         }
         // The carrier: the 6-frame NPC_391 strip over the 60x40 frames.
         (NpcKind::Scutlix, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 6.0)
+                .map(|s| (s.height / 6) as f32)
                 .unwrap_or(40.0);
             (sheet_i, h, 60.0, h, white)
         }
@@ -2167,25 +2167,25 @@ fn portrait_data(
         // cannon 8-frame, the core 11-frame strips.
         (NpcKind::MartianSaucer, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 4.0)
+                .map(|s| (s.height / 4) as f32)
                 .unwrap_or(80.0);
             (sheet_i, h, 150.0, h, white)
         }
         (NpcKind::MartianSaucerTurret, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 18.0)
+                .map(|s| (s.height / 18) as f32)
                 .unwrap_or(16.0);
             (sheet_i, h, 40.0, h, white)
         }
         (NpcKind::MartianSaucerCannon, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 8.0)
+                .map(|s| (s.height / 8) as f32)
                 .unwrap_or(36.0);
             (sheet_i, h, 46.0, h, white)
         }
         (NpcKind::MartianSaucerCore, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 11.0)
+                .map(|s| (s.height / 11) as f32)
                 .unwrap_or(90.0);
             (sheet_i, h, 120.0, h, white)
         }
@@ -2198,7 +2198,7 @@ fn portrait_data(
         }
         (NpcKind::FlyingDutchmanCannon, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 9.0)
+                .map(|s| (s.height / 9) as f32)
                 .unwrap_or(30.0);
             (sheet_i, h, 30.0, h, white)
         }
@@ -2206,7 +2206,7 @@ fn portrait_data(
         // frames.
         (NpcKind::DD2GoblinT1 | NpcKind::DD2GoblinT2 | NpcKind::DD2GoblinT3, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 14.0)
+                .map(|s| (s.height / 14) as f32)
                 .unwrap_or(40.0);
             (sheet_i, h, 18.0, h, white)
         }
@@ -2221,41 +2221,41 @@ fn portrait_data(
             _,
         ) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 14.0)
+                .map(|s| (s.height / 14) as f32)
                 .unwrap_or(40.0);
             (sheet_i, h, 18.0, h, white)
         }
         (NpcKind::DD2JavelinT1 | NpcKind::DD2JavelinT2 | NpcKind::DD2JavelinT3, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 14.0)
+                .map(|s| (s.height / 14) as f32)
                 .unwrap_or(52.0);
             (sheet_i, h, 26.0, h, white)
         }
         // The Dark Mage: the 20-frame NPC_564 strip over the 34x62 frames.
         (NpcKind::DD2DarkMage, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 20.0)
+                .map(|s| (s.height / 20) as f32)
                 .unwrap_or(62.0);
             (sheet_i, h, 34.0, h, white)
         }
         // Betsy: the 11-frame NPC_551 strip over the 190x90 frames.
         (NpcKind::DD2Betsy, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 11.0)
+                .map(|s| (s.height / 11) as f32)
                 .unwrap_or(90.0);
             (sheet_i, h, 190.0, h, white)
         }
         // The WitherBeast: the 14-frame NPC_568 strip over the 18x40 frames.
         (NpcKind::DD2WitherBeast, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 14.0)
+                .map(|s| (s.height / 14) as f32)
                 .unwrap_or(40.0);
             (sheet_i, h, 18.0, h, white)
         }
         // The tavernkeeper: the 16-frame NPC_550 strip over the 18x40.
         (NpcKind::DD2Bartender, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 16.0)
+                .map(|s| (s.height / 16) as f32)
                 .unwrap_or(40.0);
             (sheet_i, h, 18.0, h, white)
         }
@@ -2272,7 +2272,7 @@ fn portrait_data(
         // (`NPCID.cs:4161-4167`: Velocity 1, scale 1, no frame override).
         (NpcKind::AncientCultist, _) => {
             let (fw, fh) = entry_sheet(lookups, entry)
-                .map(|s| (s.width as f32, s.height as f32 / 16.0))
+                .map(|s| (s.width as f32, (s.height / 16) as f32))
                 .unwrap_or((46.0, 64.0));
             (sheet_i, fh, fw, fh, white)
         }
@@ -2304,110 +2304,110 @@ fn portrait_data(
         // their own sheets and `Main.npcFrameCount` rows.
         (NpcKind::DD2WyvernT1, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 5.0)
+                .map(|s| (s.height / 5) as f32)
                 .unwrap_or(38.0);
             (sheet_i, h, 38.0, h, white)
         }
         (NpcKind::DD2WyvernT2, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 5.0)
+                .map(|s| (s.height / 5) as f32)
                 .unwrap_or(38.0);
             (sheet_i, h, 38.0, h, white)
         }
         (NpcKind::DD2WyvernT3, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 5.0)
+                .map(|s| (s.height / 5) as f32)
                 .unwrap_or(38.0);
             (sheet_i, h, 38.0, h, white)
         }
         (NpcKind::DD2DarkMageT3, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 20.0)
+                .map(|s| (s.height / 20) as f32)
                 .unwrap_or(62.0);
             (sheet_i, h, 34.0, h, white)
         }
         (NpcKind::DD2WitherBeastT3, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 17.0)
+                .map(|s| (s.height / 17) as f32)
                 .unwrap_or(40.0);
             (sheet_i, h, 18.0, h, white)
         }
         (NpcKind::DD2DrakinT2, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 16.0)
+                .map(|s| (s.height / 16) as f32)
                 .unwrap_or(58.0);
             (sheet_i, h, 42.0, h, white)
         }
         (NpcKind::DD2DrakinT3, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 16.0)
+                .map(|s| (s.height / 16) as f32)
                 .unwrap_or(58.0);
             (sheet_i, h, 42.0, h, white)
         }
         (NpcKind::DD2KoboldWalkerT2, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 18.0)
+                .map(|s| (s.height / 18) as f32)
                 .unwrap_or(40.0);
             (sheet_i, h, 18.0, h, white)
         }
         (NpcKind::DD2KoboldWalkerT3, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 18.0)
+                .map(|s| (s.height / 18) as f32)
                 .unwrap_or(40.0);
             (sheet_i, h, 18.0, h, white)
         }
         (NpcKind::DD2KoboldFlyerT2, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 10.0)
+                .map(|s| (s.height / 10) as f32)
                 .unwrap_or(38.0);
             (sheet_i, h, 38.0, h, white)
         }
         (NpcKind::DD2KoboldFlyerT3, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 10.0)
+                .map(|s| (s.height / 10) as f32)
                 .unwrap_or(38.0);
             (sheet_i, h, 38.0, h, white)
         }
         (NpcKind::DD2OgreT2, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 10.0)
+                .map(|s| (s.height / 10) as f32)
                 .unwrap_or(124.0);
             (sheet_i, h, 96.0, h, white)
         }
         (NpcKind::DD2OgreT3, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 10.0)
+                .map(|s| (s.height / 10) as f32)
                 .unwrap_or(124.0);
             (sheet_i, h, 96.0, h, white)
         }
         // The shards' portraits.
         (NpcKind::StardustCellBig, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 4.0)
+                .map(|s| (s.height / 4) as f32)
                 .unwrap_or(44.0);
             (sheet_i, h, 44.0, h, white)
         }
         (NpcKind::StardustCellSmall, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 2.0)
+                .map(|s| (s.height / 2) as f32)
                 .unwrap_or(22.0);
             (sheet_i, h, 22.0, h, white)
         }
         (NpcKind::StardustJellyfishBig, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 5.0)
+                .map(|s| (s.height / 5) as f32)
                 .unwrap_or(60.0);
             (sheet_i, h, 40.0, h, white)
         }
         (NpcKind::NebulaBeast, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 12.0)
+                .map(|s| (s.height / 12) as f32)
                 .unwrap_or(44.0);
             (sheet_i, h, 50.0, h, white)
         }
         (NpcKind::VortexRifleman | NpcKind::VortexSoldier, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 13.0)
+                .map(|s| (s.height / 13) as f32)
                 .unwrap_or(56.0);
             (sheet_i, h, 30.0, h, white)
         }
@@ -2418,74 +2418,74 @@ fn portrait_data(
         // The tower mobs' portraits over the 409 sheet's rows.
         (NpcKind::StardustSpiderBig, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 4.0)
+                .map(|s| (s.height / 4) as f32)
                 .unwrap_or(42.0);
             (sheet_i, h, 34.0, h, white)
         }
         (NpcKind::StardustSpiderSmall, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 11.0)
+                .map(|s| (s.height / 11) as f32)
                 .unwrap_or(22.0);
             (sheet_i, h, 22.0, h, white)
         }
         (NpcKind::StardustSoldier, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 5.0)
+                .map(|s| (s.height / 5) as f32)
                 .unwrap_or(56.0);
             (sheet_i, h, 22.0, h, white)
         }
         (NpcKind::SolarDrakomire, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 1.0)
+                .map(|s| s.height as f32)
                 .unwrap_or(40.0);
             (sheet_i, h, 60.0, h, white)
         }
         (NpcKind::SolarDrakomireRider, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 13.0)
+                .map(|s| (s.height / 13) as f32)
                 .unwrap_or(40.0);
             (sheet_i, h, 18.0, h, white)
         }
         (NpcKind::SolarSroller, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 10.0)
+                .map(|s| (s.height / 10) as f32)
                 .unwrap_or(52.0);
             (sheet_i, h, 46.0, h, white)
         }
         (NpcKind::SolarCorite, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 15.0)
+                .map(|s| (s.height / 15) as f32)
                 .unwrap_or(38.0);
             (sheet_i, h, 38.0, h, white)
         }
         // The pillar worms' portraits over the 412 sheet's rows.
         (NpcKind::SolarCrawltipedeHead, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 1.0)
+                .map(|s| s.height as f32)
                 .unwrap_or(20.0);
             (sheet_i, h, 20.0, h, white)
         }
         (NpcKind::SolarCrawltipedeBody, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 1.0)
+                .map(|s| s.height as f32)
                 .unwrap_or(20.0);
             (sheet_i, h, 20.0, h, white)
         }
         (NpcKind::SolarCrawltipedeTail, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 1.0)
+                .map(|s| s.height as f32)
                 .unwrap_or(20.0);
             (sheet_i, h, 20.0, h, white)
         }
         (NpcKind::StardustWormHead, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 1.0)
+                .map(|s| s.height as f32)
                 .unwrap_or(32.0);
             (sheet_i, h, 32.0, h, white)
         }
         (NpcKind::SolarSpearman, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 10.0)
+                .map(|s| (s.height / 10) as f32)
                 .unwrap_or(56.0);
             (sheet_i, h, 22.0, h, white)
         }
@@ -2496,73 +2496,73 @@ fn portrait_data(
         // last slot (174 entries, 0..=173) and panicked the page (§15).
         (NpcKind::SolarSelenian, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 8.0)
+                .map(|s| (s.height / 8) as f32)
                 .unwrap_or(56.0);
             (sheet_i, h, 22.0, h, white)
         }
         (NpcKind::NebulaFloater, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 6.0)
+                .map(|s| (s.height / 6) as f32)
                 .unwrap_or(40.0);
             (sheet_i, h, 40.0, h, white)
         }
         (NpcKind::BrainSuckler, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 6.0)
+                .map(|s| (s.height / 6) as f32)
                 .unwrap_or(44.0);
             (sheet_i, h, 44.0, h, white)
         }
         (NpcKind::Predictor, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 12.0)
+                .map(|s| (s.height / 12) as f32)
                 .unwrap_or(56.0);
             (sheet_i, h, 22.0, h, white)
         }
         (NpcKind::VortexHunter, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 15.0)
+                .map(|s| (s.height / 15) as f32)
                 .unwrap_or(62.0);
             (sheet_i, h, 50.0, h, white)
         }
         (NpcKind::VortexAlien, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 9.0)
+                .map(|s| (s.height / 9) as f32)
                 .unwrap_or(28.0);
             (sheet_i, h, 40.0, h, white)
         }
         (NpcKind::VortexHeadcrab, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 5.0)
+                .map(|s| (s.height / 5) as f32)
                 .unwrap_or(26.0);
             (sheet_i, h, 24.0, h, white)
         }
         (NpcKind::MoonLordHead, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 8.0)
+                .map(|s| (s.height / 8) as f32)
                 .unwrap_or(56.0);
             (sheet_i, h, 38.0, h, white)
         }
         (NpcKind::MoonLordHand, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 8.0)
+                .map(|s| (s.height / 8) as f32)
                 .unwrap_or(66.0);
             (sheet_i, h, 46.0, h, white)
         }
         (NpcKind::MoonLordCore, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 8.0)
+                .map(|s| (s.height / 8) as f32)
                 .unwrap_or(66.0);
             (sheet_i, h, 46.0, h, white)
         }
         (NpcKind::MoonLordFreeEye, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 8.0)
+                .map(|s| (s.height / 8) as f32)
                 .unwrap_or(60.0);
             (sheet_i, h, 60.0, h, white)
         }
         (NpcKind::MoonLordLeechBlob, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 8.0)
+                .map(|s| (s.height / 8) as f32)
                 .unwrap_or(30.0);
             (sheet_i, h, 30.0, h, white)
         }
@@ -2571,13 +2571,13 @@ fn portrait_data(
         | (NpcKind::PirateArcher, _)
         | (NpcKind::PirateCorsair, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 16.0)
+                .map(|s| (s.height / 16) as f32)
                 .unwrap_or(40.0);
             (sheet_i, h, 18.0, h, white)
         }
         (NpcKind::PirateCaptain, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 20.0)
+                .map(|s| (s.height / 20) as f32)
                 .unwrap_or(40.0);
             (sheet_i, h, 18.0, h, white)
         }
@@ -2587,7 +2587,7 @@ fn portrait_data(
         // above (the merge-side duplicates here were dead arms, F2).
         (NpcKind::GoblinSummoner, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 20.0)
+                .map(|s| (s.height / 20) as f32)
                 .unwrap_or(48.0);
             (sheet_i, h, 38.0, h, white)
         }
@@ -2667,19 +2667,19 @@ fn portrait_data(
         // one; `Main.cs:67082`), the frame width the sheet's own.
         (NpcKind::BlazingWheel, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 4.0)
+                .map(|s| (s.height / 4) as f32)
                 .unwrap_or(40.0);
             (sheet_i, h, 40.0, h, white)
         }
         (NpcKind::AngryNimbus, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 4.0)
+                .map(|s| (s.height / 4) as f32)
                 .unwrap_or(30.0);
             (sheet_i, h, 38.0, h, white)
         }
         (NpcKind::DungeonSpirit, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 3.0)
+                .map(|s| (s.height / 3) as f32)
                 .unwrap_or(26.0);
             (sheet_i, h, 26.0, h, white)
         }
@@ -2689,7 +2689,7 @@ fn portrait_data(
         // The 34/289 portrait arms dropped per E8 (d34/d38's arms own).
         (NpcKind::WaterBoltMimic, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 30.0)
+                .map(|s| (s.height / 30) as f32)
                 .unwrap_or(44.0);
             (sheet_i, h, 44.0, h, white)
         }
@@ -2699,13 +2699,13 @@ fn portrait_data(
         // own — the small-kinds rows' shape. The Duck dropped to c10.
         (NpcKind::Frog, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 13.0)
+                .map(|s| (s.height / 13) as f32)
                 .unwrap_or(10.0);
             (sheet_i, h, 12.0, h, white)
         }
         (NpcKind::LadyBug | NpcKind::GoldLadyBug, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 8.0)
+                .map(|s| (s.height / 8) as f32)
                 .unwrap_or(10.0);
             (sheet_i, h, 10.0, h, white)
         }
@@ -2717,19 +2717,19 @@ fn portrait_data(
         // E8 merge: FlyingFish's portrait is d37's arm below.
         (NpcKind::EyeballFlyingFish, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 4.0)
+                .map(|s| (s.height / 4) as f32)
                 .unwrap_or(32.0);
             (sheet_i, h, 40.0, h, white)
         }
         (NpcKind::GiantFlyingAntlion, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 9.0)
+                .map(|s| (s.height / 9) as f32)
                 .unwrap_or(58.0);
             (sheet_i, h, 138.0, h, white)
         }
         (NpcKind::FlyingAntlion, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 9.0)
+                .map(|s| (s.height / 9) as f32)
                 .unwrap_or(42.0);
             (sheet_i, h, 100.0, h, white)
         }
@@ -2744,20 +2744,20 @@ fn portrait_data(
         // E8 merge: CorruptGoldfish's portrait is d34's arm below.
         (NpcKind::CrimsonGoldfish | NpcKind::GoldGoldfish | NpcKind::Pupfish, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 6.0)
+                .map(|s| (s.height / 6) as f32)
                 .unwrap_or(28.0);
             (sheet_i, h, 38.0, h, white)
         }
         // E8 merge: BloodFeeder's portrait is d37's arm below.
         (NpcKind::Arapaima, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 6.0)
+                .map(|s| (s.height / 6) as f32)
                 .unwrap_or(28.0);
             (sheet_i, h, 84.0, h, white)
         }
         (NpcKind::Dolphin, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 5.0)
+                .map(|s| (s.height / 5) as f32)
                 .unwrap_or(42.0);
             (sheet_i, h, 66.0, h, white)
         }
@@ -2772,7 +2772,7 @@ fn portrait_data(
         // shared 10x10 box (the wyvern-segment precedent).
         (NpcKind::RedDragonfly, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 4.0)
+                .map(|s| (s.height / 4) as f32)
                 .unwrap_or(10.0);
             (sheet_i, h, 10.0, h, white)
         }
@@ -2784,7 +2784,7 @@ fn portrait_data(
         // The Gold 601's own visible card: the same 4-row strip shape.
         (NpcKind::GoldDragonfly, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 4.0)
+                .map(|s| (s.height / 4) as f32)
                 .unwrap_or(10.0);
             (sheet_i, h, 10.0, h, white)
         }
@@ -2797,7 +2797,7 @@ fn portrait_data(
         | (NpcKind::FairyCritterGreen, _)
         | (NpcKind::FairyCritterBlue, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 4.0)
+                .map(|s| (s.height / 4) as f32)
                 .unwrap_or(20.0);
             (sheet_i, h, 18.0, h, white)
         }
@@ -2813,7 +2813,7 @@ fn portrait_data(
         // small-kinds rows' shape.
         (NpcKind::Firefly | NpcKind::LightningBug | NpcKind::Lavafly | NpcKind::Shimmerfly, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 4.0)
+                .map(|s| (s.height / 4) as f32)
                 .unwrap_or(10.0);
             (sheet_i, h, h, h, white)
         },
@@ -2823,25 +2823,25 @@ fn portrait_data(
         // frame width the sheet's own.
         (NpcKind::ManEater | NpcKind::Snatcher | NpcKind::AngryTrapper, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 3.0)
+                .map(|s| (s.height / 3) as f32)
                 .unwrap_or(34.0);
             (sheet_i, h, 34.0, h, white)
         }
         (NpcKind::Clinger, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 5.0)
+                .map(|s| (s.height / 5) as f32)
                 .unwrap_or(34.0);
             (sheet_i, h, 34.0, h, white)
         }
         (NpcKind::FungiBulb, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 4.0)
+                .map(|s| (s.height / 4) as f32)
                 .unwrap_or(24.0);
             (sheet_i, h, 24.0, h, white)
         }
         (NpcKind::GiantFungiBulb, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 2.0)
+                .map(|s| (s.height / 2) as f32)
                 .unwrap_or(40.0);
             (sheet_i, h, 40.0, h, white)
         }
@@ -2852,7 +2852,7 @@ fn portrait_data(
         (NpcKind::VileSpit | NpcKind::VileSpitEoW, _) => (sheet_i, 16.0, 16.0, 16.0, white),
         (NpcKind::SolarFlare, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 4.0)
+                .map(|s| (s.height / 4) as f32)
                 .unwrap_or(26.0);
             (sheet_i, h, 26.0, h, white)
         }
@@ -2863,55 +2863,55 @@ fn portrait_data(
         // sheet's own.
         (NpcKind::Harpy, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 6.0)
+                .map(|s| (s.height / 6) as f32)
                 .unwrap_or(34.0);
             (sheet_i, h, 34.0, h, white)
         }
         (NpcKind::Demon | NpcKind::RedDevil, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 5.0)
+                .map(|s| (s.height / 5) as f32)
                 .unwrap_or(48.0);
             (sheet_i, h, 48.0, h, white)
         }
         (NpcKind::SporeBat, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 5.0)
+                .map(|s| (s.height / 5) as f32)
                 .unwrap_or(18.0);
             (sheet_i, h, 26.0, h, white)
         }
         (NpcKind::GiantBat | NpcKind::IlluminantBat, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 4.0)
+                .map(|s| (s.height / 4) as f32)
                 .unwrap_or(20.0);
             (sheet_i, h, 30.0, h, white)
         }
         (NpcKind::Slimer | NpcKind::QueenSlimeMinionPurple, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 4.0)
+                .map(|s| (s.height / 4) as f32)
                 .unwrap_or(30.0);
             (sheet_i, h, 44.0, h, white)
         }
         (NpcKind::IceBat | NpcKind::Lavabat | NpcKind::VampireBat, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 4.0)
+                .map(|s| (s.height / 4) as f32)
                 .unwrap_or(22.0);
             (sheet_i, h, 26.0, h, white)
         }
         (NpcKind::GiantFlyingFox, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 4.0)
+                .map(|s| (s.height / 4) as f32)
                 .unwrap_or(34.0);
             (sheet_i, h, 42.0, h, white)
         }
         (NpcKind::FlyingSnake, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 4.0)
+                .map(|s| (s.height / 4) as f32)
                 .unwrap_or(50.0);
             (sheet_i, h, 38.0, h, white)
         }
         (NpcKind::Vampire, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 15.0)
+                .map(|s| (s.height / 15) as f32)
                 .unwrap_or(40.0);
             (sheet_i, h, 38.0, h, white)
         }
@@ -2934,7 +2934,7 @@ fn portrait_data(
         // (F2).
         (NpcKind::CursedSkull, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 3.0)
+                .map(|s| (s.height / 3) as f32)
                 .unwrap_or(28.0);
             (sheet_i, h, 26.0, h, white)
         }
@@ -2944,7 +2944,7 @@ fn portrait_data(
             (sheet_i, 22.0, 22.0, 22.0, white),
         (NpcKind::CorruptBunny, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 7.0)
+                .map(|s| (s.height / 7) as f32)
                 .unwrap_or(20.0);
             (sheet_i, h, 18.0, h, white)
         }
@@ -2954,7 +2954,7 @@ fn portrait_data(
         // 0..3).
         (NpcKind::CorruptGoldfish, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 6.0)
+                .map(|s| (s.height / 6) as f32)
                 .unwrap_or(20.0);
             (sheet_i, h, 18.0, h, white)
         }
@@ -2967,13 +2967,13 @@ fn portrait_data(
         // for the match's exhaustiveness.
         (NpcKind::Crawdad, _) | (NpcKind::Crawdad2, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 8.0)
+                .map(|s| (s.height / 8) as f32)
                 .unwrap_or(22.0);
             (sheet_i, h, 28.0, h, white)
         }
         (NpcKind::GiantShelly, _) | (NpcKind::GiantShelly2, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 12.0)
+                .map(|s| (s.height / 12) as f32)
                 .unwrap_or(22.0);
             (sheet_i, h, 28.0, h, white)
         }
@@ -2991,7 +2991,7 @@ fn portrait_data(
         | (NpcKind::Salamander8, _)
         | (NpcKind::Salamander9, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 11.0)
+                .map(|s| (s.height / 11) as f32)
                 .unwrap_or(44.0);
             (sheet_i, h, 24.0, h, white)
         }
@@ -3000,7 +3000,7 @@ fn portrait_data(
         // the frame width the sheet's own.
         (NpcKind::GiantWalkingAntlion, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 6.0)
+                .map(|s| (s.height / 6) as f32)
                 .unwrap_or(31.0);
             (sheet_i, h, 50.0, h, white)
         }
@@ -3043,21 +3043,21 @@ fn portrait_data(
         | (NpcKind::DesertGhoulCorruption, _)
         | (NpcKind::DesertGhoulCrimson, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 8.0)
+                .map(|s| (s.height / 8) as f32)
                 .unwrap_or(44.0);
             (sheet_i, h, 24.0, h, white)
         }
         // W4-d41 — the hallowed ghoul's portrait: the 8-row strip.
         (NpcKind::DesertGhoulHallow, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 8.0)
+                .map(|s| (s.height / 8) as f32)
                 .unwrap_or(44.0);
             (sheet_i, h, 24.0, h, white)
         }
         // W4-d41 — the lamias' portraits: the 9-row strips.
         (NpcKind::DesertLamiaLight, _) | (NpcKind::DesertLamiaDark, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 9.0)
+                .map(|s| (s.height / 9) as f32)
                 .unwrap_or(44.0);
             (sheet_i, h, 24.0, h, white)
         }
@@ -3066,14 +3066,14 @@ fn portrait_data(
         // exists for the match's exhaustiveness.
         (NpcKind::DesertScorpionWalk, _) | (NpcKind::DesertScorpionWall, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 5.0)
+                .map(|s| (s.height / 5) as f32)
                 .unwrap_or(20.0);
             (sheet_i, h, 50.0, h, white)
         }
         // W4-d41 — the basilisk's portrait: the 8-row strip.
         (NpcKind::DesertBeast, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 8.0)
+                .map(|s| (s.height / 8) as f32)
                 .unwrap_or(31.0);
             (sheet_i, h, 32.0, h, white)
         }
@@ -3081,21 +3081,21 @@ fn portrait_data(
         // strip.
         (NpcKind::DemonTaxCollector, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 8.0)
+                .map(|s| (s.height / 8) as f32)
                 .unwrap_or(40.0);
             (sheet_i, h, 18.0, h, white)
         }
         // W4-d41 — the bride's portrait: the 3-row walker strip.
         (NpcKind::TheBride, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 3.0)
+                .map(|s| (s.height / 3) as f32)
                 .unwrap_or(40.0);
             (sheet_i, h, 18.0, h, white)
         }
         // W4-d41 — the sand slime's portrait: the 3-row hop strip.
         (NpcKind::SandSlime, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 3.0)
+                .map(|s| (s.height / 3) as f32)
                 .unwrap_or(24.0);
             (sheet_i, h, 30.0, h, white)
         }
@@ -3107,7 +3107,7 @@ fn portrait_data(
         // the 18x20 frames, the frame width the sheet's own.
         (NpcKind::SquirrelRed, _) | (NpcKind::SquirrelGold, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 6.0)
+                .map(|s| (s.height / 6) as f32)
                 .unwrap_or(20.0);
             (sheet_i, h, 18.0, h, white)
         }
@@ -3125,13 +3125,13 @@ fn portrait_data(
         }
         (NpcKind::Vulture, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 6.0)
+                .map(|s| (s.height / 6) as f32)
                 .unwrap_or(36.0);
             (sheet_i, h, 36.0, h, white)
         }
         (NpcKind::BlueJellyfish, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 7.0)
+                .map(|s| (s.height / 7) as f32)
                 .unwrap_or(26.0);
             (sheet_i, h, 26.0, h, white)
         }
@@ -3140,7 +3140,7 @@ fn portrait_data(
         // Antlion/SpikeBall dropped with the g8-owned dups (367 §1).
         (NpcKind::Crab, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 8.0)
+                .map(|s| (s.height / 8) as f32)
                 .unwrap_or(20.0);
             (sheet_i, h, 28.0, h, white)
         }
@@ -3151,7 +3151,7 @@ fn portrait_data(
         // fallbacks rest the SetDefaults boxes the wiring batches pinned
         // (`npc/data.rs::size`, the C# rows cited there). The 286 row is
         // INTEGER division (170/3 = 56, the 2 px tail dropped —
-        // `NPC.SetFrameSize`, `NPC.cs:90780-90800`), the 328 row the whole
+        // `NPC.SetFrameSize`, `NPC.cs:66661-66669`), the 328 row the whole
         // single-frame sheet (`npcFrameCount[328] = 1`).
         // b7 — rows 2 (333-336), 7 (337).
         (NpcKind::SlimeRibbonWhite
@@ -3159,39 +3159,39 @@ fn portrait_data(
         | NpcKind::SlimeRibbonGreen
         | NpcKind::SlimeRibbonRed, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 2.0)
+                .map(|s| (s.height / 2) as f32)
                 .unwrap_or(18.0);
             (sheet_i, h, 38.0, h, white)
         }
         (NpcKind::PossessedArmor, _) => (sheet_i, 40.0, 18.0, 40.0, white),
         (NpcKind::BunnyXmas, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 7.0)
+                .map(|s| (s.height / 7) as f32)
                 .unwrap_or(20.0);
             (sheet_i, h, 48.0, h, white)
         }
         // b6 — rows 2 (318), 16/15/16 (322-324), 1 (328).
         (NpcKind::DemonEyeSpaceship, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 2.0)
+                .map(|s| (s.height / 2) as f32)
                 .unwrap_or(32.0);
             (sheet_i, h, 40.0, h, white)
         }
         (NpcKind::SkeletonTopHat, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 16.0)
+                .map(|s| (s.height / 16) as f32)
                 .unwrap_or(40.0);
             (sheet_i, h, 32.0, h, white)
         }
         (NpcKind::SkeletonAlien, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 16.0)
+                .map(|s| (s.height / 16) as f32)
                 .unwrap_or(40.0);
             (sheet_i, h, 36.0, h, white)
         }
         (NpcKind::SkeletonAstonaut, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 15.0)
+                .map(|s| (s.height / 15) as f32)
                 .unwrap_or(40.0);
             (sheet_i, h, 42.0, h, white)
         }
@@ -3204,81 +3204,81 @@ fn portrait_data(
         // b5 — rows 2 (302/304), 7 (303), 4 (316), 2 (317).
         (NpcKind::SlimeMasked, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 2.0)
+                .map(|s| (s.height / 2) as f32)
                 .unwrap_or(18.0);
             (sheet_i, h, 40.0, h, white)
         }
         (NpcKind::HoppinJack, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 2.0)
+                .map(|s| (s.height / 2) as f32)
                 .unwrap_or(28.0);
             (sheet_i, h, 48.0, h, white)
         }
         (NpcKind::BunnySlimed, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 7.0)
+                .map(|s| (s.height / 7) as f32)
                 .unwrap_or(20.0);
             (sheet_i, h, 48.0, h, white)
         }
         (NpcKind::Ghost, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 4.0)
+                .map(|s| (s.height / 4) as f32)
                 .unwrap_or(44.0);
             (sheet_i, h, 40.0, h, white)
         }
         (NpcKind::DemonEyeOwl, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 2.0)
+                .map(|s| (s.height / 2) as f32)
                 .unwrap_or(32.0);
             (sheet_i, h, 48.0, h, white)
         }
         // b4 — rows 5 (297/298/301), 6 (299/300).
         (NpcKind::BirdBlue | NpcKind::BirdRed, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 5.0)
+                .map(|s| (s.height / 5) as f32)
                 .unwrap_or(14.0);
             (sheet_i, h, 30.0, h, white)
         }
         (NpcKind::Squirrel, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 6.0)
+                .map(|s| (s.height / 6) as f32)
                 .unwrap_or(20.0);
             (sheet_i, h, 50.0, h, white)
         }
         (NpcKind::Mouse, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 6.0)
+                .map(|s| (s.height / 6) as f32)
                 .unwrap_or(12.0);
             (sheet_i, h, 20.0, h, white)
         }
         (NpcKind::Raven, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 5.0)
+                .map(|s| (s.height / 5) as f32)
                 .unwrap_or(26.0);
             (sheet_i, h, 44.0, h, white)
         }
         // b3 — rows 21 (292), 20 (293), 16 (294), 15 (295/296).
         (NpcKind::TacticalSkeleton, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 21.0)
+                .map(|s| (s.height / 21) as f32)
                 .unwrap_or(40.0);
             (sheet_i, h, 60.0, h, white)
         }
         (NpcKind::SkeletonCommando, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 20.0)
+                .map(|s| (s.height / 20) as f32)
                 .unwrap_or(40.0);
             (sheet_i, h, 60.0, h, white)
         }
         (NpcKind::AngryBonesBig, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 16.0)
+                .map(|s| (s.height / 16) as f32)
                 .unwrap_or(40.0);
             (sheet_i, h, 40.0, h, white)
         }
         (NpcKind::AngryBonesBigMuscle | NpcKind::AngryBonesBigHelmet, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 15.0)
+                .map(|s| (s.height / 15) as f32)
                 .unwrap_or(40.0);
             (sheet_i, h, 40.0, h, white)
         }
@@ -3292,44 +3292,44 @@ fn portrait_data(
         }
         (NpcKind::BoneLee, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 16.0)
+                .map(|s| (s.height / 16) as f32)
                 .unwrap_or(40.0);
             (sheet_i, h, 44.0, h, white)
         }
         (NpcKind::GiantCursedSkull, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 6.0)
+                .map(|s| (s.height / 6) as f32)
                 .unwrap_or(44.0);
             (sheet_i, h, 52.0, h, white)
         }
         (NpcKind::Paladin, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 12.0)
+                .map(|s| (s.height / 12) as f32)
                 .unwrap_or(62.0);
             (sheet_i, h, 66.0, h, white)
         }
         (NpcKind::SkeletonSniper, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 21.0)
+                .map(|s| (s.height / 21) as f32)
                 .unwrap_or(40.0);
             (sheet_i, h, 68.0, h, white)
         }
         // b1 — rows 3 (281-285).
         (NpcKind::RaggedCaster | NpcKind::RaggedCasterOpenCoat | NpcKind::Necromancer, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 3.0)
+                .map(|s| (s.height / 3) as f32)
                 .unwrap_or(40.0);
             (sheet_i, h, 40.0, h, white)
         }
         (NpcKind::NecromancerArmored, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 3.0)
+                .map(|s| (s.height / 3) as f32)
                 .unwrap_or(40.0);
             (sheet_i, h, 44.0, h, white)
         }
         (NpcKind::DiabolistRed, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 3.0)
+                .map(|s| (s.height / 3) as f32)
                 .unwrap_or(40.0);
             (sheet_i, h, 42.0, h, white)
         }
@@ -3339,71 +3339,71 @@ fn portrait_data(
         // `SetDefaults` box. The three Hide=true folds (230/236/239) ride
         // their twin's entry kind, so they never reach this match.
         (NpcKind::CochinealBeetle | NpcKind::CyanBeetle | NpcKind::LacBeetle | NpcKind::SeaSnail, _) => {
-            let h = entry_sheet(lookups, entry).map(|s| s.height as f32 / 2.0).unwrap_or(20.0);
+            let h = entry_sheet(lookups, entry).map(|s| (s.height / 2) as f32).unwrap_or(20.0);
             (sheet_i, h, 28.0, h, white)
         }
         (NpcKind::Squid, _) => {
-            let h = entry_sheet(lookups, entry).map(|s| s.height as f32 / 8.0).unwrap_or(26.0);
+            let h = entry_sheet(lookups, entry).map(|s| (s.height / 8) as f32).unwrap_or(26.0);
             (sheet_i, h, 26.0, h, white)
         }
         (NpcKind::FlyingFish, _) => {
-            let h = entry_sheet(lookups, entry).map(|s| s.height as f32 / 4.0).unwrap_or(18.0);
+            let h = entry_sheet(lookups, entry).map(|s| (s.height / 4) as f32).unwrap_or(18.0);
             (sheet_i, h, 32.0, h, white)
         }
         (NpcKind::Pirate, _) => {
-            let h = entry_sheet(lookups, entry).map(|s| s.height as f32 / 26.0).unwrap_or(40.0);
+            let h = entry_sheet(lookups, entry).map(|s| (s.height / 26) as f32).unwrap_or(40.0);
             (sheet_i, h, 18.0, h, white)
         }
         (NpcKind::HornetFatty | NpcKind::HornetHoney | NpcKind::HornetLeafy | NpcKind::HornetSpikey | NpcKind::HornetStingy, _) => {
-            let h = entry_sheet(lookups, entry).map(|s| s.height as f32 / 3.0).unwrap_or(32.0);
+            let h = entry_sheet(lookups, entry).map(|s| (s.height / 3) as f32).unwrap_or(32.0);
             (sheet_i, h, 34.0, h, white)
         }
         (NpcKind::JungleCreeperWall | NpcKind::BlackRecluseWall | NpcKind::BloodCrawlerWall, _) => {
-            let h = entry_sheet(lookups, entry).map(|s| s.height as f32 / 4.0).unwrap_or(36.0);
+            let h = entry_sheet(lookups, entry).map(|s| (s.height / 4) as f32).unwrap_or(36.0);
             (sheet_i, h, 36.0, h, white)
         }
         (NpcKind::BloodFeeder, _) => {
-            let h = entry_sheet(lookups, entry).map(|s| s.height as f32 / 6.0).unwrap_or(20.0);
+            let h = entry_sheet(lookups, entry).map(|s| (s.height / 6) as f32).unwrap_or(20.0);
             (sheet_i, h, 18.0, h, white)
         }
         (NpcKind::BloodJelly, _) => {
-            let h = entry_sheet(lookups, entry).map(|s| s.height as f32 / 7.0).unwrap_or(26.0);
+            let h = entry_sheet(lookups, entry).map(|s| (s.height / 7) as f32).unwrap_or(26.0);
             (sheet_i, h, 26.0, h, white)
         }
         (NpcKind::IceGolem, _) => {
-            let h = entry_sheet(lookups, entry).map(|s| s.height as f32 / 15.0).unwrap_or(114.0);
+            let h = entry_sheet(lookups, entry).map(|s| (s.height / 15) as f32).unwrap_or(114.0);
             (sheet_i, h, 30.0, h, white)
         }
         (NpcKind::RainbowSlime, _) => {
-            let h = entry_sheet(lookups, entry).map(|s| s.height as f32 / 4.0).unwrap_or(42.0);
+            let h = entry_sheet(lookups, entry).map(|s| (s.height / 4) as f32).unwrap_or(42.0);
             (sheet_i, h, 60.0, h, white)
         }
         (NpcKind::Eyezor | NpcKind::ZombieMushroom | NpcKind::ZombieMushroomHat, _) => {
-            let h = entry_sheet(lookups, entry).map(|s| s.height as f32 / 3.0).unwrap_or(40.0);
+            let h = entry_sheet(lookups, entry).map(|s| (s.height / 3) as f32).unwrap_or(40.0);
             (sheet_i, h, 18.0, h, white)
         }
         (NpcKind::Parrot, _) => {
-            let h = entry_sheet(lookups, entry).map(|s| s.height as f32 / 5.0).unwrap_or(32.0);
+            let h = entry_sheet(lookups, entry).map(|s| (s.height / 5) as f32).unwrap_or(32.0);
             (sheet_i, h, 32.0, h, white)
         }
         (NpcKind::Reaper, _) => {
-            let h = entry_sheet(lookups, entry).map(|s| s.height as f32 / 3.0).unwrap_or(44.0);
+            let h = entry_sheet(lookups, entry).map(|s| (s.height / 3) as f32).unwrap_or(44.0);
             (sheet_i, h, 24.0, h, white)
         }
         (NpcKind::FungoFish, _) => {
-            let h = entry_sheet(lookups, entry).map(|s| s.height as f32 / 4.0).unwrap_or(26.0);
+            let h = entry_sheet(lookups, entry).map(|s| (s.height / 4) as f32).unwrap_or(26.0);
             (sheet_i, h, 26.0, h, white)
         }
         (NpcKind::AnomuraFungus, _) => {
-            let h = entry_sheet(lookups, entry).map(|s| s.height as f32 / 5.0).unwrap_or(34.0);
+            let h = entry_sheet(lookups, entry).map(|s| (s.height / 5) as f32).unwrap_or(34.0);
             (sheet_i, h, 44.0, h, white)
         }
         (NpcKind::MushiLadybug, _) => {
-            let h = entry_sheet(lookups, entry).map(|s| s.height as f32 / 6.0).unwrap_or(24.0);
+            let h = entry_sheet(lookups, entry).map(|s| (s.height / 6) as f32).unwrap_or(24.0);
             (sheet_i, h, 30.0, h, white)
         }
         (NpcKind::IchorSticker, _) => {
-            let h = entry_sheet(lookups, entry).map(|s| s.height as f32 / 4.0).unwrap_or(56.0);
+            let h = entry_sheet(lookups, entry).map(|s| (s.height / 4) as f32).unwrap_or(56.0);
             (sheet_i, h, 28.0, h, white)
         }
         (NpcKind::RustyArmoredBonesAxe
@@ -3417,11 +3417,11 @@ fn portrait_data(
         | NpcKind::HellArmoredBonesSpikeShield
         | NpcKind::HellArmoredBonesMace
         | NpcKind::HellArmoredBonesSword, _) => {
-            let h = entry_sheet(lookups, entry).map(|s| s.height as f32 / 15.0).unwrap_or(40.0);
+            let h = entry_sheet(lookups, entry).map(|s| (s.height / 15) as f32).unwrap_or(40.0);
             (sheet_i, h, 18.0, h, white)
         }
         (NpcKind::BlueArmoredBonesNoPants, _) => {
-            let h = entry_sheet(lookups, entry).map(|s| s.height as f32 / 16.0).unwrap_or(40.0);
+            let h = entry_sheet(lookups, entry).map(|s| (s.height / 16) as f32).unwrap_or(40.0);
             (sheet_i, h, 18.0, h, white)
         }
         // W4-d42 - the roster's portraits rest the kinds' SetDefaults
@@ -3530,37 +3530,37 @@ fn portrait_data(
         // 14345`) over their own strip lengths (`Main.cs:67082`).
         (NpcKind::GoldBird, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 5.0)
+                .map(|s| (s.height / 5) as f32)
                 .unwrap_or(14.0);
             (sheet_i, h, 14.0, 14.0, white)
         }
         (NpcKind::GoldBunny, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 7.0)
+                .map(|s| (s.height / 7) as f32)
                 .unwrap_or(20.0);
             (sheet_i, h, 18.0, 20.0, white)
         }
         (NpcKind::GoldButterfly, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 3.0)
+                .map(|s| (s.height / 3) as f32)
                 .unwrap_or(10.0);
             (sheet_i, h, 10.0, 10.0, white)
         }
         (NpcKind::GoldFrog, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 13.0)
+                .map(|s| (s.height / 13) as f32)
                 .unwrap_or(10.0);
             (sheet_i, h, 12.0, 10.0, white)
         }
         (NpcKind::GoldGrasshopper, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 2.0)
+                .map(|s| (s.height / 2) as f32)
                 .unwrap_or(10.0);
             (sheet_i, h, 14.0, 10.0, white)
         }
         (NpcKind::GoldMouse, _) => {
             let h = entry_sheet(lookups, entry)
-                .map(|s| s.height as f32 / 6.0)
+                .map(|s| (s.height / 6) as f32)
                 .unwrap_or(12.0);
             (sheet_i, h, 14.0, 12.0, white)
         }
@@ -3578,16 +3578,16 @@ fn portrait_data(
         // W4-d125 — the Empress of Light (636, 2-row `Main.cs:67147`) and
         // the Prismatic Lacewing (661, 3-row `:67150`): SetFrameSize keeps
         // the sheet width and divides the height by the frame count
-        // (`NPC.cs:90780-90800`); the draw box is that frame.
+        // (`NPC.cs:66661-66669`); the draw box is that frame.
         (NpcKind::EmpressOfLight, _) => {
             let (w, h) = entry_sheet(lookups, entry)
-                .map(|s| (s.width as f32, s.height as f32 / 2.0))
+                .map(|s| (s.width as f32, (s.height / 2) as f32))
                 .unwrap_or((166.0, 176.0));
             (sheet_i, h, w, h, white)
         }
         (NpcKind::EmpressButterfly, _) => {
             let (w, h) = entry_sheet(lookups, entry)
-                .map(|s| (s.width as f32, s.height as f32 / 3.0))
+                .map(|s| (s.width as f32, (s.height / 3) as f32))
                 .unwrap_or((24.0, 24.0));
             (sheet_i, h, w, h, white)
         }
@@ -6133,20 +6133,31 @@ fn full_bestiary_lookups() -> Lookups {
     lk
 }
 
-/// `Utils.PrettifyPercentDisplay` (`Utils.cs:1105-1109`): the percent string
-/// with the trailing zeros trimmed — "14.29 %" → "14.29%", "100%" for the
-/// full rate, and the four-digit format under 0.1 %.
+/// `Utils.PrettifyPercentDisplay` (`Utils.cs:1105-1109`) for a drop-rate
+/// value: the C# call site picks `"P4"` under 0.1 % and the default `"P"`
+/// (two decimals) otherwise (`UIBestiaryInfoItemLine.cs:92-99`), and only
+/// the `dropRate == 1f` case bypasses the formatter for a literal "100%"
+/// (`:101-103`). The trailing zeros are trimmed.
 fn prettify_percent_display(rate: f32) -> String {
-    if rate >= 1.0 {
+    if rate == 1.0 {
         return "100%".to_string();
     }
     if rate < 0.001 {
-        // The C#'s "P4" format (`:93-96`).
         let s = format!("{:.4}%", rate * 100.0);
         return trim_percent(&s);
     }
     let s = format!("{:.2}%", rate * 100.0);
     trim_percent(&s)
+}
+
+/// `Utils.PrettifyPercentDisplay(report.CompletionPercent, "P2")`
+/// (`UIBestiaryTest.cs:190-196`): the completion share is ALWAYS formatted
+/// with the two-decimal `"P2"` spec — the drop-rate `"P4"` sub-0.1 %
+/// branch (`UIBestiaryInfoItemLine.cs:92-96`) never applies here, even
+/// though the current 546-entry roster's smallest step (0.183 %) keeps the
+/// difference latent.
+fn prettify_completion_percent(fraction: f32) -> String {
+    trim_percent(&format!("{:.2}%", fraction * 100.0))
 }
 
 /// The trailing-zero trim of `PrettifyPercentDisplay`: `TrimEnd('0', '%', ' ')`
@@ -6279,7 +6290,7 @@ fn stat_row(
     /// row height over the verbatim `Main.npcFrameCount` value — the
     /// real-dims strips (`tools/_d38_dims.json`, the `d38_sheet_tests`
     /// STRIPS table). The 286 row is the INTEGER division 170/3 = 56 (the
-    /// 2 px tail dropped, `NPC.SetFrameSize` `NPC.cs:90780-90800`).
+    /// 2 px tail dropped, `NPC.SetFrameSize` `NPC.cs:66661-66669`).
     /// The Pumpking Blade (328) is Hide=true and has no database row, so it
     /// has no portrait either — its row is culled with the hidden kinds.
     #[test]
