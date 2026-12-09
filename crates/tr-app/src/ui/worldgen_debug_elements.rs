@@ -349,6 +349,221 @@ pub fn pass_description(s: &PassState, can_submit_actions: bool, shift_held: boo
     text + "Alt click to toggle highlight\n" // `:654`
 }
 
+// --- GenPassElement snapshot button + ctor state machine ----------------------
+
+/// The slice of `WorldGenSnapshot` the element reads (`:261`): `Some` is
+/// `Controller.GetSnapshot(pass) != null`; `Outdated` drives the icon tint and
+/// the long title (`:659-661`, `:501`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SnapshotState {
+    /// `WorldGenSnapshot.Outdated` (`:659`, `:501`).
+    pub outdated: bool,
+}
+
+/// `GetSnapshotButtonTitle` (`:657-672`): an outdated snapshot gets the long
+/// comparison warning, any other snapshot "Reset to snapshot", and with no
+/// snapshot "Take snapshot" only when this pass was the last completed one;
+/// otherwise `None` (the C# returns null, so the tooltip has no title).
+pub fn snapshot_button_title(
+    snapshot: Option<SnapshotState>,
+    last_completed_pass: bool,
+) -> Option<String> {
+    match snapshot {
+        Some(s) if s.outdated => Some(
+            "Snapshot is outdated and will only be used for comparison when the pass is run again"
+                .to_string(),
+        ),
+        Some(_) => Some("Reset to snapshot".to_string()),
+        None if last_completed_pass => Some("Take snapshot".to_string()),
+        None => None,
+    }
+}
+
+/// `GetSnapshotButtonDescription` (`:674-690`): with a snapshot, the load and
+/// delete lines plus the orange pause line when actions cannot be submitted
+/// (`CanSubmitActions == false`); without one, the take line only on the
+/// last-completed pass; otherwise `None`.
+pub fn snapshot_button_description(
+    snapshot: Option<SnapshotState>,
+    last_completed_pass: bool,
+    can_submit_actions: bool,
+) -> Option<String> {
+    if snapshot.is_some() {
+        let mut text = "Left click to load snapshot\nRight click to delete snapshot\n".to_string();
+        if !can_submit_actions {
+            text += "[c/FFA500:Must be paused to load a snapshot]"; // `:681`
+        }
+        return Some(text);
+    }
+    if last_completed_pass {
+        return Some("Left click to take snapshot\n".to_string()); // `:687`
+    }
+    None
+}
+
+/// The snapshot icon's `OnUpdate` icon arm (`:490-499`): a live snapshot shows
+/// `Camera_4`, no snapshot on the last-completed pass shows `Camera_7`, and
+/// otherwise the icon is left as it was (`None`).
+pub fn snapshot_button_icon(
+    snapshot: Option<SnapshotState>,
+    last_completed_pass: bool,
+) -> Option<&'static str> {
+    if snapshot.is_some() {
+        Some("Images/UI/Camera_4")
+    } else if last_completed_pass {
+        Some("Images/UI/Camera_7")
+    } else {
+        None
+    }
+}
+
+/// The snapshot button's `SetButtonState` gate (`:500`): `Enabled` iff the pass
+/// is enabled and either a snapshot exists or this was the last completed pass
+/// with no pass running and the generator paused; otherwise `NotVisible`.
+pub fn snapshot_button_enabled(
+    pass_enabled: bool,
+    snapshot: Option<SnapshotState>,
+    last_completed_pass: bool,
+    current_pass_active: bool,
+    paused: bool,
+) -> bool {
+    pass_enabled && (snapshot.is_some() || (last_completed_pass && !current_pass_active && paused))
+}
+
+/// The snapshot icon tint (`:501-508`): `Color.PaleVioletRed` while the
+/// snapshot is outdated, `Color.White` otherwise.
+pub fn snapshot_icon_color(snapshot: Option<SnapshotState>) -> [u8; 4] {
+    if snapshot.is_some_and(|s| s.outdated) {
+        [219, 112, 147, 255] // Color.PaleVioletRed
+    } else {
+        [255, 255, 255, 255] // Color.White
+    }
+}
+
+/// The snapshot icon's left click (`:476-489`): Alt is inert; with no snapshot
+/// it creates one; a non-outdated snapshot resets to it; an outdated snapshot
+/// does nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SnapshotLeftClick {
+    Ignore,
+    Create,
+    Reset,
+}
+
+pub fn snapshot_left_click(
+    snapshot: Option<SnapshotState>,
+    alt_pressed: bool,
+) -> SnapshotLeftClick {
+    if alt_pressed {
+        return SnapshotLeftClick::Ignore;
+    }
+    match snapshot {
+        None => SnapshotLeftClick::Create,
+        Some(s) if s.outdated => SnapshotLeftClick::Ignore,
+        Some(_) => SnapshotLeftClick::Reset,
+    }
+}
+
+/// The snapshot icon's right click (`:510-518`): with a snapshot it deletes it,
+/// clears the UI pointers and sets `SuppressPassRightClick`; returns whether
+/// that path ran (the caller performs the delete + pointer clear).
+pub fn snapshot_right_click(snapshot: Option<SnapshotState>) -> bool {
+    snapshot.is_some()
+}
+
+/// `Enable` (`:692-702`): guarded by `!HasCompleted` inside
+/// `Utils.TryOperateInLock`, then `Pass.Enable()` + `ForceUpdateProgress()`.
+/// Returns whether the guard let the state change through; the caller runs the
+/// progress refresh (the controller is the screen's seam).
+pub fn enable_pass(s: &mut PassState) -> bool {
+    if s.completed {
+        return false; // `:696`
+    }
+    s.enabled = true; // `:698`
+    true
+}
+
+/// `Disable` (`:704-715`): the same lock/`!HasCompleted` guard, then
+/// `Pass.Disable()` + `ForceUpdateProgress()` + `Controller.DeleteSnapshot`
+/// (`:710-712`). Returns whether it acted; the caller also drops the pass's
+/// snapshot state (the element does not own it).
+pub fn disable_pass(s: &mut PassState) -> bool {
+    if s.completed {
+        return false; // `:708`
+    }
+    s.enabled = false; // `:710`
+    true
+}
+
+/// `ToggleHighlight` (`:717-728`): flips the pass name in
+/// `Config.HighlightedPassNames` and saves the config. Returns the new bit;
+/// the caller persists the config (the element does not own the name set).
+pub fn toggle_highlight(s: &mut PassState) -> bool {
+    s.highlighted = !s.highlighted;
+    s.highlighted
+}
+
+/// The pass row's left-click dispatch (`:520-542`): only the element itself
+/// (not a bubbling child) and not while space is held; Alt toggles the
+/// highlight (then re-applies the hover colours), a disabled pass enables via
+/// the range-click event, and an enabled pass runs to the end of the pass with
+/// `ignoreSnapshots = !PressingShift()`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PassLeftClick {
+    /// `evt.Target != this` or `spaceWasPressed` (`:522`).
+    Ignore,
+    /// Alt held: `ToggleHighlight` + `SetColorsToHovered()` (`:524-528`).
+    ToggleHighlight,
+    /// Disabled: `RangePassClickEvent(x => x.Enable())` (`:529-536`).
+    Enable,
+    /// Enabled: `Controller.TryRunToEndOfPass(pass, !shift)` (`:537-540`).
+    RunToEnd { ignore_snapshots: bool },
+}
+
+pub fn pass_left_click(
+    s: &PassState,
+    target_is_self: bool,
+    space_pressed: bool,
+    alt_pressed: bool,
+    shift_pressed: bool,
+) -> PassLeftClick {
+    if !target_is_self || space_pressed {
+        return PassLeftClick::Ignore;
+    }
+    if alt_pressed {
+        return PassLeftClick::ToggleHighlight;
+    }
+    if !s.enabled {
+        return PassLeftClick::Enable;
+    }
+    PassLeftClick::RunToEnd {
+        ignore_snapshots: !shift_pressed,
+    }
+}
+
+/// The pass row's right-click dispatch (`:543-557`): a right-click following
+/// the snapshot icon's delete only clears `SuppressPassRightClick`; otherwise
+/// an enabled pass is disabled through the range-click event.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PassRightClick {
+    /// `SuppressPassRightClick` was set: clear it and act no further (`:545-548`).
+    ConsumeSuppress,
+    /// Enabled pass: `RangePassClickEvent(x => x.Disable())` (`:549-555`).
+    Disable,
+    /// Disabled pass: nothing (`:549` fails).
+    Ignore,
+}
+
+pub fn pass_right_click(s: &PassState, suppress: bool) -> PassRightClick {
+    if suppress {
+        PassRightClick::ConsumeSuppress
+    } else if s.enabled {
+        PassRightClick::Disable
+    } else {
+        PassRightClick::Ignore
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
