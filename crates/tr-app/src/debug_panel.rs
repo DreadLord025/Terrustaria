@@ -207,10 +207,19 @@ fn row_y(list: [f32; 4], tab: Tab, row: usize) -> f32 {
     list[1] + row as f32 * ROW_H + bands as f32 * HEADER_H
 }
 
-/// The scroll offset in px of the first visible row (the bands scrolled past
-/// are consumed, so the first visible row sits on the viewport's top edge).
+/// The scroll offset in px of the first visible row.
+///
+/// Bands scrolled past are consumed, so the first visible row normally sits on
+/// the viewport's top edge. When that row *starts* a category band, the band is
+/// drawn in the `HEADER_H` slot directly above it, so the offset keeps that
+/// band on screen (otherwise the row-0 band sits above the viewport and the
+/// "ITEMS"/"NPCS"/… label never renders).
 fn scroll_offset(list: [f32; 4], tab: Tab, scroll_row: usize) -> f32 {
-    row_y(list, tab, scroll_row) - list[1]
+    let starts_band = header_rows(tab)
+        .iter()
+        .any(|(first, _)| *first == scroll_row);
+    let band_slot = if starts_band { HEADER_H } else { 0.0 };
+    row_y(list, tab, scroll_row) - list[1] - band_slot
 }
 
 /// Map a viewport y back to the row under it (`None` on a band or past the
@@ -230,7 +239,7 @@ fn row_at(list: [f32; 4], tab: Tab, first: usize, total: usize, mouse_y: f32) ->
 }
 
 /// Keep the panel fully on screen (`Main.screenWidth/Height`). The default
-/// position (900, 60) would run 420 px off a 1280-wide surface.
+/// position (900, 60) would run 40 px off a 1280-wide surface (`900 + PW`).
 pub fn clamp_pos(pos: Vec2, screen: Vec2) -> Vec2 {
     Vec2::new(
         pos.x.clamp(0.0, (screen.x - PW).max(0.0)),
@@ -238,9 +247,11 @@ pub fn clamp_pos(pos: Vec2, screen: Vec2) -> Vec2 {
     )
 }
 
-/// `Utils.TrimUserString`-style fit: the string, or a ".."-terminated prefix
-/// that measures inside `max_w` (`DrawBorderStringMeasured`'s
-/// `maxCharactersDisplayed` arm, `Utils.cs:2500-2503`).
+/// Pixel-measured fit: the string, or the longest ".."-terminated prefix
+/// whose measured width fits `max_w`. This is the port's trim for the
+/// `DrawBorderStringMeasured` `maxCharactersDisplayed` arm (`Utils.cs:2500-2503`);
+/// `Utils.TrimUserString` (`Utils.cs:2839-2850`) is a character-count
+/// `Substring` with no ellipsis, not this helper.
 fn fit(r: &SpriteRenderer, l: &Lookups, text: &str, max_w: f32, scale: f32) -> String {
     use crate::ui::text::hud_text_width;
     if hud_text_width(r, l, text, scale) <= max_w {
@@ -296,10 +307,30 @@ fn icon_frame(sheet_name: &str) -> (f32, f32) {
 /// Draws the item/NPC icon from the atlas (the 18x18 thumbnail). The panel
 /// lives in interface space, so the quad goes into the UI batch like `fill`.
 fn icon(r: &mut SpriteRenderer, sheet_name: &str, x: f32, y: f32, size: f32) {
-    let (fw, fh) = icon_frame(sheet_name);
+    let (fw, fh) = sample_frame(r, sheet_name);
     if let Some(uv) = r.uv(sheet_name, 0.0, 0.0, fw, fh) {
         r.push_ui_sprite([x, y], [size, size], uv, [1.0; 4]);
     }
+}
+
+/// The source rect size to sample for an icon.
+///
+/// `Item_<id>` sheets are the item's native texture (a single frame such as
+/// 16x18 for `Mushroom` or 24x28 for a weapon). The old fixed 100x100 crop
+/// read past such a sheet into its atlas neighbours, so an item samples its
+/// packed native size. NPC sheets keep the legacy 100x100 thumbnail (the
+/// cultist strip keeps its 46x64 frame) because those sheets hold many frames.
+fn sample_frame(r: &SpriteRenderer, sheet_name: &str) -> (f32, f32) {
+    if sheet_name.starts_with("Item_") {
+        if let Some(rect) = r.sheets.get(sheet_name) {
+            let aw = r.atlas_size.0 as f32;
+            let ah = r.atlas_size.1 as f32;
+            let w = ((rect[2] - rect[0]) * aw).max(1.0);
+            let h = ((rect[3] - rect[1]) * ah).max(1.0);
+            return (w, h);
+        }
+    }
+    icon_frame(sheet_name)
 }
 
 // ---- The draw ----
@@ -320,7 +351,7 @@ pub fn draw(
         return;
     }
     // Keep the workbench on screen: the default (900, 60) would put its right
-    // edge 100 px past a 1280-wide surface.
+    // edge 40 px past a 1280-wide surface (`900 + PW`).
     let l = Layout::new(clamp_pos(panel.pos, screen));
     // The solid backplate first (the nine-slice is absent from the packed
     // atlas, so the old `draw_inv_bg`-only path left the panel transparent),
@@ -344,15 +375,17 @@ pub fn draw(
         C,
     );
     let total = row_count(panel, panel.tab);
+    // `1/0` reads as "row 1 of nothing": an empty list is `0/0`, and a scroll
+    // past the end clamps the numerator to the last row.
+    let row_no = if total == 0 {
+        0
+    } else {
+        (panel.scroll_row() + 1).min(total)
+    };
     let status = fit(
         r,
         lookups,
-        &format!(
-            "{}  {}/{}",
-            tab_label(panel.tab),
-            panel.scroll_row() + 1,
-            total
-        ),
+        &format!("{}  {}/{}", tab_label(panel.tab), row_no, total),
         150.0,
         0.6,
     );
@@ -609,11 +642,11 @@ fn world_rows(
             format!("Pause World: {}", if stepper_paused { "ON" } else { "OFF" }),
             if stepper_paused { R } else { G },
         ),
-        // S1-E-34 — the debug god-mode toggle. It writes the SAME flag the
-        // journey god-mode power sets (`Player.creative_god_mode`, the
-        // `Player.Hurt` arm `Player.cs:38203-38206`), so `hurt_inner`'s
-        // first gate already swallows every hit; nothing new is needed on the
-        // damage path.
+        // S1-E-34 — the debug god-mode toggle. It rides a *separate* field
+        // (`Player.debug_god_mode`); the player tick ORs it into
+        // `creative_god_mode`, so the Journey power's own flag is never
+        // clobbered and `hurt_inner`'s first gate (`Player.cs:38203-38206`)
+        // still swallows every hit.
         (
             format!("God Mode: {}", if god_mode { "ON" } else { "OFF" }),
             if god_mode { R } else { G },
@@ -712,7 +745,14 @@ pub(crate) fn apply(app: &mut App, event: Event) {
                     .copied()
                     .collect();
                 if let Some((kind, _, _)) = entries.get(row) {
-                    spawn_npc(app, *kind);
+                    // Deerclops is also a Bosses row; the NPC copy routes
+                    // through the boss spawn so the `SpawnOnPlayer` gates and
+                    // the `SpawnBoss` stamp apply instead of `_ => None`.
+                    if *kind == NpcKind::Deerclops {
+                        spawn_boss(app, *kind);
+                    } else {
+                        spawn_npc(app, *kind);
+                    }
                 }
             }
             Tab::Bosses => {
@@ -883,10 +923,12 @@ pub fn handle_scroll(app: &mut App, delta: f32) -> bool {
     }
     let max = total.saturating_sub(visible) as f32;
     let next = (app.debug_panel.scroll - delta * 3.0).clamp(0.0, max);
-    if next == app.debug_panel.scroll {
-        return false;
+    // Consume the notch even at either end of the list: the caller only
+    // reaches here with the pointer over the open panel, so the wheel must not
+    // fall through to the hotbar's selection cycle.
+    if next != app.debug_panel.scroll {
+        app.debug_panel.scroll = next;
     }
-    app.debug_panel.scroll = next;
     true
 }
 
@@ -940,6 +982,23 @@ fn spawn_npc(app: &mut App, kind: NpcKind) {
         }
         NpcKind::GoblinTinkerer => Npc::spawn_town(&app.world, x, kind),
         NpcKind::BoundGoblin => Npc::spawn_caster(&app.world, x, y, kind),
+        // The town rows (the `SpawnTownNPC` contract, `WorldGen.cs:5429-5500`):
+        // `spawn_town` reuses the Guide ctor and stamps the requested kind's
+        // HP/size, so every town NPC the tab lists can actually spawn.
+        NpcKind::TravellingMerchant
+        | NpcKind::Angler
+        | NpcKind::SleepingAngler
+        | NpcKind::Wizard
+        | NpcKind::BoundWizard
+        | NpcKind::Mechanic
+        | NpcKind::BoundMechanic
+        | NpcKind::Stylist
+        | NpcKind::WebbedStylist
+        | NpcKind::TaxCollector
+        | NpcKind::Golfer
+        | NpcKind::SleepingGolfer
+        | NpcKind::Zoologist
+        | NpcKind::Princess => Npc::spawn_town(&app.world, x, kind),
         _ => None,
     };
     if let Some(n) = npc {
@@ -964,6 +1023,13 @@ fn spawn_boss(app: &mut App, kind: NpcKind) {
         .unwrap_or(60);
     let x_px = x as f32 * TILE_PX;
     let y_px = y as f32 * TILE_PX;
+    // `NPC.SpawnOnPlayer`'s uniqueness gates (`NPC.cs:80477-80487`,
+    // `:80556-80557`): 245 refuses while a Golem lives, 262 while a Plantera
+    // lives, and 398 spawns only when no Moon Lord core exists.
+    let npc_type = kind.cs_id() as i32;
+    if matches!(npc_type, 245 | 262 | 398) && app.npcs.iter().any(|n| n.kind == kind && n.hp > 0) {
+        return;
+    }
     let mut spawned: Vec<Npc> = Vec::new();
     match kind {
         NpcKind::KingSlime => {
@@ -1004,26 +1070,14 @@ fn spawn_boss(app: &mut App, kind: NpcKind) {
             spawned.push(h);
         }
         NpcKind::Golem => {
-            // The 4-piece set (`AI_045`'s init shape): the body at the spawn
-            // point, the head locked above, the fists flanking.
+            // `SpawnOnPlayer(plr, 245)` creates only the BODY; `AI_045_Golem`
+            // spawns the head and both fists itself on its first tick
+            // (`NPC.cs:19517-19525`; the port's `wants_sphere` pushes in
+            // `npc.rs`). Hand-building the parts here duplicated every one of
+            // them — two heads and four fists after one tick.
             let mut body = Npc::new(NpcKind::Golem, x_px, y_px, 1, 0.0);
             body.hp = body.max_hp;
-            let mut head = Npc::new(
-                NpcKind::GolemHead,
-                x_px + (140.0 - 70.0) * 0.5,
-                y_px - 70.0,
-                1,
-                0.0,
-            );
-            head.hp = head.max_hp;
-            let mut fl = Npc::new(NpcKind::GolemFistLeft, x_px - 80.0, y_px + 40.0, 1, 0.0);
-            fl.hp = fl.max_hp;
-            let mut fr = Npc::new(NpcKind::GolemFistRight, x_px + 180.0, y_px + 40.0, 1, 0.0);
-            fr.hp = fr.max_hp;
             spawned.push(body);
-            spawned.push(head);
-            spawned.push(fl);
-            spawned.push(fr);
         }
         _ => {
             // Every other row (the progression bosses, the event and invasion
@@ -1035,6 +1089,12 @@ fn spawn_boss(app: &mut App, kind: NpcKind) {
             b.hp = b.max_hp;
             spawned.push(b);
         }
+    }
+    // `NPC.SpawnBoss`'s stamp (`NPC.cs:80661-80714`): `timeLeft *= 20` plus
+    // the `Announcement.HasAwoken` broadcast (the type-50 King Slime arm
+    // included). The root is `spawned[0]`; AI-spawned parts inherit nothing.
+    if let Some(root) = spawned.first_mut() {
+        crate::spawner::stamp_boss_spawn(root, &mut app.chat, npc_type);
     }
     app.npcs.extend(spawned);
 }
@@ -1048,8 +1108,13 @@ fn world_click(app: &mut App, row: usize) {
             crate::world_sim::growth::start_hardmode(app);
         }
         1 => {
-            app.world.day_time = !app.world.day_time;
-            app.world.time = 0.0;
+            // `Main.SkipToTime` (`Main.cs:65178-65199`): flipping the day flag
+            // must run the boundary half (`UpdateTime_StartDay`/
+            // `UpdateTime_StartNight`) — the event rolls, dawn clears and
+            // broadcasts — so the toggle rides the same entry point the
+            // Journey time powers use (`CreativePowers.cs:775/798/821/844`).
+            let day = !app.world.day_time;
+            crate::world_sim::clock::skip_to_time(app, day, 0.0);
         }
         2 => {
             // The blood-moon hit body (`Main.cs:65344-65346`) — the same
@@ -1068,20 +1133,20 @@ fn world_click(app: &mut App, row: usize) {
             }
         }
         3 => {
-            app.world.day_time = true;
-            app.world.time = 0.0;
+            // `CreativePowers.SetDawn` — `Main.SkipToTime(0, true)`.
+            crate::world_sim::clock::skip_to_time(app, true, 0.0);
         }
         4 => {
-            app.world.day_time = false;
-            app.world.time = 0.0;
+            // `CreativePowers.SetDusk` — `Main.SkipToTime(0, false)`.
+            crate::world_sim::clock::skip_to_time(app, false, 0.0);
         }
         5 => {
-            app.world.day_time = true;
-            app.world.time = 27000.0;
+            // `CreativePowers.SetNoon` — `Main.SkipToTime(27000, true)`.
+            crate::world_sim::clock::skip_to_time(app, true, 27000.0);
         }
         6 => {
-            app.world.day_time = false;
-            app.world.time = 16200.0;
+            // `CreativePowers.SetMidnight` — `Main.SkipToTime(16200, false)`.
+            crate::world_sim::clock::skip_to_time(app, false, 16200.0);
         }
         7 => {
             // `Main.StartInvasion(1)` (`Main.cs:64435-64486`) through the
@@ -1119,8 +1184,12 @@ fn world_click(app: &mut App, row: usize) {
             }
         }
         9 => {
+            // "Kill All NPCs" kills every live body, worm heads included: the
+            // old `!is_worm_head()` skip left Eater of Worlds / Devourer /
+            // Giant Worm heads (and their segments) alive while the label
+            // promised a wipe.
             for n in app.npcs.iter_mut() {
-                if n.hp > 0 && !n.kind.is_worm_head() {
+                if n.hp > 0 {
                     n.hp = 0;
                 }
             }
@@ -1175,8 +1244,8 @@ fn world_click(app: &mut App, row: usize) {
             // S1-E-35 — `Main.StartRain` (`Main.cs:64659-64727`) /
             // `Main.StopRain` (`:64644-64658`): the vanilla entry points, so
             // the duration/strength ladders and their Rain-stream rolls run
-            // exactly like a natural start (`rain.start_rain`), and the stop
-            // clears `rainTime`/`maxRaining` for the visual ramp to decay.
+            // exactly like a natural start, and the stop clears
+            // `rainTime`/`maxRaining` for the visual ramp to decay.
             // `remixWorld` and `GetPlayerWithHighestLuck().luck` are the same
             // inputs `update_world_tick` passes (`weather.rs:178-187`).
             if app.rain.is_raining() {
@@ -1184,8 +1253,18 @@ fn world_click(app: &mut App, row: usize) {
             } else {
                 let remix_world = app.wind.remix_world;
                 let player_luck = app.player.as_ref().map(|p| p.luck()).unwrap_or(0.0);
-                app.rain
-                    .start_rain(&mut app.world, remix_world, player_luck);
+                // The live `ChangeRain` tail inputs `Main.cloudBGActive` /
+                // `Main.numClouds` (`:64730`), not the parameterised power
+                // path's pinned stand-ins.
+                let cloud_bg_active = app.cloud_field.cloud_bg_active;
+                let num_clouds = app.cloud_field.num_clouds;
+                app.rain.start_rain_live(
+                    &mut app.world,
+                    remix_world,
+                    player_luck,
+                    cloud_bg_active,
+                    num_clouds,
+                );
             }
         }
         15 => {
