@@ -613,6 +613,14 @@ pub fn talk_to_npc(app: &mut App, prev_place_down: bool) -> Option<String> {
         angler_quests_finished: angler_quests,
         golfer_score,
     };
+    // `NPC.cs:93772-93773`: the head of every `GetChat` (after the
+    // `nextDialogue` early return) clears the Joja-cola / Dryad re-roll
+    // latches, so a reroll (the mood tick) does not keep the stale bit. The
+    // close handler also clears them (`:371`), but the C# resets on every
+    // call.
+    if !app.npcs[i].next_dialogue {
+        crate::dryad_stardew::reset_joja_latches(app);
+    }
     let text = crate::npc_chat::get_chat(&app.npcs[i], &mut ctx);
     // The pending row clears at talk — the C# leaves `nextDialogue` set
     // until the next `CheckDialogue` tick clears it (the condition fell);
