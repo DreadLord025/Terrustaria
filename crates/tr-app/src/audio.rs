@@ -1,4 +1,4 @@
-﻿//! Audio: original PCM SFX via `SoundEffectReader`, MS-ADPCM music from XACT banks.
+//! Audio: original PCM SFX via `SoundEffectReader`, MS-ADPCM music from XACT banks.
 //!
 //! The music engine mirrors `Main.UpdateAudio` + `LegacyAudioSystem.UpdateCommonTrack`
 //! (`Main.cs:11017`, `LegacyAudioSystem.cs:292`): a per-track `musicFade` ramp of
@@ -50,7 +50,6 @@ const SFX_CUES: &[(&str, u32)] = &[
     ("Item_177", 2),
     // W4-e19 — the shimmer transmute cue (`WorldItem.ShimmerEffect`,
     // `WorldItem.cs:1668`: `SoundID.Item176 = (2, 176)`, `SoundID.cs:1560`).
-    ("Item_176", 2),
     ("NPC_Hit_25", 3),
     ("Item_1", 2),
     // S1-E-21f — the coin-pickup chime family (`SoundCoin[5]`,
@@ -87,9 +86,6 @@ const SFX_CUES: &[(&str, u32)] = &[
     // `LegacySoundPlayer.cs:50`/:198-200): case 20 (`:911-923`) picks
     // `Female_Hit_<Next(3)>` — the `voiceOverride 2` / `voiceVariant 2`
     // arms (`Player.cs:38587`/:38707).
-    ("Female_Hit_0", 20),
-    ("Female_Hit_1", 20),
-    ("Female_Hit_2", 20),
     // W4-e10 — the hurt voice's mount/armor int arms (`Player.cs:38655-
     // :38691`): `PlaySound(3, vector, 6/47/5/2)` (the Unicorn 52, the
     // Velociraptor 54, the Basilisk 61, the werewolf, the Necro set) and
@@ -113,7 +109,6 @@ const SFX_CUES: &[(&str, u32)] = &[
     // The NPC hit family (the C#'s sound id 3, `LegacySoundPlayer.cs:646`):
     // the per-kind hit cues (`NPC.HitSound`, `NPC.cs:6475`) — the Skeletron's
     // "NPC_Hit_2", the skeleton's, the bosses' rows.
-    ("NPC_Hit_1", 3),
     ("NPC_Hit_2", 3),
     ("NPC_Hit_3", 3),
     ("NPC_Hit_4", 3),
@@ -173,7 +168,6 @@ const SFX_CUES: &[(&str, u32)] = &[
     // NPCHit31 (`:9674`) — the `Sounds/NPC_Hit_*.xnb` assets ship; the bank close.
     ("NPC_Hit_28", 3),
     ("NPC_Hit_31", 3),
-
     // W4-d23 — the Flying Snake's hit cue (`NPC.cs:11920`'s NPCHit23):
     // the S1-E-21 wave-C bank-gap close.
     ("NPC_Hit_23", 3),
@@ -198,7 +192,6 @@ const SFX_CUES: &[(&str, u32)] = &[
     ("NPC_Hit_29", 3),
     // The Force Bubble's hit cue (`NPC.cs:13889`'s `NPCHit43`) and the
     // Tesla Turret's (`NPC.cs:13930`'s `NPCHit53`, S1-F-13d).
-    ("NPC_Hit_43", 3),
     ("NPC_Hit_53", 3),
     ("NPC_Hit_51", 3),
     ("NPC_Hit_55", 3),
@@ -209,11 +202,8 @@ const SFX_CUES: &[(&str, u32)] = &[
     // (black recluse wall), NPCHit45 (mushi ladybug), NPCHit46 (parrot),
     // NPCHit49 (reaper). The `Sounds/NPC_Hit_*.xnb` assets ship with the
     // content; S1-E-21 wave C's bank-gap close.
-    ("NPC_Hit_5", 3),
     ("NPC_Hit_13", 3),
     ("NPC_Hit_20", 3),
-    ("NPC_Hit_23", 3),
-    ("NPC_Hit_29", 3),
     ("NPC_Hit_45", 3),
     ("NPC_Hit_46", 3),
     ("NPC_Hit_49", 3),
@@ -232,7 +222,6 @@ const SFX_CUES: &[(&str, u32)] = &[
     // assets ship with the content; the S1-E-21 bank-gap close).
     ("NPC_Hit_34", 3),
     ("NPC_Hit_35", 3),
-    ("NPC_Hit_47", 3),
     ("NPC_Hit_52", 3),
     ("NPC_Killed_37", 4),
     ("NPC_Killed_38", 4),
@@ -255,33 +244,23 @@ const SFX_CUES: &[(&str, u32)] = &[
     // jellies' NPCHit25 (`:9591`/`:9605`) is already above; the weapons'/
     // Mimic's NPCHit4 (`:9887`/`:9900`/`:9913`) and the Spike Ball's
     // NPCHit1 (`:9689`) are in the wave-A bank.
-    ("NPC_Hit_5", 3),
-    ("NPC_Hit_28", 3),
-    ("NPC_Hit_31", 3),
     ("NPC_Hit_54", 3),
     // W4-g8 lane 1 batch 2 — the WallCreeper's NPCHit29 (`NPC.cs:11067`/
     // `:11082`) and the Derpling's NPCHit22 (`:11247`).
-    ("NPC_Hit_29", 3),
     ("NPC_Hit_22", 3),
     // W4-g8 lane 1 batch 3 — the FlyingSnake's NPCHit23 (`NPC.cs:11920`).
-    ("NPC_Hit_23", 3),
     // W4-f42 — the sandstorm debris + desert family's cues (the S1-E-21
     // wave C bank-gap close): the Vulture's NPCHit28 (`NPC.cs:9563`), the
     // Antlion/WalkingAntlion's NPCHit31 (`:9674`/`:14862`), the
     // FlyingAntlion's NPCHit32 (`:14877`); the deaths NPCDeath31/34/35
     // (`:9564`/`:9675`+`:14863`/`:14878`). The Tumbleweed's Hit11/Death15
     // and the mummies' Hit1/Death6 are already above.
-    ("NPC_Hit_28", 3),
-    ("NPC_Hit_31", 3),
-    ("NPC_Hit_32", 3),
     ("NPC_Killed_31", 4),
     ("NPC_Killed_34", 4),
     ("NPC_Killed_35", 4),
     // W4-d9 wiring (d40 rows): the Phantasm Dragon's NPCHit56/NPCDeath60
     // (`NPC.cs:14425-14426`) — the `Sounds/NPC_*.xnb` assets ship with the
     // content; the S1-E-21 bank-gap close.
-    ("NPC_Hit_56", 3),
-    ("NPC_Killed_60", 4),
     // W4-d41 — the cavern crawdads' NPCHit33 (`NPC.cs:14674`) and the
     // shellies' NPCHit38 (`:14686`) — the bank-gap close.
     ("NPC_Hit_33", 3),
@@ -290,19 +269,15 @@ const SFX_CUES: &[(&str, u32)] = &[
     ("NPC_Hit_50", 3),
     // W4-d41 — the antlion charger's NPCHit31 (`NPC.cs:14836`) and the
     // swarmer's NPCHit32 (`:14850`).
-    ("NPC_Hit_31", 3),
-    ("NPC_Hit_32", 3),
     // W4-d41 — the desert ghouls' NPCHit37 (`NPC.cs:14890`).
     ("NPC_Hit_37", 3),
     // W4-d41 — the sand poachers' NPCHit13 (`NPC.cs:14941`).
-    ("NPC_Hit_13", 3),
     // W4-d36 census batch 0 - the tortoises' NPCHit24 (`NPC.cs:10939`/
     // `:10954`); the `Sounds/NPC_Hit_24.xnb` asset ships with the content.
     ("NPC_Hit_24", 3),
     // W4-d36 E4 batch 2 — the Black Recluse's NPCHit29 (`NPC.cs:11038`,
     // the spider cue); the `Sounds/NPC_Hit_29.xnb` asset ships with the
     // content.
-    ("NPC_Hit_29", 3),
     // W4-d36 E4 batch 3 — the pigron trio's NPCHit27 (`NPC.cs:11136`/
     // `:11149`/`:11287`, the pig cue); the `Sounds/NPC_Hit_27.xnb` asset
     // ships with the content.
@@ -349,15 +324,11 @@ const SFX_CUES: &[(&str, u32)] = &[
     // S1-D-3z — the Blood Zombie's death cue (`NPC.cs:14614`'s NPCDeath21).
     ("NPC_Killed_21", 4),
     // W4-d42 - the roster's death cue (`SoundID.NPCDeath35`).
-    ("NPC_Killed_35", 4),
     ("NPC_Killed_22", 4),
     ("NPC_Killed_24", 4),
     // W4-d34 kinds 1-70: the jellyfish pair's NPCDeath28 (`NPC.cs:9592`/`:9606`),
     // the Vulture's NPCDeath31 (`:9564`), the Antlion's NPCDeath34 (`:9675`).
     ("NPC_Killed_28", 4),
-    ("NPC_Killed_31", 4),
-    ("NPC_Killed_34", 4),
-
     // W4-d23 — the Flying Snake's death cue (`NPC.cs:11922`'s NPCDeath26).
     ("NPC_Killed_26", 4),
     // W4-d36 census batch 0 - the tortoises' NPCDeath27 (`NPC.cs:10941`/
@@ -383,13 +354,11 @@ const SFX_CUES: &[(&str, u32)] = &[
     // landed with W4-d37 (the ice golem/beetles rows); dedupe keeps those.
     // W4-d35 (B): the 79/80/82/83/84 hit/death cues (the Sounds/NPC_*.xnb
     // assets ship; the S1-E-21 wave-C bank-gap close).
-    ("NPC_Hit_54", 3),
     ("NPC_Killed_52", 4),
     // W4-d35 (E): the 103 GreenJellyfish NPCDeath28 already landed with
     // W4-d34 (the BlueJellyfish row); dedupe keeps that row.
     // W4-d35 (F): the 110/112/116/120/121 hit/death cues (the Sounds/NPC_*.xnb
     // assets ship; the S1-E-21 wave-C bank-gap close).
-    ("NPC_Killed_9", 4),
     ("NPC_Killed_33", 4),
     ("NPC_Killed_39", 4),
     ("NPC_Killed_45", 4),
@@ -404,16 +373,13 @@ const SFX_CUES: &[(&str, u32)] = &[
     // stone-gaze cry (`NPC.cs:56403`, `PlaySound(4, pos, 17)` int
     // overload) and the balloon pops' `NPCDeath63` (`NPC.cs:43726`/
     // `:47951`/`:48062`, the style façade).
-    ("NPC_Killed_17", 4),
     ("NPC_Killed_63", 4),
     // The Force Bubble's death cue (`NPC.cs:13890`'s `NPCDeath45`) and the
     // Tesla Turret's (`NPC.cs:13931`'s `NPCDeath56`, S1-F-13d).
-    ("NPC_Killed_45", 4),
     ("NPC_Killed_56", 4),
     // W4-f2 reconcile (e9 union, research/94 §3) — the Ghost's flee cry
     // (`NPC.cs:24693`'s `SoundID.NPCDeath55`, the aiStyle-22 type-316
     // `localAI[3]` 0→1 latch; the style façade).
-    ("NPC_Killed_55", 4),
     ("NPC_Killed_54", 4),
     ("NPC_Killed_57", 4),
     ("NPC_Killed_59", 4),
@@ -421,19 +387,14 @@ const SFX_CUES: &[(&str, u32)] = &[
     // W4-d33 — the Windy Balloon's pop cue (`NPC.cs:16716`'s
     // NPCDeath63, `SoundID.cs:1377`). d42 batch-3's bank row,
     // constants-copy (keep-one d37c-E3).
-    ("NPC_Killed_63", 4),
     ("NPC_Killed_66", 4),
     // W4-d37 — the NPCID 211-280 band's death cues (the `SetDefaults`
     // DeathSound rows): NPCDeath7 (ice golem), NPCDeath16 (beetles),
     // NPCDeath19 (blood feeder/jelly, ichor sticker), NPCDeath23 (blood
     // crawlers), NPCDeath26 (flying snake), NPCDeath32 (black recluse wall),
     // NPCDeath47 (mushi ladybug), NPCDeath48 (parrot), NPCDeath51 (reaper).
-    ("NPC_Killed_7", 4),
     ("NPC_Killed_16", 4),
-    ("NPC_Killed_19", 4),
     ("NPC_Killed_23", 4),
-    ("NPC_Killed_26", 4),
-    ("NPC_Killed_32", 4),
     ("NPC_Killed_47", 4),
     ("NPC_Killed_48", 4),
     ("NPC_Killed_51", 4),
@@ -447,17 +408,10 @@ const SFX_CUES: &[(&str, u32)] = &[
     // (`:9675`), the Wraith's NPCDeath52 (`:9863`). The weapons'/Mimic's
     // NPCDeath6 (`:9888`/`:9901`/`:9914`) and the Spike Ball's NPCDeath1
     // (`:9690`) are in the wave-A bank.
-    ("NPC_Killed_7", 4),
-    ("NPC_Killed_28", 4),
-    ("NPC_Killed_31", 4),
-    ("NPC_Killed_34", 4),
-    ("NPC_Killed_52", 4),
     // W4-g8 lane 1 batch 2 — the WallCreeper's NPCDeath32 (`NPC.cs:11068`/
     // `:11083`) and the Derpling's NPCDeath25 (`:11248`).
-    ("NPC_Killed_32", 4),
     ("NPC_Killed_25", 4),
     // W4-g8 lane 1 batch 3 — the FlyingSnake's NPCDeath26 (`NPC.cs:11922`).
-    ("NPC_Killed_26", 4),
     // W4-d41 — the cavern crawdads' NPCDeath36 (`NPC.cs:14675`) and the
     // shellies' NPCDeath41 (`:14687`) — the bank-gap close.
     ("NPC_Killed_36", 4),
@@ -466,21 +420,12 @@ const SFX_CUES: &[(&str, u32)] = &[
     ("NPC_Killed_53", 4),
     // W4-d41 — the antlion charger's NPCDeath34 (`NPC.cs:14837`) and the
     // swarmer's NPCDeath35 (`:14851`).
-    ("NPC_Killed_34", 4),
-    ("NPC_Killed_35", 4),
     // W4-d41 — the desert ghouls' NPCDeath40 (`NPC.cs:14891`).
     ("NPC_Killed_40", 4),
     // W4-d41 — the sand poachers' NPCDeath19 (`NPC.cs:14942`).
-    ("NPC_Killed_19", 4),
-    ("NPC_Killed_52", 4),
     ("NPC_Hit_58", 3),
     ("NPC_Killed_67", 4),
-    ("NPC_Killed_63", 4),
-    ("NPC_Killed_9", 4),
     ("NPC_Killed_64", 4),
-    ("NPC_Hit_41", 3),
-    ("NPC_Killed_43", 4),
-    ("NPC_Killed_65", 4),
     // The NPC death family (the sound id 4, `LegacySoundPlayer.cs:676`): the
     // per-kind death cues (`NPC.DeathSound`, `NPC.cs:6477`).
     ("Double_Jump", 16),
@@ -529,12 +474,10 @@ const SFX_CUES: &[(&str, u32)] = &[
     // shield-parry cooldown's zero tick (`Player.cs:31724`); legacy id 25
     // is the MaxMana cue (`SoundID.MaxMana = 25`, `LegacySoundPlayer.cs`
     // case 25 — `SoundInstanceMaxMana`, Volume/Pan only, no draws).
-    ("MaxMana", 25),
     // W4-d79 — `SoundEngine.PlaySound(25)` — the full-mana refill chime
     // (`Player.UpdateManaRegen`, `Player.cs:19552`); `SoundID.MaxMana = 25`
     // (`SoundID.cs:72`), the `Sounds/MaxMana` cue
     // (`LegacySoundPlayer.cs:239`, case 25 `:963-968`).
-    ("MaxMana", 25),
     // W4-d79 — the Moon Lord crash cry's single-instance slot
     // (`SoundInstanceMoonlordCry`, `LegacySoundPlayer.cs:82`/:301, case 41
     // `:1369-1375`): `SoundID.MoonLord = 41` (`SoundID.cs:104`). The case
@@ -597,8 +540,6 @@ const SFX_CUES: &[(&str, u32)] = &[
     // (`Projectile.cs:78331`/:78386), the dart/petal latch's Item17
     // (`:55314`/:55324`/:55358`), the laser latch's Item33 (`:55232`/
     // `:55242`/:55309`) and the Inferno Fork's Item74 (`:28363`).
-    ("Item_14", 2),
-    ("Item_17", 2),
     ("Item_33", 2),
     ("Item_74", 2),
     // S1-E-21h d77 — the Kill()-tail bank gaps: the Flairon bubble's Item54
@@ -619,11 +560,6 @@ const SFX_CUES: &[(&str, u32)] = &[
     // Item54 (`:72851`), the Crystal Pulse's Item110 (`:73294`), the
     // Xenopopper's Item96 (`:73400`), the Electrosphere's Item94 (`:73530`),
     // the snowball's Item51 (`:74762`) and the barnacle's Item167 (`:75288`).
-    ("Item_45", 2),
-    ("Item_51", 2),
-    ("Item_54", 2),
-    ("Item_94", 2),
-    ("Item_96", 2),
     ("Item_110", 2),
     ("Item_167", 2),
     ("Item_15", 2),
@@ -641,7 +577,6 @@ const SFX_CUES: &[(&str, u32)] = &[
     ("Item_34", 2),
     // W4-c13 — the Bell voice arm's asset (`SoundID.BellHurt` is the
     // legacy id-2 style 35, `SoundID.cs:1745`; `NPC.cs:81511`).
-    ("Item_35", 2),
     ("Item_36", 2),
     // S1-P-i45: the reforge's non-top-tier cue (`SoundID.Item37`,
     // `Main.cs:41931`; `Sounds/Item_37.xnb`).
@@ -676,8 +611,6 @@ const SFX_CUES: &[(&str, u32)] = &[
     // id-2 item-use family gates explicitly at its own call sites, so a
     // future style-57/58 use sound is unaffected (2 and 37 share the same
     // audibility class — both outside 30..=35, neither ambient-scaled).
-    ("Item_57", 37),
-    ("Item_58", 37),
     ("Item_59", 2),
     ("Item_60", 2),
     ("Item_61", 2),
@@ -687,7 +620,6 @@ const SFX_CUES: &[(&str, u32)] = &[
     // (`Kill_Bombs_DoUsualKillCode` `Projectile.cs:77737`/`:77781`/`:77820`/
     // `:77859`/`:77897`/`:77983`/`:78025`/`:78146`, the II-kind / shrapnel /
     // cluster / Rocket-III cues; the `.xnb` asset verified on disk).
-    ("Item_62", 2),
     ("Item_63", 2),
     ("Item_64", 2),
     ("Item_66", 2),
@@ -717,11 +649,9 @@ const SFX_CUES: &[(&str, u32)] = &[
     // `SoundID.cs:1285` — case 3's 20..54 ×0.5 arm + one pitch draw;
     // the row rides d3's pushed tip `2d01693c`, the arm is inert until
     // the merge; the `.xnb` asset verified on disk).
-    ("NPC_Hit_29", 3),
     ("Item_88", 2),
     // W4-c14 M2-MOUNT-4 — the Santank gift-box drop cue
     // (`Mount.cs:3300`, `SoundID.Item89` — `Sounds/Item_89.xnb`).
-    ("Item_89", 2),
     ("Item_90", 2),
     ("Item_92", 2),
     ("Item_95", 2),
@@ -738,7 +668,6 @@ const SFX_CUES: &[(&str, u32)] = &[
     ("Item_111", 2),
     // S1-E-21h d77 — the Crystal Pulse's death cue (`Projectile.cs:73294`,
     // `SoundID.Item110`; the `.xnb` verified on disk).
-    ("Item_110", 2),
     ("Item_113", 2),
     // S1-E-21h d76 — the second projectile-sound wave's bank gaps: the
     // Cannon Explosive's portal pair (`Projectile.cs:54089`/`:54093`), the
@@ -766,7 +695,6 @@ const SFX_CUES: &[(&str, u32)] = &[
     // W4-e10 — the buff-station family's cues (`Player.cs:32616`/:32634):
     // the Dead Cells Potion Station 699 plays `SoundID.Item179`, the Ammo
     // Box 287 plays `SoundID.Item149` (`Sounds/Item_179.xnb`/:`Item_149.xnb`).
-    ("Item_149", 2),
     // W4-g49 `58 InstrumentSound` — the guitar chords and drum hits: the
     // int-overload `PlaySound(47..52)` remaps to `SoundItem[133..138]`
     // (`LegacySoundPlayer.cs:1212-1232`, `num = 133 + type - 47`) and
@@ -791,7 +719,6 @@ const SFX_CUES: &[(&str, u32)] = &[
     ("Item_148", 2),
     // W4-d80 — the Laser Drill 445's loop cue (`SoundID.Item132`,
     // `Projectile.cs:66248`; `Sounds/Item_132.xnb`).
-    ("Item_132", 2),
     ("Item_151", 2),
     ("Item_152", 2),
     ("Item_156", 2),
@@ -800,7 +727,6 @@ const SFX_CUES: &[(&str, u32)] = &[
     ("Item_174", 2),
     // W4-e10 — the Dead Cells Potion Station 699's cue (`Player.cs:32616`,
     // `SoundID.Item179`; `Sounds/Item_179.xnb`, volume 0.6).
-    ("Item_179", 2),
     ("Item_181", 2),
     ("Item_183", 2),
     ("Item_184", 2),
@@ -825,7 +751,6 @@ const SFX_CUES: &[(&str, u32)] = &[
     // thud (`NPC.cs:45558`), the Blood Nautilus' volley/scream
     // (`:47263`/`:47268`/`:47293`) and the Big Mimic's projectile-reflect
     // tink (`:66429`).
-
     ("Item_170", 2),
     ("Item_172", 2),
     ("Item_150", 2),
@@ -1004,7 +929,6 @@ const SFX_CUES: &[(&str, u32)] = &[
     // Style-is-the-slot row 103, the ×0.4 arm (`LegacySoundPlayer.cs:1025-
     // 1028`); the asset is on disk (`Sounds/Zombie_103.xnb`).
     ("Zombie_103", 29),
-
 ];
 
 /// The `Sounds/Custom/` NPC cues — the DD2 families' hit/death sounds and
@@ -2048,10 +1972,17 @@ impl Audio {
         let x = x as f32 * 16.0 + 8.0;
         let y = y as f32 * 16.0 + 8.0;
         if cue.sound_type != 19 {
+            // `SoundEngine.cs:93-99` — the style façade evaluates
+            // `type.Style` (the variation draw on `LegacySoundStyle.Random`)
+            // then `pitchOffset + type.GetRandomPitch()` (the audio-only
+            // `SoundStyle._random` NextFloat, consumed at variance 0 too);
+            // case 42 then draws nothing on the gameplay stream
+            // (`LegacySoundPlayer.cs:1376-1381`).
             let variation = self
                 .style_random
                 .next_range(0, cue.variations as i32)
                 .max(0) as u32;
+            let _ = self.sound_style_random.next_float();
             let asset = format!("{}_{}", cue.cue, variation);
             self.play_at(&asset, x, y, 1.0);
             return;
@@ -2228,6 +2159,12 @@ impl Audio {
         volume_scale: f32,
         rng: &mut tr_core::unified_random::UnifiedRandom,
     ) -> Option<&'static str> {
+        // `SoundEngine.cs:88-91` — the Vector2 style façade truncates the
+        // position to ints before the legacy call; every caller passes
+        // `player.position`/`Center` floats. Truncate here so the gate's
+        // distance/pan use the C#'s integer coordinates.
+        let x = x.trunc();
+        let y = y.trunc();
         let style = &crate::soundid::SOUND_STYLES[style_index as usize];
         // `LegacySoundPlayer.cs:580-607` — the case-2 instance pool is keyed
         // by the POST-remap `num` (style 1 → 18/19, `:541-550`), so the slot
@@ -2341,6 +2278,9 @@ impl Audio {
     /// (`LegacySoundPlayer.cs:1376-1381`): no volume tweak, no pitch switch,
     /// the style's own 0.35 volume, the one-variation trackable asset.
     pub fn play_chillet_sound(&mut self, x: f32, y: f32) -> Option<&'static str> {
+        // `SoundEngine.cs:88-91` — the Vector2 style façade truncates.
+        let x = x.trunc();
+        let y = y.trunc();
         let style = crate::soundid::SOUND_STYLES
             .iter()
             .find(|s| s.name == "PalChillet")?;
@@ -2365,6 +2305,9 @@ impl Audio {
     /// variance-0 NextFloat still consumed on the audio-only stream, the
     /// one-variation `pal_chillet_joy` asset (`SoundID.cs:1717`).
     pub fn play_petting_joy_sound(&mut self, x: f32, y: f32) -> Option<&'static str> {
+        // `SoundEngine.cs:88-91` — the Vector2 style façade truncates.
+        let x = x.trunc();
+        let y = y.trunc();
         let style = crate::soundid::SOUND_STYLES
             .iter()
             .find(|s| s.name == "PalChilletJoy")?;
@@ -2554,6 +2497,9 @@ impl Audio {
         y: f32,
         rng: &mut tr_core::unified_random::UnifiedRandom,
     ) -> Option<&'static str> {
+        // `SoundEngine.cs:88-91` — the Vector2 style façade truncates.
+        let x = x.trunc();
+        let y = y.trunc();
         // Resolve against the loaded bank's static names — an unregistered
         // name is a bank gap (the wave-A convention).
         if !sfx_cue_registered(cue) && !NPC_CUSTOM_CUES.contains(&cue) {
@@ -2783,6 +2729,9 @@ impl Audio {
         y: f32,
         rng: &mut tr_core::unified_random::UnifiedRandom,
     ) -> Option<&'static str> {
+        // `SoundEngine.cs:88-91` — the Vector2 style façade truncates.
+        let x = x.trunc();
+        let y = y.trunc();
         if !sfx_cue_registered(cue) && !NPC_CUSTOM_CUES.contains(&cue) {
             return None;
         }
@@ -2861,32 +2810,26 @@ impl Audio {
         // The C# sites pass `(int)base.position.X/Y` (or the truncated
         // Center via `:83-85`) — truncate here.
         let (x, y) = (x.trunc(), y.trunc());
+        // One arm per style — the merge artifact repeated 6/7/1 two-to-three
+        // times (all mapping to the same cue); Rust's first arm won, so
+        // dropping the unreachable duplicates is behaviour-preserving.
         let cue = match style_num {
             // W4-f2 reconcile (e9 union) — the Vile Spit's every-
             // `ai[0]==2`-tick cry (`NPC.cs:21480`, `PlaySound(4, pos, 9)`
             // — the int overload, NO NextFloat; the 112/666 kinds'
             // wiring consumes the row).
             9 => "NPC_Killed_9",
-            6 => "NPC_Killed_6",
-            // S1-E-21h d77 — the Stardust Jellyfish's style-7 cry
+            // S1-E-21h d77 / f1 — the Stardust Jellyfish's style-7 cry
             // (`Projectile.cs:72571`).
             7 => "NPC_Killed_7",
             19 => "NPC_Killed_19",
             // S1-E-21h f1 final phase — the 655 arm's default-Style
             // NPCDeath play (`Projectile.cs:75082`, `PlaySound(4, x, y)` —
-            // the int overload's Style default 1); the row rides d3's
-            // pushed tip `2d01693c`, the cue is inert until the merge.
-            1 => "NPC_Killed_1",
-            6 => "NPC_Killed_6",
-            // S1-E-21h f1 owed-arm phase — the Stardust jellyfish 539's
-            // death cry (`Projectile.cs:72571`, `PlaySound(4, pos, 7)`); the
-            // row landed on d11's pushed tip, the cue arms here.
-            7 => "NPC_Killed_7",
+            // the int overload's Style default 1).
             1 => "NPC_Killed_1",
             6 => "NPC_Killed_6",
             11 => "NPC_Killed_11",
             3 => "NPC_Killed_3",
-            6 => "NPC_Killed_6",
             // S1-D-3 W-1d — the WoF's roar / abandonment death cry
             // (`NPC.cs:25720`/`:25942`, `PlaySound(4, pos, 10)`): the
             // case-4 style-10 playing guard (`LegacySoundPlayer.cs:686-
@@ -3408,6 +3351,10 @@ impl Audio {
         y: f32,
         rng: &mut tr_core::unified_random::UnifiedRandom,
     ) -> Option<&'static str> {
+        // `SoundEngine.cs:83-91` — both overloads truncate the Vector2 before
+        // the legacy call (the int overload at `:85`).
+        let x = x.trunc();
+        let y = y.trunc();
         if id == 2 {
             let idx = crate::soundid::SOUND_STYLES
                 .iter()
@@ -3545,6 +3492,9 @@ impl Audio {
         pitch_offset: f32,
         rng: &mut tr_core::unified_random::UnifiedRandom,
     ) -> Option<&'static str> {
+        // `SoundEngine.cs:85` — the int overload truncates the Vector2.
+        let x = x.trunc();
+        let y = y.trunc();
         if sound::play_sound(20, x, y, self.listener, 1.0).is_none() {
             return None;
         }
@@ -3939,15 +3889,19 @@ impl Audio {
     /// trigger and `EmitMaxManaEffect` `:49800`: `PlaySound(25)` —
     /// UNPOSITIONED). Case 25 (`LegacySoundPlayer.cs:963-968`):
     /// Volume/Pan only — NO draws, no pitch; the int overload draws no
-    /// `GetRandomPitch`. The `SoundInstanceMaxMana` re-create is the
-    /// standing D4 deviation. Returns the cue; `None` when the gate
-    /// refused.
+    /// `GetRandomPitch`. The `SoundInstanceMaxMana` overwrite (no Stop) is
+    /// modelled through the single-slot pool's `false` Stop flag. Returns
+    /// the cue; `None` when the gate refused.
     pub fn play_max_mana_sound(&mut self) -> Option<&'static str> {
         if sound::play_sound(25, -1.0, -1.0, self.listener, 1.0).is_none() {
             return None;
         }
         self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        self.emit_once("MaxMana", -1.0, -1.0, 1.0, 0.0);
+        // `LegacySoundPlayer.cs:963-968` — case 25 assigns
+        // `SoundInstanceMaxMana` WITHOUT a Stop (the old chime plays out);
+        // the single-slot pool models that as the `false` Stop flag.
+        let sink = self.emit("MaxMana", -1.0, -1.0, 1.0, 0.0);
+        self.replace_single("MaxMana", sink);
         Some("MaxMana")
     }
 
@@ -4247,7 +4201,7 @@ impl Audio {
     /// Crystal Shard's first-tick cue, `Projectile.cs:25943`:
     /// `PlaySound(13, x, y, 0, 0.35f)` — the int overload, NO `GetRandomPitch`
     /// draw). Case 13 (`LegacySoundPlayer.cs:783-792`): the previous
-    /// instance's Stop (the standing D4 deviation), a fresh instance at
+    /// instance's Stop (through the single-slot pool), a fresh instance at
     /// `num2 * volumeScale` — NO pitch, NO draws. The attenuation gate runs
     /// first (`:369-436`); the play runs on the `UpdateProjectiles` stream's
     /// drain but draws nothing from it. Returns the cue; `None` when the
@@ -4262,7 +4216,11 @@ impl Audio {
             return None;
         }
         self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        self.emit_once("Shatter", x, y, volume_scale, 0.0);
+        // `LegacySoundPlayer.cs:784-791` — case 13 Stop()s the previous
+        // shatter instance, then re-creates it: route through the single-slot
+        // pool instead of a fire-and-forget source (the D4 closure).
+        let sink = self.emit("Shatter", x, y, volume_scale, 0.0);
+        self.replace_single("Shatter", sink);
         Some("Shatter")
     }
 
@@ -4459,6 +4417,18 @@ impl Audio {
             .iter()
             .map(|(n, _)| *n)
             .find(|n| *n == cue)?;
+        // The table pins ALL 17 single-instance rows (the Stop flags), but
+        // this façade is only the DRAW-FREE subset. Cases 6/7/8/9/16/17 each
+        // roll `Main.rand` after the gate (`LegacySoundPlayer.cs:714/725/736/
+        // 747/851/862`), so they must not be routed here (the caller passes
+        // its stream to the owning façade instead). No live caller passes
+        // them today; refusing keeps the seam's contract truthful.
+        if matches!(
+            name,
+            "Grass" | "Grab" | "Door_Opened" | "Door_Closed" | "Double_Jump" | "Run"
+        ) {
+            return None;
+        }
         // The attenuation gate (`LegacySoundPlayer.cs:369-436`) — the
         // positioned Unlock rides the distance walk, the rest are 2D.
         if sound::play_sound(sound_type(name), x, y, self.listener, 1.0).is_none() {
@@ -4713,7 +4683,8 @@ impl Audio {
     /// tracked play — no position, so `ActiveSound` skips the attenuation
     /// and the pan (`ActiveSound.cs:63-66`). S1-E-23.
     pub fn play_tracked_global(&mut self, style: crate::tracked_sound::TrackedStyle) -> tr_core::slot::SlotId {
-        self.play_tracked_inner(style, None, Default::default(), false, None)
+        // `SoundEngine.cs:142-149` — the global arm does NOT consult the cap.
+        self.play_tracked_inner(style, None, Default::default(), false, None, false)
     }
 
     /// `SoundEngine.PlayTrackedSound(SoundStyle, Vector2, overrides)`
@@ -4737,7 +4708,8 @@ impl Audio {
         if dx * dx + dy * dy > 100000000.0 {
             return tr_core::slot::SlotId::INVALID;
         }
-        self.play_tracked_inner(style, Some((x, y)), overrides, false, None)
+        // `SoundEngine.cs:126-131` — only the positioned play checks the cap.
+        self.play_tracked_inner(style, Some((x, y)), overrides, false, None, true)
     }
 
     /// `SoundEngine.PlayTrackedLoopedSound` (`SoundEngine.cs:133-144` +
@@ -4756,7 +4728,8 @@ impl Audio {
         if dx * dx + dy * dy > 100000000.0 {
             return tr_core::slot::SlotId::INVALID;
         }
-        self.play_tracked_inner(style, Some((x, y)), overrides, true, Some(condition))
+        // `SoundEngine.cs:133-140` — the looped arm does NOT consult the cap.
+        self.play_tracked_inner(style, Some((x, y)), overrides, true, Some(condition), false)
     }
 
     /// The tracked plays' shared tail (`ActiveSound.cs:45-101`): the
@@ -4771,15 +4744,29 @@ impl Audio {
         overrides: crate::tracked_sound::SoundPlayOverrides,
         looped: bool,
         condition: Option<crate::tracked_sound::LoopedPlayCondition>,
+        check_cap: bool,
     ) -> tr_core::slot::SlotId {
-        // `SoundEngine.cs:104-107`: the cap.
-        if self.tracked.style_is_at_cap(&style) {
+        // `SoundEngine.cs:126-131`: the cap is consulted ONLY by the
+        // positioned `PlayTrackedSound(style, position, overrides)`. The
+        // global (`:142-149`) and looped (`:133-140`) entry points never
+        // refuse on it, so the flag comes from the caller.
+        if check_cap && self.tracked.style_is_at_cap(&style) {
             return tr_core::slot::SlotId::INVALID;
         }
         let asset = style.random_sound(&mut self.style_random);
         let pitch = style.get_random_pitch(&mut self.sound_style_random);
         let Some((channels, rate, samples)) = self.cues.get(asset.as_str()) else {
             return tr_core::slot::SlotId::INVALID;
+        };
+        // `ActiveSound.cs:83-84` — `soundEffectInstance.Pitch +=
+        // this.Style.GetRandomPitch(); this.Pitch = …`. The source buffer is
+        // re-stepped by `2^pitch` at creation (the `prepare` shape), so every
+        // tracked sound carries its pitch instead of playing at 0.
+        let ratio = 2.0f32.powf(pitch.clamp(-1.0, 1.0));
+        let samples = if (ratio - 1.0).abs() < f32::EPSILON {
+            samples.clone()
+        } else {
+            resample_i16(samples, *channels, ratio)
         };
         let is_global = position.is_none();
         let pos = position.unwrap_or((0.0, 0.0));
@@ -4806,24 +4793,28 @@ impl Audio {
         let initial_gain = active.determine_intended_volume(&self.listener);
         if let Some(handle) = &self.handle {
             if let Ok(s) = rodio::Sink::try_new(handle) {
-                let buf = rodio::buffer::SamplesBuffer::new(*channels, *rate, samples.clone())
+                let buf = rodio::buffer::SamplesBuffer::new(*channels, *rate, samples)
                     .convert_samples::<f32>();
                 let (left, right) = sound::pan_gains(pan);
+                // The source carries the PAN gains only; the gain lives on the
+                // sink (`ActiveSound.cs:85`/`:151` applies it once, and the
+                // per-frame `update` keeps it live). Baking `initial_gain`
+                // into the source AND `set_volume(initial_gain)` squared it.
                 if looped {
                     // `ActiveSound.cs:96`'s `IsLooped = true`.
                     s.append(Panned {
                         inner: buf.repeat_infinite(),
                         channels: *channels,
-                        left: initial_gain * left,
-                        right: initial_gain * right,
+                        left,
+                        right,
                         channel: 0,
                     });
                 } else {
                     s.append(Panned {
                         inner: buf,
                         channels: *channels,
-                        left: initial_gain * left,
-                        right: initial_gain * right,
+                        left,
+                        right,
                         channel: 0,
                     });
                 }
@@ -5526,13 +5517,17 @@ impl MusicSystem {
             } else if flags.contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY) {
                 11 // `tenthAnniversaryWorldGen` (`:12490-12493`)
             } else {
-                // The tail's `default:` (`:12517-12519`) — no titleMusicStyle
+                // The tail's `default:` (`:12517-12519`) - no titleMusicStyle
                 // setting in the port (the `playOldTile` sun/moon-grab 6 and
                 // the async-load intro 50 arms above it are unported states,
                 // census-recorded in research/90's MENU-FINAL section).
-                // `musicNoCrossFade[51] = true` (`:12217`): the title track
-                // skips the cross-fade ramp (`:12521-12524`).
-                self.music_fade[51] = 1.0;
+                // `musicNoCrossFade[51]` is set ONLY after track 50 held
+                // fade 1 (`Main.cs:12215-12218`); with the 50 arm unported
+                // `last_music_played` is never 50, so the title ramps in like
+                // the C#'s `:12521-12524` gate describes.
+                if self.last_music_played == 50 {
+                    self.music_fade[51] = 1.0;
+                }
                 51
             };
             return;
@@ -5750,18 +5745,18 @@ impl MusicSystem {
             return;
         }
         // `flag23` (`:12199`): `TownNPCCount >= 3 && !ZoneShadowCandle` —
-        // the town day 46 / night 47 tracks (`:12670-12678`) with their
-        // quiet-sky gates (`cloudAlpha == 0 && !windy`, or the underground
-        // view) and the graveyard cut. The port has no town NPCs yet
-        // (M4-TOWN).
-        let quiet_or_underground = env.quiet_sky || env.underground;
-        if env.town_npcs >= 3
-            && !env.shadow_candle
-            && !env.graveyard
-            && quiet_or_underground
-            && (!env.blood_moon || env.day)
-        {
-            self.new_music = if env.day { 46 } else { 47 };
+        // the town day 46 / night 47 tracks (`:12670-12677`) and the
+        // graveyard cut. The two arms are NOT the same gate: the night arm
+        // has no windy term and its underground view is not blood-moon-gated.
+        let town = env.town_npcs >= 3 && !env.shadow_candle && !env.graveyard;
+        // Day: `cloudAlpha == 0 && !_shouldUseWindyDayMusic` (`quiet_sky`
+        // folds exactly those two) or the underground view.
+        if town && env.day && (env.quiet_sky || env.underground) {
+            self.new_music = 46;
+            return;
+        }
+        if town && !env.day && ((!env.blood_moon && env.cloud_alpha == 0.0) || env.underground) {
+            self.new_music = 47;
             return;
         }
         // `:12680`: the sandstorm.
@@ -5836,10 +5831,21 @@ impl MusicSystem {
             self.new_music = 21;
             return;
         }
-        // `:12752-12791`: the jungle — the non-remix arm with the 54 band's
-        // 50-tile hysteresis above the rock layer.
+        // `:12752-12791`: the jungle — the remix overrides (`:12753-12770`)
+        // and the non-remix arm with the 54 band's 50-tile hysteresis above
+        // the rock layer.
         if env.jungle {
-            if env.center_y > env.rock_band_px {
+            if env.remix_world {
+                if env.center_y > env.rock_band_px {
+                    self.new_music = 7;
+                } else if self.new_music == 7 && env.center_y > env.jungle_deep_band_px {
+                    self.new_music = 7;
+                } else if env.center_y < env.surface_band_px {
+                    self.new_music = if env.day { 42 } else { 15 };
+                } else {
+                    self.new_music = 54;
+                }
+            } else if env.center_y > env.rock_band_px {
                 self.new_music = 54;
             } else if self.new_music == 54 && env.center_y > env.jungle_deep_band_px {
                 self.new_music = 54;
@@ -5852,15 +5858,31 @@ impl MusicSystem {
             }
             return;
         }
-        // `:12792-12811`: the snow — underground 20, surface 14.
+        // `:12792-12811`: the snow — remix deep 14 / surface 42|15, else
+        // underground 20 / surface 14.
         if env.snow {
-            self.new_music = if env.underground { 20 } else { 14 };
+            if env.underground {
+                self.new_music = if env.remix_world && env.center_y > env.rock_band_px {
+                    14
+                } else {
+                    20
+                };
+            } else if env.remix_world {
+                self.new_music = if env.day { 42 } else { 15 };
+            } else {
+                self.new_music = 14;
+            }
             return;
         }
         if env.underground && (env.remix_world || !env.ocean) {
-            // `:12816-12821`: the hallow keeps its own underground track.
+            // `:12817-12826`: the hallow's underground track — remix 9 at or
+            // below the rock layer, else 11.
             if env.hallow {
-                self.new_music = 11;
+                self.new_music = if env.remix_world && env.center_y >= env.rock_band_px {
+                    9
+                } else {
+                    11
+                };
                 return;
             }
             // `Main.cs:12830`: alternate Underground (4) / UndergroundAlt (31).
@@ -5915,6 +5937,11 @@ impl MusicSystem {
             }
             return;
         }
+        // `:12926-12929`: the remix surface pick, ahead of the day/night tail.
+        if env.remix_world {
+            self.new_music = if env.day { 42 } else { 15 };
+            return;
+        }
         // The surface tail (`:12925-12986`): night — blood moon 2, rain 19,
         // else OverworldNight 3.
         if !env.day {
@@ -5940,7 +5967,8 @@ impl MusicSystem {
             self.day_music = if rand.next_max(2) == 0 { 1 } else { 18 };
         }
         self.new_music = self.day_music;
-        if env.windy_music {
+        // `:12961` — the windy-day override is gated `!_remixWorld`.
+        if env.windy_music && !env.remix_world {
             self.new_music = 44;
         }
     }
