@@ -573,6 +573,21 @@ impl App {
         {
             return true;
         }
+        // `Main.cs:42395`/`:42450` (the bestiary/emote icon draws set
+        // `mouseInterface` themselves) — the icons sit just outside the grid
+        // rect this pass already covers, so the panel behind them could open a
+        // chest/dresser/sign (B10).
+        let chest_or_shop_ui = ui::inventory::chest_or_shop_ui_visible(
+            self.open_container(),
+            self.shop_npc.is_some(),
+            self.crafting_open,
+        );
+        let edit_chest = self.chest_editing();
+        if ui::bestiary::button_hit(self.hud_pointer(), chest_or_shop_ui, edit_chest)
+            || ui::bestiary::emote_button_hit(self.hud_pointer(), chest_or_shop_ui, edit_chest)
+        {
+            return true;
+        }
         // B1 — the Journey powers chrome blocks world use exactly like the
         // inventory: every drawn panel/strip/slider sets
         // `Main.LocalPlayer.mouseInterface` while hovered
@@ -799,6 +814,75 @@ impl App {
             if self.toggle_favorite(idx) != 0 {
                 self.audio.play_menu("Menu_Tick"); // `SoundEngine.PlaySound(12)`
             }
+            return;
+        }
+        // `OverrideLeftClick`'s cursor-6/10 arms (`ItemSlot.cs:759-775` /
+        // `:851-869`) over a ctx-1/ctx-2 cell: the Shift quick-trash / sell.
+        // The rows live outside the grid's `slot_at_mouse` probe, so without
+        // this arm the shift-click fell through to the plain stack move.
+        if left && (self.cursor_override == CURSOR_TRASH || self.cursor_override == CURSOR_SELL) {
+            let target = if context == 1 {
+                self.equip.coins[k]
+            } else {
+                self.equip.ammo[k]
+            };
+            if target.count > 0 {
+                if self.cursor_override == CURSOR_TRASH {
+                    // `:759-775`: the stack replaces the trash contents, the
+                    // cell turns to air.
+                    self.equip.trash = target;
+                    if context == 1 {
+                        self.equip.coins[k] = EMPTY_SLOT;
+                    } else {
+                        self.equip.ammo[k] = EMPTY_SLOT;
+                    }
+                    if let Some(idx) = crate::soundid::SOUND_STYLES
+                        .iter()
+                        .position(|s| s.name == "TrashItem")
+                    {
+                        self.audio.play_use_sound(
+                            idx as u16,
+                            -1.0,
+                            -1.0,
+                            0.0,
+                            self.rngs.global(),
+                        );
+                    }
+                    self.audio
+                        .play_grab_sound(-1.0, -1.0, self.rngs.global());
+                } else if !is_coin_kind(target.kind) {
+                    // `GetSellOrTrash` (`:198-209`): the coin kinds answer
+                    // null; everything else sells into the open shop.
+                    let paid = self.sell_item(&target);
+                    if paid > 0 || crate::itemdata::ITEMS[target.kind as usize].value == 0 {
+                        crate::shop::add_item_to_shop(
+                            &mut self.shop_stock,
+                            &mut self.shop_sellback,
+                            &target,
+                        );
+                        if context == 1 {
+                            self.equip.coins[k] = EMPTY_SLOT;
+                        } else {
+                            self.equip.ammo[k] = EMPTY_SLOT;
+                        }
+                        if paid > 0 {
+                            self.audio.play_single_voice("Coins", -1.0, -1.0);
+                        } else {
+                            self.audio
+                                .play_grab_sound(-1.0, -1.0, self.rngs.global());
+                        }
+                    }
+                }
+            }
+            return;
+        }
+        // `LeftClick`'s busy gate (`ItemSlot.cs:922-926`): a running item
+        // animation / use cooldown refuses the cell (the grid and equip arms
+        // already apply it); `RightClick` refuses on `itemAnimation > 0`
+        // (`:1644-1647`).
+        if (left && (self.swing > 0.0 || self.item_time > 0.0))
+            || (!left && self.swing > 0.0)
+        {
             return;
         }
         let mut held = self.mouse_item;
@@ -1173,7 +1257,9 @@ impl App {
             return; // `:1874-1877`
         }
         self.equip.armor.swap(slot, real);
-        self.audio.play("Grab"); // `:1879` — `SoundEngine.PlaySound(7)`
+        // `:1879` — `SoundEngine.PlaySound(7)`: the ONE Grab, played below as
+        // the case-7 pitch draw + single-voice pool (B7 — the old plain
+        // `play("Grab")` duplicated the cue and skipped the pitch draw).
         // `:1880-1897` (W4-c36): the vanity cell's NEW content (post-swap)
         // fires `HandleOnEquip(player, inv[slot], context)` when non-empty.
         let after = self.equip.armor[slot];
@@ -1244,13 +1330,13 @@ impl App {
         // (`Main.mouseLeftRelease`, the fresh-press latch).
         // K10-21.
         if self.minimap_hover.is_some() && self.minimap_hover != prev_hover {
-            self.audio.play("Menu_Tick");
+            self.audio.play_menu("Menu_Tick");
         }
         // The click sound rides the press edge (`Main.mouseLeftRelease` is the
         // fresh-press latch; `self.ui_left_press` is its port) — the zoom
         // action still repeats while held, but the cue fires once.
         if matches!(action, ui::minimap::MinimapAction::Click(_)) && self.ui_left_press {
-            self.audio.play("Menu_Tick");
+            self.audio.play_menu("Menu_Tick");
         }
         // `buttonUnderMouse.Click()` -> the zoom handlers (`:171`, `:107-136`);
         // `apply` is a no-op unless the action is a click.
@@ -1340,7 +1426,7 @@ impl App {
             && ui_mouse.y <= y + ui::chrome::MAP_ICON_HIT[1]
         {
             // `SoundEngine.PlaySound(10)` (`:56031`).
-            self.audio.play("Menu_Open");
+            self.audio.play_menu("Menu_Open");
             if let Some(m) = self.map.as_mut() {
                 m.set_open(false);
             }
@@ -1373,7 +1459,7 @@ impl App {
                 if let Some(m) = self.map.as_mut() {
                     m.set_open(false);
                 }
-                self.audio.play("Menu_Close"); // `SoundEngine.PlaySound(11)`
+                self.audio.play_menu("Menu_Close"); // `SoundEngine.PlaySound(11)`
                 self.request_pylon_teleport(info);
             }
         }
@@ -1451,7 +1537,15 @@ impl App {
             let new_x = info.x as f32 * TILE_PX + 8.0;
             let new_y = info.y as f32 * TILE_PX + 8.0 - boost as f32;
             if let Some(p) = self.player.as_mut() {
-                p.teleport_style(new_x, new_y, 9);
+                // `:189-194`: `Teleport(newPos, 9, (int)info.TypeOfPylon)` —
+                // the pylon type rides `extraInfo`, so `lastTeleportPylon-
+                // StyleUsed` (and the style-9 effect) see it (B11).
+                p.teleport_style_with_extra(
+                    new_x,
+                    new_y,
+                    9,
+                    info.pylon_type.style() as i32,
+                );
                 p.vx = 0.0;
                 p.vy = 0.0;
             }
@@ -1546,7 +1640,7 @@ impl App {
             && (panel_visible || closed_toggles)
             && ui::crafting::grid_toggle_tick_cue(screen, self.hud_pointer(), shift, panel_visible)
         {
-            self.audio.play("Menu_Tick");
+            self.audio.play_menu("Menu_Tick");
         }
         if !panel_visible {
             if !closed_toggles {
@@ -1565,8 +1659,8 @@ impl App {
                 self.crafting_open = true;
                 // `Open` → `OnActivate` (`:903`): no filter was passed.
                 self.craft_opened_without_filter = true;
-                self.audio.play("Menu_Open"); // `Open` (`:926`, sound 10)
-                self.audio.play("Menu_Tick"); // `CraftingUI.cs:316` (sound 12)
+                self.audio.play_menu("Menu_Open"); // `Open` (`:926`, sound 10)
+                self.audio.play_menu("Menu_Tick"); // `CraftingUI.cs:316` (sound 12)
                 self.ui_left_press = false;
                 return true;
             }
@@ -1579,7 +1673,7 @@ impl App {
             {
                 self.settings.craft_from_nearby_chests =
                     !self.settings.craft_from_nearby_chests;
-                self.audio.play("Menu_Tick"); // `:350`
+                self.audio.play_menu("Menu_Tick"); // `:350`
                 let _ = self.settings.save(); // `Main.SaveSettings()` (`:351`)
                 self.ui_left_press = false;
                 return true;
@@ -1596,9 +1690,9 @@ impl App {
         // bits 2..=12 = filter tabs.
         let cues = ui::crafting::hover_sound_cues(screen, &self.lookups, self.hud_pointer());
         if cues != 0 {
-            self.audio.play("Menu_Tick"); // SoundEngine.PlaySound(12)
+            self.audio.play_menu("Menu_Tick"); // SoundEngine.PlaySound(12)
             if cues & (1 << 1) != 0 {
-                self.audio.play("Menu_Tick"); // the cancel button's second handler
+                self.audio.play_menu("Menu_Tick"); // the cancel button's second handler
             }
         }
         // `UIWrappedSearchBar`'s focus machine (`UIWrappedSearchBar.cs:95-247`):
@@ -1612,28 +1706,26 @@ impl App {
         let over_search = ui::crafting::search_button_hit(screen, &self.lookups, self.hud_pointer())
             || ui::crafting::search_box_hit(screen, &self.lookups, self.hud_pointer())
             || ui::crafting::search_cancel_hit(screen, &self.lookups, self.hud_pointer());
-        if self.ui_left_press || self.ui_right_press {
+        // `Click_SearchArea`/`searchCancelButton_OnClick` are LEFT-only
+        // (`UIWrappedSearchBar.cs:135-136`, `:148-149`); the box's right click
+        // clears but never stops input (`SearchBox_OnRightClick:222-237`:
+        // `if (!IsWritingText) ToggleTakingText()`). The old shared
+        // left-or-right block made the cancel/magnifier answer right clicks
+        // and the box right-click drop the latch (F6).
+        if self.ui_left_press {
             if ui::crafting::search_cancel_hit(screen, &self.lookups, self.hud_pointer()) {
                 // `:155-163`: non-empty clears + sound 11, empty is sound 12.
                 let had = !ui::crafting::search_text().is_empty();
                 ui::crafting::clear_search();
-                self.audio.play(if had { "Menu_Close" } else { "Menu_Tick" });
+                self.audio.play_menu(if had { "Menu_Close" } else { "Menu_Tick" });
                 ui::crafting::set_search_focused(false);
                 self.ui_left_press = false;
-                self.ui_right_press = false;
                 return true;
             }
             if ui::crafting::search_button_hit(screen, &self.lookups, self.hud_pointer())
                 || ui::crafting::search_box_hit(screen, &self.lookups, self.hud_pointer())
             {
-                // `:222-237`: a click on the magnifier/box toggles the input;
-                // the box's right click also clears (`SearchBox_OnRightClick`
-                // `:230-237`).
-                if self.ui_right_press
-                    && ui::crafting::search_box_hit(screen, &self.lookups, self.hud_pointer())
-                {
-                    ui::crafting::clear_search();
-                }
+                // `:222-228`: a left click on the magnifier/box toggles input.
                 let now = !ui::crafting::search_focused();
                 ui::crafting::set_search_focused(now);
                 // Focus handoff: the Journey bar is a separate `UISearchBar`
@@ -1643,12 +1735,29 @@ impl App {
                     self.journey.search_writing = false;
                 }
                 self.ui_left_press = false;
-                self.ui_right_press = false;
                 return true;
             }
             if ui::crafting::search_focused() && !over_search {
                 // `:242-245`: a press on no element ends the input.
                 ui::crafting::set_search_focused(false);
+            }
+        }
+        if self.ui_right_press {
+            if ui::crafting::search_box_hit(screen, &self.lookups, self.hud_pointer()) {
+                // `:230-237`: forced clear, then only START input if idle.
+                ui::crafting::clear_search();
+                ui::crafting::set_search_focused(true);
+                self.journey.search_writing = false;
+                self.ui_right_press = false;
+                return true;
+            }
+            // The magnifier and cancel ignore the right button; consume it so
+            // the recipe grid never sees the press.
+            if ui::crafting::search_button_hit(screen, &self.lookups, self.hud_pointer())
+                || ui::crafting::search_cancel_hit(screen, &self.lookups, self.hud_pointer())
+            {
+                self.ui_right_press = false;
+                return true;
             }
         }
         // `Main.HoverOverCraftingItemButton` runs every held frame
@@ -1689,8 +1798,8 @@ impl App {
             // (`NewCraftingUI.cs:860-874`, non-quiet), then the draw's own
             // `:316` plays 12.
             self.crafting_open = false;
-            self.audio.play("Menu_Close");
-            self.audio.play("Menu_Tick");
+            self.audio.play_menu("Menu_Close");
+            self.audio.play_menu("Menu_Tick");
             self.ui_left_press = false;
             return true;
         }
@@ -1704,7 +1813,7 @@ impl App {
             // `NewCraftingUI.RefreshGrid()` (`CraftingUI.cs:349`): the shown
             // list re-derives every frame in the port, so the refresh is a
             // no-op here (the draw rebuilds `craft_raw_list`).
-            self.audio.play("Menu_Tick"); // `SoundEngine.PlaySound(12)` (`:350`)
+            self.audio.play_menu("Menu_Tick"); // `SoundEngine.PlaySound(12)` (`:350`)
             let _ = self.settings.save(); // `Main.SaveSettings()` (`:351`)
             self.ui_left_press = false;
             return true;
@@ -2207,7 +2316,7 @@ impl App {
             // `Click_GoBack:381-392`, sound 11). `IngameFancyUI.Close`
             // (`IngameFancyUI.cs:162-184`) re-opens the inventory in-world.
             if ui::bestiary::back_hit(screen, mouse) {
-                self.audio.play("Menu_Close"); // `SoundEngine.PlaySound(11)`
+                self.audio.play_menu("Menu_Close"); // `SoundEngine.PlaySound(11)`
                 self.bestiary_open = false;
                 self.bestiary_selected = None;
                 if self.menu.is_none() && self.front.is_none() {
@@ -2222,7 +2331,7 @@ impl App {
             match self.bestiary_ui.options {
                 ui::bestiary_screen::OptionsGrid::Sorting => {
                     if let Some(step) = ui::bestiary_screen::sort_step_at(screen, mouse) {
-                        self.audio.play("Menu_Tick"); // `GroupOptionButton.LeftMouseDown:255`
+                        self.audio.play_menu("Menu_Tick"); // `GroupOptionButton.LeftMouseDown:255`
                         self.bestiary_ui.click_sort_option(step as i32, &self.bestiary, screen);
                         self.bestiary_selected = None; // `UpdateBestiaryContents` deselects
                         self.ui_left_press = false;
@@ -2246,7 +2355,7 @@ impl App {
                 }
                 ui::bestiary_screen::OptionsGrid::Filtering => {
                     if let Some(i) = ui::bestiary_screen::filter_at_cursor(screen, mouse, &self.bestiary) {
-                        self.audio.play("Menu_Tick");
+                        self.audio.play_menu("Menu_Tick");
                         self.bestiary_ui.click_filter_option(i, &self.bestiary, screen);
                         self.bestiary_selected = None;
                         self.ui_left_press = false;
@@ -2300,7 +2409,7 @@ impl App {
             // it takes the overlapping magnifier column first.
             if crate::ui::in_rect(mouse, cancel) {
                 let sound = self.bestiary_ui.search.cancel_click();
-                self.audio.play(if sound == 11 { "Menu_Close" } else { "Menu_Tick" });
+                self.audio.play_menu(if sound == 11 { "Menu_Close" } else { "Menu_Tick" });
                 let contents = self.bestiary_ui.search.search_string.clone();
                 self.bestiary_ui.on_search_changed(&contents, &self.bestiary, screen);
                 self.bestiary_selected = None;
@@ -2374,11 +2483,13 @@ impl App {
         {
             // `SoundEngine.PlaySound(12)` (`Main.cs:42458`), before
             // `IngameFancyUI.OpenUIState` (`:42459`, which clears the chat
-            // (`:72` -> `:53-57`) and closes the inventory).
-            self.audio.play("Menu_Tick");
-            // `IngameFancyUI.OpenUIState` -> `ClearChat` (`IngameFancyUI.cs:53-57`).
-            self.chat.open = false;
-            self.chat.text.clear();
+            // (`:72` -> `:53-57`), runs `CloseAll` and closes the inventory).
+            self.audio.play_menu("Menu_Tick");
+            // `IngameFancyUI.OpenUIState` -> `ClearChat` (`IngameFancyUI.cs:53-57`)
+            // + `IngameUIWindows.CloseAll(quiet: true)` (`:69-79`), plus the
+            // button's `SetTalkNPC(-1)`/`npcChatText = ""`
+            // (`Main.cs:42454-42456`) — the port's talk/text state is real.
+            self.close_all_ingame_windows();
             self.inventory_open = false;
             self.bestiary_open = true;
             self.bestiary_selected = None;
@@ -2437,11 +2548,11 @@ impl App {
         {
             // `SoundEngine.PlaySound(12)` (`Main.cs:42403`), before
             // `IngameFancyUI.OpenUIState(new UIEmotesMenu())` (`:42404`,
-            // which clears the chat and closes the inventory).
-            self.audio.play("Menu_Tick");
-            // `IngameFancyUI.OpenUIState` -> `ClearChat` (`IngameFancyUI.cs:53-57`).
-            self.chat.open = false;
-            self.chat.text.clear();
+            // which clears the chat and closes the inventory). The button arm
+            // also runs `SetTalkNPC(-1)`/`npcChatText = ""`
+            // (`Main.cs:42399-42401`).
+            self.audio.play_menu("Menu_Tick");
+            self.close_all_ingame_windows();
             self.inventory_open = false;
             // `UIEmotesMenu.OnActivate` rebuilds the page from the CURRENT
             // downed flags (`InitializePage`'s seven `TryAddingList` calls,
@@ -2505,10 +2616,24 @@ impl App {
                 // single-player arm silences a dead player.
                 let dead = self.player.as_ref().is_some_and(|p| p.dead);
                 if !dead {
-                    self.emotes.new_bubble(id);
+                    // `EmoteBubble.cs:118-121`: a CLIENT sends `120` and
+                    // creates NO local bubble (the host relays it back); the
+                    // old path spawned a local-only bubble (F3).
+                    if self.is_client() {
+                        if let NetRole::Client(client) = &self.net {
+                            client.send(&crate::net::C2s::Emoji(crate::net::Emoji {
+                                player_id: self.local_id as u8,
+                                emote_id: id as u8,
+                            }));
+                        }
+                    } else {
+                        self.emotes.new_bubble(id);
+                    }
                 }
                 // `IngameFancyUI.Close` (`:162-188`): the emotes arm keeps
-                // the inventory closed (`flag` stays false for `UIEmotesMenu`).
+                // the inventory closed (`flag` stays false for `UIEmotesMenu`)
+                // but still plays sound 11 (`:165-168`).
+                self.audio.play_menu("Menu_Close");
                 self.emotes.close();
                 self.ui_left_press = false;
                 return;
@@ -2518,6 +2643,7 @@ impl App {
             // different container) — the same BUG-18 mis-box the draw side
             // fixed and the click side kept.
             if ui::emotes::back_hit(&panel, self.hud_pointer()) {
+                self.audio.play_menu("Menu_Close"); // `IngameFancyUI.Close` sound 11
                 self.emotes.close();
                 self.ui_left_press = false;
             }
@@ -2551,7 +2677,7 @@ impl App {
                 // `OpenVirtualKeyboardWhenNeeded` (`UIWrappedSearchBar.cs:
                 // 171-182`): `UI.PlayerNameSlot` label, the live contents,
                 // `allowEmpty: true`, the `UISearchBar` 50 cap (`:63`).
-                self.audio.play("Menu_Tick");
+                self.audio.play_menu("Menu_Tick");
                 self.open_keyboard_with_tail(
                     ui::keyboard::Request {
                         label: crate::lang::text("UI.PlayerNameSlot"),
@@ -2568,11 +2694,11 @@ impl App {
                 // `searchCancelButton_OnClick` (`:153-164`): contents clear
                 // with sound 11, an empty box just ticks 12.
                 if self.debug_commands_search.is_empty() {
-                    self.audio.play("Menu_Tick");
+                    self.audio.play_menu("Menu_Tick");
                 } else {
                     self.debug_commands_search.clear();
                     self.debug_commands_scroll = 0.0;
-                    self.audio.play("Menu_Close");
+                    self.audio.play_menu("Menu_Close");
                 }
             }
             ui::debug_commands::Click::Row(i) => {
@@ -2612,6 +2738,24 @@ impl App {
         self.bestiary_ui.info_scroll = pos;
     }
 
+    /// `IngameUIWindows.CloseAll(quiet: true)` (`IngameUIWindows.cs:46-68`):
+    /// every in-game fancy-UI open (`IngameFancyUI.OpenUIState`) first closes
+    /// the live windows behind the overlay — the NPC chat/talk latch, the
+    /// open sign, the chest/shop/crafting panels and the inventory. The
+    /// caller drops `inventory_open` itself (the open's own state write).
+    fn close_all_ingame_windows(&mut self) {
+        self.chat.open = false; // `Main.ClosePlayerChat`
+        self.chat.text.clear(); // `Main.chatText = ""`
+        self.set_talk_npc(None); // `SetTalkNPC(-1)`
+        self.npc_chat_text.clear(); // `Main.npcChatText = ""`
+        crate::signs::close_sign(self, true); // `CloseSign(quiet)`
+        if let Some(p) = self.player.as_mut() {
+            p.chest = crate::bank::CHEST_CLOSED; // `LocalPlayer.chest = -1`
+        }
+        self.shop_npc = None; // `SetNPCShopIndex(0)`
+        self.crafting_open = false; // `NewCraftingUI.Close(quiet: true)`
+    }
+
     /// `IngameFancyUI.Close` for the debug commands overlay: a fresh
     /// `UIDebugCommandsList` builds on the next open, so the search and
     /// scroll reset here (the ctor's `BuildPage`, `:21-24`).
@@ -2622,7 +2766,7 @@ impl App {
         if self.menu.is_none() && self.front.is_none() {
             self.inventory_open = true; // `IngameFancyUI.cs:181-184`
         }
-        self.audio.play("Menu_Close"); // `Close`'s sound 11 (`:165-168`)
+        self.audio.play_menu("Menu_Close"); // `Close`'s sound 11 (`:165-168`)
     }
 
     /// `UIDebugLoadoutsList`'s clicks (W4-d85 row 8) — the commands list's
@@ -2648,7 +2792,7 @@ impl App {
                 self.close_debug_loadouts();
             }
             ui::debug_loadouts::Click::Search => {
-                self.audio.play("Menu_Tick");
+                self.audio.play_menu("Menu_Tick");
                 self.open_keyboard_with_tail(
                     ui::keyboard::Request {
                         label: crate::lang::text("UI.PlayerNameSlot"),
@@ -2663,10 +2807,10 @@ impl App {
             }
             ui::debug_loadouts::Click::SearchCancel => {
                 if self.debug_loadouts_search.is_empty() {
-                    self.audio.play("Menu_Tick");
+                    self.audio.play_menu("Menu_Tick");
                 } else {
                     self.set_debug_loadouts_search(String::new());
-                    self.audio.play("Menu_Close");
+                    self.audio.play_menu("Menu_Close");
                 }
             }
             ui::debug_loadouts::Click::Row(i) => {
@@ -2737,7 +2881,7 @@ impl App {
         if self.menu.is_none() && self.front.is_none() {
             self.inventory_open = true; // `IngameFancyUI.cs:181-184`
         }
-        self.audio.play("Menu_Close");
+        self.audio.play_menu("Menu_Close");
     }
 
     /// `IngameFancyUI.OpenUIState(new UIDebugLoadoutsList())`: the ctor
@@ -2967,6 +3111,13 @@ impl App {
                 self.achievements_scroll = 0.0;
                 self.achievements_scroll_drag = None;
                 self.achievements_handle_hover = false;
+                // `IngameFancyUI.Close` (`:165-168`): the non-quiet close
+                // plays sound 11 and re-opens the inventory (`:181-184`). The
+                // Back colour latch also clears so a later open starts on
+                // the fresh 0.7 default, not the 0.8 mouse-out restore.
+                self.audio.play_menu("Menu_Close");
+                self.achievements_back_sounded = false;
+                self.achievements_back_faded = false;
                 if self.menu.is_none() && self.front.is_none() {
                     self.inventory_open = true; // `IngameFancyUI.cs:181-184`
                 }
@@ -2975,7 +3126,7 @@ impl App {
             }
             // `FilterList` — a toggle flips and the list rebuilds (`:163-175`).
             if let Some(j) = ui::achievements::category_at(&panel, pointer) {
-                self.audio.play("Menu_Tick"); // `SoundEngine.PlaySound(12)` (`:165`)
+                self.audio.play_menu("Menu_Tick"); // `SoundEngine.PlaySound(12)` (`:165`)
                 self.achievements_categories[j] = !self.achievements_categories[j];
                 // `FilterList` does NOT reset the scroll — `Recalculate`'s
                 // `SetView` clamp keeps the position in the new range
@@ -3032,7 +3183,7 @@ impl App {
             hovered,
             &mut self.achievements_back_sounded,
         ) {
-            self.audio.play("Menu_Tick"); // `SoundEngine.PlaySound(12)` (`:152`)
+            self.audio.play_menu("Menu_Tick"); // `SoundEngine.PlaySound(12)` (`:152`)
         }
         // `UIScrollbar.cs:113-120` — the handle rect at the current view.
         let rows = ui::achievements::visible_rows(&self.achievements, &self.achievements_categories);
@@ -3046,7 +3197,7 @@ impl App {
         );
         self.achievements_handle_hover = hover;
         if edge {
-            self.audio.play("Menu_Tick"); // `SoundEngine.PlaySound(12)` (`:119`)
+            self.audio.play_menu("Menu_Tick"); // `SoundEngine.PlaySound(12)` (`:119`)
         }
     }
 
@@ -3134,7 +3285,7 @@ impl App {
         if let Some(npc) = self.npcs.get_mut(npc_idx) {
             crate::town::kick_out(&mut self.town_rooms, npc);
         }
-        self.audio.play("Menu_Tick"); // `SoundEngine.PlaySound(12)` (`:40828`)
+        self.audio.play_menu("Menu_Tick"); // `SoundEngine.PlaySound(12)` (`:40828`)
     }
 
     /// `DrawInterface_38_MouseCarriedObject`'s click tail
@@ -3415,11 +3566,12 @@ impl App {
         if bag_slot.count == 0 {
             *bag_slot = EMPTY_SLOT;
         }
-        let (kind, count) = (self.inventory[slot].kind, self.inventory[slot].count);
         self.audio.play("Grab"); // `SoundEngine.PlaySound(7)` (`:1800`)
         self.stack_split = 30; // `:1801`
         self.ui_right_press = false; // `:1802` — `Main.mouseRightRelease = false`
-        self.coin_slot.force_slot_state(slot as i32, 0, kind, count);
+        // `ItemSlot.cs:1786-1804` (`TryOpenContainer`) has NO
+        // `CoinSlot.ForceSlotState` call — the extra rank reset is removed
+        // (B9). The open's own fill already ran `DoCoins`.
     }
 
     /// `ItemSlot.TryOpenContainer_GrantItems` (`UI/ItemSlot.cs:1806-
@@ -3443,11 +3595,13 @@ impl App {
         let mut rng = std::mem::replace(self.rngs.global(), tr_core::UnifiedRandom::default());
         let mut grants = Vec::new();
         if crate::fishing_crates::is_fishing_crate(kind) {
-            // `:1812-1815` — the crate trees read the skyblock lowTiles
-            // seam (false — the port carries no gen-time tile census).
+            // `:1812-1815` — the crate trees read `WorldGen.Skyblock.lowTiles`
+            // (`Player.cs:9153-9156`); the world's load-time census
+            // (`World::scan_skyblock_low_tiles`) now feeds it (was hard-wired
+            // false).
             let env = crate::fishing_crates::CrateEnv {
                 remix,
-                skyblock_low_tiles: false,
+                skyblock_low_tiles: self.world.skyblock_low_tiles,
             };
             crate::fishing_crates::open_fishing_crate(kind, &env, &mut rng, &mut grants);
         } else if kind == 3093 {
@@ -3564,18 +3718,16 @@ impl App {
         let right = right_edge || self.place_down;
         self.ui_left_press = false;
         self.ui_right_press = false;
+        // `ItemSlot.Handle` clears `newAndShiny` on the HOVER for every
+        // context and either button (`ItemSlot.cs:921`/`:1643`), so the glow
+        // is consumed without a click (B5).
+        if let Some(slot) = self.slot_at_mouse() {
+            if slot < crate::item::INV {
+                self.new_and_shiny[slot] = false;
+            }
+        }
         if !left && !right {
             return;
-        }
-        // K1-6 — `ItemSlot.LeftClick` clears the flag at its head
-        // (`ItemSlot.cs:921`): the first left click on a grid slot consumes the
-        // new-item glow.
-        if left {
-            if let Some(slot) = self.slot_at_mouse() {
-                if slot < crate::item::INV {
-                    self.new_and_shiny[slot] = false;
-                }
-            }
         }
         // `DrawNPCHousesInUI`'s cell click (`Main.cs:42058-42070`): the
         // housing page's heads pick up onto the cursor — the "?" cell arms
@@ -3795,7 +3947,7 @@ impl App {
                         // `SoundEngine.PlaySound(10)` (`:41100`) — AFTER the
                         // inventory close + `SetTalkNPC(-1)`, BEFORE the
                         // fullscreen-map state writes.
-                        self.audio.play("Menu_Open");
+                        self.audio.play_menu("Menu_Open");
                         if let Some(m) = self.map.as_mut() {
                             m.set_open(true);
                         }
@@ -3807,7 +3959,7 @@ impl App {
                         // inventory nor open the fullscreen map (that is the
                         // k == 0 arm only, `:41095-41104`).
                         self.map_style = k as i32 - 1;
-                        self.audio.play("Menu_Tick");
+                        self.audio.play_menu("Menu_Tick");
                     }
                     return;
                 }
@@ -3845,7 +3997,10 @@ impl App {
         // equipment arms below (its (73, 258) rect overlaps the bank
         // panel's — the shop wins, exactly like the C#'s draw order).
         if let Some(slot) = self.shop_slot_at_mouse() {
-            self.shop_slot_click(slot, left, right);
+            // `LeftClick`'s `num == 3` buy arm survives the press-edge
+            // refusal (`ItemSlot.cs:928-931`), so the held left keeps buying
+            // at the `stackSplit` cadence (F5).
+            self.shop_slot_click(slot, left, self.mine_down, right);
             return;
         }
         // The transfer buttons (M3-STORE-2, `ChestUI.cs:282-307`'s click
@@ -4044,7 +4199,7 @@ impl App {
                         true
                     });
                     if toggled {
-                        self.audio.play("Menu_Tick"); // `SoundEngine.PlaySound(12)`
+                        self.audio.play_menu("Menu_Tick"); // `SoundEngine.PlaySound(12)`
                     }
                     return;
                 }
@@ -4135,6 +4290,15 @@ impl App {
                     // `RightClick`'s pickup block (`ItemSlot.cs:1700-1713`):
                     // the paced one-per-transfer `PickupItemIntoMouse` split.
                     target = self.right_click_split(target);
+                    // `PickupItemIntoMouse`'s tail (`ItemSlot.cs:1747`):
+                    // `CoinSlot.ForceSlotState(slot, context, inv[slot])`.
+                    // The bank contexts are 4 (-2..-4) and 32 (void vault).
+                    self.coin_slot.force_slot_state(
+                        bank_idx as i32,
+                        if bi == 3 { 32 } else { 4 },
+                        target.kind,
+                        target.count,
+                    );
                 } else if right_edge {
                     // The port's press-edge place-one carry (research/20 §5)
                     // — not the C#'s pickup direction, kept on the edge so a
@@ -4174,29 +4338,31 @@ impl App {
         // the sort button's left press runs SortInventory (sound 12). A hit
         // consumes the press before the trash/equipment arms.
         if self.inventory_open && self.open_container() == -1 && self.shop_npc.is_none() {
-            let pending = self.mouse_item.kind != 0 && self.mouse_item.count != 0;
-            if !pending {
-                let stack_size = self
-                    .lookups
-                    .chest_stack
-                    .first()
-                    .and_then(|s| s.as_ref())
-                    .map(|s| (s.width as f32, s.height as f32))
-                    .unwrap_or((30.0, 30.0));
-                if ui::inventory::quick_stack_button_hit(self.hud_pointer(), stack_size) {
-                    if left {
-                        self.quick_stack_all_click();
-                        return;
-                    }
-                    if right_edge {
-                        self.quick_stack_mode_click();
-                        return;
-                    }
-                }
-                if left && ui::inventory::sort_button_hit(self.hud_pointer()) {
-                    self.sort_inventory_click();
+            // `Main.cs:41842`/`:41878` gate on
+            // `!LocalPlayerHasPendingInventoryActions()` (the `CraftingRequests`
+            // queue), NOT on the cursor: `FakeCursorItem` is the GAMEPAD
+            // cursor, so the old mouse-item stand-in blocked an action vanilla
+            // allows (B6). The port has no pending-request queue → false.
+            let stack_size = self
+                .lookups
+                .chest_stack
+                .first()
+                .and_then(|s| s.as_ref())
+                .map(|s| (s.width as f32, s.height as f32))
+                .unwrap_or((30.0, 30.0));
+            if ui::inventory::quick_stack_button_hit(self.hud_pointer(), stack_size) {
+                if left {
+                    self.quick_stack_all_click();
                     return;
                 }
+                if right_edge {
+                    self.quick_stack_mode_click();
+                    return;
+                }
+            }
+            if left && ui::inventory::sort_button_hit(self.hud_pointer()) {
+                self.sort_inventory_click();
+                return;
             }
         }
         // The trash slot's left click (`ItemSlot.LeftClick`'s context-6 arm,
@@ -4206,8 +4372,8 @@ impl App {
         // `Player.cs:5170-5184`, the sell/drop pass's seam). The swap plays
         // 7 when an item sits on either side after it (`:1008-1011`, the
         // same cue the grid movement uses); the separate `TrashItem` cue
-        // (`:1007`) has no port cue — the recorded gap. Right-click stays
-        // unported (the Journey research arm `:940-943`).
+        // (`:1007`) fires above on an air cursor. Right-click stays unported
+        // (the Journey research arm `:940-943`).
         let trash_shifted = ui::inventory::chest_or_shop_ui_visible(
             self.open_container(),
             self.shop_npc.is_some(),
@@ -4217,6 +4383,17 @@ impl App {
             && self.inventory_open
             && ui::inventory::trash_slot_at(self.hud_pointer(), trash_shifted)
         {
+            // `ItemSlot.cs:1004-1010`: a context-6 click with an AIR cursor
+            // plays `SoundID.TrashItem` before the plain swap's Grab.
+            if self.mouse_item.kind == 0 || self.mouse_item.count == 0 {
+                if let Some(idx) = crate::soundid::SOUND_STYLES
+                    .iter()
+                    .position(|s| s.name == "TrashItem")
+                {
+                    self.audio
+                        .play_use_sound(idx as u16, -1.0, -1.0, 0.0, self.rngs.global());
+                }
+            }
             self.trash_swap();
             if self.mouse_item.count > 0 || self.equip.trash.count > 0 {
                 // W4-d79 — case-7 Grab pitch + pool, bare stream
@@ -4259,7 +4436,7 @@ impl App {
                     }
                 }
                 // `SoundEngine.PlaySound(12)` (`Main.cs:41249/:41275`).
-                self.audio.play("Menu_Tick");
+                self.audio.play_menu("Menu_Tick");
                 // `SendData(4)` in MP (`:41250-41253/:41276-41279`) — the
                 // player-info packet carries no hideMisc/superCart field in
                 // the port's `net.rs`, so the flip stays local (ANALYSIS).
@@ -4345,7 +4522,9 @@ impl App {
                 if let Some(p) = self.player.as_mut() {
                     p.hb_locked = !p.hb_locked; // `:42507`
                 }
-                self.audio.play("Unlock"); // `SoundEngine.PlaySound(22)` (`:42506`)
+                // `SoundEngine.PlaySound(22)`: case 22 is the single-voice
+                // Stop/re-create pool (`LegacySoundPlayer.cs:772-781`).
+                self.audio.play_single_voice("Unlock", -1.0, -1.0); // `:42506`
                 return;
             }
             if ui::chrome::block_replace_hit(&self.lookups, push_up, self.hud_pointer()) {
@@ -4354,7 +4533,7 @@ impl App {
                     let enabled = p.builder_acc_status[10] == 0;
                     p.builder_acc_status[10] = if enabled { 1 } else { 0 };
                 }
-                self.audio.play("Unlock"); // `:42544`
+                self.audio.play_single_voice("Unlock", -1.0, -1.0); // `:42544`
                 return;
             }
             if self.player.as_ref().is_some_and(|p| p.unlocked_biome_torches)
@@ -4365,7 +4544,7 @@ impl App {
                     let enabled = p.builder_acc_status[11] == 0;
                     p.builder_acc_status[11] = if enabled { 1 } else { 0 };
                 }
-                self.audio.play("Unlock"); // `:42584`
+                self.audio.play_single_voice("Unlock", -1.0, -1.0); // `:42584`
                 return;
             }
         }
@@ -4612,7 +4791,7 @@ impl App {
     /// EMPTY cell sells the whole held stack (action 4, `:1575-1578` →
     /// `LeftClick`'s case 4, `:1222-1241`). The chat-share cursor stands
     /// down (`:2037-2040`, unported).
-    fn shop_slot_click(&mut self, slot: usize, left: bool, right: bool) {
+    fn shop_slot_click(&mut self, slot: usize, left: bool, left_held: bool, right: bool) {
         // The shop chest carries 40 slots (`Chest.DefaultMaxItems`,
         // `Chest.cs:64`); the port's dense Vec ends at the last stocked
         // row, so a cell past the end reads as an AIR row (the sell arm
@@ -4633,7 +4812,8 @@ impl App {
         }
         let held = self.mouse_item;
         let action = pick_item_movement_action(15, &held, slot, &shop_row_slot(&entry), None);
-        if left && action == 3 {
+        if (left || left_held) && action == 3 {
+            // `ItemSlot.cs:928-931`: the buy repeats while the button is held.
             self.handle_shop_buy(slot);
         } else if left && action == 4 {
             // `LeftClick`'s case 4 (`ItemSlot.cs:1222-1241`): SellItem pays
@@ -4901,7 +5081,11 @@ impl App {
         // pointer (the C#'s `mouseInterface` rule — the drawn cell rects
         // `ChestUI.cs:382`, the inventory grid's hit test) and on the right
         // press. The left button stays the mine input.
-        if right_edge && self.slot_at_mouse().is_none() {
+        // `Player.cs:31528` gates the world right-click on `!this.mouseInterface`:
+        // every UI surface the interface pass covers (grid, coin/ammo rows,
+        // equipment cells, trash, shop, bank, tabs, PVP) blocks the chest/
+        // dresser/sign open — not just the 10x5 grid (F4).
+        if right_edge && !self.mouse_interface_now() {
             // The world tile is `PlayerInput.SetZoom_World`'s RAW pointer (the
             // interface pass above ran in the scaled space).
             let (sw, sh) = self.screen_size();
@@ -4951,7 +5135,7 @@ impl App {
         if !self.chat.open {
             // `Main.OpenPlayerChat` (`Main.cs:18268-18287`): sound 10 BEFORE
             // the text reset.
-            self.audio.play("Menu_Open");
+            self.audio.play_menu("Menu_Open");
             self.chat.open = true;
             self.chat.text.clear();
         }
@@ -4995,22 +5179,48 @@ impl App {
             }
             // W4-g56 — the void vault's cells (context 32) favorite too
             // (`canFavoriteAt[32]`, `ItemSlot.cs:386-394`); the other banks
-            // (4) are not in the table.
-            if self.open_container() == -5 {
+            // (4) are not in the table. The chat-share arm (`:611-615`) is
+            // true for both bank contexts (`canShareAt[4]`/`[32]`), so a
+            // chat-open Alt+hover shares them as well (B7).
+            if let Some(bi) = crate::bank::bank_for_chest(self.open_container()) {
                 if let Some(idx) = ui::inventory::bank_slot_at(self.hud_pointer()) {
                     let stocked = self
                         .player
                         .as_ref()
-                        .is_some_and(|p| p.banks[3][idx].count > 0);
+                        .is_some_and(|p| p.banks[bi][idx].count > 0);
                     if stocked {
-                        if self.chat.open && chest::can_share_at(32) {
+                        let ctx = if bi == 3 { 32 } else { 4 };
+                        if self.chat.open && chest::can_share_at(ctx) {
                             self.cursor_override = CURSOR_CHAT;
                             return;
                         }
-                        if chest::can_favorite_at(32) {
+                        if chest::can_favorite_at(ctx) {
                             self.cursor_override = CURSOR_FAVORITE;
                             return;
                         }
+                    }
+                }
+            }
+            // The world-chest cell (context 3) also shares to chat on
+            // Alt+hover (`canShareAt[3]`, B7) — the same panel geometry the
+            // ctx-3 shift arm below uses.
+            if self.chat.open
+                && chest::can_share_at(3)
+                && self.open_container() >= 0
+                && !self.crafting_open
+                && self.shop_npc.is_none()
+            {
+                let max_items = chest::chest_max_items(&self.world_chests, self.open_container());
+                if let Some(abs) = ui::chest::slot_at_with_max_items(
+                    self.hud_pointer(),
+                    self.chest_scroll_row,
+                    max_items,
+                ) {
+                    if chest::chest_slot(&self.world_chests, self.open_container() as usize, abs)
+                        .is_some_and(|s| s.count > 0)
+                    {
+                        self.cursor_override = CURSOR_CHAT;
+                        return;
                     }
                 }
             }
@@ -5136,7 +5346,23 @@ impl App {
         // quick-trash cursor — or the SELL cursor while a shop is open
         // (`GetSellOrTrash`, `:198-209`: `npcShop <= 0` → Trash, the coin
         // kinds 71-74 → null, everything else → Sell). The head guard
-        // (`:631-634`): air or favorited slots answer null.
+        // (`:631-634`): air or favorited slots answer null. The ctx-1/ctx-2
+        // rows reach the same tail (`:657-665`) (B5).
+        if let Some((ctx, k)) = self.coin_ammo_at_mouse() {
+            let item = if ctx == 1 {
+                self.equip.coins[k]
+            } else {
+                self.equip.ammo[k]
+            };
+            if item.count > 0 && !self.is_favorite(row_favorite_index(ctx, k)) {
+                if self.shop_npc.is_none() {
+                    self.cursor_override = CURSOR_TRASH;
+                } else if !is_coin_kind(item.kind) {
+                    self.cursor_override = CURSOR_SELL;
+                }
+                return;
+            }
+        }
         if let Some(slot) = self.slot_at_mouse() {
             if slot < crate::item::INV
                 && self.inventory[slot].count > 0
@@ -5314,12 +5540,14 @@ impl App {
         // block the transfer, `DestinationHelper.locked`), so the scan here
         // includes them. The C# walks `Main.chest[]` instance order; the port
         // walks the store order (the recorded raster-order deviation).
-        let player_center = self.player.as_ref().map(|p| p.center());
+        // `QuickStacking.cs:263` passes `player.position` (the hitbox
+        // TOP-LEFT), not the centre (B9/F11).
+        let player_pos = self.player.as_ref().map(|p| (p.x, p.y));
         let open_chest = self.open_container();
         // The range + locked scan first (immutable borrows), then the mutable
         // slot borrows — the two cannot overlap.
         let mut in_range: Vec<(usize, bool, (f32, f32))> = Vec::new();
-        if let Some((px, py)) = player_center {
+        if let Some((px, py)) = player_pos {
             for (idx, wc) in self.world_chests.iter().enumerate() {
                 if wc.tile == crate::chest::removed_tile() {
                     continue;
@@ -5362,7 +5590,7 @@ impl App {
             },
         );
         // `SoundEngine.PlaySound(12)` (`Main.cs:41849`) — AFTER the transfer.
-        self.audio.play("Menu_Tick");
+        self.audio.play_menu("Menu_Tick");
     }
 
     /// `QuickStacking.QuickStackToNearbyBanks` (`QuickStacking.cs:238-249`):
@@ -5372,7 +5600,9 @@ impl App {
     /// the projectile-bank half (Money Trough / Void Lens) is unported.
     fn quick_stack_banks(&mut self) {
         let Some(p) = self.player.as_ref() else { return };
-        let (px, py) = p.center();
+        // `NearbyChests.GetBanksInRangeOf(player, ...)` measures from
+        // `player.position` (the hitbox top-left), like the chest scan.
+        let (px, py) = (p.x, p.y);
         let reach = (crate::craft::CHEST_RANGE_PX / 16.0 + 2.0) as i32;
         let tx = (px / 16.0) as i32;
         let ty = (py / 16.0) as i32;
@@ -5444,7 +5674,7 @@ impl App {
     fn quick_stack_mode_click(&mut self) {
         self.settings.stack_to_chests_mode =
             crate::quick_stack::cycle_quick_stack_mode(self.settings.stack_to_chests_mode);
-        self.audio.play("Menu_Open"); // `PlaySound(10)` (`:41855`)
+        self.audio.play_menu("Menu_Open"); // `PlaySound(10)` (`:41855`)
         let _ = self.settings.save(); // `Main.SaveSettings` (`:41856`)
     }
 
@@ -5470,7 +5700,7 @@ impl App {
             let favs = favs.clone();
             move |i: usize| favs.contains(&i)
         };
-        let overflow = crate::item_sorting::sort_inventory(
+        let (overflow, glow) = crate::item_sorting::sort_inventory(
             &mut self.inventory,
             &mut self.equip.coins,
             &mut self.equip.ammo,
@@ -5478,6 +5708,12 @@ impl App {
             has_coin_gun,
             mult,
         );
+        // `ItemSorting.cs:1584-1586`: `withFeedback` arms `ItemSlot.SetGlow`
+        // per written slot; the inventory sort passes `chest = false` (the
+        // chest/bank sorts already do this).
+        for (slot, hue) in glow {
+            self.slot_glow.set_glow(slot, hue, false);
+        }
         // The coin-overflow tail (`SortCoins`, `:1870-1876`): QuickSpawnItem the
         // remainder at the player's centre (`GetOrDropItem` → the pickup stack
         // first, the overflow spawns a world drop). The port deposits into the
@@ -5507,7 +5743,7 @@ impl App {
             }
             *self.rngs.global() = rng;
         }
-        self.audio.play("Menu_Tick"); // `PlaySound(12)` (`:41887`)
+        self.audio.play_menu("Menu_Tick"); // `PlaySound(12)` (`:41887`)
     }
 
     /// One ctx-3 cell's click pair (`ItemSlot.Handle`'s `LeftClick` +
@@ -6002,7 +6238,7 @@ impl App {
                 .and_then(|()| std::fs::rename(&bak, &path))
             {
                 Ok(()) => {
-                    self.audio.play("Menu_Open"); // `:48843`
+                    self.audio.play_menu("Menu_Open"); // `:48843`
                     // `WorldGen.playWorld()` + `menuMode = 10`
                     // (`:48844-48845`): the load re-runs at the frame
                     // boundary; both front-end sides close.
@@ -6013,7 +6249,7 @@ impl App {
                 Err(e) => log::warn!("backup restore failed: {e}"),
             }
         } else {
-            self.audio.play("Menu_Close"); // `:48849`
+            self.audio.play_menu("Menu_Close"); // `:48849`
             if let Some(m) = self.menu.as_mut() {
                 m.page = menu::Page::Main; // `:48850-48851`
                 m.selected = 0;
@@ -6068,7 +6304,7 @@ impl App {
             Ok(server) => {
                 log::info!("hosting on {}", server.addr());
                 self.net = NetRole::Host(server);
-                self.audio.play("Menu_Open"); // `WorldGen.cs:6921`
+                self.audio.play_menu("Menu_Open"); // `WorldGen.cs:6921`
                 self.close_menu();
             }
             Err(e) => {
