@@ -8,6 +8,8 @@
 //! frameX, frameY)` follows `Utils.Frame` (`Utils.cs:1344`): integer cell sizes
 //! `tex.Width / horizontalFrames`, `tex.Height / verticalFrames`.
 
+use std::cell::Cell;
+
 use glam::Vec2;
 use tr_render::{SheetRect, SpriteRenderer};
 
@@ -177,6 +179,37 @@ pub fn draw_page_icons(
     hovered
 }
 
+thread_local! {
+    /// `Main.equipPageMouseOver` (`Main.cs:1321`, reset to `-1` at `:3231`):
+    /// the last hovered page tab the `DoStatefulTickSound` int overload
+    /// (`:41155`) latches. The fixed `draw_hud` seam carries no per-hover
+    /// state, so the latch is parked beside the draw like `ui/bars.rs`.
+    static EQUIP_PAGE_MOUSE_OVER: Cell<i32> = const { Cell::new(-1) };
+}
+
+/// `Main.DoStatefulTickSound(ref int flag, int state)` (`Main.cs:3249-3259`):
+/// the latch updates on every change and the 12 cue fires on any state but
+/// `-1` (leaving the row is silent, moving between tabs is not).
+pub fn stateful_tick_i32(flag: &mut i32, state: i32) -> bool {
+    if *flag == state {
+        return false;
+    }
+    *flag = state;
+    *flag != -1
+}
+
+/// `Main.DoStatefulTickSound(ref Main.equipPageMouseOver, num22)`
+/// (`Main.cs:41154-41155`): fed `DrawPageIcons`' return, reports whether the
+/// caller plays `PlaySound(12)`.
+pub fn page_hover_tick(hovered: Option<i32>) -> bool {
+    EQUIP_PAGE_MOUSE_OVER.with(|flag| {
+        let mut state = flag.get();
+        let tick = stateful_tick_i32(&mut state, hovered.unwrap_or(-1));
+        flag.set(state);
+        tick
+    })
+}
+
 /// `Main.DrawPageIcons`' hit test (`Main.cs:42793`, `:42805`, `:42817`): the
 /// tab rectangle is the *native* (unscaled) `EquipPage` sheet at
 /// `(page_tab_x(..), yPos)`, and each tab carries its own mouse-item gate:
@@ -297,9 +330,13 @@ fn defense_shield_pos(x: f32, y: f32, back_height: f32) -> Vec2 {
 /// centred over it.
 ///
 /// `difficulty` is `Main.Difficulty` (`:2702-2727`: 0.5 Journey, 1 Classic,
-/// 2 Expert, 3 Master, 4 Legendary). The `"<n> Defense"` tooltip and the
-/// `statDefense * difficulty` damage-reduction line (`:42160-42180`) go
-/// through the tooltip layer, out of scope here. K10-31.
+/// 2 Expert, 3 Master, 4 Legendary). Returns the shield's hover text —
+/// `"<n> Defense\n<damage reduction>"` plus the difficulty line
+/// (`:42160-42180`) — when the integer pointer sits in
+/// `Utils.CenteredRectangle(vector, rectangle.Size())`, else `None`. The
+/// caller prints it through the pending-mouse-text layer and suppresses the
+/// slot tooltip under it, which is the C#'s
+/// `Main.player[myPlayer].mouseInterface = true` (`:42162`). K10-31.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_defense_counter(
     r: &mut SpriteRenderer,
@@ -311,7 +348,8 @@ pub fn draw_defense_counter(
     disco: [u8; 3],
     global_time: f32,
     scale: f32,
-) {
+    mouse: Vec2,
+) -> Option<String> {
     // `TextureAssets.InventoryBack.Height()` (`Main.cs:42110`); the sheet is 56 px.
     let back_h = lookups
         .ui_back
@@ -319,6 +357,17 @@ pub fn draw_defense_counter(
         .map(|s| s.height as f32)
         .unwrap_or(56.0);
     let pos = defense_shield_pos(x, y, back_h);
+    // `Main.cs:42116-42125`: `num3` is the difficulty's statDefense factor
+    // (`masterMode` 1.0 / `expertMode` 0.75 / else 0.5; `:2698-2700` map to
+    // `Difficulty >= 3` / `>= 2`), and `num4 = Ceiling(statDefense * num3)`.
+    let num3 = if difficulty >= 3.0 {
+        1.0
+    } else if difficulty >= 2.0 {
+        0.75
+    } else {
+        0.5
+    };
+    let num4 = (defense as f32 * num3).ceil() as i32;
     // `:42112-42147`: num 1 at Expert, 2 at Master+, plus the pulse tint.
     let mut num = 0;
     let mut color = [0.0f32; 4];
@@ -369,8 +418,11 @@ pub fn draw_defense_counter(
             WHITE,
         );
         // `:42152-42155`: the tinted second pass while the colour is not
-        // `Color.Transparent`.
-        if color[3] > 0.0 && color[0] + color[1] + color[2] > 0.0 {
+        // `Color.Transparent`. After `color *= fade` every opaque colour keeps
+        // a positive alpha (`fade` is 0.4..=1) and `Color.Transparent` is all
+        // zero, so the alpha test is the C# inequality — a black-but-opaque
+        // tint still draws (the old RGB sum test skipped it).
+        if color[3] > 0.0 {
             let f = frame(rect, lookups.atlas_size, 3, 2, num, 1);
             r.push_ui_sprite(
                 [pos.x - f.w * 0.5 * scale, pos.y - f.h * 0.5 * scale],
@@ -384,7 +436,10 @@ pub fn draw_defense_counter(
     // is centred via `position - MeasureString * 0.5 * scale + (0, 2) * scale`
     // (`Main.cs:42157-42159`), with a 4-direction black shadow at spread 2.
     let text = defense.to_string();
-    let tw = hud_text_width(r, lookups, &text, scale);
+    // `MeasureString(text)` is the UNSCALED width (`:42157`); the position
+    // multiplies the measured half-width by `Main.inventoryScale` (`:42159`),
+    // so measure at scale 1 and scale the centre once.
+    let tw = hud_text_width(r, lookups, &text, 1.0);
     let tx = pos.x - tw * 0.5 * scale;
     let ty = pos.y - line_height(lookups) * 0.5 * scale + 2.0 * scale;
     for (ox, oy) in [(-2.0f32, 0.0f32), (2.0, 0.0), (0.0, -2.0), (0.0, 2.0)] {
@@ -399,6 +454,43 @@ pub fn draw_defense_counter(
         );
     }
     hud_text(r, lookups, tx, ty, scale, WHITE, &text);
+    // `Main.cs:42160-42180`: the hover text. `Utils.CenteredRectangle(vector,
+    // rectangle.Size())` is the UNSCALED `Frame(3, 2)` cell around the shield
+    // origin; `Rectangle.Contains(new Point(Main.mouseX, Main.mouseY))` is
+    // half-open on the far edges and reads the integer pointer.
+    let Some(rect) = lookups.ui_defense_shield.as_ref() else {
+        return None; // missing sheet: nothing to hover (the C# asset always exists)
+    };
+    let fw = (rect.width / 3) as i32;
+    let fh = (rect.height / 2) as i32;
+    let rx = (pos.x - fw as f32 * 0.5) as i32;
+    let ry = (pos.y - fh as f32 * 0.5) as i32;
+    let mx = mouse.x as i32;
+    let my = mouse.y as i32;
+    if !(mx >= rx && mx < rx + fw && my >= ry && my < ry + fh) {
+        return None;
+    }
+    // `text + " " + Lang.inter[10] + "\n" + UI.DefenseDamageReduction(num4)`
+    // (`:42163`), then the difficulty line (`:42164-42175`).
+    let mut hover = format!("{text} {}\n", crate::lang::inter(10));
+    hover.push_str(&crate::lang::text_args(
+        "UI.DefenseDamageReduction",
+        &[num4.to_string()],
+    ));
+    let difficulty_line = if difficulty >= 4.0 {
+        Some(crate::lang::text("UI.Legendary"))
+    } else if difficulty >= 3.0 {
+        Some(crate::lang::text("UI.Master"))
+    } else if difficulty >= 2.0 {
+        Some(crate::lang::text("UI.Expert"))
+    } else {
+        None
+    };
+    if let Some(line) = difficulty_line {
+        hover.push('\n');
+        hover.push_str(&line);
+    }
+    Some(hover)
 }
 
 // ---------------------------------------------------------------------------
@@ -526,12 +618,12 @@ pub struct PvpIconState {
 }
 
 /// `Main.cs:42678-42679`: the PVP toggle's hover box, `num2 - 7 < x < num2 + 25`,
-/// `num3 - 2 < y < num3 + 37` — strict on all four edges.
+/// `num3 - 2 < y < num3 + 37` — strict on all four edges. The source compares
+/// its **int** `Main.mouseX`/`mouseY`, so the continuous pointer is truncated
+/// first (F4: the sub-pixel band moved a pixel).
 fn pvp_hover(x: f32, y: f32, num2: i32, num3: i32) -> bool {
-    x > (num2 - 7) as f32
-        && x < (num2 + 25) as f32
-        && y > (num3 - 2) as f32
-        && y < (num3 + 37) as f32
+    let (mx, my) = (x as i32, y as i32);
+    mx > num2 - 7 && mx < num2 + 25 && my > num3 - 2 && my < num3 + 37
 }
 
 /// The C#'s per-cell team hit `r.Contains(Main.MouseScreen.ToPoint())`
@@ -557,8 +649,11 @@ pub enum PvpHit {
 
 /// `Main.DrawPVPIcons`'s hit test, split from the draw so `App::handle_inventory_clicks`
 /// can route a press through the same geometry (`Main.cs:42678-42682`,
-/// `:42724-42729`). Returns `None` while `hide`/`pvp_draw` are off — the C#
-/// only runs the tests inside those gates. `team_cell` is one `PVP_1` frame's
+/// `:42724-42729`). Returns `None` while `hide` is set — the C# returns before
+/// either test. The PVP toggle's box exists only inside `if (Main.ShouldPVPDraw)`
+/// (`:42673-42697`), but the team grid below it is gated by
+/// `ShouldTeamSelectDraw` alone (`:42709-42717`), so the cells stay live when
+/// the PVP icon is off (B8). `team_cell` is one `PVP_1` frame's
 /// `(width, height)`; `None` falls back to the 20 px grid step the cell spacing
 /// is built from (`:42770`'s `i%2*20`/`i/2*20`).
 pub fn pvp_hit(
@@ -569,7 +664,7 @@ pub fn pvp_hit(
     mouse: Vec2,
     team_cell: Option<(i32, i32)>,
 ) -> Option<PvpHit> {
-    if state.hide || !state.pvp_draw {
+    if state.hide {
         return None;
     }
     let (x, y) = pvp_icon_xy(screen.x, equip_page, m_h);
@@ -577,7 +672,7 @@ pub fn pvp_hit(
     // (`num2 - 7 .. num2 + 25`), i.e. 10 px right of the sprite at `num2 - 10`.
     let num2 = x as i32 + 10;
     let num3 = y as i32;
-    if pvp_hover(mouse.x, mouse.y, num2, num3) {
+    if state.pvp_draw && pvp_hover(mouse.x, mouse.y, num2, num3) {
         return Some(PvpHit::PvpToggle);
     }
     if !state.team_select_draw {
@@ -676,8 +771,18 @@ pub fn draw_pvp_icons(
                     r.push_ui_sprite([tx - 2.0, ty], [rf.w, rf.h], rf.uv, WHITE);
                 }
             }
-            // `:42774-42776`: the cell itself, `White * num4`, width `- 2`.
-            r.push_ui_sprite([tx, ty], [(cw - 2) as f32, f.h], f.uv, tint);
+            // `:42774-42776` + `:42780-42782`: `value = rectangle2; value.Width
+            // -= 2; Draw(..., value, ...)` narrows the **source** rect by 2, so
+            // the last 2 px of the cell are clipped (B6) — the frame is not
+            // squeezed into `cw - 2`.
+            let cell_w = (cw - 2) as f32;
+            let uv = [
+                f.uv[0],
+                f.uv[1],
+                f.uv[0] + cell_w / rect.width as f32,
+                f.uv[3],
+            ];
+            r.push_ui_sprite([tx, ty], [cell_w, f.h], uv, tint);
         }
     }
 }
@@ -778,10 +883,10 @@ pub fn draw_hotbar_lock(
     };
     let f = frame(&rect, lookups.atlas_size, 2, 1, 0, 0);
     // `:42491`: the hover box is the FRAME size × 0.9, strict on all edges.
-    let hovered = mouse.x > 0.0
-        && mouse.x < f.w * 0.9
-        && mouse.y > y
-        && mouse.y < y + f.h * 0.9;
+    // The C# compares its int `Main.mouseX`/`mouseY` against these bounds, so
+    // the continuous pointer is truncated first (F4).
+    let (mx, my) = (mouse.x as i32, mouse.y as i32);
+    let hovered = mx > 0 && (mx as f32) < f.w * 0.9 && my > y as i32 && (my as f32) < y + f.h * 0.9;
     r.push_ui_sprite([0.0, y], [f.w * 0.9, f.h * 0.9], f.uv, WHITE);
     if hovered {
         let hl = frame(&rect, lookups.atlas_size, 2, 1, 1, 0);
@@ -824,10 +929,10 @@ pub fn draw_block_replace_icon(
     };
     let col = if enabled { 0 } else { 1 };
     let f = frame(&rect, lookups.atlas_size, 3, 1, col, 0);
-    let hovered = mouse.x > 0.0
-        && mouse.x < f.w * 0.9
-        && mouse.y > y
-        && mouse.y < y + f.h * 0.9;
+    // The C# compares its int `Main.mouseX`/`mouseY` against these bounds, so
+    // the continuous pointer is truncated first (F4).
+    let (mx, my) = (mouse.x as i32, mouse.y as i32);
+    let hovered = mx > 0 && (mx as f32) < f.w * 0.9 && my > y as i32 && (my as f32) < y + f.h * 0.9;
     r.push_ui_sprite([0.0, y], [f.w * 0.9, f.h * 0.9], f.uv, WHITE);
     if hovered {
         let hl = frame(&rect, lookups.atlas_size, 3, 1, 2, 0);
@@ -857,10 +962,10 @@ pub fn draw_torch_biome_icon(
     };
     let col = if enabled { 1 } else { 0 };
     let f = frame(&rect, lookups.atlas_size, 4, 1, col, 0);
-    let hovered = mouse.x > 0.0
-        && mouse.x < f.w * 0.9
-        && mouse.y > y
-        && mouse.y < y + f.h * 0.9;
+    // The C# compares its int `Main.mouseX`/`mouseY` against these bounds, so
+    // the continuous pointer is truncated first (F4).
+    let (mx, my) = (mouse.x as i32, mouse.y as i32);
+    let hovered = mx > 0 && (mx as f32) < f.w * 0.9 && my > y as i32 && (my as f32) < y + f.h * 0.9;
     r.push_ui_sprite([0.0, y], [f.w * 0.9, f.h * 0.9], f.uv, WHITE);
     if hovered {
         let hl = frame(&rect, lookups.atlas_size, 4, 1, if enabled { 3 } else { 2 }, 0);
@@ -906,7 +1011,9 @@ pub fn hotbar_lock_hit(lookups: &assets::Lookups, push_side_tools_up: bool, mous
     let w = (rect.width / 2) as f32;
     let h = rect.height as f32;
     let y = hotbar_lock_y(push_side_tools_up);
-    mouse.x > 0.0 && mouse.x < w * 0.9 && mouse.y > y && mouse.y < y + h * 0.9
+    // `Main.cs:42491` reads the int `Main.mouseX`/`mouseY` (F4).
+    let (mx, my) = (mouse.x as i32, mouse.y as i32);
+    mx > 0 && (mx as f32) < w * 0.9 && my > y as i32 && (my as f32) < y + h * 0.9
 }
 
 /// The block-replacement icon's hover box (`Main.cs:42536`): the `Frame(3,1)`
@@ -918,7 +1025,9 @@ pub fn block_replace_hit(lookups: &assets::Lookups, push_side_tools_up: bool, mo
     let w = (rect.width / 3) as f32;
     let h = rect.height as f32;
     let y = if push_side_tools_up { 23.0 } else { 44.0 };
-    mouse.x > 0.0 && mouse.x < w * 0.9 && mouse.y > y && mouse.y < y + h * 0.9
+    // `Main.cs:42536` reads the int `Main.mouseX`/`mouseY` (F4).
+    let (mx, my) = (mouse.x as i32, mouse.y as i32);
+    mx > 0 && (mx as f32) < w * 0.9 && my > y as i32 && (my as f32) < y + h * 0.9
 }
 
 /// The torch-biome-swap icon's hover box (`Main.cs:42576`): the `Frame(4,1)`
@@ -930,7 +1039,9 @@ pub fn torch_biome_hit(lookups: &assets::Lookups, push_side_tools_up: bool, mous
     let w = (rect.width / 4) as f32;
     let h = rect.height as f32;
     let y = if push_side_tools_up { 47.0 } else { 68.0 };
-    mouse.x > 0.0 && mouse.x < w * 0.9 && mouse.y > y && mouse.y < y + h * 0.9
+    // `Main.cs:42576` reads the int `Main.mouseX`/`mouseY` (F4).
+    let (mx, my) = (mouse.x as i32, mouse.y as i32);
+    mx > 0 && (mx as f32) < w * 0.9 && my > y as i32 && (my as f32) < y + h * 0.9
 }
 
 // ---------------------------------------------------------------------------
@@ -999,13 +1110,12 @@ pub fn map_icon_appearance(k: usize, map_style: i32, hovered: bool) -> ([f32; 4]
 /// `Main.DrawInventory`'s row (`Main.cs:41055-41126`): the four `MapIcon[k]`
 /// sheets (fullscreen map, map off, the minimap, the overlay) at
 /// `map_icon_rect`, tinted per `map_icon_appearance`, drawn with the full-frame
-/// source rect at scale 1 (`:41123`). `map_style` is `Main.mapStyle`.
+/// source rect at scale 1 (`:41123`). `map_style` is `Main.mapStyle` and
+/// `map_enabled` is `Main.mapEnabled` — the whole row sits behind
+/// `if (Main.mapEnabled)` (`:41056`), so a disabled map draws nothing (B4).
 ///
-/// Deviations from the C# original: the whole row sits behind
-/// `if (Main.mapEnabled)` (`:41056`), which this signature cannot see — the
-/// port draws it whenever the inventory is open (the clicks, wired in
-/// `main.rs`, are still gated on the map being enabled); the hover's
-/// `Main.DoStatefulTickSound` (`:41126`) is not ported (the row's hover
+/// Remaining deviation: the hover's `Main.DoStatefulTickSound(ref
+/// Main.mapStyleMouseOver, state)` (`:41126`) is not ported (the row's hover
 /// latch is a draw-side state the port does not carry); the clicks'
 /// `PlaySound(10)/(12)` (`:41100,41109-41119`) landed with W4-g21 in
 /// `app/clicks.rs`'s map-icon arm.
@@ -1015,14 +1125,21 @@ pub fn draw_map_style_icons(
     screen: Vec2,
     map_style: i32,
     mouse_pos: Vec2,
+    map_enabled: bool,
 ) {
+    if !map_enabled {
+        return; // `:41056`
+    }
+    // `:41087` compares the int `Main.mouseX`/`mouseY` (F4).
+    let (mx, my) = (mouse_pos.x as i32, mouse_pos.y as i32);
     for k in 0..4usize {
         let pos = map_icon_rect(k, screen);
         // `Main.cs:41087`: inclusive on all four edges.
-        let hovered = mouse_pos.x >= pos[0]
-            && mouse_pos.x <= pos[0] + MAP_ICON_HIT[0]
-            && mouse_pos.y >= pos[1]
-            && mouse_pos.y <= pos[1] + MAP_ICON_HIT[1];
+        let (x, y) = (pos[0] as i32, pos[1] as i32);
+        let hovered = mx >= x
+            && mx <= x + MAP_ICON_HIT[0] as i32
+            && my >= y
+            && my <= y + MAP_ICON_HIT[1] as i32;
         let (tint, sheet) = map_icon_appearance(k, map_style, hovered);
         let Some(rect) = lookups.map_icons.get(sheet).and_then(|s| s.as_ref()) else {
             continue; // missing sheets draw nothing (`Lookups::default()`)

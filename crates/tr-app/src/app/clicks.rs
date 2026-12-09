@@ -609,12 +609,17 @@ impl App {
             return true;
         }
         let num20 = 174.0 + self.main_m_h();
+        // `Main.cs:42793`: tab 2's gate is `Main.mouseItem.dye > 0` — the held
+        // stack's `Item.dye`, the same bit the draw path passes (`ui/mod.rs`).
+        // The old literal `false` refused a held dye, so the tab highlighted
+        // and then did nothing (B1).
+        let mouse_item_is_dye = crate::itemdata::ITEMS[self.mouse_item.kind as usize].dye > 0;
         if ui::chrome::page_tab_hit(
             Vec2::new(sw, sh),
             num20 - 32.0,
             self.hud_pointer(),
             (self.mouse_item.kind, self.mouse_item.count),
-            false,
+            mouse_item_is_dye,
             ui::chrome::page_tab_sizes(&self.lookups),
         )
         .is_some()
@@ -3732,12 +3737,15 @@ impl App {
             // `Main.EquipPageSelected` — `Main.EquipPage` is re-derived every
             // frame in `frame()` (`:42864-42867`).
             let num20 = 174.0 + m_h;
+            // `Main.cs:42793`: tab 2 accepts a held dye (`Main.mouseItem.dye >
+            // 0`) — the click gate must see the same bit as the draw (B1).
+            let mouse_item_is_dye = crate::itemdata::ITEMS[self.mouse_item.kind as usize].dye > 0;
             if let Some(tab) = ui::chrome::page_tab_hit(
                 screen,
                 num20 - 32.0,
                 self.hud_pointer(),
                 (self.mouse_item.kind, self.mouse_item.count),
-                false,
+                mouse_item_is_dye,
                 ui::chrome::page_tab_sizes(&self.lookups),
             ) {
                 if let Some(sel) = ui::chrome::page_tab_click(tab, self.equip_page_selected) {
@@ -3762,13 +3770,18 @@ impl App {
         if left && self.inventory_open && self.settings.map_enabled {
             let (sw, sh) = self.hud_screen_size();
             let screen = Vec2::new(sw, sh);
+            // `Main.cs:41087` compares the int `Main.mouseX`/`mouseY` (F4) —
+            // the same truncation the draw's hover box uses.
+            let pointer = self.hud_pointer();
+            let (mx, my) = (pointer.x as i32, pointer.y as i32);
             for k in 0..4usize {
                 let [x, y] = ui::chrome::map_icon_rect(k, screen);
+                let (x, y) = (x as i32, y as i32);
                 // `Main.cs:41087`: inclusive on all four edges.
-                if self.hud_pointer().x >= x
-                    && self.hud_pointer().x <= x + ui::chrome::MAP_ICON_HIT[0]
-                    && self.hud_pointer().y >= y
-                    && self.hud_pointer().y <= y + ui::chrome::MAP_ICON_HIT[1]
+                if mx >= x
+                    && mx <= x + ui::chrome::MAP_ICON_HIT[0] as i32
+                    && my >= y
+                    && my <= y + ui::chrome::MAP_ICON_HIT[1] as i32
                 {
                     if k == 0 {
                         // `Main.cs:41095-41104`: close the inventory, open the

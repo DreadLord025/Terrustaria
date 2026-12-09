@@ -884,6 +884,9 @@ pub fn draw_hud(
     pulse: UiPulse,
     m_h: f32,
     map_style: i32,
+    // `Main.mapEnabled` (`Main.cs:41056`): the map-style icon row draws only
+    // while the map system is enabled (B4).
+    map_enabled: bool,
     bestiary_open: bool,
     bestiary_selected: Option<usize>,
     bestiary_ui: &bestiary_screen::BestiaryUi,
@@ -1406,6 +1409,10 @@ pub fn draw_hud(
     // The hovered loadout button's `UI.LoadoutN` mouse text
     // (`Main.DrawLoadoutButtons:41972`), printed instead of an item tooltip.
     let mut loadout_hover_text: Option<String> = None;
+    // `Main.DrawDefenseCounter`'s hover text (`Main.cs:42160-42180`), printed
+    // through the pending-mouse-text layer; it also sets `mouseInterface`
+    // (`:42162`), so it suppresses the slot tooltip under the shield.
+    let mut defense_hover_text: Option<String> = None;
     if inventory_open {
         // `GetEffectiveArmor`/`GetEffectiveDye` (`Player.cs:5690-5764`): the
         // shared item + its source loadout for each AIR equip slot (the ghost
@@ -1539,7 +1546,7 @@ pub fn draw_hud(
         let num20 = 174.0 + m_h;
         // `Main.DrawPageIcons(num20 - 32)` (`Main.cs:41154`). K10-27: the hover
         // gate reads the carried stack like the click table.
-        chrome::draw_page_icons(
+        let page_tab = chrome::draw_page_icons(
             r,
             lookups,
             screen,
@@ -1549,6 +1556,12 @@ pub fn draw_hud(
             (mouse_item.kind, mouse_item.count),
             mouse_item_is_dye,
         );
+        // `Main.DoStatefulTickSound(ref Main.equipPageMouseOver, num22)`
+        // (`Main.cs:41154-41155`): the 12 cue fires when the hovered tab
+        // changes to another tab (leaving to -1 is silent, `:3249-3259`).
+        if chrome::page_hover_tick(page_tab) {
+            chest_panel.audio.play("Menu_Tick"); // `:3256` → `:3244`
+        }
         // `Main.DrawDefenseCounter(num39, num40)` (`Main.cs:41421-41424`): drawn
         // beside the last accessory row, only on the equipment pages.
         // `Player.statDefense` (accessory + buff systems, `Main.cs:42115`).
@@ -1556,7 +1569,7 @@ pub fn draw_hud(
             // `Main.cs:42115`: `int statDefense = Main.player[Main.myPlayer].
             // statDefense` — the accessory/buff-computed value, not a literal.
             let defense = player.map_or(0, |p| p.stat_defense);
-            chrome::draw_defense_counter(
+            defense_hover_text = chrome::draw_defense_counter(
                 r,
                 lookups,
                 dx,
@@ -1566,6 +1579,7 @@ pub fn draw_hud(
                 pulse.disco,
                 pulse.global_time,
                 0.85,
+                mouse_pos,
             );
         }
         // `Main.DrawGuideCraftText(73, 331 + num50)` (`Main.cs:41694`) is drawn
@@ -1830,8 +1844,8 @@ pub fn draw_hud(
         }
         // `Main.DrawInventory`'s map-style icon row (`Main.cs:41055-41126`),
         // after `DrawHotbarLockIcon` (`:41046`) and before the crafting panel
-        // (`:41706`).
-        chrome::draw_map_style_icons(r, lookups, screen, map_style, mouse_pos);
+        // (`:41706`). The row is gated on `Main.mapEnabled` (`:41056`).
+        chrome::draw_map_style_icons(r, lookups, screen, map_style, mouse_pos, map_enabled);
         // `Main.cs:41706-41709`: with `NewCraftingUI.Visible` the crafting panel is
         // drawn after `Main.DrawInventory`'s own passes. The guide slot cannot be
         // opened in the port yet (see `draw_guide_text` above), so `guide_mode`
@@ -2152,12 +2166,15 @@ pub fn draw_hud(
     // the hovered slot's item tooltip, drawn over the interface just before the
     // cursor. With the inventory open the hover comes from the panel layout
     // (`inventory::draw`); closed, only the hotbar row is hoverable.
-    // `Main.cs:42678-42686` / `:42724-42731`: the PVP/team hover text
-    // (`MouseTextHackZoom`) and the `player.mouseInterface = true` that suppresses
-    // the slot hover under this pointer. The C# icon pass runs inside
+    // `Main.cs:42678-42686` / `:42724-42731`: the PVP/team hover sets
+    // `player.mouseInterface = true` on every cell hit (suppressing the slot
+    // tooltip under the pointer), but the `MouseTextHackZoom` label draws only
+    // while `Main.teamCooldown == 0` — during the cooldown the cells block the
+    // pointer yet show no text (F1). The C# icon pass runs inside
     // `DrawInventory` (before `DrawPendingMouseText`), so its text is the one on
     // screen for those cells.
-    let pvp_hover_text = if inventory_open {        chrome::pvp_hit(
+    let pvp_cell = if inventory_open {
+        chrome::pvp_hit(
             screen,
             equip_page,
             m_h,
@@ -2165,17 +2182,16 @@ pub fn draw_hud(
             mouse_pos,
             chrome::pvp_team_cell(lookups),
         )
-        .map(|hit| match hit {
-            chrome::PvpHit::PvpToggle => {
-                crate::lang::text(chrome::pvp_hover_key(pvp.hostile))
-            }
-            chrome::PvpHit::Team(i) => {
-                crate::lang::text(&chrome::team_hover_key(i, pvp.team))
-            }
-        })
     } else {
         None
     };
+    let pvp_interface = pvp_cell.is_some();
+    let pvp_hover_text = pvp_cell.and_then(|hit| {
+        (pvp.team_cooldown == 0).then(|| match hit {
+            chrome::PvpHit::PvpToggle => crate::lang::text(chrome::pvp_hover_key(pvp.hostile)),
+            chrome::PvpHit::Team(i) => crate::lang::text(&chrome::team_hover_key(i, pvp.team)),
+        })
+    });
     let housing_hover_text: Option<String> = open_housing
         .and_then(|(head, npc)| housing::label(head, npc, npcs));
     // The reforge button's hover name (`Main.cs:41651`: `Main.hoverItemName
@@ -2200,9 +2216,10 @@ pub fn draw_hud(
     });
     let hover_item: Option<(i32, &ItemSlot)> = if mouse_npc.carried() {
         None
-    } else if pvp_hover_text.is_some()
+    } else if pvp_interface
         || housing_hover_text.is_some()
         || loadout_hover_text.is_some()
+        || defense_hover_text.is_some()
     {
         None
     } else if journey_hover.as_ref().is_some_and(|h| h.text_drawn) {
@@ -2428,6 +2445,12 @@ pub fn draw_hud(
     if let Some(text) = pvp_hover_text.as_deref().filter(|_| !mouse_npc.carried()) {
         tooltip::draw_mouse_text(r, lookups, mouse_pos, text, screen, pulse);
     }
+    if let Some(text) = defense_hover_text
+        .as_deref()
+        .filter(|_| !mouse_npc.carried())
+    {
+        tooltip::draw_mouse_text(r, lookups, mouse_pos, text, screen, pulse);
+    }
     if let Some(text) = housing_hover_text.as_ref().filter(|_| !mouse_npc.carried()) {
         tooltip::draw_mouse_text(r, lookups, mouse_pos, text, screen, pulse);
     }
@@ -2469,6 +2492,7 @@ pub fn draw_hud(
     // pointer while open (their own MouseText rides their draw).
     let earlier_text = hover_item.is_some()
         || pvp_hover_text.is_some()
+        || defense_hover_text.is_some()
         || housing_hover_text.is_some()
         || mouse_item.count > 0
         || mouse_npc.carried()
@@ -2508,6 +2532,7 @@ pub fn draw_hud(
     // folds it to the panel rects). W4-f22.
     let mouse_text_drawn = hover_item.is_some_and(|(_, h)| h.count > 0)
         || pvp_hover_text.is_some()
+        || defense_hover_text.is_some()
         || housing_hover_text.is_some();
     let panel_w = lookups.ui_back.map_or(52.0, |b| b.width as f32);
     let over_inventory_grid = inventory_open
