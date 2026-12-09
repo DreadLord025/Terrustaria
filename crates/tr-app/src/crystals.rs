@@ -49,9 +49,10 @@
 //! * `HealEffect(20)` (`:4522-4529`) spawns the HealLife combat text
 //!   through the shared `potions::spawn_heal_text` (UpdatePlayers), and
 //!   `ManaEffect(20)` (`:4531-4538`) spawns the HealMana text inline through
-//!   the local `spawn_mana_text` on the same use tick — the C# calls both
-//!   `CombatText.NewText`s inside `ItemCheck` (`:45316`/`:45284`), so neither
-//!   is deferred through the `queue_mana_effect` drain.
+//!   the local `spawn_mana_text` on the same use tick — the C# calls
+//!   `HealEffect`/`ManaEffect` (each a `CombatText.NewText`) inside `ItemCheck`
+//!   (`:45316`/`:45284`), so neither is deferred through the
+//!   `queue_mana_effect` drain.
 //! * The consume is the generic consumable tail (`:43280-43326`) via
 //!   the shared `life_fruit::consume_one` (the drink seam's TurnToAir
 //!   fold).
