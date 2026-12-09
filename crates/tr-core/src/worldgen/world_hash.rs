@@ -1118,7 +1118,7 @@ mod tests {
     // they touch. Re-measured on this tree (a == b in the same run, and the
     // dedicated `test_two_identical_seeds_generate_identical_worlds` witness is
     // green): 4252023261 -> 1712898788.
-    const SEED42_512: u32 = 2545402293;
+    const SEED42_512: u32 = 3422696943;
     // Re-pinned by WORLDGEN-CAVES (task/worldgen-caves): the `Surface Caves`
     // pass (`WorldGen.cs:12162-12270`, groups 1-4) now digs its
     // surface-opening tunnels before `Shinies`, so the default world's
@@ -1807,7 +1807,7 @@ mod tests {
     // the `SEED42_512` note — the A6-8/A6-7 order moves every full-size
     // world, the dungeon furniture/painting writes and the c-liquids settle
     // move this one too. Re-measured (a == b): 1697155197 -> 2542833179.
-    const DEFAULT_WORLD: u32 = 1301549305;
+    const DEFAULT_WORLD: u32 = 602988684;
     // W4-d107 (2026-11-20, code-only): the special-seed branches land in
     // `caves.rs` (the drunk ore tier re-rolls + evil split + sky-band gate +
     // remix band table, `WorldGen.cs:13189-13602`; the SurfaceCaves noSurface
@@ -2002,6 +2002,21 @@ mod tests {
     // so BOTH generator-output pins move BY DESIGN. The numeric re-pin is
     // DEFERRED to the merge gate (no compiler on this branch); the `a == b`
     // determinism halves stay untouched.
+    // GATE-E (2026-12-09, gate re-pin): measured on the wave5-merged tree
+    // (a == b held for both worlds; only the tripwire constant moved). Two
+    // independent movers stack here: (1) W5-c1305's side-table fold above
+    // (wall paint + wire colours now hashed), and (2) the reviewed wave5
+    // generator clusters — the c0354 RocksInDirt/DirtInRocks/Underworld/
+    // OresAndShinies reseat, c0371 desert/chest split, c0438 dungeon loot,
+    // c0581 cleanup, c0625 meteor, c0635 mini-biomes/chest-grid, c0681
+    // not-the-bees, c0896 passes2, c1119 seed tails, c1126 settle liquids,
+    // c1162 spider/gem/moss, c1170 starter NPCs, c1171 statues, c1188 temple
+    // residuals and c1269 water chests — plus the gate's `place_door`
+    // row fix (`temple.rs:1201`, C# `WorldGen.cs:31784-31805`) and the
+    // dungeon-entrance `OverrideSteps` fix (`dungeon.rs:3006`,
+    // `DungeonCrawler.cs:520-553`). Re-pinned:
+    // SEED42_512 2545402293 -> 3422696943,
+    // DEFAULT_WORLD 1301549305 -> 602988684.
     #[test]
     fn the_512_seed_42_world_hashes_to_the_pinned_constant() {
         let opts = GenOptions {

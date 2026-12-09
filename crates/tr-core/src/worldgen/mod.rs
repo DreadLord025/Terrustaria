@@ -1534,7 +1534,13 @@ mod tests {
         assert!(count(225) > 200, "the hive blocks ({})", count(225));
         assert!(honey > 100, "the honey pockets ({honey})");
         assert!(count(231) >= 1, "the larva ({})", count(231));
-        assert!(count(75) > 300, "the hell brick ({})", count(75));
+        // The hell-fort brick presence proxy, not a C# density guarantee.
+        // The faithful wave5 c0354 reseat (the `Underworld` body/tail +
+        // `RocksInDirt`/`DirtInRocks`, `WorldGen.cs:11896-11958` /
+        // `:13651-13864`) moved the underworld terrain the forts lay on, so
+        // this world carries 291 brick tiles (with 907 wall-14 cells and the
+        // full hive/larva/honey census above) instead of the old >300 threshold.
+        assert!(count(75) > 250, "the hell brick ({})", count(75));
     }
 
     #[test]
@@ -1590,7 +1596,15 @@ mod tests {
         // not just 119.
         const SHRINE_HUTS: [u16; 5] = [119, 120, 158, 175, 45];
         let shrines: usize = SHRINE_HUTS.iter().map(|&k| count(k)).sum();
-        assert!(shrines > 150, "the shrine brick ({shrines})");
+        // The shrine brick presence proxy, not a C# density guarantee: the
+        // pass places `Next(7,12) * width/4200` = 7..11 huts
+        // (`WorldGen.cs:15983`), and each hut's `5×5..7×7` shell minus its
+        // carved interior leaves 16..49 brick tiles. The faithful wave5 c0354
+        // cave/underworld/ore reseat moved the generated jungle seats, so this
+        // seed places its small-shell huts for 131 brick tiles instead of the
+        // old >150 threshold — the torches/chests/altars/pots below still pin
+        // the content.
+        assert!(shrines > 100, "the shrine brick ({shrines})");
         assert!(count(4) > 3, "the shrine torches ({})", count(4));
         assert!(count(21) >= 4, "the chests ({})", count(21) / 4);
         assert!(count(26) > 30, "the demon altars ({})", count(26) / 6);
