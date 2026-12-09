@@ -49,7 +49,7 @@
 //! * `HealEffect(20)` (`:4522-4529`) spawns the HealLife combat text
 //!   through the shared `potions::spawn_heal_text` (UpdatePlayers), and
 //!   `ManaEffect(20)` (`:4531-4538`) spawns the HealMana text inline through
-//!   `life_fruit::spawn_mana_text` on the same use tick — the C# calls both
+//!   the local `spawn_mana_text` on the same use tick — the C# calls both
 //!   `CombatText.NewText`s inside `ItemCheck` (`:45316`/`:45284`), so neither
 //!   is deferred through the `queue_mana_effect` drain.
 //! * The consume is the generic consumable tail (`:43280-43326`) via
@@ -58,15 +58,50 @@
 
 use crate::app::App;
 use crate::item::ItemSlot;
-use crate::life_fruit::{
-    consume_one, permanent_upgrade_item_check, spawn_mana_text, ticks_of, use_time_secs,
-};
+use crate::life_fruit::{consume_one, permanent_upgrade_item_check, ticks_of, use_time_secs};
 
 /// `ItemID.LifeCrystal` 29 (`ItemID.cs:1741`, `Player.cs:45308`).
 pub(crate) const LIFE_CRYSTAL: u16 = 29;
 
 /// `ItemID.ManaCrystal` 109 (`ItemID.cs:1901`, `Player.cs:45276`).
 pub(crate) const MANA_CRYSTAL: u16 = 109;
+
+/// `Player.ManaEffect` (`Player.cs:4531-4538`) spawned INLINE on the use
+/// tick — the HealMana twin of `potions::spawn_heal_text`. The C# calls
+/// `CombatText.NewText` from the method itself (`:4533`), and the crystal
+/// arm calls it inside `ItemCheck` (`:45284`), so the text must not wait for
+/// the `queue_mana_effect` drain (that queue stays for the `&mut Player`
+/// callers with no `App` handle). The two position-jitter draws ride the
+/// `UpdatePlayers` stream, as at the other ItemCheck spawns.
+fn spawn_mana_text(app: &mut App, amount: i32) {
+    let Some(p) = app.player.as_ref() else {
+        return;
+    };
+    let (x, y, width, height) = (p.x, p.y, p.width, p.height);
+    let text = amount.to_string();
+    let size = match app.lookups.combat_text_font.as_ref() {
+        Some(f) => [crate::ui::text::font_width(f, &text, 1.0), f.line_spacing],
+        None => [text.chars().count() as f32 * 8.0, 10.0],
+    };
+    let location = crate::combat_text::Rect {
+        x,
+        y,
+        width,
+        height,
+    };
+    let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+    crate::combat_text::spawn_amount(
+        &mut app.combat_texts,
+        location,
+        crate::combat_text::HEAL_MANA,
+        amount,
+        false,
+        false,
+        size,
+        1.0,
+        rng,
+    );
+}
 
 /// `ItemCheck_UseLifeCrystal`'s gate + body (`Player.cs:45308-45319`),
 /// run on an action tick inside the animation. Returns true when the
