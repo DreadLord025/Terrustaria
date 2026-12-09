@@ -125,7 +125,10 @@ static RULES: [Rule; 20] = [
     rule(0, 0, [(162, 54), (180, 54), (198, 54)]),
 ];
 
-/// Normalised framing type: stone variants frame as stone, a few aliases for legacy ids.
+/// Normalised framing type of the CENTRE tile: stone variants frame as stone,
+/// a few aliases for legacy ids (`WorldGen.cs:81416-81419`, `:81508-81515`).
+/// Beware: the 668→0 / 697→51 aliases apply to `num` only — neighbours are
+/// normalised by [`neighbour`], not by this (B08).
 #[inline]
 fn framing_type(kind: u16) -> u16 {
     if td::TILE_STONE.has(kind) {
@@ -139,11 +142,19 @@ fn framing_type(kind: u16) -> u16 {
     }
 }
 
-/// `-1` when the tile is not active, otherwise its framing type.
+/// `-1` when the tile is not active, otherwise its framing type. C# collects
+/// a neighbour as `Main.tileStone[type] ? 1 : type` (`WorldGen.cs:81442`,
+/// `:81450`, `:81458`, `:81466`, `:81474-81486`) — it folds only the stone
+/// set, never the 668→0 / 697→51 aliases the centre `num` gets at
+/// `:81508-81515`, so an adjacent 668/697 keeps its raw id (B08).
 #[inline]
 fn neighbour(t: &Tile) -> i32 {
     if t.active() {
-        framing_type(t.kind) as i32
+        if td::TILE_STONE.has(t.kind) {
+            1
+        } else {
+            t.kind as i32
+        }
     } else {
         -1
     }
@@ -442,6 +453,13 @@ fn grass_frame_of(x: i32, y: i32, num: i32, variant: usize, n: &mut Nb) -> (i16,
     // The `frameNumber` variant — the stored `Tile.bTileHeader2` bits 4-5
     // (`Tile.cs:464-470`), rolled from `genRand.Next(0, 3)` at reset events
     // (`WorldGen.cs:81705-81729`); here the caller supplies it.
+    //
+    // The C# grass/generic chains switch on `num6` with `case 0`, `case 1`,
+    // `default` (`WorldGen.cs:84407-84420` etc.), so a stored 3 renders the
+    // third column exactly like 2. The three-column `RULES` arrays and the
+    // `[18, 36, 54]` fallback are indexed by this value directly, so clamp it
+    // here or a raw 3 panics; the generic path clamps with `.min(2)` (F10).
+    let variant = variant.min(2);
     let v = variant as i16;
     let v18 = v * 18;
     let v36 = v * 36;
@@ -1689,13 +1707,18 @@ pub fn frame_world(world: &mut World) -> usize {
             let world = &*world;
             band.par_chunks_mut(w).enumerate().for_each(|(row_i, row)| {
                 let y = (y0 + row_i) as i32;
-                // One roll stream per band: the port's stand-in for the C#'s
+                // One roll stream per row: the port's stand-in for the C#'s
                 // `WorldGen.genRand.Next(0, 3)` draws interleaved with worldgen
                 // (`WorldGen.cs:81705-81709` — vanilla frames incrementally, the
-                // port frames in this one pass). Band-offset seeds keep the
-                // bands independent; deviation recorded in `docs/ANALYSIS.md`.
-                let mut rng =
-                    crate::unified_random::UnifiedRandom::new((world.seed as i32).wrapping_add((y0 / BAND) as i32));
+                // port frames in this one pass). Seeding by band alone made every
+                // row of a band replay the same sequence, so the variant was a
+                // function of x only (visible striping — F7); the row offset keeps
+                // the rows distinct. Deviation recorded in `docs/ANALYSIS.md`.
+                let mut rng = crate::unified_random::UnifiedRandom::new(
+                    (world.seed as i32)
+                        .wrapping_add((y0 / BAND) as i32)
+                        .wrapping_add(row_i as i32),
+                );
                 for x in 1..w - 1 {
                     let t = &world.tiles[y as usize * w + x];
                     if !t.active() || important.get(t.kind as usize).copied().unwrap_or(false) {
@@ -1806,6 +1829,23 @@ fn wall_reset_roll(rng: &mut crate::unified_random::UnifiedRandom, wall: u16) ->
         rolled = 2;
     }
     rolled
+}
+
+/// The variant a RESET event stores, in the C# order (`Framing.cs:377-400`):
+/// the `wallLargeFrames == 1|2` lookups run **before** the `resetFrame` roll,
+/// so a large-frame wall draws nothing from `genRand` (B07/F8). Returns 0 for
+/// those walls; [`wall_variant_of`] replaces it with the lookup value, so the
+/// passed-back number is discarded.
+#[inline]
+fn wall_reset_variant(rng: &mut crate::unified_random::UnifiedRandom, wall: u16) -> usize {
+    match td::WALL_LARGE_FRAMES
+        .get(wall as usize)
+        .copied()
+        .unwrap_or(0)
+    {
+        1 | 2 => 0,
+        _ => wall_reset_roll(rng, wall),
+    }
 }
 
 /// `Framing.WallFrame`'s neighbour test (`Framing.cs:345-376`): a neighbour
@@ -1948,7 +1988,6 @@ fn reframe_area_inner(
 ) -> Vec<crate::torch::TorchKill> {
     let r = radius.max(1);
     let important = world.frame_important.clone();
-    let mut tiles = Vec::new();
     let mut walls = Vec::new();
     let mut torches = Vec::new();
     for y in (cy - r).max(1)..=(cy + r).min(world.height - 2) {
@@ -1979,8 +2018,16 @@ fn reframe_area_inner(
                     } else {
                         world.frame_number(idx) as usize
                     };
-                    if let Some(f) = frame_of_variant(world, x, y, variant) {
-                        tiles.push((x, y, f));
+                    if let Some((fx, fy)) = frame_of_variant(world, x, y, variant) {
+                        // C# writes `frameX/frameY` per cell as `TileFrame`
+                        // runs (`WorldGen.cs:84793`), and the 165/693 merges
+                        // read a neighbour's stored `frameY` (`:81587-81631`,
+                        // `:81648-81700`) — so later cells of this square must
+                        // see this write. Buffering the whole square until
+                        // after the scan left them stale (F9).
+                        let t = &mut world.tiles[idx];
+                        t.frame_x = fx;
+                        t.frame_y = fy;
                     }
                 }
                 if active && td::SET_TORCHES.has(kind) {
@@ -1996,7 +2043,7 @@ fn reframe_area_inner(
                 if has_wall {
                     let wall = world.tiles[idx].wall;
                     let variant = if centre && reset {
-                        wall_reset_roll(&mut world.frame_rng, wall)
+                        wall_reset_variant(&mut world.frame_rng, wall)
                     } else {
                         world.wall_frame_number(idx) as usize
                     };
@@ -2013,12 +2060,6 @@ fn reframe_area_inner(
                 }
             }
         }
-    }
-    for (x, y, (fx, fy)) in tiles {
-        let idx = world.index(x, y);
-        let t = &mut world.tiles[idx];
-        t.frame_x = fx;
-        t.frame_y = fy;
     }
     for (x, y, (col, row)) in walls {
         let idx = world.index(x, y);
@@ -2065,7 +2106,6 @@ pub fn section_tile_frame(
     x1 = x1.min(world.width - 2);
     y1 = y1.min(world.height - 2);
     let important = world.frame_important.clone();
-    let mut tiles = Vec::new();
     let mut walls = Vec::new();
     let mut torches = Vec::new();
     // `:80348-80358` — the widened rectangle, column-major, reset EVERY cell.
@@ -2085,8 +2125,13 @@ pub fn section_tile_frame(
                 } else if !important.get(kind as usize).copied().unwrap_or(false) {
                     let rolled = world.frame_rng.next_range(0, 3) as usize;
                     world.set_frame_number(idx, rolled as u8);
-                    if let Some(f) = frame_of_variant(world, x, y, rolled) {
-                        tiles.push((x, y, f));
+                    if let Some((fx, fy)) = frame_of_variant(world, x, y, rolled) {
+                        // Per-cell write, like `WorldGen.cs:84793`; the
+                        // 165/693 merges read the neighbour's stored row, so
+                        // the next cell of this scan must see it (F9).
+                        let t = &mut world.tiles[idx];
+                        t.frame_x = fx;
+                        t.frame_y = fy;
                     }
                 }
                 if active && td::SET_TORCHES.has(kind) {
@@ -2100,19 +2145,13 @@ pub fn section_tile_frame(
             // (`Framing.cs:332-395`; F5/B06).
             if wall_frame_head(world, x, y) {
                 let wall = world.tiles[idx].wall;
-                let rolled = wall_reset_roll(&mut world.frame_rng, wall);
+                let rolled = wall_reset_variant(&mut world.frame_rng, wall);
                 if let Some(((col, row), effective)) = wall_frame_of_variant(world, x, y, rolled) {
                     world.set_wall_frame_number(idx, effective as u8);
                     walls.push((x, y, (col, row)));
                 }
             }
         }
-    }
-    for (x, y, (fx, fy)) in tiles {
-        let idx = world.index(x, y);
-        let t = &mut world.tiles[idx];
-        t.frame_x = fx;
-        t.frame_y = fy;
     }
     for (x, y, (col, row)) in walls {
         let idx = world.index(x, y);
@@ -2163,8 +2202,10 @@ pub fn frame_walls(world: &mut World) -> usize {
 
     // C4: wall frames depend only on the wall ids of the four neighbours (and the
     // tile's own variant). Same banded-parallel scheme as `frame_world`, with one
-    // roll stream per band standing in for the C#'s `genRand` interleave
-    // (`Framing.cs:389-395` — the reset arm; deviation recorded in ANALYSIS.md).
+    // roll stream per ROW standing in for the C#'s `genRand` interleave
+    // (`Framing.cs:389-395` — the reset arm). A band-only seed replayed the same
+    // sequence on every row (F7); the row offset keeps them distinct. Deviation
+    // recorded in ANALYSIS.md.
     const BAND: usize = 128;
     let mut band = Vec::new();
     let mut framed = 0usize;
@@ -2179,7 +2220,9 @@ pub fn frame_walls(world: &mut World) -> usize {
             band.par_chunks_mut(w).enumerate().for_each(|(row_i, row)| {
                 let y = y0 + row_i;
                 let mut rng = crate::unified_random::UnifiedRandom::new(
-                    (world.seed as i32).wrapping_add((y0 / BAND) as i32),
+                    (world.seed as i32)
+                        .wrapping_add((y0 / BAND) as i32)
+                        .wrapping_add(row_i as i32),
                 );
                 for x in 1..w - 1 {
                     let i = y * w + x;
@@ -2196,7 +2239,7 @@ pub fn frame_walls(world: &mut World) -> usize {
                         // (`WallFrame` resetFrame:false, Framing.cs:399).
                         world.wall_frame_number(i) as usize
                     } else {
-                        wall_reset_roll(&mut rng, wall)
+                        wall_reset_variant(&mut rng, wall)
                     };
                     if let Some((cell, variant)) =
                         wall_frame_of_variant(world, x as i32, y as i32, rolled)
