@@ -3471,23 +3471,6 @@ mod tests {
     // M2-PHYS-7 Phase 3 — wheel sparks + sounds
     // ------------------------------------------------------------------
 
-    /// Finds a seed whose first `wants.len()` splitmix rolls satisfy
-    /// `roll % mods[i] == wants[i]` (the rain.rs seed-search idiom) so the
-    /// spark gates roll on cue.
-    fn seed_with_rolls(mods: &[u64], wants: &[u64]) -> u64 {
-        for s in 1u64.. {
-            let mut st = s;
-            if mods
-                .iter()
-                .zip(wants)
-                .all(|(&m, &w)| crate::app::next_rand(&mut st) % m == w)
-            {
-                return s;
-            }
-        }
-        unreachable!()
-    }
-
     /// Finds a seed where one rolling call at `|vx| = vel_x` queues exactly
     /// `want` sparks — the gate rolls interleave with the per-spark request
     /// rolls (side + the two speed args), so the wanted gate outcomes sit at
@@ -3808,9 +3791,10 @@ mod tests {
     /// DW-2.1/2.3 — the sparks tick is the shared `Dust.UpdateDust` loop with
     /// the 213 chain arms as the hook: the shared head moves the slot first
     /// (`Dust.cs:477`), the 213 arm runs (the fall, the drag, the burn-out),
-    /// and the generic gravity tail does NOT (the arm matched — `:2335` is the
-    /// chain's final `else if`, `:2330-2336`), and `dCount` lands at 0 (the
-    /// dead recompute).
+    /// and the generic gravity tail runs alongside it — the 213 arm is a
+    /// FIRST-ladder statement and so does not suppress the second chain's
+    /// final `else if (type != 304 && noGravity)` tail (`:2335`, `:2330-2336`).
+    /// `dCount` lands at 0 (the dead recompute).
     #[test]
     fn s1_e_3_the_sparks_tick_rides_the_shared_update_dust_loop() {
         let world = World::new("spark".into(), 8, 8);
@@ -4335,10 +4319,12 @@ mod tests {
     }
 
     /// DW-3.2 — the gate rolls and the per-spark request rolls consume ONE
-    /// stream in the C# order: the hi branch burns 3 gate rolls plus 3 per
-    /// accepted spark (`Player.cs:19873-19902` interleaved with
-    /// `DelegateMethods.cs:223-227`); the pool's 11 spawn rolls continue the
-    /// same stream at drain time (S1-E-1 phase 2).
+    /// stream: the hi branch burns 3 gate rolls plus the 3 pre-`NewDust`
+    /// request rolls per accepted spark (`Player.cs:19873-19902` interleaved
+    /// with `DelegateMethods.cs:225-226`). This is a BATCH drain, not the C#
+    /// order: the pool's 11 spawn rolls run later, at drain time (S1-E-1
+    /// phase 2), whereas the C# runs each spark's 11 rolls immediately after
+    /// its gate roll (`Minecart.cs:1626-1629`).
     #[test]
     fn the_gate_rolls_and_spark_rolls_share_one_stream_in_order() {
         let max = 13.0f32;
@@ -4366,7 +4352,7 @@ mod tests {
         }
         assert_eq!(
             rng, twin,
-            "3 gate rolls + 2 sparks of 3 request rolls; the pool's rolls              continue the same stream at drain time"
+            "3 gate rolls + 2 sparks of 3 request rolls; the batch drain's 11-roll bodies continue the same stream later"
         );
         // hi branch, all gates fail → the 3 rolls only.
         let seed = seed_with_spark_count(10.4, 0);
@@ -4529,9 +4515,16 @@ mod tests {
         assert_ne!(idx, tr_core::particles::DUST_SENTINEL);
         let d = pool.slot(idx);
         assert_eq!(d.dust_type, 260);
-        // fadeIn = scale + 0.5 + 0.01*Next(0,51) — the band sits in [scale+0.5,
-        // scale+1.0], strictly below the 213's [scale+1, scale+1.5].
-        assert!(d.fade_in >= d.scale + 0.5 - 1e-4 && d.fade_in <= d.scale + 1.0 + 1e-4);
+        // fadeIn = spawn_scale + 0.5 + 0.01*Next(0,51), assigned BEFORE the
+        // 1-in-3 ×0.6 gravity shrink (`:378` then `:384-391`), so the band is
+        // absolute [1.3, 2.2] (spawn scale 0.8..1.2), strictly below the 213's
+        // [1.8, 2.7].
+        assert!(d.fade_in >= 1.3 - 1e-4 && d.fade_in <= 2.2 + 1e-4);
+        // Only the unshrunk branch still carries the scale the band was built
+        // from; the shrink branch's recorded scale is 0.6× that spawn scale.
+        if !d.no_gravity {
+            assert!(d.fade_in >= d.scale + 0.5 - 1e-4 && d.fade_in <= d.scale + 1.0 + 1e-4);
+        }
         assert_eq!(counting.draws, 11, "the same 6 pool + 5 delegate rolls");
         // The 260 sheet cell: x = 10*260 − 2000 = 600, y = 60 + 10*row (two
         // per-100 shifts, `Dust.cs:180-186`).
