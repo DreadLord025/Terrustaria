@@ -405,8 +405,9 @@ fn stock_band(
     preset_main: bool,
     y: i32,
     lava_line: i32,
-    // `flag8` (`:36115-36125`): the hell family — `chestStyle == 4` or a
-    // no-main chest below `maxTilesY - 205`. Gates the deepest arm's hell
+    // `flag8` (`:36115-36125`): the hell family — kind 21 with
+    // `chestStyle == 4`, or a no-main kind-21 chest below
+    // `maxTilesY - 205`. Gates the deepest arm's hell
     // extras (`:37169-37189`); a preset-main chest in the deepest band is
     // NOT flag8 and draws none of them.
     flag8: bool,
@@ -1126,12 +1127,16 @@ fn stock_chest(
     // discarded by `:36118` (`num10 = GenVars.hellChestItem[...]`).
     let main_item = if chest_style == 4 { 0 } else { ev.main_item };
     // `:36115-36125` (flag8): `chestTileType == 21 && (chestStyle == 4 ||
-    // (num7 > maxTilesY - 205 && num10 == 0))` — the hell family. It
-    // OVERWRITES `num10` with the shuffled `hellChestItem` and sets
-    // `num9 = 4`, even over a caller-preset main. The old gate read
-    // `ev.hell` alone, which fired the hell extras on preset-main chests
-    // in the deepest band that the C# leaves out.
-    let flag8 = chest_style == 4 || (ev.hell && main_item == 0);
+    // (num7 > maxTilesY - 205 && num10 == 0))` — the hell family. The
+    // `chestTileType == 21` gate covers BOTH disjuncts. It OVERWRITES
+    // `num10` with the shuffled `hellChestItem` and sets `num9 = 4`, even
+    // over a caller-preset main. The old gate read `ev.hell` alone, which
+    // fired the hell extras on preset-main (and kind-467) chests in the
+    // deepest band that the C# leaves out. F8: the `chestStyle == 4`
+    // disjunct also needs the gate — the noTraps gold→mahogany swap
+    // (`:36201-36207`) sets style 4 on a KIND-467 chest, which the C#
+    // hell arm never matches.
+    let flag8 = chest_kind == 21 && (chest_style == 4 || (ev.hell && main_item == 0));
     // `flag11` (`:36172-36175`): a MAIN-based flag — `chestTileType == 21
     // && num9 != 0 && (num10 == 848 || num10 == 857 || num10 == 934)`. The
     // pyramid's chamber walls are SandstoneBrick 34 (`Pyramid :27726`), so
@@ -1156,6 +1161,9 @@ fn stock_chest(
     // the corrupt retype flips kind to 467 AFTER flag12 is set, but the
     // sky main survives — and 159/65/158/2219 are exclusively the
     // IslandHouse cycle's mains, so the disjunct is exact either way.
+    // F6: this kind-agnostic main disjunct is the DELIBERATE stand-in for
+    // "flag12 survives the retype" — the event's kind is the POST-retype
+    // 467, so gating it on `kind == 21` would drop the retyped chest.
     let flag12 = (chest_kind == 21 && chest_style == 13)
         || matches!(main_item, 159 | 65 | 158 | 2219);
     // `:36222-36227`: `(flag23 && (flag | flag6)) | flag11` — the flag11
@@ -1250,18 +1258,28 @@ fn stock_chest(
         // The desert/ice/hell family main (`:36043`/`:36075`/`:36118`), or
         // the style-15 web-chest 939 override (`:36197` — it only fires on
         // `num10 == 0`, i.e. after the desert/ice/hell arms all failed).
-        let mut row = if flag3 {
-            Row::plain(desert_chest_main(
+        // F8: the C# evaluates the arms in SOURCE order so a later match
+        // overwrites an earlier one (hell > ice > desert), unlike a
+        // first-match `if/else`. The desert arm sets `num10` and flips the
+        // kind to 467, which blocks the later hell `kind == 21` gate, so a
+        // fired desert pick is final; the ice pick is not — a style-4 chest
+        // on an ice floor re-fires hell over it (`:36115`'s `chestStyle == 4`
+        // disjunct needs no `num10`). Draw each true flag in order and keep
+        // the last write.
+        let mut picked: Option<u16> = None;
+        if flag3 {
+            picked = Some(desert_chest_main(
                 rng,
                 deep_desert_chest_bounds(ctx.desert_hive_high, ctx.desert_hive_low, y),
-            ))
-        } else if flag2 {
-            Row::plain(ice_chest_main(rng))
-        } else if flag8 {
-            Row::plain(next_hell_chest(hell_chest, hell_counter))
-        } else {
-            Row::plain(UNDERWATER_ITEM)
-        };
+            ));
+        }
+        if flag2 {
+            picked = Some(ice_chest_main(rng));
+        }
+        if flag8 && !flag3 {
+            picked = Some(next_hell_chest(hell_chest, hell_counter));
+        }
+        let mut row = Row::plain(picked.unwrap_or(UNDERWATER_ITEM));
         roll_prefix_on(rng, &mut row);
         main_row = Some(row);
     }
@@ -1503,11 +1521,14 @@ fn stock_chest_at(
 /// write-side twin `WorldFile.cs:1606-1676`) as a seed store for
 /// [`merge_store`] — the load half of `App::save_world`'s record build.
 ///
-/// The anchor cull is the vanilla `LoadChests` validity sweep
-/// (`WorldFile.cs:2723-2805`, `FixAgainstExploits`): a record survives only
-/// when its `(x, y)` is an active `BasicChest` tile of kind 21/467 in the
-/// loaded world (`TileID.cs:570`), so a hand-edited or stale save cannot
-/// resurrect a chest over plain air.
+/// Deviation (F9): the port drops a record unless its `(x, y)` is an active
+/// `BasicChest` tile of kind 21/467 in the loaded world (`TileID.cs:570`), so
+/// a hand-edited or stale save cannot resurrect a chest over plain air. This
+/// tile-anchor cull is NOT a vanilla `LoadChests` check: `LoadChests`
+/// (`WorldFile.cs:2723-2805`) only removes DUPLICATE `(x, y)` records
+/// (`:2781-2796`), and `FixAgainstExploits` (`WorldFile.cs:1864-1869`) →
+/// `Chest.FixLoadedData` (`Chest.cs:3664-3671`) only runs
+/// `Item.FixAgainstExploit` per slot — no anchor/tile read exists.
 ///
 /// Deviation: the vanilla writes a fixed `maxItems` (40) slots per chest; the
 /// port keeps the store's implicit-air compression (trailing airs dropped,
@@ -1519,8 +1540,9 @@ pub(crate) fn store_from_records(
 ) -> Vec<crate::chest::WorldChest> {
     let mut out = Vec::with_capacity(records.len());
     for rec in records {
-        // `FixAgainstExploits`'s tile read: an out-of-bounds, inactive or
-        // non-chest-tile anchor drops the record (the C# nulls the slot).
+        // F9: a defensive deviation, not a vanilla check. `LoadChests` has no
+        // tile-anchor cull, so this out-of-bounds / inactive / non-chest-tile
+        // drop is the port's own guard against a corrupt save (see fn doc).
         let Some(tile) = world.tile(rec.x, rec.y) else {
             continue;
         };
@@ -1572,10 +1594,15 @@ const GOOD_PREFIX_SUMMONER: &[u16] = &[85, 59, 95, 96, 97];
 /// (`:24760-24778`): the tenth-anniversary world's chest sweep — every stocked
 /// item takes one of its class's "good" prefixes when the roll allows it.
 ///
-/// The C# walks `Main.chest[0..8000]` during worldgen
-/// (`FinishTenthAnniversaryWorld`, `!getGoodWorldGen`); the port stocks its
-/// chests at load time, so the sweep rides the same load-time seam — the
-/// documented `chest_gen` deviation.
+/// The C# walks `Main.chest[0..8000]` during worldgen, called from
+/// `FinishTenthAnniversaryWorld` (`WorldGen.cs:24278-24281`,
+/// `!getGoodWorldGen`; the sweep itself is `:24716-24734`). The port does not
+/// generate tenth-anniversary worlds yet (the seed-flavour rows are out of
+/// scope, see the module header), so PRODUCTION NEVER CALLS THIS — the unit
+/// tests below are its only callers. It is kept as the faithful logic for
+/// when the anniversary path lands; it does NOT ride the load seam (B9: the
+/// old doc claimed it did, but nothing invokes it there and the stocking
+/// rolls at generation time, not at load).
 pub(crate) fn improve_all_chest_contents(chests: &mut [WorldChest], rng: &mut dyn tr_core::worldgen::chest_stock::WorldGenRand) {
     for chest in chests.iter_mut() {
         for slot in chest.slots.iter_mut() {
@@ -1641,7 +1668,7 @@ fn prefix_item_from_options(slot: &mut ItemSlot, options: &[u16], rng: &mut dyn 
     slot.prefix = prefix;
 }
 
-/// Merges the load-time roll with a pre-seeded store (the `TR_CHEST`
+/// Merges the generation-time roll with a pre-seeded store (the `TR_CHEST`
 /// fixture, or M6-SAVE-1b's loaded records): the seeded chests keep their
 /// slots, the roll's own anchors append after them.
 pub(crate) fn merge_store(mut rolled: Vec<crate::chest::WorldChest>, seeded: Vec<crate::chest::WorldChest>) -> Vec<crate::chest::WorldChest> {

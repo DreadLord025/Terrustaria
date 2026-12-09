@@ -960,13 +960,23 @@ pub fn active_secret_seed_count(micro: MicroSeedFlags) -> u32 {
 /// `:292-308`): the seed text is `[secret|secret|...|]<base seed text>` (the
 /// classic `serializedSeedsSum` rides its own field, not the text). Returns
 /// the micro flags, the classic flags of the *base* text and the base seed
-/// text itself. The four leading `.`-separated paste values (size/difficulty/
-/// evil/sum) stay the UI's job (a documented deviation since M5-SEED-1).
+/// text itself. `TryParseSecretSeed` (`:292-308`) walks the `|`-separated
+/// leading segments and STOPS at the first one `CheckInputForSecretSeed`
+/// rejects, without consuming it, so the base is everything from that segment
+/// on; a text with no `|` is entirely base. The four leading `.`-separated
+/// paste values (size/difficulty/evil/sum) stay the UI's job (a documented
+/// deviation since M5-SEED-1).
 pub fn resolve_seed_text(seed_text: &str) -> (MicroSeedFlags, SeedFlags, String) {
-    let mut parts = seed_text.split('|');
-    let last = parts.next_back().unwrap_or("");
-    let micro = micro_flags_for_texts(parts.filter(|s| !s.is_empty()));
-    (micro, SeedFlags::from_seed_text(last), last.to_string())
+    let mut flags = MicroSeedFlags::none();
+    let mut rest = seed_text;
+    while let Some(p) = rest.find('|') {
+        let Some(id) = check_input_for_secret_seed(&rest[..p]) else {
+            break; // `:302-305` — a non-secret stops the walk unconsumed
+        };
+        flags.insert(bit_for_id(id));
+        rest = &rest[p + 1..];
+    }
+    (flags, SeedFlags::from_seed_text(rest), rest.to_string())
 }
 
 #[cfg(test)]
