@@ -5450,19 +5450,33 @@ mod hell_fort_tests {
     use super::*;
     use crate::tiledata::TILE_COUNT;
 
-    /// W5-chest-order: the hell-house chest is a flag8 hell chest. The
-    /// caller's living-tree-style 832/4281 roll is discarded on the
-    /// hell-brick wall (`:36134-36150` only keeps a style-12 main when
-    /// `Main.tile[i-1, num7-1].wall == 244`), and the flag8 arm
-    /// (`:36115-36125`) supplies style 4 + `hellChestItem`. The pass must
-    /// hand the stock seam a mainless, style-4 event.
+    /// W5-chest-order: the hell-house chest is the flag8 hell family — but
+    /// it is NOT a `HellFort` feature. `AddHellHouses` (`WorldGen.cs:32134-
+    /// 32681`) and `HellFort` (`:32683-33092`) place only the brick shell,
+    /// furniture and paintings; neither contains a `Chest` /
+    /// `AddBuriedChest` / `PlaceChest` call, so the old invented hell-house
+    /// chest and its extra `Next(3)` draw were removed (c1175 B6).
+    ///
+    /// The underworld's chests are the `Chests` pass's deep loop
+    /// (`:17031-17055`): `AddBuriedChest(x, y, 0, notNearOtherChests: false,
+    /// -1, ...)` with `num10 == 0` below `maxTilesY - 205` trips the flag8
+    /// arm (`:36115-36125`) — `num10 = GenVars.hellChestItem[...]`
+    /// overwrites the main, `num9 = 4` sets the hell style, `flag14`
+    /// advances the counter (`:36210-36217`). A caller's living-tree
+    /// 832/4281 roll never reaches it (`num10 != 0` at `:35985`), and the
+    /// style-12 arm (`:36134-36150`) only survives on a wall-244 living
+    /// tree, so a `chestStyle == 12` chest buried in hell resets to plain
+    /// wood instead of borrowing the hell family.
     #[test]
     fn w5_chest_order_the_hell_house_chest_resolves_to_the_hell_family() {
-        let mut w = World::new("hell".into(), 400, 600);
+        // Half 1: `HellFort` places no chest — the pass hands the stock
+        // seam no event at all. A wide classic world keeps the outer-quarter
+        // band inside the `x < width - 100` scan, so forts really place.
+        let mut w = World::new("hell".into(), 1200, 600);
         w.world_surface = 100.0;
         w.rock_layer = 200.0;
         w.frame_important = vec![false; TILE_COUNT];
-        for x in 0..400 {
+        for x in 0..1200 {
             for y in 300..600 {
                 let i = w.index(x, y);
                 w.tiles[i] = Tile {
@@ -5473,6 +5487,7 @@ mod hell_fort_tests {
             }
         }
         let mut events: Vec<(u16, i32)> = Vec::new();
+        let mut forts = 0;
         {
             let mut hook = |ev: &super::super::chest_stock::ChestSiteEvent,
                             _rng: &mut dyn super::super::chest_stock::WorldGenRand|
@@ -5480,13 +5495,105 @@ mod hell_fort_tests {
                 events.push((ev.main_item, ev.chest_style));
                 Vec::new()
             };
-            let mut stock: Option<&mut super::super::chest_stock::ChestStockHook<'_>> = Some(&mut hook);
-            pass_hell_forts(&mut w, 300, &mut super::super::Rng(0x1234), stock);
+            let mut stock: Option<&mut super::super::chest_stock::ChestStockHook<'_>> =
+                Some(&mut hook);
+            forts = pass_hell_forts(&mut w, 300, &mut super::super::Rng(0x1234), stock);
         }
-        assert!(!events.is_empty(), "the hell fort stocked a chest");
-        for (main, style) in events {
-            assert_eq!(main, 0, "the living-style 832/4281 main is discarded");
-            assert_eq!(style, 4, "flag8 sets the hell style 4");
+        assert!(forts > 0, "the wide world places at least one fort");
+        assert!(
+            events.is_empty(),
+            "HellFort places no chest (`WorldGen.cs:32683-33092` has no chest call)"
+        );
+
+        // Half 2: the deep `AddBuriedChest` chest is the flag8 hell family.
+        // Everything solid but a pocket at rows 390-395 over the floor row
+        // 396 (`> height - 205 = 395`), so the down-scan seats the chest
+        // inside the hell band with the deep loop's `(-1, 0)` arguments.
+        let mut w = World::new("hell".into(), 400, 600);
+        w.world_surface = 100.0;
+        w.rock_layer = 200.0;
+        for x in 0..400 {
+            for y in 0..600 {
+                let i = w.index(x, y);
+                w.tiles[i] = Tile {
+                    kind: 1,
+                    flags: FLAG_ACTIVE,
+                    ..Default::default()
+                };
+            }
         }
+        for x in 45..=55 {
+            for y in 390..=395 {
+                let i = w.index(x, y);
+                w.tiles[i] = Tile::default();
+            }
+        }
+        let mut hell_counter = 0usize;
+        let mut rng = super::super::Rng(0x1234);
+        let place = super::super::buried_chest::add_buried_chest(
+            &mut w,
+            50,
+            390,
+            0,
+            false,
+            -1,
+            false,
+            0,
+            100.0,
+            200.0,
+            super::super::buried_chest::ChestSeedFlags::default(),
+            500,
+            0,
+            &mut hell_counter,
+            5,
+            &mut rng,
+        )
+        .expect("the deep pocket takes the chest");
+        assert_eq!(place.kind, 21, "the wooden chest tile");
+        assert_eq!(
+            (place.style, place.hell),
+            (4, true),
+            "flag8 sets style 4 + the hell arm"
+        );
+        assert_eq!(place.main_item, 0, "the deep loop presets no main");
+        assert_eq!(
+            hell_counter, 1,
+            "flag14 advances GenVars.hellChest (`:36210-36217`)"
+        );
+
+        // The pass's stock seam reports the hell family off the placed
+        // chest: main 0 (the flag8 override) and style 4.
+        let mut events: Vec<(u16, i32)> = Vec::new();
+        let mut rng = super::super::Rng(0x1234);
+        {
+            let mut hook = |ev: &super::super::chest_stock::ChestSiteEvent,
+                            _rng: &mut dyn super::super::chest_stock::WorldGenRand|
+             -> Vec<crate::save::ChestItem> {
+                events.push((ev.main_item, ev.chest_style));
+                Vec::new()
+            };
+            super::super::chest_stock::stock_placed_chest(
+                &mut w,
+                Some(&mut hook),
+                &mut rng,
+                place.x,
+                place.y,
+                place.style,
+                place.kind,
+                place.main_item,
+                false,
+            );
+        }
+        assert_eq!(
+            events.len(),
+            1,
+            "the placed chest reaches the stock seam once"
+        );
+        let (main, style) = events[0];
+        assert_eq!(
+            main, 0,
+            "flag8 overwrites the main with hellChestItem (`:36118`)"
+        );
+        assert_eq!(style, 4, "style 4 selects the hell family");
     }
 }
