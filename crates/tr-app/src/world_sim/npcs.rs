@@ -11759,7 +11759,14 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         }
     }
     for (owner_slot, banner, (kind, sx, sy, svx, svy, dmg)) in shots {
-        let _ = owner_slot;
+        // The Prime Laser's DeathLaser keeps its `SetDefaults` 2700
+        // (`Projectile.cs:1882`); the `timeLeft = 300` post-write is the
+        // Destroyer's segment laser only (`NPC.cs:49878`). Both fire id 100,
+        // so the requester distinguishes them (the port's `target`/kind seam).
+        let from_prime_laser = app
+            .npcs
+            .get(owner_slot)
+            .map_or(false, |n| n.kind == NpcKind::PrimeLaser);
         // `Projectile.NewProjectile` stores the passed point as the
         // projectile's CENTRE (`Projectile.cs:10876-10877`:
         // `position.X = X - width * 0.5f`, `position.Y = Y - height * 0.5f`);
@@ -11785,7 +11792,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         // reconcile's `bat_ai` shot drain), the RedDevil's trident
         // (`NPC.cs:23478` — W4-g8 machine round) and the Skeletron head's
         // spin-shot Skull (`NPC.cs:22013` - B-1).
-        let time_left = if kind == crate::projectile::DESTROYER_LASER
+        let time_left = if (kind == crate::projectile::DESTROYER_LASER && !from_prime_laser)
             || kind == crate::projectile::BULLET_SNOWMAN
             || kind == crate::projectile::SNOW_BALL_HOSTILE
             || kind == crate::projectile::GOLEM_EYE_BEAM
@@ -15116,7 +15123,10 @@ pub(crate) fn do_death_events_switch(app: &mut App, npc: &Npc) {
                         );
                     }
                 }
-                if app.world.seeds.contains(tr_core::seeds::SeedFlags::SKYBLOCK) {
+                // `NPC.cs:79449-79452`: the unlock is the computed
+                // `WorldGen.Skyblock.lowTiles` (`WorldGen.cs:3210-3218`), not
+                // the seed identity — a dense skyblock interior does not arm it.
+                if app.world.skyblock_low_tiles {
                     app.world.shadow_orb_smashed = true;
                 }
                 app.world.downed_eow = true;
