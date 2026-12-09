@@ -22,7 +22,8 @@
 //!
 //! The first tick (`:47890-47913`, non-client, `localAI[0] == 0`):
 //! TargetClosest; `ai[2] = Next(7) + 1` (the colour 1-7); the slave
-//! spawn request (type 1 at the truncated position); the variant
+//! spawn request (type 1 at the truncated position — `NPC.NewNPC`
+//! draws `Next(3)` on a For-the-Worthy world, `:80752`); the variant
 //! chain — `Next(180) == 0` → SetDefaults(-4), ELSE `Next(10) == 0` →
 //! -7, ELSE `Next(3) == 0` → -3 (the SHORT-CIRCUIT chain: a passing
 //! roll skips the later draws); the slave's `ai[0] = -999` +
@@ -76,11 +77,14 @@
 //! `GetTileCollisionParameters` (`NPC.cs:92812-92820`): the balloon's
 //! box extends DOWN over the string — `num = (int)(44 + 20*ai[1])`;
 //! `Y += num; height += num`; the width re-centres to
-//! `(int)(6 + 26*ai[1])`. [`balloon_collision_box`] ports it.
+//! `(int)(6 + 26*ai[1])`. [`balloon_collision_box`] ports it, and
+//! `Npc::integrate_flyer_collision` applies it (type 594) so
+//! `collideX`/`collideY` are measured on the string box.
 //!
 //! ## RNG order (by construction)
 //!
-//! First tick: Next(7), then the variant chain's short-circuit
+//! First tick: Next(7), the For-the-Worthy `NPC.NewNPC` Next(3) when
+//! that seed is set, then the variant chain's short-circuit
 //! Next(180)/Next(10)/Next(3). The pop: per gore 5 argument draws +
 //! the pool internals. Everything else (the cruise, the scans, the
 //! hover, the drift) draws NOTHING; TargetClosest is RNG-free.
@@ -91,9 +95,9 @@
 //! — the colour pick is a raw byte offset into the 32-wide sheet
 //! (`frame.Width = 32`), NOT a row index; no counter. The wiring
 //! caller applies it directly (documented, no pair function).
-#![allow(dead_code)] // WIRED by W4-d33 (axis 113 → style113_step); the defaults row + witnesses stay as the audit cross-check
+#![allow(dead_code)] // WIRED: axis 113 → style113_step; the 594 string box → Npc::integrate_flyer_collision; the defaults row + witnesses stay as the audit cross-check
 
-use crate::npc::Npc;
+use crate::npc::{Npc, SlimeVariant};
 use crate::npc_ai_style37::rotated_by;
 use crate::npc_target::{target_closest, TargetCandidate};
 use glam::Vec2;
@@ -169,8 +173,9 @@ pub struct Style113Env<'a> {
 /// The first tick's slave spawn request (`:47895-47912`): the wiring
 /// caller runs `NPC.NewNPC(source, (int)x, (int)y, 1)`, applies the
 /// variant `SetDefaults(-4/-7/-3)` when set, writes `ai[0] = -999` +
-/// netUpdate, and feeds the slot index back through `ai[3]` and the
-/// scale through `ai[1]`.
+/// netUpdate, and resolves the slot (re-stamped into `ai[3]` by the
+/// next-tick pre-pass). The module seeds `ai[1]` from the variant's
+/// `scale` on the same tick, matching the C# order.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BalloonSpawn {
     /// The vanilla type — always 1 (the Blue Slime).
@@ -350,9 +355,26 @@ pub fn balloon_collision_box(x: f32, y: f32, w: i32, h: i32, ai1: f32) -> (f32, 
     (cx, cy, cw, ch)
 }
 
+/// The fresh slave's `scale` — the C# `NPC.NewNPC(..., 1)` returns the
+/// Blue Slime (scale 1) and the variant chain then runs
+/// `SetDefaults(-4/-7/-3)` (`NPC.cs:47896-47907`), whose
+/// `SetDefaultsFromNetId` rows set the size scale. `ai[1]` is seeded
+/// from it in the SAME first tick (`NPC.cs:47912`).
+fn spawn_slave_scale(variant: i32) -> f32 {
+    let v = match variant {
+        -4 => SlimeVariant::Pinky,
+        -7 => SlimeVariant::Purple,
+        -3 => SlimeVariant::Green,
+        _ => SlimeVariant::Blue,
+    };
+    v.stats().scale
+}
+
 /// One fixed step of the aiStyle-113 arm (`NPC.cs:47888-48065`), in C#
-/// order. The caller owns the movement integration (through
-/// [`balloon_collision_box`]) and drains [`Style113Outcome`].
+/// order. The caller owns the movement integration
+/// (`Npc::integrate_flyer_collision`, which applies
+/// [`balloon_collision_box`] for type 594) and drains
+/// [`Style113Outcome`].
 pub fn style113_step(npc: &mut Npc, env: &mut Style113Env<'_>) -> Style113Outcome {
     let mut out = Style113Outcome::default();
     // `:47890-47913` — the first tick.
@@ -362,6 +384,16 @@ pub fn style113_step(npc: &mut Npc, env: &mut Style113Env<'_>) -> Style113Outcom
         }
         npc.local_ai[0] = 1.0;
         npc.ai[2] = (env.rng.next_max(7) + 1) as f32;
+        // `NPC.NewNPC`'s For-the-Worthy roll (`NPC.cs:80752`): one
+        // `Next(3)` before the variant chain. The type only remaps
+        // 46/62, so for the type-1 slave the draw is the whole effect.
+        if env
+            .world
+            .seeds
+            .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
+        {
+            let _ = env.rng.next_max(3);
+        }
         // The slave spawn request — the wiring resolves the slot.
         let mut variant = 0;
         if env.rng.next_max(180) == 0 {
@@ -377,10 +409,21 @@ pub fn style113_step(npc: &mut Npc, env: &mut Style113Env<'_>) -> Style113Outcom
             y: npc.y as i32,
             variant,
         });
+        // `:47908`/`:47912` — the fresh slave is leashed and `ai[1]`
+        // is seeded from its `scale` BEFORE the size round trip and
+        // the arm choice. The slot write (`ai[3] = num`, `:47910`)
+        // rides the wiring's next-tick `carrier_uid` pre-pass; the
+        // spawn drain creates the actual slave after this tick.
+        let slave_scale = spawn_slave_scale(variant);
+        npc.ai[1] = slave_scale;
+        env.slave = Some(BalloonSlave {
+            active: true,
+            npc_type: 1,
+            ai0: -999.0,
+            scale: slave_scale,
+            wet: false,
+        });
         npc.net_update = true;
-        // `ai[3] = num` and `ai[1] = slave.scale` ride the wiring's
-        // spawn resolution (the outcome's spawn request); the env's
-        // slave view carries the scale for the NEXT tick.
     }
     // `:47914-47917` — the size round trip.
     let (w0, h0) = npc.size();
@@ -403,7 +446,7 @@ pub fn style113_step(npc: &mut Npc, env: &mut Style113Env<'_>) -> Style113Outcom
             if p.active && !p.dead && !p.ghost {
                 let bottom = Vec2::new(npc.x + w / 2.0, npc.y + h);
                 let to_target =
-                    Vec2::new(p.x + (p.width / 2) as f32, p.y + (p.height / 2) as f32) - bottom;
+                    Vec2::new(p.x + p.width as f32 / 2.0, p.y + p.height as f32 / 2.0) - bottom;
                 if to_target.y < 0.0 {
                     extra_depth = to_target.y as i32 / -16;
                 }
