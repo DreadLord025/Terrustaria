@@ -117,7 +117,7 @@ fn phoenix(p: &mut Projectile, world: &World) -> bool {
     } else {
         p.vel.y.atan2(p.vel.x)
     };
-    true
+    false
 }
 
 /// The Sky Dragon's Fury shot (709, `Projectile.cs:54696-54725`): the alpha
@@ -165,7 +165,7 @@ fn sky_dragons_fury(p: &mut Projectile) -> bool {
     if p.direction == -1 {
         p.rot += std::f32::consts::PI;
     }
-    true
+    false
 }
 
 /// The movement stand-in — a verbatim replication of `ai_style1_flight`'s
