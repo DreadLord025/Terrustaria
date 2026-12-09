@@ -3062,11 +3062,18 @@ fn portrait_data(
             (sheet_i, h, 24.0, h, white)
         }
         // W4-d41 — the sand poacher's portrait: the 5-row NPC_530 strip
-        // (the entry's own; the wall form folds onto it). The wall's arm
-        // exists for the match's exhaustiveness.
-        (NpcKind::DesertScorpionWalk, _) | (NpcKind::DesertScorpionWall, _) => {
+        // (the entry's own sheet). The wall form has
+        // its own 4-row NPC_531 strip (`Main.npcFrameCount[531] = 4`,
+        // `Main.cs:67082`; NPC_531 is 58x320), not the walker's five.
+        (NpcKind::DesertScorpionWalk, _) => {
             let h = entry_sheet(lookups, entry)
                 .map(|s| s.height as f32 / 5.0)
+                .unwrap_or(20.0);
+            (sheet_i, h, 50.0, h, white)
+        }
+        (NpcKind::DesertScorpionWall, _) => {
+            let h = entry_sheet(lookups, entry)
+                .map(|s| s.height as f32 / 4.0)
                 .unwrap_or(20.0);
             (sheet_i, h, 50.0, h, white)
         }

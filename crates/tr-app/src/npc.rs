@@ -493,14 +493,14 @@ pub enum NpcKind {
     /// `NPCID.PirateDeckhand` (212) РІР‚вЂќ the pirate grunt (`NPC.cs`: 18Р“вЂ”40,
     /// aiStyle 3, dmg 35, def 17, 300 HP, kb 0.4, value 700).
     PirateDeckhand,
-    /// `NPCID.PirateCaptainsMate` (213) РІР‚вЂќ the pirate bruiser (`NPC.cs`:
+    /// `NPCID.PirateCorsair` (213; the port's pinned `PirateCaptainsMate` label) РІР‚вЂќ the pirate bruiser (`NPC.cs`:
     /// 18Р“вЂ”40, aiStyle 3, dmg 50, def 22, 450 HP, kb 0.2, value 1000).
     PirateCaptainsMate,
-    /// `NPCID.PirateArcher` (214) РІР‚вЂќ the pirate archer (`NPC.cs`: 18Р“вЂ”40,
+    /// `NPCID.PirateDeadeye` (214; the port's pinned `PirateArcher` label) РІР‚вЂќ the pirate archer (`NPC.cs`: 18Р“вЂ”40,
     /// aiStyle 3, dmg 30, def 14, 225 HP, kb 0.3, value 1000; the arrows
     /// ride the projectile work).
     PirateArcher,
-    /// `NPCID.PirateCorsair` (215) РІР‚вЂќ the pirate elite (`NPC.cs`: 18Р“вЂ”40,
+    /// `NPCID.PirateCrossbower` (215; the port's pinned `PirateCorsair` label) РІР‚вЂќ the pirate elite (`NPC.cs`: 18Р“вЂ”40,
     /// aiStyle 3, dmg 35, def 20, 350 HP, kb 0.35, value 1500).
     PirateCorsair,
     /// `NPCID.PirateCaptain` (216) РІР‚вЂќ the pirate boss-minion (`NPC.cs`:
@@ -21436,6 +21436,11 @@ impl Npc {
             // no direct arm claims reach the dispatcher. The bodies are the
             // landed modules unchanged (npc_findframe_extra1/13/7b..7k/mid1/
             // pet + the extra7/9/10 bridges), so this is pure wiring.
+            // Deliberately NOT dispatched: `npc_findframe_extra2`/`extra3`
+            // (and `low2`) are dead parity twins — their ids are either
+            // claimed above or already routed to extra1 below, and their
+            // bridges have zero call sites, so wiring them here would
+            // double-tick those kinds. See each module's header.
             _ => self.find_frame_unwired_waves(),
         }
     }
@@ -35019,6 +35024,11 @@ impl Npc {
     /// `NPC.cs:74014-74018`; the penguin pair reads it as the colour
     /// bank — the e13 extra-1 bridge precedent). `wet` rides the fish
     /// group's swim/flop split (`NPC.cs:74191`).
+    /// ZERO call sites: the overlapping ids (121/137/141/142/148/149/181)
+    /// are dispatched live to `find_frame_wave_extra1`, so routing a kind
+    /// here as well would double-tick it. `localAI[0]` is seeded into both
+    /// operands; the machine reads the state field (the C# field) and
+    /// falls back to the input.
     fn find_frame_wave_extra2(&mut self, kind: crate::npc_findframe_extra2::FindFrameExtra2Kind) {
         let mut s = crate::npc_findframe_extra2::FrameState {
             row: self.frame,
@@ -35047,6 +35057,10 @@ impl Npc {
     /// machines: the four fields both ways; `aiAction` rides the
     /// SpikedJungleSlime's `num2` motion class (`NPC.cs:66696-66704` —
     /// the King Slime's wind-up writes the NPC field).
+    /// ZERO call sites: the 182..202 octet is dispatched live to
+    /// `find_frame_wave_extra1`, and 217-219 are inlined in `find_frame`,
+    /// so routing a kind here would double-tick it (203/204/205/209 have
+    /// no live arm at all yet).
     fn find_frame_wave_extra3(&mut self, kind: crate::npc_findframe_extra3::FindFrameExtra3Kind) {
         let mut s = crate::npc_findframe_extra3::FrameState {
             row: self.frame,
