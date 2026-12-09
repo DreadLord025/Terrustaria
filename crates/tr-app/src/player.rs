@@ -2009,6 +2009,11 @@ pub struct Player {
     /// 109 (`:10168-10172`), the wet float grant (`UpdateEquips`
     /// `:13016-13019`) and the merman transformation (`:25583`) re-grant.
     pub acc_flipper: bool,
+    /// `Player.arcticDivingGear` (`Player.cs:2106`): the Arctic Diving Gear
+    /// 1861 (`ApplyEquipFunctional` `:15249-15253`) arms it with the
+    /// flipper/diving-helm/ice-skate trio; `ResetEffects` clears
+    /// (`:18320`); the expert snow-wet frostbite gate reads it (`:28001`).
+    pub arctic_diving_gear: bool,
     /// `Player.accDivingHelm` (`Player.cs`): the Diving Helmet 268
     /// (`GrantArmorBenefits` `:13249-13252`) and the Diving Gear family
     /// 394/1860/1861 (`:15201`/`:15238`/`:15252`) arm it; `ResetEffects`
@@ -15330,6 +15335,12 @@ impl Player {
         // tick rides immediately and a dismount falls through to the
         // normal movement the same tick.
         let pulley_ride = self.pulley;
+        // `Player.cs:25654-25659`: `mount.UpdateEffects` runs in
+        // `UpdateEquips`, BEFORE the `:26494` movement gate — a grappling,
+        // tongued or roped player still gets it.
+        if self.mount.is_active() {
+            self.update_mount_effects(world, raining, wind);
+        }
         // `Player.cs:26494` — the whole movement arm is `grappling[0] == -1 &&
         // !tongued`; a WoF-tongued player neither runs nor wing-tweaks (F1-8).
         if !grappling && !pulley_ride && !self.tongued {
