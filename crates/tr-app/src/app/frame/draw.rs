@@ -2834,14 +2834,14 @@ impl App {
                     // until then the driver rescans the draw area.
                     // Gate: the `emit_effects` stand-in the leaf arm uses
                     // (`!game_paused && !TR_NO_WIND`, the A/B switch).
-                    // The exact C# `_isActiveAndNotPaused` is the
-                    // DrawnThisUpdate flag (`FocusHelper.cs:27`), NOT
-                    // `!gamePaused` — the port's stepper already carries
-                    // the flag (`world.rs:90/:688`), but its set-site is
-                    // the draw half's HEAD, so reading it here would be
-                    // vacuously true; the flag-gate reconciliation is the
-                    // d60 wiring wave's contract (ANALYSIS "The wind leaf
-                    // particles", deferred-2).
+                    // The exact C# gate is `_isActiveAndNotPaused` =
+                    // `!WorldUpdateStepper.DrawnThisUpdate`
+                    // (`FocusHelper.cs:27`), NOT `!gamePaused`. The stepper
+                    // flag now sets after `draw_region` (`frame.rs`), so the
+                    // pylon-dust arm reads it; this liquid-drop arm still
+                    // keeps the `!game_paused` stand-in (the d60
+                    // reconciliation, ANALYSIS "The wind leaf particles",
+                    // deferred-2).
                     if !game_paused_for_specials && !crate::env::no_wind() {
                         let mut water_style = crate::biome::calculate_water_style(
                             world,
@@ -2909,6 +2909,7 @@ impl App {
                             anim_time,
                             &special_env,
                             game_paused_for_specials,
+                            !self.stepper.drawn_this_update,
                             &mut self.entity_lights,
                             &mut self.tile_draw_rand,
                             self.rngs.global(),
