@@ -45,37 +45,17 @@ pub fn mouse_world_point(mouse: Vec2, camera: Vec2, zoom: f32, screen: Vec2) -> 
     )
 }
 
-/// The `Frame(1, 4)` arm of `Item.GetDrawHitbox` (`Item.cs:49606-49624`): the
-/// 75 star strip and the 520/547/548/549/575/3453-3455/3580/3581/4068-4070
-/// row strips all report a quarter-sheet hover box (NOT their 8-row frame).
-const DRAW_HITBOX_QUARTER: &[u16] = &[
-    75, 520, 521, 547, 548, 549, 575, 3453, 3454, 3455, 3580, 3581, 4068, 4069, 4070,
-];
-
-/// `Item.GetDrawHitbox(type)` (`Item.cs:49595-49631`): the hover box is the
-/// item FRAME, not the whole sheet — food `Frame(1, 3, 0, 1)` (the middle
-/// third, `:49602-49605`), the [`DRAW_HITBOX_QUARTER`] strip kinds `Frame(1, 4)`
-/// (`:49606-49624`), else the `itemAnimations` frame (5644 is the only other
-/// registered animation; the port pins it to frame 0, `:49626-49630`).
-/// `Utils.Frame` divides the native size (`Utils.cs:1344-1349`), so this
-/// cannot reuse the drop draw's `item_icon_frame` (that trims 2 px and takes
-/// the animation row).
+/// `Item.GetDrawHitbox(type, null).Size()` (`Item.cs:49595-49631`): the hover
+/// box is the item FRAME, not the whole sheet — food `Frame(1, 3, 0, 1)` (the
+/// middle third, `:49602-49605`), 75's `Frame(1, 8)` (`:49608-49609`), the
+/// 520/521/547/548/549/575/3453-3455/3580/3581/4068-4070 `Frame(1, 4)` strip
+/// (`:49610-49624`), else the `itemAnimations` frame (`:49626-49630`).
+/// `Utils.Frame` divides the native size (`Utils.cs:1344-1349`). Delegated to
+/// the shared `crate::ui::slot::item_draw_hitbox_size` so the cursor interact
+/// icon and this world hover cannot drift; with no atlas icon the 16x16 `WorldItem` box
+/// stands in (`WorldItem.cs:138` — `width = height = 16`).
 fn draw_hitbox_size(kind: u16, lookups: &assets::Lookups) -> (f32, f32) {
-    let Some((_, w, h)) = lookups.item_icon(kind) else {
-        return (16.0, 16.0);
-    };
-    let h = h as i32;
-    if crate::sortdata::IS_FOOD.get(kind) {
-        (w, (h / 3) as f32)
-    } else if DRAW_HITBOX_QUARTER.contains(&kind) {
-        (w, (h / 4) as f32)
-    } else if kind == 5644 {
-        // `DrawAnimationScryingOrb` frame 0 of 9 with the shared `Height -= 2`
-        // (`:49626-49630`; the orb's state machine is unported, frame 0 holds).
-        (w, ((h / 9) - 2).max(0) as f32)
-    } else {
-        (w, h as f32)
-    }
+    crate::ui::slot::item_draw_hitbox_size(lookups, kind).unwrap_or((16.0, 16.0))
 }
 
 /// The dropped item's hover rect (`Main.cs:42893-42895`):
