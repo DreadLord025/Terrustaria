@@ -3,8 +3,8 @@
 //! (`ParticleOrchestrator.cs:162-416`) for the d54-owned first-40 lane
 //! (research/67 + 370), shaped after e4's `orchestrator_dust.rs::spawn_orchestra`
 //! (its `:775` match). MERGER NOTE: this module IS the `_ => {}` arm of
-//! e4's router — e4 keeps its 15 lane-owned kinds (1/3/5/7/8/9/12/13/14/
-//! 15/25/37/55/72/77), this router owns the 24-arm d54j catalog (28 kind
+//! e4's router — e4 keeps its 16 lane-owned kinds (1/3/5/7/8/9/10/12/13/
+//! 14/15/25/37/55/72/77), this router owns the 24-arm d54j catalog (28 kind
 //! bytes: the recharge trio shares one arm, 50/60 share boulder4's body,
 //! 58/59 share shadowbeam's), the remaining enum bytes are unported
 //! `Spawn_*` bodies (no draws — the documented lane-boundary drop). At
@@ -144,8 +144,10 @@ fn shadowbeam(s: &D54Settings, hostile: bool, rng: &mut UnifiedRandom, dust: &mu
 
 /// `Spawn_LoadOutChange`'s player reads (`:2372-2381`): the Hitbox
 /// (the port's `Entity.getRect` truncating box — `(int)x/(int)y`,
-/// `WIDTH`/`HEIGHT` as ints), `gravDir` (the port keeps 1 — no gravity
-/// flip, player.rs doc) and `velocity`.
+/// `WIDTH`/`HEIGHT` as ints), `gravDir` and `velocity`. `gravDir` is always
+/// 1 in the port (no gravity flip — `player.rs` doc), so the C#
+/// `gravDir == 1f` gate on the `hitbox.Y += 6` shift (`:2378-2381`) is
+/// always taken by `orch_dust_town::load_out_change`.
 fn load_out_player(p: &Player) -> LoadOutPlayer {
     LoadOutPlayer {
         hitbox_x: p.x as i32 as f32,

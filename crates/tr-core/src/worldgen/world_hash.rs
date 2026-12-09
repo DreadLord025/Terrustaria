@@ -1,16 +1,25 @@
-//! The worldgen world hash — the port of `WorldGenerator.HashWorld`
-//! (`WorldBuilding/WorldGenerator.cs:517-545`), the per-pipeline fingerprint
-//! vanilla records into `GenPassResult.Hash` and compares across snapshot
-//! runs (`CheckLatestPassResultAgainstManifest`).
+//! The worldgen world hash — the port of the `WorldGenerator.HashWorld`
+//! *algorithm* (`WorldBuilding/WorldGenerator.cs:517-545`), the fingerprint
+//! vanilla records into `GenPassResult.Hash` under its worldgen-debug flag and
+//! compares across snapshot runs (`CheckLatestPassResultAgainstManifest`).
+//! In this port it is test-only: every call site is a `#[cfg(test)]` tripwire —
+//! the per-pass hash recording (`WorldGenerator.cs:122-202`) is not ported.
 //!
 //! The fold structure is verbatim: per column, XOR the tile hashes and mix
 //! with `h = rotl13(h) * 5 + 3864292196` (the FNV-1a finaliser family,
 //! unchecked u32 arithmetic), then the same mix across the column hashes.
-//! The per-tile field mix is the port's own — C# hashes via
-//! `TileSnapshot.TileStruct.GetHashCode()`, whose .NET internals are not
-//! worth reproducing; what matters is that every stored `Tile` field is
-//! covered (kind, wall, frame_x, frame_y, liquid, flags, meta, wall_frame —
-//! the state the `.trwld` save serialises) and the result is stable.
+//! The per-tile field mix is the port's own: C# hashes the three words
+//! `TileSnapshot.TileStruct.From` packs (`_i0 ^ _i1 ^ _i2`,
+//! `TileSnapshot.cs:126-129`), and the port's 12-byte `Tile` has a different
+//! bit layout, so reproducing that exact number is the S1-A-7 layout-parity
+//! task, not this one. What matters is that every field those three words
+//! cover is folded: the packed `Tile` fields (kind, wall, frame_x, frame_y,
+//! liquid, flags, meta, wall_frame) *plus* the side-table state the words
+//! also carry — wall paint, the four wire colours and the coating bits
+//! (`TileSnapshot.cs:58-61`) from `World::extras`/`World::wires`. The fold
+//! deliberately also includes `wall_frame` and the frames of non-frame-
+//! important tiles, which `TileStruct.From` normalises away, so autotiling/
+//! framing changes move the tripwire too.
 //!
 //! Two distinct pins live here:
 //! * **the algorithm** — `mix` (`*5 + 3864292196`), the per-tile `*31` field
@@ -25,6 +34,7 @@
 //!   not comparable to vanilla's `HashWorld`); that proof is S1-A-7.
 
 use crate::tile::Tile;
+use crate::wiring::WireColor;
 use crate::world::World;
 
 const FNV_STEP: u32 = 5;
@@ -49,6 +59,22 @@ fn tile_hash(t: &Tile) -> u32 {
     h.wrapping_mul(31).wrapping_add(t.wall_frame as u32)
 }
 
+/// The per-tile side-table contribution — the `TileSnapshot.cs:58-61` state the
+/// packed [`Tile`] cannot carry: wall paint and the coating bits in
+/// [`World::extras`], and the four wire colours in [`World::wires`]. Vanilla
+/// packs all of it into the three hashed words (`_bTileHeader & 0x1F` wall
+/// paint, `_bTileHeader & 0x80` wire4, `_bTileHeader3 & 0xE0` coatings,
+/// `_sTileHeader` red/blue/green wires). Folded as a separate XOR term so a
+/// world with no side-table state keeps the frozen `tile_hash` pins.
+#[inline]
+fn side_table_hash(world: &World, idx: usize, x: i32, y: i32) -> u32 {
+    let wire_bits = u32::from(world.wires.get(x, y, WireColor::Red))
+        | (u32::from(world.wires.get(x, y, WireColor::Blue)) << 1)
+        | (u32::from(world.wires.get(x, y, WireColor::Green)) << 2)
+        | (u32::from(world.wires.get(x, y, WireColor::Yellow)) << 3);
+    u32::from(world.extras_at(idx)) | (wire_bits << 8)
+}
+
 /// `WorldGenerator.HashWorld` over the port's tile storage (row-major
 /// `tiles[y * width + x]`; the fold is still column-major like the C#).
 pub(crate) fn world_hash(world: &World) -> u32 {
@@ -57,7 +83,10 @@ pub(crate) fn world_hash(world: &World) -> u32 {
     for x in 0..width {
         let mut line: u32 = 0;
         for y in 0..height {
-            line ^= tile_hash(&world.tiles[(y * width + x) as usize]);
+            let idx = (y * width + x) as usize;
+            // C# `num3 ^= TileStruct.From(tile[i, j]).GetHashCode()` — the
+            // side-table state rides the same per-cell XOR.
+            line ^= tile_hash(&world.tiles[idx]) ^ side_table_hash(world, idx, x, y);
             line = (line << 13) | (line >> 19);
             line = mix(line);
         }
@@ -1963,6 +1992,16 @@ mod tests {
     // assert passes; only the tripwire constant moved):
     // SEED42_512 1712898788 -> 2545402293,
     // DEFAULT_WORLD 2542833179 -> 1301549305.
+    // W5-c1305 (2026-12-09, code-only): the fold now also hashes the state
+    // vanilla's `TileStruct` three words carry but the packed 12-byte `Tile`
+    // cannot — wall paint and the coating bits (`World::extras`) and the four
+    // wire colours (`World::wires`) — via a zero-neutral XOR term
+    // (`side_table_hash`), so the frozen `tile_hash` pins and a side-table-
+    // free synthetic grid are unchanged. Every generated world paints or wires
+    // cells (the Dither Snake wall paint, the dungeon/temple trap wire runs),
+    // so BOTH generator-output pins move BY DESIGN. The numeric re-pin is
+    // DEFERRED to the merge gate (no compiler on this branch); the `a == b`
+    // determinism halves stay untouched.
     #[test]
     fn the_512_seed_42_world_hashes_to_the_pinned_constant() {
         let opts = GenOptions {

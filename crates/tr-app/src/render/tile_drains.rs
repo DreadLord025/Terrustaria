@@ -220,6 +220,11 @@ pub(crate) struct DrainSprite {
     pub origin: [f32; 2],
     /// `tileLight` after the per-cell chain (normalized 0..1).
     pub tint: [f32; 3],
+    /// The XNA colour alpha (1.0 = opaque). `Color * float` scales A as well
+    /// as RGB, so the 698 lid rows are translucent: 63/255 on the `+92` row
+    /// (`color3 *= 0.25f`, `TileDrawing.cs:9562`) and 127/255 on the `+46`
+    /// row (`hslToRgb(..., 127)`, `:9565`).
+    pub alpha: f32,
     pub flip: bool,
     pub paint: u8,
     /// The glowmask follow-up (`DrawNatureGlowmask`), when the cell has one.
@@ -230,6 +235,12 @@ pub(crate) struct DrainSprite {
 /// `:9585-9588`): the same transform, a different source rect + colour.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct DrainGlow {
+    /// The `TextureAssets.GlowMask[mask]` sheet (`C# glowTexture`), or the
+    /// [`TILE_SHEET_GLOW`](crate::drawdata_cases_a::TILE_SHEET_GLOW)
+    /// (`u16::MAX`) sentinel for the tile's own sheet (the sunflower's `+74`
+    /// band). `DrainGlow` used to carry no sheet at all, so a glow that lives
+    /// on `GlowMask` (592's 294, 184's 127) could not be represented.
+    pub mask: u16,
     /// Source-rect Y offset added to the base rect (the sunflower's `num2`).
     pub src_y_add: i16,
     pub color: [f32; 4],
@@ -416,10 +427,33 @@ pub(crate) fn drain_grass(
             rot: num3 * 0.1,
             origin,
             tint,
+            alpha: 1.0,
             flip: dd.flip,
             paint: tile.paint(),
-            glow: None, // the per-case glow rect rides the f15 glow bind.
+            // No glow-mask arm is ported for the WindyGrass bucket; 184 (the
+            // only drain kind with a `GlowMask[127]` record) rides the
+            // any-directional path below.
+            glow: None,
         });
+    }
+}
+
+/// `GetTileDrawData` case 184's glow-mask colour (`TileDrawing.cs:6114-6143`):
+/// the five long-moss frame columns (`frameX` 110/132/154/176/198) each pick
+/// one of `TileDrawing`'s `_*MossGlow` colours, all on `GlowMask[127]`. The
+/// bytes come from the same table f15's `drawdata_cases_a` pass uses, so the
+/// two consumers cannot drift. Column 220 (the disco moss) stays with f15.
+fn moss_glow_color(frame_x: i16) -> Option<[u8; 4]> {
+    use crate::drawdata_cases_a::{
+        ARGON_MOSS_GLOW, KRYPTON_MOSS_GLOW, LAVA_MOSS_GLOW, VIOLET_MOSS_GLOW, XENON_MOSS_GLOW,
+    };
+    match frame_x {
+        110 => Some(LAVA_MOSS_GLOW),
+        132 => Some(KRYPTON_MOSS_GLOW),
+        154 => Some(XENON_MOSS_GLOW),
+        176 => Some(ARGON_MOSS_GLOW),
+        198 => Some(VIOLET_MOSS_GLOW),
+        _ => None,
     }
 }
 
@@ -499,6 +533,23 @@ pub(crate) fn drain_any_directional_grass(
         };
         // `num3 += pushX * num4 + pushY * num5` (`:8468`).
         num3 += push_x * num4 as f32 + push_y * num5 as f32;
+        // `GetTileDrawData` case 184's glow (`:6114-6143`): the five moss
+        // columns set `glowTexture = GlowMask[127]` + the moss colour, drawn
+        // with the SAME tile rect/origin/rotation as the sprite (`:8473-8476`).
+        let glow = if kind == 184 {
+            moss_glow_color(tile.frame_x).map(|c| DrainGlow {
+                mask: 127,
+                src_y_add: 0,
+                color: [
+                    c[0] as f32 / 255.0,
+                    c[1] as f32 / 255.0,
+                    c[2] as f32 / 255.0,
+                    c[3] as f32 / 255.0,
+                ],
+            })
+        } else {
+            None
+        };
         out.push(DrainSprite {
             kind,
             x,
@@ -511,9 +562,10 @@ pub(crate) fn drain_any_directional_grass(
             rot: num3 * 0.1, // `:8472`.
             origin,
             tint,
+            alpha: 1.0,
             flip: dd.flip,
             paint: tile.paint(),
-            glow: None,
+            glow,
         });
     }
 }
@@ -746,6 +798,9 @@ pub(crate) fn multi_tile_grass_in_wind(
             let pos = [vector[0], vector[1] + vector3_y]; // `:9024`.
             let glow = if flag2 {
                 Some(DrainGlow {
+                    // `Tiles_27`'s own second band: `Texture2D texture2D` keeps
+                    // the tile sheet (`:8929-8933`), so the sentinel.
+                    mask: crate::drawdata_cases_a::TILE_SHEET_GLOW,
                     src_y_add: num2,
                     color: [1.0, 1.0, 1.0, 1.0], // `color = White` (`:8930`).
                 })
@@ -764,6 +819,7 @@ pub(crate) fn multi_tile_grass_in_wind(
                 rot: wind_cycle * num * num3, // `:9024`.
                 origin,
                 tint,
+                alpha: 1.0,
                 flip,
                 paint: tile.paint(),
                 glow,
@@ -895,6 +951,14 @@ pub(crate) struct DrainJarItem {
 pub(crate) struct DrainFlame {
     /// The flame sheet: `Flames(n)` or one of the three jar textures.
     pub sheet: DrainFlameSheet,
+    /// The tile source rect C# reuses for every flame quad (`TileDrawing.cs:
+    /// 9503` built `rectangle`, `:9599` draws the flame with it):
+    /// `(frameX + addFrX, frameY + addFrY, width, height - halfBrickHeight)`.
+    /// The flame lives on a DIFFERENT sheet from the tile, so the cell's rect
+    /// has to ride the plan or the flame samples the wrong frame.
+    pub src: [i16; 4],
+    /// `tileSpriteEffect` (`SpriteEffects.FlipHorizontally`, `:9599`).
+    pub flip: bool,
     pub pos: [f32; 2],
     pub rot: f32,
     pub origin: [f32; 2],
@@ -1147,6 +1211,9 @@ pub(crate) fn multi_tile_vines_in_wind(
             {
                 let glow = if glow_592 {
                     Some(DrainGlow {
+                        // `:9434-9439`: `texture2D = GlowMask[294]`,
+                        // `color = new Color(255, 255, 255, 0)`.
+                        mask: 294,
                         src_y_add: 0,
                         color: [1.0, 1.0, 1.0, 0.0],
                     })
@@ -1165,6 +1232,7 @@ pub(crate) fn multi_tile_vines_in_wind(
                     rot: num8,
                     origin,
                     tint,
+                    alpha: 1.0,
                     flip: dd.flip,
                     paint: tile.paint(),
                     glow,
@@ -1195,11 +1263,22 @@ pub(crate) fn multi_tile_vines_in_wind(
                     581 => DrainFlameSheet::Glow291,
                     _ => DrainFlameSheet::Flames(fd.sheet),
                 };
+                // `rectangle` (`:9503`): `(tileFrameX + addFrX, tileFrameY +
+                // addFrY, tileWidth, tileHeight - halfBrickHeight)`, where the
+                // frame locals are the `GetTileDrawData`-mutated ones.
+                let src = [
+                    dd.frame_x_override.unwrap_or(tile.frame_x) + dd.add_fr_x,
+                    dd.frame_y_override.unwrap_or(tile.frame_y) + dd.add_fr_y,
+                    dd.width as i16,
+                    dd.height as i16 - half,
+                ];
                 for _ in 0..fd.count {
                     let x2 = tr_core::flame::random_int(&mut seed, fd.rx.0, fd.rx.1) as f32 * fd.mx;
                     let y2 = tr_core::flame::random_int(&mut seed, fd.ry.0, fd.ry.1) as f32 * fd.my;
                     flames.push(DrainFlame {
                         sheet,
+                        src,
+                        flip: dd.flip,
                         pos: [vector5[0] + x2, vector5[1] + y2],
                         rot: num8,
                         origin,
@@ -1292,12 +1371,16 @@ fn drain_dead_cells_jar(
         ];
     }
     // The +92 row (`value3`, `:9542`, `:9567`): tinted `color3 * 0.25`.
+    // `Color * float` scales alpha too (`(int)(255 * 0.25)` = 63), so this row
+    // is translucent — the plan used to drop that because `tint` was RGB-only.
+    let alpha92 = (255.0f32 * 0.25) as u8 as f32 / 255.0;
     let mut dd_bottom = dd;
     dd_bottom.add_fr_y += 92;
     out.push(DrainSprite {
         kind: 698, x: i, y: j, frame_x, frame_y: 0, dd: dd_bottom, half,
         pos: vector5, rot: num8, origin,
         tint: [c3[0] as f32 / 255.0, c3[1] as f32 / 255.0, c3[2] as f32 / 255.0],
+        alpha: alpha92,
         flip: dd.flip, paint: 0, glow: None,
     });
     // The item icon (`:9568-9581`).
@@ -1325,13 +1408,17 @@ fn drain_dead_cells_jar(
             rot: num8,
         });
     }
-    // The +46 row (`rectangle2`, `:9540`, `:9583`): tinted `color4`, A=255.
+    // The +46 row (`rectangle2`, `:9540`, `:9583`): tinted `color4`.
+    // A = 127 from `hslToRgb(..., 127)` (`:9565`); the `num12 == -1` arm keeps
+    // `color4 = color3`, i.e. the original opaque alpha.
+    let alpha46 = if rare != -1 { 127.0 / 255.0 } else { 1.0 };
     let mut dd_mid = dd;
     dd_mid.add_fr_y += 46;
     out.push(DrainSprite {
         kind: 698, x: i, y: j, frame_x, frame_y: 0, dd: dd_mid, half,
         pos: vector5, rot: num8, origin,
         tint: [color4[0] as f32 / 255.0, color4[1] as f32 / 255.0, color4[2] as f32 / 255.0],
+        alpha: alpha46,
         flip: dd.flip, paint: 0, glow: None,
     });
 }
@@ -1447,6 +1534,28 @@ pub(crate) trait PortedBodyDrain {
     fn pylon_point(&mut self, world: &World, x: i32, y: i32);
     /// `DrawMasterTrophies` (`:8597-8637`): one trophy anchor.
     fn trophy_point(&mut self, world: &World, x: i32, y: i32);
+    /// The `_rand`-carrying entry the driver calls for the passes whose C#
+    /// body draws from the ONE shared `TileDrawing._rand` (`:104`/`:191`):
+    /// `DrawTrees` (`Next(28, 42)` for a style-14 tree, `:8124`/`:8169`/
+    /// `:8217`), `DrawTeleportationPylons` (`Next(4)` + the gated `Next(10)`,
+    /// `:8669-8670`) and `DrawVines` (`Next(480)`, `:9106`). The seam used to
+    /// take no `rng` at all, so those mid-pass rolls could never be threaded
+    /// and the stream entering the later drains lost them.
+    ///
+    /// The default keeps the rng-free body (the counting shadow, and the two
+    /// passes that provably draw nothing — `DrawVoidLenses`/`DrawMasterTrophies`),
+    /// so a binder that DOES consume must override this form.
+    fn tree_point_with_rng(&mut self, world: &World, x: i32, y: i32, _rng: &mut UnifiedRandom) {
+        self.tree_point(world, x, y);
+    }
+    /// See [`PortedBodyDrain::tree_point_with_rng`].
+    fn vine_root_with_rng(&mut self, world: &World, x: i32, y: i32, _rng: &mut UnifiedRandom) {
+        self.vine_root(world, x, y);
+    }
+    /// See [`PortedBodyDrain::tree_point_with_rng`].
+    fn pylon_point_with_rng(&mut self, world: &World, x: i32, y: i32, _rng: &mut UnifiedRandom) {
+        self.pylon_point(world, x, y);
+    }
 }
 
 /// UNION (contract §2.3): the g29 `PostDrawStep` → drain-pass map — the
@@ -1575,13 +1684,13 @@ pub(crate) fn drain_one_pass(
             for &(x, y) in points {
                 // `tile == null || !tile.active()` (`:8066`).
                 if world.tile(x, y).is_some_and(|t| t.active()) {
-                    ported.tree_point(world, x, y);
+                    ported.tree_point_with_rng(world, x, y, rng);
                 }
             }
         }
         DrainPass::Vines => {
             for &(x, y) in points {
-                ported.vine_root(world, x, y);
+                ported.vine_root_with_rng(world, x, y, rng);
             }
         }
         DrainPass::VoidLenses => {
@@ -1593,7 +1702,7 @@ pub(crate) fn drain_one_pass(
             for &(x, y) in points {
                 // `tile == null || !tile.active()` (`:8647`).
                 if world.tile(x, y).is_some_and(|t| t.active()) {
-                    ported.pylon_point(world, x, y);
+                    ported.pylon_point_with_rng(world, x, y, rng);
                 }
             }
         }

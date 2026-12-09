@@ -213,8 +213,9 @@ pub struct Style24Outcome {
     /// in-place ([`transform_core`]); the full `SetDefaults` (sounds,
     /// value, knockBackResist, the visuals) rides the wiring.
     pub transform: Option<i32>,
-    /// The arm's last `noGravity` write (`:25325` true, `:25372` false) —
-    /// the `Npc` slot has no `noGravity` field yet.
+    /// The arm's last `noGravity` write (`:25325` true, `:25372` false; the
+    /// `:25333` Transform's `SetDefaults` also clears it at `:8535`) — the
+    /// `Npc` slot has no `noGravity` field yet.
     pub no_gravity: bool,
 }
 
@@ -227,11 +228,13 @@ fn can_hit_boxes(world: &World, ax: f32, ay: f32, aw: f32, ah: f32, bx: f32, by:
 /// The shared selection with this arm's fixed arguments —
 /// `this.TargetClosest()` defaults `faceTarget = true`
 /// (`NPC.cs:77652`), `aiStyle` 24 (not the fighter 3, so the centre rule
-/// applies, `:77761`).
+/// applies, `:77761`). Runs on an empty slice too: C# `TargetClosest`
+/// always commits (`:77731-77780` — the `target` clamp to slot 0, the
+/// `targetRect` read, the centre facing and the `targetSetFrame` stamp),
+/// and the helper's `NO_TARGET` fallback is the C# inactive slot for the
+/// port's shorter array.
 fn select_target(npc: &mut Npc, world: &World, cands: &[TargetCandidate], ticker: u64) {
-    if !cands.is_empty() {
-        target_closest(npc, world, cands, true, 24, ticker);
-    }
+    target_closest(npc, world, cands, true, 24, ticker);
 }
 
 /// The core of `NPC.Transform(317)` (`NPC.cs:81084-81114`) that the rest
@@ -341,6 +344,12 @@ pub fn ai_style_24(
                     // the NEW type (the C# `this.type` is now 317).
                     transform_core(npc, world, &cands, ctx.ticker);
                     out.transform = Some(317);
+                    // :81096 `SetDefaults(317)` → :8535 — the transform
+                    // unconditionally clears `noGravity` and the 317 row
+                    // (:13007-13019) does not set it back, so the revealed
+                    // owl leaves this tick falling (`:25372` never runs —
+                    // the owl init just set `ai[0] = 1`).
+                    out.no_gravity = false;
                     ty = 317;
                     // The Transform moved/resized the slot — every later
                     // `base.Center`/`width`/`height` read sees the new box.

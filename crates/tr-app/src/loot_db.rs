@@ -18,25 +18,61 @@ pub const PURPLE_SLIME: i32 = -7;
 pub const RED_SLIME: i32 = -8;
 pub const YELLOW_SLIME: i32 = -9;
 
-/// `ItemDropDatabase.RegisterToNPC` for the ported enemy slice
-/// (`ItemDropDatabase.cs:1072-1082`):
-/// - the standard slimes (blue 1 and the green-side family) drop
-///   `ItemDropRule.Gel(1, 1, 2)`,
-/// - red/purple/black drop `Gel(1, 2, 5)`,
-/// - pinky drops 25-50 Pink Gel (3111) plus the Bladed Glove
-///   `NormalvsExpert(1309, 100, 70)` (the executor skips items the registry
-///   does not model yet),
-/// - green and baby slimes register nothing (no gel).
+/// The slime slice of `ItemDropDatabase.Populate`
+/// (`ItemDropDatabase.cs:1072-1084`), with the `RegisterToNPC` family
+/// expansion (`:61-72`) written out by hand:
+/// - `npcNetIds6` (`:1074-1078`) plus every negative net id whose
+///   `NPCID.FromNetId` equals one of those types (the type-1 slimes
+///   -3..-10 and the type-187 Slimed Zombie variants -32/-33), minus
+///   `npcNetIds8` (`:1080`): `Gel(1, 1, 2)` and the 1/10000 Bladed Glove
+///   `NormalvsExpert(1309, 10000, 7000)`.
+/// - `npcNetIds7` (`:1079`, black/purple/red/yellow slimes plus Shimmer
+///   Slime 676): the tougher `Gel(1, 2, 5)` and the same 1/10000 Bladed
+///   Glove.
+/// - pinky (-4): 25-50 Pink Gel (3111) plus `NormalvsExpert(1309, 100, 70)`,
+///   and no plain gel (its -4 is in `npcNetIds8`).
+///
+/// Not the live table: [`database`] is the generated `Populate()` port the
+/// executor resolves against; this hand-checked slice has no caller.
 pub fn slime_database() -> &'static ItemDropDatabase {
     static DB: OnceLock<ItemDropDatabase> = OnceLock::new();
     DB.get_or_init(|| {
         let mut db = ItemDropDatabase::new();
-        let standard = [BLUE_SLIME];
-        let tough = [RED_SLIME, PURPLE_SLIME, BLACK_SLIME];
+        // `npcNetIds6` (`:1074-1078`) + the type-1 family (1 -> -3..-10) and
+        // the type-187 family (187 -> -32/-33), minus `npcNetIds8`.
+        let standard = [
+            BLUE_SLIME,
+            16,
+            138,
+            141,
+            147,
+            184,
+            187,
+            433,
+            204,
+            302,
+            333,
+            334,
+            335,
+            336,
+            535,
+            658,
+            659,
+            660,
+            GREEN_SLIME,
+            BABY_SLIME,
+            JUNGLE_SLIME,
+            -32,
+            -33,
+        ];
+        // `npcNetIds7` (`:1079`).
+        let tough = [BLACK_SLIME, PURPLE_SLIME, RED_SLIME, YELLOW_SLIME, 676];
         db.register_to_multiple(&standard, &|| gel(1, 1, 2));
         db.register_to_multiple(&tough, &|| gel(1, 2, 5));
         db.register_to_npc(PINKY, CommonDrop::new(3111, 1, 25, 50));
         db.register_to_npc(PINKY, normalvs_expert(1309, 100, 70));
+        db.register_to_multiple(&standard, &|| normalvs_expert(1309, 10000, 7000));
+        db.register_to_multiple(&tough, &|| normalvs_expert(1309, 10000, 7000));
         db
     })
 }

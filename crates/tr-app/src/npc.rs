@@ -34882,11 +34882,12 @@ impl Npc {
             self.difficulty,
             rng,
         );
-        // `:35167`/`:35175` - the fade/solid light feeds the per-NPC light
-        // queue (`wants_ai_light`, the S1-F-13c threading).
-        if let Some(light) = out.light {
-            self.wants_ai_light.push(light);
-        }
+        // `:35167`/`:35175` - the arm's light is DISCARDED: the draw-side
+        // feed (`app/frame/draw.rs` -> `turret_light`) recomputes it from
+        // `ai[1]` once per frame (the ForceBubble precedent,
+        // `world_sim/npcs.rs`). Pushing `out.light` here would add a second
+        // `entity_lights` source for the same turret.
+        let _ = out.light;
         // `:35131-35166` - the materialize ring's eight type-226 dust
         // placements in C# order, through the live pool on the caller's
         // `UpdateNPCs` stream (`turret_materialize_ring`).
@@ -34901,17 +34902,15 @@ impl Npc {
                 dust_ctx,
                 world,
             );
-        } else {
-            // `NPC.FindFrame` case 387 (`NPC.cs:71663-71696`) - the solid
-            // strip advances; the fade ticks pin row 0 inside the arm.
-            let (row, counter) = crate::npc_ai_style73::turret_find_frame(
-                self.frame,
-                self.frame_counter,
-                self.ai[0],
-            );
-            self.frame = row;
-            self.frame_counter = counter;
         }
+        // `NPC.FindFrame` case 387 (`NPC.cs:71663-71696`) is the shared
+        // `Npc::find_frame` tail (called right after this arm from the
+        // axis tail, `:90511`), which advances the counter on the fade AND
+        // the solid ticks; the arm's earlier `frameCounter = 0` /
+        // `frame.Y = 0` (`:35129-35130`) is what makes the fade's idle
+        // branch step 0 → 1 instead of flipping the strip. Do NOT also
+        // call `turret_find_frame` here: that double-advances the counter
+        // (`npc_ai_style73::turret_find_frame` is the tests' pure twin).
         // `:35215` - the type-435 bolt. The sim's hostile-shot drain owns
         // the projectile spawn (the style-111 precedent).
         if let Some(bolt) = out.shot {

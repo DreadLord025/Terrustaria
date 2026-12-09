@@ -423,7 +423,11 @@ pub(crate) fn update_time_spawn_town_npcs(
     state: &mut ArrivalState,
     ctx: &ArrivalContext<'_>,
     npcs: &[Npc],
-    rooms_ready: &dyn Fn(NpcKind) -> bool,
+    // The C# ladder has no room term (`Main.cs:65957-66114`): it parks the
+    // first open `townNPCCanSpawn` entry in `prioritizedTownNPCType` and the
+    // room is judged later by the consumer (`HasRoomQuick`,
+    // `WorldGen.cs:4905`). Kept as the caller's placement seam; unused here.
+    _rooms_ready: &dyn Fn(NpcKind) -> bool,
 ) -> Option<NpcKind> {
     // `:65544-65555` — the client early return (the caller gates it), the
     // rate-0 skip and the tick gate: `checkForSpawns < 7200 /
@@ -474,8 +478,11 @@ pub(crate) fn update_time_spawn_town_npcs(
     // the anniversary/unlock overrides).
 
     // `:65957-66116` — the priority ladder: the first eligible kind wins.
+    // The C# picks purely on the condition table; no room term (`WorldGen.cs:4905`
+    // is the consumer's `HasRoomQuick`). The winner is parked in
+    // `prioritizedTownNPCType` even when no room is ready.
     for (i, kind) in LADDER.iter().enumerate() {
-        if state.can_spawn[i] && ladder_condition_holds(*kind, ctx) && rooms_ready(*kind) {
+        if state.can_spawn[i] && ladder_condition_holds(*kind, ctx) {
             state.prioritized = Some(*kind);
             return Some(*kind);
         }

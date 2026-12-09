@@ -137,7 +137,7 @@ pub fn mourning_wood_step(npc: &mut Npc, world: &World, player: &Player, rng: &m
         if npc.ai[1] % 15.0 == 0.0 {
             let ox = cx;
             let oy = cy + 30.0;
-            let mut num842 = player.x + crate::player::WIDTH * 0.5 - ox;
+            let mut num842 = player.x + player.width * 0.5 - ox;
             let mut num843 = player.y - oy;
             let num844 = 10.0 / (num842 * num842 + num843 * num843).sqrt();
             num842 *= num844;
@@ -160,7 +160,7 @@ pub fn mourning_wood_step(npc: &mut Npc, world: &World, player: &Player, rng: &m
             let mut num851 = 10.0f32;
             let ox = cx;
             let oy = cy + 30.0;
-            let mut num852 = player.x + crate::player::WIDTH * 0.5 - ox;
+            let mut num852 = player.x + player.width * 0.5 - ox;
             let mut num853 = player.y - oy - num852.abs() * 0.3;
             num851 += num852.abs() * 0.004;
             if num851 > 14.0 {
@@ -192,7 +192,7 @@ pub fn mourning_wood_step(npc: &mut Npc, world: &World, player: &Player, rng: &m
         if npc.ai[1] % 30.0 == 0.0 {
             let ox = cx;
             let oy = cy + 30.0;
-            let mut num856 = player.x + crate::player::WIDTH * 0.5 - ox;
+            let mut num856 = player.x + player.width * 0.5 - ox;
             let mut num857 = player.y - oy;
             let num858 = 16.0 / (num856 * num856 + num857 * num857).sqrt();
             num856 *= num858;
@@ -215,7 +215,7 @@ pub fn mourning_wood_step(npc: &mut Npc, world: &World, player: &Player, rng: &m
             let mut num860 = 12.0f32;
             let ox = cx;
             let oy = cy + 30.0;
-            let mut num861 = player.x + crate::player::WIDTH * 0.5 - ox;
+            let mut num861 = player.x + player.width * 0.5 - ox;
             let mut num862 = player.y - oy - num861.abs() * 0.2;
             num860 += num861.abs() * 0.002;
             if num860 > 16.0 {
@@ -262,7 +262,7 @@ pub fn mourning_wood_step(npc: &mut Npc, world: &World, player: &Player, rng: &m
     let probe_x = cx - (80 / 2) as f32;
     let probe_y = npc.y + h - 20.0;
     let over_player = npc.x < player.x
-        && npc.x + w > player.x + crate::player::WIDTH
+        && npc.x + w > player.x + player.width
         && npc.y + h < player.y + player.height - 16.0;
     if over_player {
         npc.vy += 0.5;

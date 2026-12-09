@@ -581,47 +581,181 @@ fn place_bamboo(world: &mut World, x: i32, y: i32, rng: &mut UnifiedRandom) -> b
 /// reads.
 const IS_VINE: &[u16] = &[52, 382, 62, 115, 205, 528, 636, 638];
 
-/// `Collision.CanHitLine`'s LOS over the two tile centres: the port's own
-/// Bresenham walk (the shared `smart_cursor` helper is module-private; the C#
-/// call passes 1x1 boxes, so the walk runs centre-to-centre).
-fn can_hit_line(world: &World, x1: i32, y1: i32, x2: i32, y2: i32) -> bool {
-    let steep = (y2 - y1).abs() > (x2 - x1).abs();
-    let (mut ax, mut ay, mut bx, mut by) = (x1, y1, x2, y2);
-    if steep {
-        std::mem::swap(&mut ax, &mut ay);
-        std::mem::swap(&mut bx, &mut by);
+/// `Main.tileDungeon` (`Main.cs:7992-7997`) — the six dungeon bricks the
+/// runtime dungeon-origin recovery probes look for.
+const TILE_DUNGEON: [u16; 6] = [41, 43, 44, 677, 678, 679];
+
+/// The `Main.dungeonX/dungeonY` runtime-recovery probe (B10): when the entrance
+/// anchor is still unknown and this cell is a dungeon brick whose three rows
+/// above (`j-3..=j-1`, `i-1..=i+1`) are all non-solid (`SolidTile3`), publish
+/// the anchor. The caller passes the world-surface / rock-layer row gate. The
+/// C# sentinel is `-1` (`< 0`); the port's is `0` (`world.rs`), hence `> 0`.
+fn try_discover_dungeon_origin(world: &mut World, i: i32, j: i32) {
+    if world.dungeon_x > 0 && world.dungeon_y > 0 {
+        return;
     }
-    let dx = (bx - ax).abs();
-    let dy = (by - ay).abs();
-    let sx = if ax < bx { 1 } else { -1 };
-    let sy = if ay < by { 1 } else { -1 };
-    let mut err = dx / 2;
-    let mut i = ax;
-    loop {
-        let (px, py) = if steep { (ay, i) } else { (i, ay) };
-        if world
-            .tile(px, py)
-            .is_some_and(|t| t.active() && growth_solid_kind(t.kind))
-        {
-            return false;
-        }
-        if i == bx {
-            break;
-        }
-        err -= dy;
-        if err < 0 {
-            ay += sy;
-            err += dx;
-        }
-        i += sx;
+    let kind = match world.tile(i, j) {
+        Some(t) => t.kind,
+        None => return,
+    };
+    if !TILE_DUNGEON.contains(&kind) {
+        return;
     }
-    true
+    let mut open = true;
+    for x in (i - 1)..=(i + 1) {
+        for y in (j - 3)..=(j - 1) {
+            if crate::stray::solid_tile3(world, x, y) {
+                open = false;
+            }
+        }
+    }
+    if open {
+        world.dungeon_x = i;
+        world.dungeon_y = j;
+    }
 }
 
-fn growth_solid_kind(kind: u16) -> bool {
-    (kind as usize) < crate::tiledata::TILE_COUNT
-        && crate::tiledata::TILE_SOLID.has(kind)
-        && !crate::tiledata::TILE_SOLID_TOP.has(kind)
+/// `Collision.CanHitLine`'s blocking test for one cell (`Collision.cs:694`,
+/// `:738`, `:766`): `!inActive() && active() && tileSolid[type] &&
+/// !tileSolidTop[type]`. Out-of-world (`None`) counts as blocking because the
+/// C# null arm returns `false` from the whole walk.
+fn can_hit_cell_blocks(world: &World, x: i32, y: i32) -> bool {
+    match world.tile(x, y) {
+        Some(t) => {
+            t.active()
+                && !t.inactive()
+                && crate::tiledata::TILE_SOLID.has(t.kind)
+                && !crate::tiledata::TILE_SOLID_TOP.has(t.kind)
+        }
+        // C# `Main.tile[...] == null` returns `false` from `CanHitLine`; treat
+        // the missing cell as blocking so the walk bails the same way.
+        None => true,
+    }
+}
+
+/// `Collision.CanHitLine` (`Collision.cs:588-778`) for the two 1×1 boxes the
+/// vine walker passes (`:45586-45620`): the box centres are the tile coords
+/// (`:590-593`). This is the C# DDA — a 3-cell perpendicular band per step
+/// (`:691-694` vertical moves, `:735-738` horizontal) — not a single-cell
+/// walk, and it ignores actuated tiles (B12).
+fn can_hit_line(world: &World, x1: i32, y1: i32, x2: i32, y2: i32) -> bool {
+    // `:594-625` — clamp the two box centres into `Main.tile`'s bounds. Mirror
+    // the C# `<= 1` / `>= max` order (not `i32::clamp`, which would panic when a
+    // tiny test world has `height - 40 < 1`).
+    let mut num = x1;
+    if num <= 1 {
+        num = 1;
+    }
+    if num >= world.width {
+        num = world.width - 1;
+    }
+    let mut num2 = y1;
+    if num2 <= 1 {
+        num2 = 1;
+    }
+    if num2 >= world.height - 40 {
+        num2 = world.height - 40;
+    }
+    let mut num3 = x2;
+    if num3 <= 1 {
+        num3 = 1;
+    }
+    if num3 >= world.width {
+        num3 = world.width - 1;
+    }
+    let mut num4 = y2;
+    if num4 <= 1 {
+        num4 = 1;
+    }
+    if num4 >= world.height - 40 {
+        num4 = world.height - 40;
+    }
+    let num5 = (num - num3).abs() as f32;
+    let num6 = (num2 - num4).abs() as f32;
+    if num5 == 0.0 && num6 == 0.0 {
+        return true;
+    }
+    // `:626-652` — the per-axis step ratios.
+    let (num7, num8) = if num5 == 0.0 || num6 == 0.0 {
+        (
+            if num5 == 0.0 { 0.0 } else { 1.0 },
+            if num6 == 0.0 { 0.0 } else { 1.0 },
+        )
+    } else if num5 > num6 {
+        (num5 / num6, 1.0)
+    } else {
+        (1.0, num6 / num5)
+    };
+    let mut num9 = 0.0f32;
+    let mut num10 = 0.0f32;
+    let mut num11 = if num2 < num4 { 2 } else { 1 };
+    let mut num12 = num5 as i32;
+    let mut num13 = num6 as i32;
+    let num14 = (num3 - num).signum();
+    let num15 = (num4 - num2).signum();
+    let mut flag = false;
+    let mut flag2 = false;
+    loop {
+        match num11 {
+            2 => {
+                num9 += num7;
+                let num17 = num9 as i32;
+                num9 -= num17 as f32;
+                for _ in 0..num17 {
+                    if can_hit_cell_blocks(world, num, num2 - 1)
+                        || can_hit_cell_blocks(world, num, num2)
+                        || can_hit_cell_blocks(world, num, num2 + 1)
+                    {
+                        return false;
+                    }
+                    if num12 == 0 && num13 == 0 {
+                        flag = true;
+                        break;
+                    }
+                    num += num14;
+                    num12 -= 1;
+                    if num12 == 0 && num13 == 0 && num17 == 1 {
+                        flag2 = true;
+                    }
+                }
+                if num13 != 0 {
+                    num11 = 1;
+                }
+            }
+            _ => {
+                num10 += num8;
+                let num16 = num10 as i32;
+                num10 -= num16 as f32;
+                for _ in 0..num16 {
+                    if can_hit_cell_blocks(world, num - 1, num2)
+                        || can_hit_cell_blocks(world, num, num2)
+                        || can_hit_cell_blocks(world, num + 1, num2)
+                    {
+                        return false;
+                    }
+                    if num12 == 0 && num13 == 0 {
+                        flag = true;
+                        break;
+                    }
+                    num2 += num15;
+                    num13 -= 1;
+                    if num12 == 0 && num13 == 0 && num16 == 1 {
+                        flag2 = true;
+                    }
+                }
+                if num12 != 0 {
+                    num11 = 2;
+                }
+            }
+        }
+        // `:761-769` — the cell the walk is on.
+        if can_hit_cell_blocks(world, num, num2) {
+            return false;
+        }
+        if flag || flag2 {
+            return true;
+        }
+    }
 }
 
 /// `WorldGen.GrowMoreVines` (`:45586-45621`): the vine-density cap around
@@ -1304,6 +1438,10 @@ pub fn update_world_overground_tile_ts(
                 }
             }
         }
+        // `:72471-72489` — the runtime dungeon-origin recovery (B10).
+        if (y as f64) < world.world_surface {
+            try_discover_dungeon_origin(world, x, y);
+        }
     } else {
         // `:72491-72498`: the inactive/actuated `else` — the web arm (wall 62,
         // dry) then `TrySpawningTownNPC`. The C# calls the walker for BOTH
@@ -1535,7 +1673,10 @@ pub fn update_world_ts(
         if raining {
             overground_count *= 1.5;
         }
-        for _ in 0..overground_count as i32 {
+        // `:71568` — the C# loop is `for (int i = 0; (double)i < num5; i++)`, so a
+        // non-integer bound runs `ceil(bound)` picks. `as i32` would truncate
+        // (floor) and drop one pick per tick (F1/B1).
+        for _ in 0..overground_count.ceil() as i32 {
             // `:71570-71573`: the alch-seed gate calls `PlantAlch()` and then
             // CONTINUES the iteration — it never skips the pick or the tile
             // update (the old `continue` dropped the herb sprinkle, both picks
@@ -1628,7 +1769,8 @@ pub fn update_world_ts(
         // `:71605-71616` — the remix shape runs BOTH dispatchers per pick with
         // `growGrassUnderground` raised (2.5e-5 · rate picks).
         let remix_count = area * 2.5e-5 * rate as f64;
-        for _ in 0..remix_count as i32 {
+        // `:71607` — `k < area*num4` runs `ceil` picks, not `floor`.
+        for _ in 0..remix_count.ceil() as i32 {
             let x = rng.next_range(10, world.width - 10);
             let y = rng.next_range(world.world_surface as i32 - 1, world.height - 20);
             world.grow_grass_underground = true;
@@ -1659,7 +1801,8 @@ pub fn update_world_ts(
             picks += 1;
         }
     } else {
-        for _ in 0..underground_count as i32 {
+        // `:71619` — `l < area*num3` runs `ceil` picks, not `floor`.
+        for _ in 0..underground_count.ceil() as i32 {
             let x = rng.next_range(10, world.width - 10);
             let y = rng.next_range(world.world_surface as i32 - 1, world.height - 20);
             // The underground dispatcher (`UpdateWorld_UndergroundTile`
@@ -3586,9 +3729,11 @@ pub fn update_world_underground_tile_ts(
     if TILE_ALCH.contains(&kind) {
         grow_alch(world, i, j, day_time, raining, rng);
     } else if !active {
-        // The `else` arm (`:73803-73807`): the web, then the town-NPC gate.
+        // The `else` arm (`:73801-73807`): the web, then the town-NPC gate.
+        // The C# runs ONLY these two here — it never calls `hardUpdateWorld` on
+        // an inactive cell (that call belongs to the `nactive` branch), so the
+        // old extra call consumed the hard mode draws on every air pick (F2).
         // The dye/seaweed and 444/396 arms park.
-        crate::spread::hard_update_world(world, i, j, false, allowed_to_spread, rng);
         if world.tile(i, j).is_some_and(|t| t.wall == 62 && t.liquid == 0) {
             grow_web(world, i, j, rng);
         }
@@ -3618,6 +3763,11 @@ pub fn update_world_underground_tile_ts(
             max_j,
             rng,
         );
+        // `:73781-73799` — the no-surface dungeon-origin recovery (B10).
+        // `!Main.isThereAWorldSurface` = `worldSurface <= 50` (Main.cs:2788).
+        if world.world_surface <= 50.0 && (j as f64) < world.rock_layer {
+            try_discover_dungeon_origin(world, i, j);
+        }
     }
     // C2-6 / `:73809-73813`: the infection wall arms sit OUTSIDE the whole
     // alch/nactive if-else and run for EVERY pick (alch, air, actuated and

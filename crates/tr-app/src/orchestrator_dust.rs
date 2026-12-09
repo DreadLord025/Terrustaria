@@ -34,6 +34,9 @@
 //!   (`:2955-3067`), ported WHOLE (the golden rule).
 //! - 3195/3198 — `Spawn_TrueNightsEdge`'s double pair (`:3139-3203`),
 //!   both loops step +2 over <3 (the num==1f arms are DEAD, cited).
+//! - 3205 — `Spawn_NightsEdge` (`:3205-3260`): both loops are sparkle-only
+//!   (step +1 over <3, the num==1f arms LIVE) and spawn NO dust — a
+//!   draw-free emitter whose kind (10) exists so the 972 hit queues it.
 //! - 3324/3378/3428/3478 — the 267-sparkle tail family: PaladinsHammer
 //!   (`:3286-3339`), PrincessWeapon (`:3341-3393`), StardustPunch
 //!   (`:3395-3442`), RainbowRodHit (`:3444-3492`); each clone re-rolls a
@@ -356,6 +359,23 @@ pub(crate) fn true_nights_edge(
         }
         num4 += 2.0;
     }
+}
+
+/// `Spawn_NightsEdge` (`ParticleOrchestrator.cs:3205-3260`) — the plain
+/// Night's Edge hit emitter. Both loops (`num3`/`num4` step `+1f` over
+/// `< 3f` → iterations 0/1/2, so the `== 1f` scale/velocity boosts are
+/// LIVE, unlike `Spawn_TrueNightsEdge`) are `_poolPrettySparkle`
+/// `RequestParticle` blocks: RNG-free and renderer-skipped (the module
+/// contract), and neither loop spawns dust. The emitter therefore draws
+/// nothing and spawns nothing; the kind exists so the 972 hit queues the
+/// C# byte the same way 973 queues `TrueNightsEdge`.
+pub(crate) fn nights_edge(
+    _s: &OrchestraSettings,
+    _rng: &mut UnifiedRandom,
+    _dust: &mut DustPool,
+    _ctx: &SpawnCtx,
+    _world: &World,
+) {
 }
 
 /// The 267-sparkle dust tail shared by PaladinsHammer / PrincessWeapon /
@@ -759,6 +779,7 @@ pub(crate) mod orchestra_kind {
     pub const STARDUST_PUNCH: u8 = 7;
     pub const PRINCESS_WEAPON: u8 = 8;
     pub const PALADINS_HAMMER: u8 = 9;
+    pub const NIGHTS_EDGE: u8 = 10;
     pub const TRUE_NIGHTS_EDGE: u8 = 12;
     pub const EXCALIBUR: u8 = 13;
     pub const TRUE_EXCALIBUR: u8 = 14;
@@ -773,7 +794,8 @@ pub(crate) mod orchestra_kind {
 /// `ParticleOrchestrator.SpawnParticlesDirect` (`ParticleOrchestrator.cs:162-
 /// 420`) — the synchronous dispatch the `RequestParticleSpawn` head (`:52-59`)
 /// calls. ONE composed router (research/131 §8.5, the d54j declaration):
-/// this match owns e4's 15 lane kinds (sites 41-61); the `_` arm delegates
+/// this match owns e4's 16 lane kinds (sites 41-61 plus the draw-free
+/// Night's Edge, 10); the `_` arm delegates
 /// to `orch_dispatch::spawn_orchestra_d54` (d54's 24 arms / 28 kind bytes,
 /// sites 1-40, research/370) — never both for one kind (the kind sets are
 /// DISJOINT, verified byte-for-byte). `BlueLightningSmall` (37) and
@@ -805,6 +827,7 @@ pub(crate) fn spawn_orchestra(
         STARDUST_PUNCH => stardust_punch(s, rng, dust, ctx, world),
         PRINCESS_WEAPON => princess_weapon(s, rng, dust, ctx, world),
         PALADINS_HAMMER => paladins_hammer(s, rng, dust, ctx, world),
+        NIGHTS_EDGE => nights_edge(s, rng, dust, ctx, world),
         TRUE_NIGHTS_EDGE => true_nights_edge(s, rng, dust, ctx, world),
         EXCALIBUR => excalibur(s, rng, dust, ctx, world),
         TRUE_EXCALIBUR => true_excalibur(s, rng, dust, ctx, world),

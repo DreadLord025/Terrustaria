@@ -80,9 +80,10 @@ pub(crate) fn button_hover_name(slot: &ItemSlot, mouse: Vec2) -> Option<String> 
 
 /// `ChatManager.DrawColorCodedStringWithShadow` (`ChatManager.cs:333-353`)
 /// over the breakdown's `[c/HEX:text] ` snippets: four black-shadow copies
-/// at ±1.5 px then the fill, each snippet in its own colour, the gaps in
-/// the base colour — the `ui::chest` shadow convention with the snippet
-/// split the chat log does not need yet.
+/// at ±2 px (the `spread = 2f` default, `:333`, applied to the four
+/// `ShadowDirections`, `:376-382`/`:200-204`) then the fill, each snippet in
+/// its own colour, the gaps in the base colour — the `ui::chest` shadow
+/// convention with the snippet split the chat log does not need yet.
 fn draw_coded(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -116,7 +117,7 @@ fn draw_coded(
         if !chunk.is_empty() {
             let shadow = [0.0, 0.0, 0.0, color[3]];
             for (dx, dy) in [(-1.0f32, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] {
-                text::hud_text(r, lookups, cx + dx * 1.5, y + dy * 1.5, 1.0, shadow, chunk);
+                text::hud_text(r, lookups, cx + dx * 2.0, y + dy * 2.0, 1.0, shadow, chunk);
             }
             text::hud_text(r, lookups, cx, y, 1.0, color, chunk);
             cx += text::hud_text_width(r, lookups, chunk, 1.0);

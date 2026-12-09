@@ -49,7 +49,9 @@ pub(crate) fn origin(world: &World, i: i32, j: i32) -> Option<(i32, i32)> {
     let x = i - (fx % 2) as i32;
     let y = j - fy as i32;
     let origin = world.tile(x, y)?;
-    (origin.active() && is_sign_tile(origin.kind)).then_some((x, y))
+    // `Sign.cs:30` tests only `Main.tileSign[type]` — there is no
+    // `active()` here (an inactive-but-typed cell still counts).
+    is_sign_tile(origin.kind).then_some((x, y))
 }
 
 /// `Sign.ReadSign`'s slot lookup plus its create-if-missing arm
@@ -73,7 +75,11 @@ pub(crate) fn find_or_create(signs: &mut Vec<WldSign>, x: i32, y: i32) -> Option
 
 /// `Sign.TextSign` (`Sign.cs:74-85`): a dead or non-sign tile kills the record
 /// (`Main.sign[i] = null` — the store splice); otherwise the text lands.
-pub(crate) fn text_sign(world: &mut World, idx: usize, x: i32, y: i32, text: String) {
+/// Returns `true` when the text landed and `false` when the dead-tile arm
+/// nulled the record (`Main.sign[i] = null`), so the caller can give its
+/// open index the null-slot value instead of leaving it pointing at the
+/// record the splice shifted into that position.
+pub(crate) fn text_sign(world: &mut World, idx: usize, x: i32, y: i32, text: String) -> bool {
     let live = world
         .tile(x, y)
         .is_some_and(|t| t.active() && is_sign_tile(t.kind));
@@ -81,13 +87,14 @@ pub(crate) fn text_sign(world: &mut World, idx: usize, x: i32, y: i32, text: Str
         if idx < world.signs.len() {
             world.signs.remove(idx);
         }
-        return;
+        return false;
     }
     if let Some(s) = world.signs.get_mut(idx) {
         s.text = text;
     } else {
         world.signs.push(WldSign { text, x, y });
     }
+    true
 }
 
 /// `IngameUIWindows.CloseAll(quiet: true)` (`IngameUIWindows.cs:10-70`) —
@@ -210,9 +217,8 @@ pub(crate) fn read_sign(world: &mut World, i: i32, j: i32, create_if_missing: bo
     };
     let (fx, fy) = (t.frame_x / 18, t.frame_y / 18);
     let (ox, oy) = (i - (fx % 2) as i32, j - fy as i32);
-    let sign_tile = world
-        .tile(ox, oy)
-        .is_some_and(|t| t.active() && is_sign_tile(t.kind));
+    // `Sign.cs:30`: only the tile TYPE is tested, never `.active()`.
+    let sign_tile = world.tile(ox, oy).is_some_and(|t| is_sign_tile(t.kind));
     if !sign_tile {
         kill_sign(&mut world.signs, ox, oy); // `:30-34`
         return -1;
@@ -305,7 +311,8 @@ pub(crate) fn tick_sign_range_close(app: &mut App) {
 }
 
 /// The `Main.tileSign` right-click arm (`Player.cs:32693-32724`): every
-/// active sign tile consumes the click (`flag2 = true`, `:32695`). A
+/// `Main.tileSign` tile consumes the click (`flag2 = true`, `:32695`) — the
+/// C# never tests `.active()`. A
 /// re-click on the OPEN sign closes it (`:32697-32701`); otherwise single
 /// player opens `Sign.ReadSign`'s record (`:32704-32707`) and the MP client
 /// asks the host with `46` at the frame-decoded origin (`:32710-32721`).
@@ -317,8 +324,8 @@ pub(crate) fn try_open_sign_at_cursor(app: &mut App, world_pos: glam::Vec2) -> b
     let Some(t) = app.world.tile(x, y) else {
         return false;
     };
-    if !t.active() || !is_sign_tile(t.kind) {
-        return false;
+    if !is_sign_tile(t.kind) {
+        return false; // `:32693` — `Main.tileSign[type]`, no `.active()` gate
     }
     // The frame decode copies out before the mutable `read_sign` borrow.
     let (fx, fy) = (t.frame_x / 18, t.frame_y / 18);
@@ -331,11 +338,8 @@ pub(crate) fn try_open_sign_at_cursor(app: &mut App, world_pos: glam::Vec2) -> b
         // `:32710-32720` — the origin decode (the `while num40 > 1` loop is
         // `fx % 2`) and the `46` request.
         let (ox, oy) = (x - (fx % 2) as i32, y - fy as i32);
-        if app
-            .world
-            .tile(ox, oy)
-            .is_some_and(|o| o.active() && is_sign_tile(o.kind))
-        {
+        // `:32718` — `Main.tileSign[type]` only (no `.active()` gate).
+        if app.world.tile(ox, oy).is_some_and(|o| is_sign_tile(o.kind)) {
             client.send(&crate::net::C2s::SignRequest(crate::net::SignRequest {
                 x: ox as i16,
                 y: oy as i16,
@@ -401,7 +405,18 @@ pub(crate) fn submit_sign_text(app: &mut App, text: &str) {
         app.front = None; // the editor closes even without a record
         return;
     };
-    text_sign(&mut app.world, idx as usize, x, y, text.to_string()); // `:40698`
+    let landed = text_sign(&mut app.world, idx as usize, x, y, text.to_string()); // `:40698`
+    if !landed {
+        // `Sign.cs:64-66` nulls the slot IN PLACE; the port's dense store
+        // splices, so the open index would otherwise slide onto the record
+        // that shifted into `idx`. Give it the null-slot value (past the
+        // store) so the next `sign_tick` sees the missing record and runs
+        // `CloseSign()` with sound 11, exactly like the C# next tick.
+        let null_slot = app.world.signs.len() as i32;
+        if let Some(p) = app.player.as_mut() {
+            p.sign = null_slot;
+        }
+    }
     app.front = None; // `:40699` + `Close(quiet: true)`
     if let crate::app::NetRole::Client(client) = &app.net {
         client.send(&crate::net::C2s::SignData(crate::net::SignData {
@@ -495,7 +510,8 @@ pub(crate) fn sign_hover_scan(app: &mut App, world_pos: glam::Vec2) {
     let Some(t) = app.world.tile(x, y) else {
         return; // `!WorldGen.InWorld` (`:32046`)
     };
-    if !t.active() || !is_sign_tile(t.kind) {
+    // `:32098` — `Main.tileSign[type]` only; the C# has no `.active()` gate.
+    if !is_sign_tile(t.kind) {
         return;
     }
     app.no_throw = 2; // `:32100`

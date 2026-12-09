@@ -32,12 +32,11 @@
 //!   runs after the restore; its only `SolidTile3` use is the `dualDungeons`
 //!   disjunct (`:23996`), which reads false in the port, so no post-restore
 //!   solid test is needed.
-//! - **The tree-growth bridge**: `growth::{grow_tree, try_growing_tree_by_type}`
-//!   take `UnifiedRandom`; the host feeds them ONE `UnifiedRandom` seeded from
-//!   its own pass stream (the `micro_surface.rs:419` `start_in_hardmode`
-//!   precedent). The C# shares `genRand`; the port's tree engine is
-//!   `UnifiedRandom`-only, so the bridge is a documented deviation (draw
-//!   ORDER faithful, byte stream not — the worldgen contract).
+//! - **Tree growth shares the pass stream**: `growth::{grow_tree,
+//!   try_growing_tree_by_type}` are generic over `WorldGenRand`, so the host
+//!   passes its own `Rng` and the tree draws land on the same
+//!   `pass_rng("FinishNotTheBees")` sequence as the C# `genRand`
+//!   (`WorldGen.cs:4445`, `Main.rand`). No bridge and no extra draw.
 //! - **The dungeon side is fixed Right** (M5-BIOME, `pipeline.rs:294`): the
 //!   `dungeonSide <= Left` arms read false, `>= Right` read true.
 //!   `OverGrownDungeon`'s two anchor draws both run (the C# draws the Left
@@ -62,7 +61,6 @@ use crate::seeds::{active_secret_seed_count, MicroSeedFlags, SeedFlags};
 use crate::tile::{FLAG_ACTIVE, FLAG_LIQUID_HONEY, FLAG_LIQUID_LAVA};
 use crate::tiledata as td;
 use crate::world::World;
-use crate::UnifiedRandom;
 
 // --- the ids the conversion paints (TileID.cs / WallID.cs) ------------------
 
@@ -1010,8 +1008,9 @@ fn dst_cobwebs(world: &mut World, rng: &mut Rng) {
 /// The surface strip (`WorldGen.cs:25754-25791`): above the last cloud row,
 /// clear honey + convert the honey drip, then (non-remix) jungle grass → dirt
 /// with the vanity-tree roll + grass placement, mud → dirt; remix grows a
-/// forest tree instead. `tree_rng` is the host's `UnifiedRandom` bridge.
-fn surface_strip(world: &mut World, rng: &mut Rng, tree_rng: &mut UnifiedRandom, cloud_row: i32, remix: bool) {
+/// forest tree instead. The tree draws ride the host's pass `rng` (the C#
+/// `genRand`, `WorldGen.cs:4445`).
+fn surface_strip(world: &mut World, rng: &mut Rng, cloud_row: i32, remix: bool) {
     let width = world.width;
     for y in 20..cloud_row {
         for x in 20..=width - 20 {
@@ -1023,9 +1022,9 @@ fn surface_strip(world: &mut World, rng: &mut Rng, tree_rng: &mut UnifiedRandom,
                 if kind_at(world, x, y) == TILE_JUNGLE_GRASS {
                     set_kind(world, x, y, TILE_GRASS);
                     if rng.range(0, 2) == 0 {
-                        try_growing_tree_by_type(world, 616, x, y, tree_rng);
+                        try_growing_tree_by_type(world, 616, x, y, rng);
                     } else {
-                        try_growing_tree_by_type(world, 596, x, y, tree_rng);
+                        try_growing_tree_by_type(world, 596, x, y, rng);
                     }
                     if !active_at(world, x, y - 1) {
                         place_single(world, x, y - 1, TILE_PLANTS);
@@ -1038,7 +1037,7 @@ fn surface_strip(world: &mut World, rng: &mut Rng, tree_rng: &mut UnifiedRandom,
                 // `:25788` — TryGrowingTreeByType(5) dispatches to GrowTree
                 // (`:30348-30350`); the port's settings dispatch has no kind-5
                 // arm, so call grow_tree directly (same target).
-                grow_tree(world, x, y, tree_rng);
+                grow_tree(world, x, y, rng);
             }
         }
     }
@@ -1050,7 +1049,7 @@ fn surface_strip(world: &mut World, rng: &mut Rng, tree_rng: &mut UnifiedRandom,
 /// vine cascade below. The port's dungeon side is fixed Right, so the Left
 /// anchor draw is overwritten (both draws run, the C# order). Runs after the
 /// `tileSolid[379]` restore.
-fn over_grown_dungeon(world: &mut World, rng: &mut Rng, tree_rng: &mut UnifiedRandom) {
+fn over_grown_dungeon(world: &mut World, rng: &mut Rng) {
     let (width, height) = (world.width, world.height);
     for _ in 0..width {
         // `:23976-23980` — the Left anchor draw, then the Right overwrite.
@@ -1085,7 +1084,7 @@ fn over_grown_dungeon(world: &mut World, rng: &mut Rng, tree_rng: &mut UnifiedRa
                 if let Some(t) = world.tile_mut(j, k) {
                     t.set_paint(0);
                 }
-                if !active_at(world, j, k - 1) && !grow_tree(world, j, k, tree_rng) {
+                if !active_at(world, j, k - 1) && !grow_tree(world, j, k, rng) {
                     place_single(world, j, k - 1, TILE_JUNGLE_PLANTS);
                 }
                 if active_at(world, j, k + 1) || rng.range(0, 3) == 0 {
@@ -1158,17 +1157,14 @@ fn spider_wall_search(world: &mut World, rng: &mut Rng) {
 /// host — the cloud-row scan, the FTW+NTB spider-wall remover search loops
 /// (wiring the W4-g41 `spider_wall_remover`), the main conversion sweep, the
 /// DST spider-web arm, the surface strip and `OverGrownDungeon`. Draws
-/// exclusively on `pass_rng("FinishNotTheBees")`; the tree-growth bridge
-/// seeds one `UnifiedRandom` from that stream (the module note).
+/// exclusively on `pass_rng("FinishNotTheBees")`, tree growth included (the
+/// C# `genRand`, `WorldGen.cs:4445`).
 pub(crate) fn finish_not_the_bees(world: &mut World, gv: &GenVars, rng: &mut Rng, opts: &GenOptions) {
     let flags = opts.flags;
     // `:25390-25393` — the seed/skyblock gate.
     if !flags.contains(SeedFlags::NOT_THE_BEES) || flags.contains(SeedFlags::SKYBLOCK) {
         return;
     }
-    // The tree-growth bridge (the module note): one UnifiedRandom seeded from
-    // the host stream, shared by the surface strip + OverGrownDungeon.
-    let mut tree_rng = UnifiedRandom::new(rng.next_u32() as i32);
     let (width, height) = (world.width, world.height);
     let lava_line = gv.lava_line;
     let remix = flags.contains(SeedFlags::REMIX);
@@ -1206,11 +1202,11 @@ pub(crate) fn finish_not_the_bees(world: &mut World, gv: &GenVars, rng: &mut Rng
         dst_cobwebs(world, rng);
     }
     // `:25754-25791` — the surface strip.
-    surface_strip(world, rng, &mut tree_rng, cloud_row, remix);
+    surface_strip(world, rng, cloud_row, remix);
     // `:25792` — tileSolid[379] = true (the boot table already carries it).
     // `:25793-25796` — OverGrownDungeon (!remix).
     if !remix {
-        over_grown_dungeon(world, rng, &mut tree_rng);
+        over_grown_dungeon(world, rng);
     }
 }
 

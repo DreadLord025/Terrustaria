@@ -3567,9 +3567,14 @@ pub struct FrameTex {
     pub opaque: bool,
 }
 
-/// The named glow sheets `DrawSingleTile_Flames` draws besides
-/// `TextureAssets.GlowMask` (`AssetInitializer.cs:312-331`, `:576-577`).
+/// The named non-`GlowMask` sheets looked up by texture name: the
+/// `DrawSingleTile_Flames` branches (`AssetInitializer.cs:312-331`, `:576-577`)
+/// plus the Acorn Slingshot's `Extra_285` held sprite.
 const GLOW_SHEET_NAMES: &[&str] = &[
+    // `TextureAssets.Extra[285]` — the Acorn Slingshot's held sprite
+    // (`PlayerDrawLayers.cs:3072-3076`), resolved through the keyed
+    // `glow_sheets` map by `Lookups::glow_frame_uv`.
+    "Extra_285",
     // `TextureAssets.GlowMask` ids the flame/glow branches use
     // (`TileDrawing.cs:2686-2825`, `:3463-3491`).
     "Glow_131",
@@ -4210,8 +4215,8 @@ pub struct Lookups {
     pub waterfalls: [Option<tr_render::SheetRect>; tr_core::waterfall::MAX_TYPES],
     /// `TextureAssets.Flames` (`Images/Flame_0..17`, `AssetInitializer.cs:382-384`).
     pub flames: [Option<tr_render::SheetRect>; 18],
-    /// The tile-side glow sheets of `DrawSingleTile_Flames`, keyed by the C#
-    /// texture name (`Images/Glow_{id}` and the named sheets).
+    /// The named sheets keyed by C# texture name (`Images/Glow_{id}` and the
+    /// other named single sheets, incl. the held-item `Extra_285`).
     pub glow_sheets: HashMap<&'static str, tr_render::SheetRect>,
     /// `Rain.png`: 2x40 drop frames at 4 px strides.
     pub rain: Option<tr_render::SheetRect>,
@@ -5814,8 +5819,9 @@ impl Lookups {
         Some(uv_rect(rect, self.atlas_size, sx, sy, w, h))
     }
 
-    /// UV of a whole glow sheet plus its pixel size (the `value.Frame()`
-    /// draws, e.g. the teleporter pulse on `Glow_334`).
+    /// UV of a whole keyed sheet plus its pixel size (the `value.Frame()`
+    /// draws, e.g. the teleporter pulse on `Glow_334`, the Acorn Slingshot's
+    /// `Extra_285`).
     pub fn glow_frame_uv(&self, name: &str) -> Option<([f32; 4], f32, f32)> {
         let rect = self.glow_sheets.get(name)?;
         Some((

@@ -639,6 +639,9 @@ pub(crate) struct PlayerCompositeState {
     pub(crate) light_bright: [f32; 3],
     /// The live mount's draw inputs, `None` = unmounted.
     pub(crate) mount: Option<MountDraw>,
+    /// `player.petting.isPetting && player.petting.mount` — the Chillet
+    /// mounts' petting frame override (`Mount.cs:5703-5711`).
+    pub(crate) petting_mount: bool,
     /// `Player.head` — the equipped helmet's armor slot (−1 = none); a set
     /// slot suppresses the hair (`Head.Sets.HidesHead`,
     /// `PlayerDrawLayers.cs:2512`). Slot 0 is real (Familiar Wig). Slot 195
@@ -683,6 +686,10 @@ pub(crate) struct PlayerCompositeState {
     /// The hair's `Lighting.GetColor` sample at the head tile (`Player.cs:
     /// 55888-55892`): the ×1.2 `GlobalBrightness` variant of `light_head`.
     pub(crate) light_head_bright: [f32; 3],
+    /// `DrawPlayer_38_EyebrellaCloud`'s `Lighting.GetColor(Top + (0,-30))`
+    /// sample (`PlayerDrawLayers.cs:4047`) — the ×1.2 `GetColor` variant
+    /// 30 px above the hitbox top.
+    pub(crate) light_eyebrella: [f32; 3],
     /// `PlayerDrawLayers.cs:3089`'s held-item gates: `frozen`, `dead`,
     /// `wet && heldItem.noWet`, `JustDroppedAnItem`.
     pub(crate) frozen: bool,
@@ -4062,8 +4069,15 @@ fn mount_frame_index(s: &PlayerCompositeState, m: MountDraw, draw_type: u8) -> i
                 f
             }
         }
-        // `:5703-5715`: Chillet family (plus petting), default `_frame`.
-        62 | 63 | 64 | 65 => f,
+        // `:5703-5712`: Chillet family — a sub-4 `_frame` shows the petting
+        // frame 12 while the player is petting the mount; otherwise `_frame`.
+        62 | 63 | 64 | 65 => {
+            if f < 4 && s.petting_mount {
+                12
+            } else {
+                f
+            }
+        }
         _ => f,
     }
 }
@@ -4236,7 +4250,14 @@ fn apply_dye(layers: &mut [LayerSprite], s: &PlayerCompositeState) {
             PlayerPart::BackHead | PlayerPart::SafemanSun | PlayerPart::Eyebrella => s.c_head,
             PlayerPart::SolarShield => s.c_body,
             PlayerPart::Shield => s.c_shield,
-            PlayerPart::Eyelid => s.skin_dye,
+            // `:2587`: the Velociraptor's eyelid rides `cMount`.
+            PlayerPart::Eyelid => {
+                if mount_handles_head(s) {
+                    s.c_mount
+                } else {
+                    s.skin_dye
+                }
+            }
             _ => 0,
         };
     }
@@ -4370,11 +4391,16 @@ fn beetle_orb_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSpr
         return out;
     };
     let uv = beetle_orb_uv(&tex, s.beetle_frame);
-    // `drawinfo.Position` = `player.position + (0, gfxOffY)`
-    // (`LegacyPlayerRenderer.cs:468`), so the orb centre is `Position +
-    // (width/2, height/2)` = the hitbox centre (`origin + (20, 31)`, the
-    // 40x56 art box straddles the 20x42 hitbox at `(-10, -10)`).
-    let center = [s.origin[0] + 20.0, s.origin[1] + 31.0 + s.gfx_off_y];
+    // `PlayerDrawLayers.cs:4025`: the orb centre is `Position + Size/2` with
+    // `Size.Y = 42 + heightBoost` (`Player.cs:29211`) — HALF the mount boost,
+    // not the whole one. `origin` already carries the full boost
+    // (`origin.y = Position.y − 10 + boost`), so subtracting `boost/2` lands
+    // exactly on the hitbox centre (`origin + (20, 31)` at boost 0) because
+    // `origin.y + gfx_off_y = Position.y − 10 + boost`.
+    let center = [
+        s.origin[0] + 20.0,
+        s.origin[1] + 31.0 + s.gfx_off_y - (s.player_size[1] - 42.0) * 0.5,
+    ];
     let size = [tex.w, (tex.h as i32 / 3 - 2) as f32];
     let flip = s.facing < 0.0;
     for i in 0..s.beetle_orbs.max(0) as usize {
@@ -4498,13 +4524,16 @@ pub(crate) fn shield_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<L
         // scale grows `1 + num5`, alpha and RGB fade `×(1 − num4)`.
         let num4 = s.shield_parry_time_left as f32 / 20.0;
         let num5 = 1.5 * num4;
-        // The hitbox centre relative to the 40×56 box origin: the box sits
-        // at `(x − 10, y − 10)`, the 20×42 hitbox centre at `(x + 10,
-        // y + 21)` — box-local (20, 31).
-        let player_center = [s.origin[0] + 20.0, s.origin[1] + s.gfx_off_y + 31.0];
+        // `:3011`: `drawinfo.Position + drawPlayer.Size/2` — the hitbox centre,
+        // i.e. HALF the mount `heightBoost` (`origin` carries the whole one;
+        // see `beetle_orb_layers`).
+        let hit_center = [
+            s.origin[0] + 20.0,
+            s.origin[1] + s.gfx_off_y + 31.0 - (s.player_size[1] - 42.0) * 0.5,
+        ];
         let echo_center = [
-            center[0] + (center[0] - player_center[0]) * num5,
-            center[1] + (center[1] - player_center[1]) * num5,
+            center[0] + (center[0] - hit_center[0]) * num5,
+            center[1] + (center[1] - hit_center[1]) * num5,
         ];
         let scale = 1.0 + num5;
         let fade = 1.0 - num4;
@@ -5248,11 +5277,13 @@ fn eyebrella_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSpri
         cx += -14.0 * if s.facing < 0.0 { -1.0 } else { 1.0 };
     }
     cy -= 70.0;
+    // `:4047`: `Lighting.GetColor((Top + (0,-30)).ToTileCoordinates())`, not
+    // the body sample.
     let raw = |c: f32| (c.min(170.0 / 255.0) * 255.0) as u8;
     let color = [
-        raw(s.light[0]) as f32 / 255.0,
-        raw(s.light[1]) as f32 / 255.0,
-        raw(s.light[2]) as f32 / 255.0,
+        raw(s.light_eyebrella[0]) as f32 / 255.0,
+        raw(s.light_eyebrella[1]) as f32 / 255.0,
+        raw(s.light_eyebrella[2]) as f32 / 255.0,
         100.0 / 255.0,
     ];
     let num2 = (s.misc_counter % 50) as f32 / 50.0;
@@ -5389,12 +5420,30 @@ fn eyelid_layer(s: &PlayerCompositeState, a: &PlayerAssets) -> Option<LayerSprit
     let mut pos = part_pos(s, seat_drop(s), HEAD_PIVOT, s.head_rotation);
     pos[1] += off;
     let flip = s.facing < 0.0;
+    // `:2584-2588`: on the Velociraptor (mount 54, where
+    // `mountHandlesHeadDraw` AND `mountDrawsEyelid` are set) the lid re-lights
+    // at `MountedCenter` with the mount skin tone. Mount 54's `PlayerOffset`
+    // and `heightBoost` are both 0 (`mount.rs` VELOCIRAPTOR), so its
+    // `MountedCenter` is `Position + Size*0.5` — exactly `s.light`. The dye
+    // arm in `apply_dye` selects `cMount` for the same mount.
+    let raptor = mount_handles_head(s);
+    let mut color = if raptor {
+        tint(s.light, [158.0 / 255.0, 92.0 / 255.0, 67.0 / 255.0])
+    } else {
+        tint(s.light_head, s.skin_color)
+    };
+    let mut frame = s.eye_frame;
+    // `:2589-2593`: the head-288 mask is painted black on frame 2.
+    if raptor && s.head_armor == 288 {
+        color = [0.0, 0.0, 0.0, 1.0];
+        frame = 2;
+    }
     Some(LayerSprite {
         part: PlayerPart::Eyelid,
         pos,
         size: [40.0, 56.0 / 3.0],
-        uv: flip_uv(strip_uv(&tex, s.eye_frame, 3), flip),
-        color: tint(s.light_head, s.skin_color),
+        uv: flip_uv(strip_uv(&tex, frame, 3), flip),
+        color,
         rotation: s.head_rotation,
         dye: 0,
     })
@@ -6470,6 +6519,7 @@ mod tests {
             light_head: [1.0, 1.0, 1.0],
             light_legs: [1.0, 1.0, 1.0],
             light_head_bright: [1.0, 1.0, 1.0],
+            light_eyebrella: [1.0, 1.0, 1.0],
             female: false,
             head_rotation: 0.0,
             frozen: false,
@@ -6515,6 +6565,7 @@ mod tests {
             front_arm: CompositeArmState::DISABLED,
             back_arm: CompositeArmState::DISABLED,
             mount: None,
+            petting_mount: false,
             c_head: 0,
             c_body: 0,
             c_legs: 0,
@@ -8254,6 +8305,7 @@ mod player_draw_tests {
             light_head: [1.0, 1.0, 1.0],
             light_legs: [1.0, 1.0, 1.0],
             light_head_bright: [1.0, 1.0, 1.0],
+            light_eyebrella: [1.0, 1.0, 1.0],
             female: false,
             head_rotation: 0.0,
             frozen: false,
@@ -8288,6 +8340,7 @@ mod player_draw_tests {
             disco: [1.0, 0.0, 0.0],
             stealth: 1.0,
             mount: None,
+            petting_mount: false,
             head_armor: -1,
             invis: false,
             body_armor: -1,
@@ -9156,6 +9209,7 @@ mod w5_player_visual_tests {
             light_head: [1.0, 1.0, 1.0],
             light_legs: [1.0, 1.0, 1.0],
             light_head_bright: [1.0, 1.0, 1.0],
+            light_eyebrella: [1.0, 1.0, 1.0],
             female: false,
             head_rotation: 0.0,
             frozen: false,
@@ -9201,6 +9255,7 @@ mod w5_player_visual_tests {
             front_arm: CompositeArmState::DISABLED,
             back_arm: CompositeArmState::DISABLED,
             mount: None,
+            petting_mount: false,
             c_head: 3,
             c_body: 4,
             c_legs: 5,
