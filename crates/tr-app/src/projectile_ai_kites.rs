@@ -9,10 +9,12 @@
 //! rewind); the reel counter (`:48473-48494`) runs only while
 //! `extraUpdates == 0`.
 //!
-//! RNG contract (the `projectile_ai_misc` W4-d16 precedent): the ONLY
-//! explicit `Main.rand` draw is the 824/839/840/853 frame roll
-//! `Next(4)` (`:48670`) — state-bearing (it pins the sheet row), so it
-//! stays on the pass's `UpdateProjectiles` stream. No dust/gore bodies.
+//! RNG contract (the `projectile_ai_misc` W4-d16 precedent): the frame
+//! machine's 824/839/840/853 roll `Next(4)` (`:48670`) is state-bearing
+//! (it pins the sheet row); the blocked move rolls `Next(3)` (`:17948`,
+//! the FIRST `&&` operand, so it is consumed on every blocked move even
+//! when the kite's `damage == -1` skips the cut body). Both stay on the
+//! pass's `UpdateProjectiles` stream. No dust/gore bodies.
 //!
 //! Skips (ANALYSIS): the `player.afkCounter`/`afkCounterForKiting`
 //! resets (`:48597-48598`) have no port field (the `hotbar.rs:67`
@@ -155,7 +157,7 @@ pub(crate) fn kite_step(
     // `!active` return `:17027`).
     let Some(pl) = player else {
         kill(p);
-        kite_move(p, world);
+        kite_move(p, world, rng);
         return;
     };
     // `:48424-48425` — the held-proj pin + the life refresh (EVERY
@@ -185,7 +187,7 @@ pub(crate) fn kite_step(
         // The C# `return` lands in `Update`, which still runs
         // `HandleMovement` (`:17015`) before the `!active` return
         // (`:17027`) — the dying kite integrates one final step.
-        kite_move(p, world);
+        kite_move(p, world, rng);
         return;
     }
     // `:48452-48459` — the KiteFlyingInfo: BobOffset 0, WindForVisuals,
@@ -203,7 +205,7 @@ pub(crate) fn kite_step(
     // `HandleMovement` (`:17015`) — the kite's slide half. The C# runs it
     // BEFORE the `!active` return (`:17027`), so a slot the reel kill just
     // ended still integrates one final step (the `kill_step` convention).
-    kite_move(p, world);
+    kite_move(p, world, rng);
 }
 
 /// `KiteLogic` (`Projectile.cs:48466-48693`) — the reel counter, the
@@ -428,27 +430,37 @@ fn kite_logic(
 /// (`GetCollisionParams`), the `TileCollision` slide (fallThrough true
 /// — kites are not pets), the wet velocity scale (the blocked axes
 /// keep their full value, `:17642-17655`), the slope follow-up, then
-/// the wet/dry integrate. The blocked-move chain EXCLUDES aiStyle 160
-/// (`:18398`) — no bounce, no kill. The wet factor is the centre-cell
-/// liquid stand-in (the `flail_wet_factor` idiom, ANALYSIS).
-fn kite_move(p: &mut Projectile, world: &World) {
+/// the wet/dry integrate. The dry arm splits a move longer than
+/// `min(colW,colH).clamp(3,16)` (= 4 px for a 4x4 kite) into <=4 px hoik
+/// sub-steps plus a final slope pass (`:17702-17845`), else one pass
+/// (`:17849`). A blocked move (the post-move velocity differs from
+/// `lastVelocity`, `:17896-17899`) consumes the `Next(3)` cut roll
+/// (`:17948`) — the FIRST `&&` operand, so it is drawn even when the
+/// kite's `damage == -1` skips the cut body. The per-type bounce chain
+/// EXCLUDES aiStyle 160 (`:18398`) — no bounce, no kill. The wet factor
+/// is the centre-cell liquid stand-in (the `flail_wet_factor` idiom,
+/// ANALYSIS).
+fn kite_move(p: &mut Projectile, world: &World, rng: &mut dyn DropRng) {
     let last = p.vel;
     let (col_w, col_h, anchor) = collision_params(p.kind, p.w, p.h);
     let center = Vec2::from(p.center());
-    let vector = center - Vec2::new(col_w, col_h) * anchor;
+    let mut vector = center - Vec2::new(col_w, col_h) * anchor;
     let mut wet_vel = p.vel;
     if p.tile_collide {
-        let tc = crate::collision::tile_collision(
-            world,
-            [vector.x, vector.y],
-            [p.vel.x, p.vel.y],
-            col_w,
-            col_h,
-            true,
-            true,
-        );
-        p.vel = Vec2::new(tc.vel[0], tc.vel[1]);
         if p.wet {
+            // `:17612-17655` — the wet arm: one `TileCollision` pass,
+            // then the scaled `wetVelocity` (the blocked axes keep their
+            // full value), then the slope follow-up (`:17656-17698`).
+            let tc = crate::collision::tile_collision(
+                world,
+                [vector.x, vector.y],
+                [p.vel.x, p.vel.y],
+                col_w,
+                col_h,
+                true,
+                true,
+            );
+            p.vel = Vec2::new(tc.vel[0], tc.vel[1]);
             let cx = (p.pos.x + p.w * 0.5) / 16.0;
             let cy = (p.pos.y + p.h * 0.5) / 16.0;
             let f = world
@@ -467,20 +479,126 @@ fn kite_move(p: &mut Projectile, world: &World) {
             if p.vel.y != last.y {
                 wet_vel.y = p.vel.y;
             }
+            let sc = crate::collision::slope_collision(
+                world,
+                [vector.x, vector.y],
+                [p.vel.x, p.vel.y],
+                col_w,
+                col_h,
+                true,
+            );
+            p.pos = Vec2::new(sc.pos[0], sc.pos[1]) + (p.pos - vector);
+            p.vel = Vec2::new(sc.vel[0], sc.vel[1]);
+        } else {
+            // `:17702-17710` — the sub-step size: min(colW,colH) clamped
+            // to 3..16 (4 for every kite).
+            let num2 = (col_w.min(col_h) as i32).clamp(3, 16) as f32;
+            if p.vel.length() > num2 {
+                // `:17711-17846` — the hoik step loop (`light_movement`):
+                // the probe fixes the axis, each step resolves <=num2 px,
+                // and the per-step slope pass keeps the position's offset
+                // from the collision box.
+                let probe = crate::collision::tile_collision(
+                    world,
+                    [vector.x, vector.y],
+                    [p.vel.x, p.vel.y],
+                    col_w,
+                    col_h,
+                    true,
+                    true,
+                );
+                let mut num3 = p.vel.length();
+                let mut vector8 = safe_normalize(p.vel);
+                if probe.vel[1] == 0.0 {
+                    vector8.y = 0.0;
+                }
+                let mut zero = Vec2::ZERO;
+                let mut num5 = 0;
+                while num3 > 0.0 {
+                    num5 += 1;
+                    if num5 > 300 {
+                        break;
+                    }
+                    let num6 = num3.min(num2);
+                    num3 -= num6;
+                    let tc = crate::collision::tile_collision(
+                        world,
+                        [vector.x, vector.y],
+                        [vector8.x * num6, vector8.y * num6],
+                        col_w,
+                        col_h,
+                        true,
+                        true,
+                    );
+                    let v10 = Vec2::new(tc.vel[0], tc.vel[1]);
+                    vector += v10;
+                    p.vel = v10;
+                    // `:17744-17786` — the per-step slope pass.
+                    let sc = crate::collision::slope_collision(
+                        world,
+                        [vector.x, vector.y],
+                        [p.vel.x, p.vel.y],
+                        col_w,
+                        col_h,
+                        true,
+                    );
+                    let delta = p.pos - vector;
+                    vector = Vec2::new(sc.pos[0], sc.pos[1]);
+                    p.pos = vector + delta;
+                    p.vel = Vec2::new(sc.vel[0], sc.vel[1]);
+                    zero += p.vel;
+                }
+                p.vel = zero;
+                // `:17795-17802` — the last-velocity snap.
+                if (p.vel.x - last.x).abs() < 0.0001 {
+                    p.vel.x = last.x;
+                }
+                if (p.vel.y - last.y).abs() < 0.0001 {
+                    p.vel.y = last.y;
+                }
+                // `:17803-17845` — the final slope pass.
+                let sc = crate::collision::slope_collision(
+                    world,
+                    [vector.x, vector.y],
+                    [p.vel.x, p.vel.y],
+                    col_w,
+                    col_h,
+                    true,
+                );
+                let delta = p.pos - vector;
+                vector = Vec2::new(sc.pos[0], sc.pos[1]);
+                p.pos = vector + delta;
+                p.vel = Vec2::new(sc.vel[0], sc.vel[1]);
+            } else {
+                // `:17849-17892` — the single collision + slope pass.
+                let tc = crate::collision::tile_collision(
+                    world,
+                    [vector.x, vector.y],
+                    [p.vel.x, p.vel.y],
+                    col_w,
+                    col_h,
+                    true,
+                    true,
+                );
+                p.vel = Vec2::new(tc.vel[0], tc.vel[1]);
+                let sc = crate::collision::slope_collision(
+                    world,
+                    [vector.x, vector.y],
+                    [p.vel.x, p.vel.y],
+                    col_w,
+                    col_h,
+                    true,
+                );
+                p.pos = Vec2::new(sc.pos[0], sc.pos[1]) + (p.pos - vector);
+                p.vel = Vec2::new(sc.vel[0], sc.vel[1]);
+            }
         }
-        // The slope follow-up (`:17656-17699`, correctSlopeCollision
-        // false): the box slides the ramps, the position keeps its
-        // offset from the collision anchor.
-        let sc = crate::collision::slope_collision(
-            world,
-            [vector.x, vector.y],
-            [p.vel.x, p.vel.y],
-            col_w,
-            col_h,
-            true,
-        );
-        p.pos = Vec2::new(sc.pos[0], sc.pos[1]) + (p.pos - vector);
-        p.vel = Vec2::new(sc.vel[0], sc.vel[1]);
+    }
+    // `:17896-17948` — a changed post-move velocity is a blocked move; the
+    // `Next(3)` cut roll is the FIRST `&&` operand, consumed regardless of
+    // the trailing owner/damage gates (the cut body stays unported).
+    if p.vel != last {
+        let _ = rng.next_range(0, 3);
     }
     // `UpdatePosition` (`:20439-20446`): wet integrates the scaled
     // velocity, dry the full velocity.

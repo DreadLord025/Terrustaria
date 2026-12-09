@@ -397,8 +397,9 @@ pub fn item_use_case2(style: i32, music_pitch: f32, rng: &mut dyn FnMut(i32, i32
         210 => tweak *= 0.35,
         _ => {}
     }
-    // `:610-634` — the pitch switch (one `Main.rand` draw per play, except
-    // 192's `Projectile.kiteSoundPitch` read — no item-use style is 192).
+    // `:610-634` — the pitch switch (one `Main.rand` draw per play; case
+    // 192 reads `Projectile.kiteSoundPitch` — carried by the caller's
+    // `pitchOffset` here — and draws NOTHING).
     let mut pitch = match num {
         53 => rng(-20, -11) as f32 * 0.02,
         55 => -(rng(-20, -11) as f32) * 0.02,
@@ -408,6 +409,9 @@ pub fn item_use_case2(style: i32, music_pitch: f32, rng: &mut dyn FnMut(i32, i32
             tweak *= 0.6; // `:626` — Volume *= 0.6 rides the pitch arm
             rng(-50, 51) as f32 * 0.002
         }
+        // `:628-630` — the kite reel: `Pitch = Projectile.kiteSoundPitch`,
+        // no `Main.rand` draw (the caller's `pitchOffset` carries it).
+        192 => 0.0,
         _ => rng(-6, 7) as f32 * 0.01,
     };
     // `:635-639` — the music-box styles play at the music pitch; `:640-643`
