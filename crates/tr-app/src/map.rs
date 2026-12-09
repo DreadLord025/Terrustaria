@@ -968,8 +968,9 @@ impl WorldMap {
         // that rectangle reduces to EXACTLY the caller's visible rect — there
         // is no second inset. `visible_*` below already holds that half-open
         // rect, so it is exported as-is; the old `+28/-28` shrank an 80x60
-        // window to 24x4 (64x12 for a 120x68 screen) and only the fallback
-        // rescued the test.
+        // window to 24x4 (64x12 for a 120x68 screen) and has been removed.
+        // `LightingEngine.cs:252-269` has NO fallback — an empty intersect
+        // stays empty (see the arm below).
         let (ax, ay, aw, ah) = (
             light.visible_x0,
             light.visible_y0,
@@ -1003,28 +1004,6 @@ impl WorldMap {
         y0 = y0.max(cy - zh / 2);
         x1 = x1.min(cx - zw / 2 + zw);
         y1 = y1.min(cy - zh / 2 + zh);
-        if x0 >= x1 || y0 >= y1 {
-            // At a world edge (a near-column spawn) the visible rect can be
-            // empty after the 40-tile play inset / scene-area clip; the
-            // engine's padded compute rect (`light.x0/w` + the same ±28 that
-            // produced `visible_*`) still spans the playable area, so retry
-            // with that (the e18 rect witness prefers the visible rect
-            // whenever it is live).
-            let bx0 = (light.x0 + 28).max(40).max(cx - zw / 2);
-            let by0 = (light.y0 + 28).max(40).max(cy - zh / 2);
-            let bx1 = (light.x0 + light.w - 28)
-                .min(world.width - 40)
-                .min(cx - zw / 2 + zw);
-            let by1 = (light.y0 + light.h - 28)
-                .min(world.height - 40)
-                .min(cy - zh / 2 + zh);
-            if bx0 < bx1 && by0 < by1 {
-                x0 = bx0;
-                y0 = by0;
-                x1 = bx1;
-                y1 = by1;
-            }
-        }
         // `Rectangle.Intersect`: an empty overlap has Left >= Right — XNA
         // returns `Rectangle.Empty` (0, 0, 0, 0), not the inverted rect
         // (W4-f46 salvage, research/84 §6.5). `LightingEngine.cs:269` arms
