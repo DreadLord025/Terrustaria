@@ -267,11 +267,13 @@ pub fn ghost_flee_cry(npc: &mut Npc, target_dead: bool, target_distance: f32) ->
         return false;
     }
     npc.local_ai[3] = 1.0;
+    // `:24693` — `SoundEngine.PlaySound(SoundID.NPCDeath55, (int)base.Center.X,
+    // (int)base.Center.Y)`: the int overload truncates each centre axis.
     let (cx, cy) = npc.center();
     npc.wants_sound.push(crate::npc::NpcSoundRequest {
         cue: crate::npc::NpcSoundCue::NpcDeath55,
-        x: cx,
-        y: cy,
+        x: cx as i32 as f32,
+        y: cy as i32 as f32,
     });
     true
 }

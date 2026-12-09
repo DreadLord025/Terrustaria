@@ -248,6 +248,8 @@ pub fn collision_move_blazing_wheel(npc: &mut Npc, world: &World) {
     }
     npc.old_x = npc.x;
     npc.old_y = npc.y;
+    // `:92606` — `base.oldDirection = base.direction;`.
+    npc.old_direction = npc.facing;
     npc.x += npc.vx;
     npc.y += npc.vy;
 }

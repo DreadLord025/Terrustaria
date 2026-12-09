@@ -799,7 +799,7 @@ fn draw_anchored_text(
     let h = text::line_height(lookups);
     let x = pos[0] - anchor_x * w * scale;
     let y = pos[1] - anchor_y * h * scale;
-    text::draw_border_string(
+    text::draw_border_string_faded(
         r,
         lookups,
         text::BorderFont::Ui,

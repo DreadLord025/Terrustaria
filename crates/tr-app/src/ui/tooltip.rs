@@ -257,7 +257,7 @@ pub struct TooltipContext<'a> {
     /// `flags.context` (same value: the 17-context whitelist gate at
     /// `Main.cs:21318`, -1 = no context, `Item.cs:117`); the Journey
     /// sacrifice row reads it through `HoverFlags` — no second field.
-    pub flags: HoverFlags,
+    pub flags: HoverFlags<'a>,
     /// W4-f28 — the world/session gates (expert mode, the downed latches,
     /// the seed flags, npcShop, the master/disco colour animators).
     pub world: TooltipWorld,
@@ -311,9 +311,9 @@ pub struct TooltipContext<'a> {
     /// `Item.BestiaryNotes` — the bestiary hover line's condition cache
     /// (`UIBestiaryInfoItemLine.SetBestiaryNotesOnItemCache:137-156` writes
     /// it onto the line's display item; `Main.cs:21334-21342` prints it).
-    /// The W4-f28 tooltip salvage carries the same field on its
-    /// `HoverFlags.bestiary_notes` — this is the e23-side writer seam the
-    /// f28c compose folds onto (research/128 sec.7's remaining hover WIRE).
+    /// [`item_tooltip_rows`] folds this into `flags.bestiary_notes` at the
+    /// head, so the notes print once, at the C# slot inside
+    /// `GetLinesInfo` (before `AddShopLines`) — see `append_second_half`.
     pub bestiary_notes: Option<&'a str>,
 }
 
@@ -394,8 +394,17 @@ pub fn item_tooltip_lines(
 pub fn item_tooltip_rows(
     kind: u16,
     d: &crate::itemdata::ItemDef,
-    ctx: TooltipContext<'_>,
+    mut ctx: TooltipContext<'_>,
 ) -> (Vec<(String, [f32; 4])>, Option<usize>) {
+    // `Main.cs:21334-21342` — the bestiary notes close `GetLinesInfo`, i.e.
+    // they sit BEFORE `AddShopLines` (`:20361-20362`) and the crafting rows
+    // (`:20363-20366`). Fold the context's cache into the single
+    // `flags.bestiary_notes` sink here; `append_second_half` emits it at
+    // that C# slot. A caller that already stamped the flag wins, so the
+    // notes can never print twice.
+    if ctx.flags.bestiary_notes.is_none() {
+        ctx.flags.bestiary_notes = ctx.bestiary_notes;
+    }
     // The hovered instance's stats: the prefix applied over the CALLER's
     // row (`Item.Prefix`, `Item.cs:576-586`, through `prefixed_stats_of` —
     // the e16 caller seam, research/128 §3): the C#'s HoverItem IS the
@@ -735,15 +744,6 @@ pub fn item_tooltip_rows(
         kind == 0,
         &mut lines,
     );
-    // `Main.cs:21334-21342` — the bestiary notes the drop line stamped onto
-    // the hover's item (`UIBestiaryInfoItemLine.cs:137-156`) print as the
-    // tooltip's final white rows (the e23 writer half). The f28 tail's
-    // `append_second_half` (`tooltip_lines2.rs:626-636`) is the C#-slot
-    // writer; only fall back to this late append when the flag is not set, so
-    // the two sites can never print the notes twice.
-    if ctx.flags.bestiary_notes.is_none() {
-        lines.extend(bestiary_note_rows(ctx.bestiary_notes));
-    }
     (lines, yoyo_logo)
 }
 
@@ -754,10 +754,10 @@ const PREFIX_GOOD: [f32; 4] = [120.0 / 255.0, 190.0 / 255.0, 120.0 / 255.0, 1.0]
 
 /// `Main.cs:21334-21342` — the bestiary notes: `Item.BestiaryNotes` (the
 /// `UIBestiaryInfoItemLine` hover cache) splits on `'\n'` into white rows,
-/// gated on `!string.IsNullOrWhiteSpace`. The f28 salvage's
-/// `tooltip_lines2` tail carries the identical block — this is the e23
-/// writer half of the compose contract (the drop-line hover stamps the
-/// notes; the tooltip prints them).
+/// gated on `!string.IsNullOrWhiteSpace`. This is the single implementation
+/// of the C# block: `append_second_half` calls it at the C# slot (the end of
+/// `GetLinesInfo`, before `AddShopLines`), fed by the one
+/// `HoverFlags.bestiary_notes` sink the row-set head folds the context into.
 pub(crate) fn bestiary_note_rows(notes: Option<&str>) -> Vec<(String, [f32; 4])> {
     let mut rows = Vec::new();
     if let Some(notes) = notes {

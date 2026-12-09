@@ -38,14 +38,16 @@
 //!   members) — 169 writes NO spriteDirection/rotation at all;
 //! * the caster group's `type == 32 && localAI[3] == 1` Skeletron-pose
 //!   bank (`:77050-77053`) — the Dark Caster's, not the Rune Wizard's;
-//! * the Steampunker's town `ai[0]` sit/talk/attack pose zones
-//!   (`:68662-69488`) — the port's town machines do not model them yet
-//!   (the `npc.rs::humanoid_town_frame` precedent); the walk band's
-//!   `ExtraFramesCount[178]` = 9 wrap (`NPCID.cs:10464`) IS carried.
+//! * the Steampunker's town `ai[0]` pose zones (`:68662-69488`) are
+//!   carried by `npc_findframe_mid1::humanoid_town_pose` for the states
+//!   the port's town machines assign (2/5/7, and 20-23 held); the walk
+//!   band's `ExtraFramesCount[178]` = 9 wrap (`NPCID.cs:10464`) is
+//!   carried too.
 
-// W4-g6 wired the `cs_id` hook at the `find_frame` head (stream-inert
-// until the roster wave adds the kinds) — the allow stays for the
-// not-yet-rostered arms (the `npc_findframe_low1.rs` precedent).
+// W4-g6 wired the `cs_id` hook at the `find_frame` head, but
+// `find_frame_wave_mid2` still has no dispatch caller — the machines stay
+// latent until a `find_frame` arm routes to the bridge; the allow stays
+// for that surface.
 #![allow(dead_code)]
 
 /// The 12 slice-2 kinds, keyed by their VANILLA `NPC.type`
@@ -409,8 +411,8 @@ pub fn find_frame_mid2(kind: FindFrameMid2Kind, s: &mut FrameState, i: &FrameInp
         // 2..count-ExtraFramesCount-1 (178's extra = 9,
         // `NPCID.cs:10464` — the wrap band stops at row 13 of the
         // 23-row sheet), and the airborne row 1 (178 is NOT in the
-        // `:69647` pin list). The town ai[0] pose zones are the
-        // documented skip (the module header).
+        // `:69647` pin list). The town ai[0] pose zones ARE carried
+        // (humanoid_town_pose, B5).
         FindFrameMid2Kind::Steampunker => {
             if i.vy == 0.0 {
                 // `:68649-68656`.
@@ -420,7 +422,20 @@ pub fn find_frame_mid2(kind: FindFrameMid2Kind, s: &mut FrameState, i: &FrameInp
                 if i.direction == -1 {
                     s.sprite_dir = -1;
                 }
-                if i.vx == 0.0 {
+                // `:68661-68936` + `:68977-69056` — the pose zones sit
+                // between the flip and the walk/idle tail; `num58` =
+                // npcFrameCount - AttackFrameCount[178] = 23 - 4
+                // (`NPCID.cs:10465`).
+                if let Some((row, counter)) = crate::npc_findframe_mid1::humanoid_town_pose(
+                    i.ai[0],
+                    i.ai[1],
+                    s.row,
+                    s.counter,
+                    count.saturating_sub(4),
+                ) {
+                    s.row = row;
+                    s.counter = counter;
+                } else if i.vx == 0.0 {
                     // `:69515-69519` — 178 is not the 140/489 idle-row-1
                     // pair, not 638.
                     s.row = 0;

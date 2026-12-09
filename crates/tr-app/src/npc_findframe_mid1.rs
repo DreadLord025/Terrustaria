@@ -33,16 +33,20 @@
 //! `npc_ai_style39.rs` documents as caller-owned; they are not "missing
 //! cases" and stay out of the census.
 //!
-//! Shape: the kinds are NOT in `NpcKind` yet (their roster rows ride the
-//! W4 `npc-kinds` waves), so — like `npc_findframe_b.rs` — the frame
-//! machines land first as pure functions over a small
-//! [`FrameState`]/[`FrameInput`] pair. The wiring is a `cs_id`-keyed hook
-//! at the head of `npc.rs::find_frame` ([`find_frame_kind_for_cs_id`] +
-//! `Npc::find_frame_wave_mid1`): NO current kind's `cs_id` lands in this
-//! set (the bestiary's only in-band id is 161 ZombieEskimo, a wave-A
-//! walker), so the hook is stream-inert today and auto-activates when
-//! the roster wave adds the kinds. No RNG is touched — see the dust
-//! note below — so the wiring cannot move a stream.
+//! Shape: the machines are pure functions over a small
+//! [`FrameState`]/[`FrameInput`] pair, wired through the `cs_id`-keyed
+//! hook at the head of `npc.rs::find_frame` ([`find_frame_kind_for_cs_id`]
+//! + `Npc::find_frame_wave_mid1`). All twelve kinds are in `NpcKind` and
+//! dispatched today (`npc.rs:21540-21551`), so the machines are LIVE — the
+//! old "stream-inert until the roster wave adds the kinds" note was false.
+//!
+//! RNG: the machines themselves are RNG-free by construction (the
+//! `npc_findframe_b.rs` precedent), but vanilla's bat arms are not — see
+//! the dust note below. For IceBat/Lavabat the port therefore does NOT
+//! consume the `Main.rand` draws vanilla makes, so its stream DIVERGES
+//! from vanilla on every tick those kinds are on-screen. That divergence
+//! is accepted, not "stream-inert" and not a claim that the wiring "cannot
+//! move a stream" (B4).
 //!
 //! Row convention: the port tracks frame ROW indices, not pixels — the
 //! C#'s `num` (the sheet height / `Main.npcFrameCount[type]`,
@@ -56,26 +60,32 @@
 //! mid-band slice 1"): the bat group's dust spawns — the Lavabat's
 //! unconditional `Dust.NewDust(6)` (`NPC.cs:74791-74795`) and the IceBat's
 //! `Main.rand.Next(10) == 0`-gated `Dust.NewDust(67)` (`:74796-74802`).
-//! The port's `find_frame` is RNG-free by construction (the
-//! `npc_findframe_b.rs` precedent); adding the IceBat's `Next(10)` draw
-//! would offset every downstream stream, so both dust arms are count-only
-//! visual skips. The humanoid arm's town `ai[0]` pose zones
-//! (`NPC.cs:68662-69488`) are not carried — the Truffle's town machine
-//! does not model those states yet (the `npc.rs::humanoid_town_frame`
-//! precedent for the existing town kinds); the Vampire/Frankenstein are
-//! aiStyle-3 fighters whose turn counter leaves `ai[0]` at 0/1
-//! (`NPC.cs:57381-57397`). The disabled profile-texture block
-//! (`NPC.cs:68637`, `if (false && …)`) and the `IsTownSlime` flip
-//! inversion (`:68657-68660` — none of these kinds is a town slime) are
-//! likewise not carried.
+//! `Dust.NewDust` itself draws `Main.rand` (`Dust.cs:170-190`: `Next`, two
+//! `Next(-20,21)`, `Next(3)`), so vanilla consumes several values per tick
+//! here; the port's `find_frame` path has neither an RNG nor a dust seam
+//! (the world-read hook only probes tiles, `npc.rs::find_frame_dust` only
+//! special-cases the Moon Lord core), so those draws are dropped and the
+//! two streams diverge (B4 — accepted; do not restate it as
+//! "stream-inert"). The humanoid arm's town `ai[0]` pose zones
+//! (`NPC.cs:68662-69488`) are carried by [`humanoid_town_pose`] for the
+//! states the port's town machines assign — 23, 20-22, 2, 11 (its
+//! deterministic prefix), 5 and 7/19 (`npc_ai_town.rs:4007-4077`) — while
+//! the unported talk/attack byte-blocks (6/9/10/12-18/24/25) stay skipped.
+//! The Vampire/Frankenstein are aiStyle-3 fighters whose turn counter
+//! leaves `ai[0]` at 0/1 (`NPC.cs:57381-57397`), so the zones are inert
+//! for them. The disabled profile-texture block (`NPC.cs:68637`,
+//! `if (false && …)`) and the `IsTownSlime` flip inversion
+//! (`:68657-68660` — none of these kinds is a town slime) are likewise
+//! not carried.
 
-// The `find_frame` wiring is a `cs_id` hook that is inert until the
-// roster wave adds the kinds — the `npc_findframe_b.rs` precedent.
+// The `find_frame` wiring is the live `cs_id` hook (all twelve kinds are
+// dispatched); the allow stays for the helper surface the bridge does not
+// call directly (the `npc_findframe_b.rs` precedent).
 #![allow(dead_code)]
 
 /// The wave mid-1 kinds, keyed by their VANILLA `NPC.type`
-/// (`ID/NPCID.cs`'s `public const short` rows — the port-local `NpcKind`
-/// ids do not exist for them yet).
+/// (`ID/NPCID.cs`'s `public const short` rows — the ids the `cs_id` hook
+/// keys on; every one has an `NpcKind` row and dispatches).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FindFrameMid1Kind {
     /// `NPCID.IceBat` = 150 (`NPCID.cs:10977`) — the bat flap group.
@@ -150,9 +160,7 @@ impl FindFrameMid1Kind {
 }
 
 /// The `cs_id` → [`FindFrameMid1Kind`] mapping the `npc.rs::find_frame`
-/// hook reads. Returns `None` for every id outside this wave's set — so
-/// the hook is inert for all current kinds (none has a `cs_id` in the
-/// set) and fires only once the roster wave adds them.
+/// hook reads. Returns `None` for every id outside this wave's set.
 pub fn find_frame_kind_for_cs_id(cs_id: u16) -> Option<FindFrameMid1Kind> {
     Some(match cs_id {
         150 => FindFrameMid1Kind::IceBat,
@@ -188,8 +196,8 @@ pub struct FrameState {
 
 /// The per-tick inputs the arms read: `velocity`, `direction`, `wet` and
 /// the `ai` slots. `wet` is the Arapaima's dry double-increment gate
-/// (`NPC.cs:74138`); `ai` is carried for the humanoid arm's future town
-/// pose zones (not read today — the zones are a documented skip).
+/// (`NPC.cs:74138`); `ai` feeds the humanoid arm's town pose zones
+/// ([`humanoid_town_pose`]) and the bat group leaves it unread.
 #[derive(Clone, Copy, Debug)]
 pub struct FrameInput {
     pub vx: f32,
@@ -214,9 +222,11 @@ pub fn find_frame_mid1(kind: FindFrameMid1Kind, s: &mut FrameState, i: &FrameInp
         // `NPC.cs:74786-74822`): the velocity-sign flip (0 leaves it),
         // the `vx * 0.1` tilt, and the 6-tick strip over the full 4 rows.
         // The Lavabat's unconditional dust (`:74791-74795`) and the
-        // IceBat's `Next(10)`-gated dust (`:74796-74802`) are count-only
-        // visual skips (the module is RNG-free — see the header). 226
-        // FlyingSnake is a later wave's kind, not carried here.
+        // IceBat's `Next(10)`-gated dust (`:74796-74802`) are dropped:
+        // `Dust.NewDust` consumes `Main.rand`, so vanilla draws several
+        // values a tick here while this RNG-free machine draws none — the
+        // streams diverge for these kinds (accepted, see the header B4
+        // note). 226 FlyingSnake is a later wave's kind, not carried here.
         FindFrameMid1Kind::IceBat
         | FindFrameMid1Kind::Lavabat
         | FindFrameMid1Kind::GiantFlyingFox
@@ -298,8 +308,12 @@ pub fn find_frame_mid1(kind: FindFrameMid1Kind, s: &mut FrameState, i: &FrameInp
         | FindFrameMid1Kind::Truffle
         | FindFrameMid1Kind::Frankenstein => {
             let extra = if kind == FindFrameMid1Kind::Truffle { 7 } else { 0 };
+            // `NPCID.Sets.AttackFrameCount` (`NPCID.cs:10465`): 160 = 2,
+            // the non-town fighters default to 0 — `num58` in the pose
+            // zones (`NPC.cs:68661`).
+            let attack = if kind == FindFrameMid1Kind::Truffle { 2 } else { 0 };
             let air_row0 = kind == FindFrameMid1Kind::Vampire;
-            humanoid_frame_mid1(s, i, kind.frame_count(), extra, air_row0);
+            humanoid_frame_mid1(s, i, kind.frame_count(), extra, attack, air_row0);
         }
         // `case 163` (`NPC.cs:73227-73267`): the BlackRecluse. The air
         // pins the counter to -12 and the row to 5 (rising) / 6
@@ -376,20 +390,143 @@ pub fn find_frame_mid1(kind: FindFrameMid1Kind, s: &mut FrameState, i: &FrameInp
     }
 }
 
+/// The humanoid-group `ai[0]` pose zones (`NPC.cs:68662-68976`,
+/// `:69016-69056`). Returns `None` when the tick falls through to the
+/// walk/idle tail, or `Some((row, counter))` when a zone owns the tick.
+/// `num58` is `Main.npcFrameCount[type] - NPCID.Sets.AttackFrameCount[type]`
+/// (`NPC.cs:68661`) — 160 → 21, 178 → 19.
+///
+/// Carried: 23 (`:68662-68679`), 20-22 (`:68680-68917` — none of the
+/// mid-band kinds is 637/638/656, so the switch's per-type sub-blocks do
+/// not apply and the row simply HOLDS while the walk is suppressed), 2
+/// (`:68918-68936`), 11 (`:68937-68976`), 5 (`:68977-68985`) and 7/19
+/// (`:69016-69056`). The 11 arm's `Next(4)`/`Next(30)` dust+gore block
+/// (`:68944-68963`) and its `Next(20)`-gated reset (`:68959`) are an
+/// RNG-only skip: 11 is never assigned to a mid-band kind by the port's
+/// town AI (only the Tax Collector 229, `npc_ai_town.rs:4012-4016`), and
+/// this machine is RNG-free by construction. The `== 16`/`== 160` emote
+/// bubbles write no row (the C# leaves `num71` at its 0 init).
+pub(crate) fn humanoid_town_pose(
+    ai0: f32,
+    ai1: f32,
+    row: u32,
+    counter: f32,
+    num58: u32,
+) -> Option<(u32, f32)> {
+    let last = num58.saturating_sub(1);
+    // `(uint)(num58 - row - 1) > 1u && (uint)(num58 - row - 4) > 1u &&
+    // row != 0` (`:68667`/`:68762`/`:69021`): the row must be one of
+    // 0, num58-5, num58-4, num58-1; anything else resets to row 0.
+    let off_band = |row: u32| {
+        let num60 = num58 as i32 - row as i32;
+        ((num60 - 1) as u32) > 1 && ((num60 - 4) as u32) > 1 && row != 0
+    };
+    let mut row = row;
+    let mut counter = counter;
+    if ai0 == 23.0 {
+        // `:68664-68678` — the face-the-player wind-up.
+        counter += 1.0;
+        if off_band(row) {
+            row = 0;
+            counter = 0.0;
+        }
+        let mut num61 =
+            if counter < 6.0 { last.saturating_sub(4) } else { last.saturating_sub(3) };
+        if ai1 < 6.0 {
+            num61 = last.saturating_sub(4);
+        }
+        row = num61;
+        return Some((row, counter));
+    }
+    if (20.0..=22.0).contains(&ai0) {
+        // `:68680-68917` — the town-pet idle bank; for these kinds every
+        // per-type arm breaks without writing `num62`, so the row holds.
+        return Some((row, counter));
+    }
+    if ai0 == 2.0 {
+        // `:68918-68935` — the small-talk look-around (0 ↔ last).
+        counter += 1.0;
+        if row == last && counter >= 5.0 {
+            row = 0;
+            counter = 0.0;
+        } else if row == 0 && counter >= 40.0 {
+            row = last;
+            counter = 0.0;
+        } else if row != 0 && row != last {
+            row = 0;
+            counter = 0.0;
+        }
+        return Some((row, counter));
+    }
+    if ai0 == 11.0 {
+        // `:68937-68975` — the Tax Collector grumble. The dust/gore draws
+        // at the 50-tick mark and the `Next(20)` reset are skipped (see
+        // the doc above).
+        counter += 1.0;
+        if row == last && counter >= 50.0 {
+            // `:68944-68963` dust/gore + `:68959` `Next(20)` reset: RNG.
+        } else if row == 0 && counter >= 20.0 {
+            row = last;
+            counter = 0.0;
+        } else if row != 0 && row != last {
+            row = 0;
+            counter = 0.0;
+        }
+        return Some((row, counter));
+    }
+    if ai0 == 5.0 {
+        // `:68979-68984` — the seat row.
+        row = num58.saturating_sub(3);
+        counter = 0.0;
+        return Some((row, counter));
+    }
+    if ai0 == 7.0 || ai0 == 19.0 {
+        // `:69018-69055` — the player-facing talk blink cycle.
+        counter += 1.0;
+        if off_band(row) {
+            row = 0;
+            counter = 0.0;
+        }
+        let num71 = if counter < 16.0 {
+            0
+        } else if counter == 16.0 {
+            // `:69033` EmoteBubble only; `num71` stays 0.
+            0
+        } else if counter < 128.0 {
+            if counter % 16.0 < 8.0 { last.saturating_sub(1) } else { 0 }
+        } else if counter < 160.0 {
+            0
+        } else if counter == 160.0 {
+            // `:69049` EmoteBubble only.
+            0
+        } else if counter < 220.0 {
+            if counter % 12.0 < 6.0 { last.saturating_sub(1) } else { 0 }
+        } else {
+            0
+        };
+        row = num71;
+        if counter >= 220.0 {
+            counter = 0.0;
+        }
+        return Some((row, counter));
+    }
+    None
+}
+
 /// The humanoid-group walk (`NPC.cs:68647-69655`) for the mid-1
 /// members: the grounded flip (`:68649-68656` — only `direction` ±1
-/// writes), the idle snap to row 0 (`:69515-69519` — none of these is
-/// the 140/489 idle-row-1 quirk), the `|vx| * 2 + 1` accumulator
-/// (`:69552-69553`) stepping every > 6 (`num108` = 6) over rows
-/// 2..count-1-extra (`num109` = row 2, the wrap at
-/// `npcFrameCount - num57`, `:69581`), and the airborne row 1 → pin-0
-/// tail (`:69642-69650`). The town `ai[0]` pose zones
-/// (`:68662-69488`) are a documented skip (see the header).
+/// writes), the pose zones ([`humanoid_town_pose`] — carried, B5), the
+/// idle snap to row 0 (`:69515-69519` — none of these is the 140/489
+/// idle-row-1 quirk), the `|vx| * 2 + 1` accumulator (`:69552-69553`)
+/// stepping every > 6 (`num108` = 6) over rows 2..count-1-extra
+/// (`num109` = row 2, the wrap at `npcFrameCount - num57`, `:69581`), and
+/// the airborne row 1 → pin-0 tail (`:69642-69650`).
 fn humanoid_frame_mid1(
     s: &mut FrameState,
     i: &FrameInput,
     count: u32,
     extra: u32,
+    attack: u32,
     air_row0: bool,
 ) {
     if i.vy == 0.0 {
@@ -398,6 +535,20 @@ fn humanoid_frame_mid1(
         }
         if i.direction == -1 {
             s.sprite_dir = -1;
+        }
+        // `:68661` — `num58`; the pose chain sits BETWEEN the flip and
+        // the walk/idle tail (`:68662-69519`), so a pose tick skips the
+        // walk entirely.
+        if let Some((row, counter)) = humanoid_town_pose(
+            i.ai[0],
+            i.ai[1],
+            s.row,
+            s.counter,
+            count.saturating_sub(attack),
+        ) {
+            s.row = row;
+            s.counter = counter;
+            return;
         }
         if i.vx == 0.0 {
             // `NPC.cs:69515-69519`: the idle row 0.

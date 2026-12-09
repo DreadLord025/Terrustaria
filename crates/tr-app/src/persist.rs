@@ -576,10 +576,12 @@ pub fn load(world: &Path) -> Option<SavedPlayer> {
     // `EquipmentLoadout.cs:31-45`): the two-token line directly BEFORE
     // the first set line is the index line, NOT a maxima pair
     // (`Utils.Clamp` index to 0..2, `Player.cs:55720-55727`).
-    // v11 adds a FOURTH: the LAST non-empty two-token line AFTER any
-    // set lines is the f33 biome-torch pair (the writer appends it
+    // v11 adds a FOURTH: the LAST non-empty two-token 0/1 line of the
+    // post-dye block is the f33 biome-torch pair (the writer appends it
     // after the loadout block; a v10 file ends at the sets and loads
-    // the pair false — the v11 back-read).
+    // the pair false — the v11 back-read). The pair is also recognised
+    // when no 41-token set line survives (a truncated/hand-edited v11
+    // block), so it is never fed to the maxima walk as a stray pair.
     // So every single-lane v7, g89b's v8, g89c's v9, the partial
     // supersets AND the full superset load; missing pieces keep
     // None/false/empty defaults.
@@ -671,20 +673,43 @@ pub fn load(world: &Path) -> Option<SavedPlayer> {
             Some(i) if i > 0 && post[i - 1].len() == 2 => Some(i - 1),
             _ => None,
         };
-        // v11: the LAST non-empty two-token line AFTER the last set
-        // line is the f33 torch pair (the superset writer's append
-        // position). No set lines → no torch arm (a lone pair stays
-        // the v7 recognition's or the maxima walk's).
+        // v11: the superset writer appends the f33 torch pair as the LAST
+        // post-dye line (`Player.cs:54777-54778` writes / `:55241-55242`
+        // reads). Recognise it by that append position rather than by a
+        // preceding 41-token set line: a v11 block whose set line did not
+        // survive (truncated/hand-edited) still loads its trailing 0/1
+        // pair instead of leaving it to the maxima walk. An all-0/1 pair
+        // cannot be a maxima pair (the permanent halves start at 100/20,
+        // the v7 torch-only rule), so the only collision is the index/share
+        // pair: without sets the writer's order is `… bread | index pair |
+        // torch pair` — a trailing pair that IS the index (the file ends
+        // there) keeps no torch line.
         let torch_line = if version == "11" {
-            match post.iter().rposition(|t| t.len() == SET_TOKENS) {
-                Some(last_set) => post
-                    .iter()
-                    .enumerate()
-                    .skip(last_set + 1)
-                    .filter(|(_, t)| t.len() == 2)
-                    .map(|(n, _)| n)
-                    .next_back(),
-                None => None,
+            let is_bool_pair =
+                |t: &[&str]| t.len() == 2 && t.iter().all(|tok| *tok == "0" || *tok == "1");
+            match post.iter().rposition(|t| !t.is_empty()) {
+                Some(last) if is_bool_pair(&post[last]) => {
+                    let has_set = post.iter().any(|t| t.len() == SET_TOKENS);
+                    if has_set {
+                        Some(last)
+                    } else {
+                        let idx = post.iter().position(|t| t.len() == 1).and_then(|bread| {
+                            post.iter()
+                                .enumerate()
+                                .skip(bread + 1)
+                                .find(|(_, t)| t.len() == 2)
+                                .map(|(n, _)| n)
+                        });
+                        match idx {
+                            Some(idx) => (last > idx).then_some(last),
+                            // No bread flag at all (a hand-truncated v11):
+                            // an all-0/1 pair cannot be a maxima pair, so
+                            // the trailing one is the torch line.
+                            None => Some(last),
+                        }
+                    }
+                }
+                _ => None,
             }
         } else {
             None
@@ -719,10 +744,16 @@ pub fn load(world: &Path) -> Option<SavedPlayer> {
                     let Ok(effective) = toks[1].parse::<i32>() else {
                         continue;
                     };
+                    // Both halves clamp to the C# read bound: the permanent
+                    // `statLifeMax`/`statManaMax` (`Player.cs:55221-55230`)
+                    // and the port's effective half (the derived
+                    // `statLifeMax2`/`statManaMax2`, never stored by C#), so
+                    // an edited sidecar cannot raise `max_hp`/`mana_max`
+                    // past 500/200.
                     if life_max.is_none() {
-                        life_max = Some((base.min(500), effective));
+                        life_max = Some((base.min(500), effective.min(500)));
                     } else if mana_max.is_none() {
-                        mana_max = Some((base.min(200), effective));
+                        mana_max = Some((base.min(200), effective.min(200)));
                     }
                 }
                 SET_TOKENS => {
@@ -1864,8 +1895,10 @@ mod tests {
         let mut p = Player::spawn(&world);
         p.unlocked_biome_torches = true;
         p.set_using_biome_torches(true);
-        let dir = crate::test_world_helpers::test_scratch("persist-torch-favor");
-        let path = dir.join("tr-persist-torch-favor.trwld");
+        // A distinct scratch dir: the sibling torch test owns
+        // `persist-torch-favor`, and both run in parallel in one pid.
+        let dir = crate::test_world_helpers::test_scratch("persist-torch-favor-union");
+        let path = dir.join("tr-persist-torch-favor-union.trwld");
         save(&path, &p, [(0, 0); 50], 0, [0, 0, 0], &[0; 10], &[], 0).unwrap();
         let s = load(&path).expect("the v11 sidecar");
         assert!(s.unlocked_biome_torches, "the unlock persisted");
@@ -2065,8 +2098,10 @@ mod tests {
         p.loadouts[2].dye[1] = loadout_item(1007); // Red Dye
         p.loadouts[2].hide[4] = true;
         p.loadouts[2].set_shared(0, true);
-        let dir = crate::test_world_helpers::test_scratch("persist-loadout");
-        let path = dir.join("tr-persist-loadout.trwld");
+        // A distinct scratch dir: the sibling loadout test owns
+        // `persist-loadout`, and both run in parallel in one pid.
+        let dir = crate::test_world_helpers::test_scratch("persist-loadout-union");
+        let path = dir.join("tr-persist-loadout-union.trwld");
         let inv = [(0u16, 0u32); 50];
         save(&path, &p, inv, 0, [0, 0, 0], &[0; 10], &[], 1 << 5).unwrap();
         let s = load(&path).expect("v7 sidecar");

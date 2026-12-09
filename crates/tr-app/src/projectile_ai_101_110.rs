@@ -475,8 +475,9 @@ pub(crate) fn ai_spore_sac(
                 p.alpha = 255;
             }
         } else if p.owner == local_owner {
+            // `:40113-40116` — the C# kills but does NOT return: the
+            // chase-scan below still runs on this (now inactive) tick.
             kill(p);
-            return;
         }
     } else {
         // `:40120-40153` — the owner-distance penalty ladder.
@@ -807,7 +808,11 @@ pub(crate) fn ai_mechanic_wrench(
         // `:34045-34049` — the host validity (type 124, the Mechanic).
         let ok = host.is_some_and(|h| h.kind.net_id() == 124 && h.hp > 0);
         if !ok {
+            // `:34047`'s `Kill(); return;` — the C# still runs
+            // `HandleMovement` after `AI()` (`:17015`), so integrate the
+            // movement this tick too.
             kill(p);
+            wrench_movement(p, world);
             return;
         }
         let h = host.unwrap();
@@ -823,7 +828,10 @@ pub(crate) fn ai_mechanic_wrench(
         let center = slot_center(p);
         let mut value9 = zero3 - center;
         if value9.length() < num820 {
+            // `:34057`'s `Kill(); return;` — `HandleMovement` still runs
+            // after `AI()` (`:17015`), so integrate the movement too.
             kill(p);
+            wrench_movement(p, world);
             return;
         }
         value9 = safe_normalize(value9);
@@ -866,9 +874,9 @@ fn wrench_movement(p: &mut Projectile, world: &World) {
 }
 
 /// `AI()`'s aiStyle-110 block (`Projectile.cs:34066-34109`) — the 584
-/// NurseSyringeHeal: the first-tick speed latch, the town-NPC host
+/// NurseSyringeHeal: the first-tick speed latch, the raw-`townNPC` host
 /// (`ai[0]` index) seek — die when the host is gone or not town, kill +
-/// heal on the latch-radius catch or the hitbox overlap (the heal is
+/// heal on the latch-radius catch or the int-`Hitbox` overlap (the heal is
 /// `min(lifeMax - life, 20)`, positive only), else the 0.04 lerp toward
 /// the host at the latched speed with the Y floor (`value.Y =
 /// max(value.Y, vel.Y)` then `++`) and the `vel.X * 0.05` spin.
@@ -889,8 +897,10 @@ pub(crate) fn ai_nurse_syringe(p: &mut Projectile, host: Option<&mut Npc>) {
     if p.local_ai[1] == 0.0 {
         p.local_ai[1] = p.vel.length();
     }
-    // `:34073-34108` — the town-host gate.
-    let Some(h) = host.filter(|h| h.hp > 0 && h.kind.is_town_npc_like()) else {
+    // `:34073` — the host gate reads the raw `NPC.townNPC` field:
+    // `is_town_npc_flag` is `is_town_npc_like` MINUS the Skeleton
+    // Merchant (453), which the C# kills the syringe on.
+    let Some(h) = host.filter(|h| h.hp > 0 && h.kind.is_town_npc_flag()) else {
         kill(p);
         return;
     };
@@ -899,11 +909,15 @@ pub(crate) fn ai_nurse_syringe(p: &mut Projectile, host: Option<&mut Npc>) {
     let center = slot_center(p);
     let mut value10 = zero4 - center;
     // `:34078-34091` — the catch: the latch radius OR the hitbox overlap.
+    // The C# compares `Entity.Hitbox` (`Rectangle((int)position.X, …)`,
+    // `Entity.cs:171-176`), so both boxes are truncated to int pixels.
     let (hw, hh) = h.size();
-    let overlap = p.pos.x + p.w > h.x
-        && p.pos.x < h.x + hw
-        && p.pos.y + p.h > h.y
-        && p.pos.y < h.y + hh;
+    let px = p.pos.x as i32;
+    let py = p.pos.y as i32;
+    let hx = h.x as i32;
+    let hy = h.y as i32;
+    let overlap =
+        hx < px + p.w as i32 && px < hx + hw as i32 && hy < py + p.h as i32 && py < hy + hh as i32;
     if value10.length() < num821 || overlap {
         kill(p);
         let mut num822 = h.max_hp - h.hp;

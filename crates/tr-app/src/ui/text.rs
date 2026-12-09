@@ -6,17 +6,26 @@ use tr_render::SpriteRenderer;
 
 use crate::assets;
 
-/// `DynamicSpriteFont.MeasureString`.
+/// `DynamicSpriteFont.MeasureString` (`DynamicSpriteFont.cs:272-318`): the
+/// **widest** line of the whole text. A `\n` commits the current line's width
+/// (including its trailing `z`) into the running maximum and resets the pen
+/// (`:289-296`); the final `x` is `max(last line, previous lines)` (`:314-316`).
 pub(crate) fn font_width(font: &assets::UiFont, text: &str, scale: f32) -> f32 {
     let mut w = 0.0;
+    let mut max_w = 0.0f32;
     let mut max_z = 0.0f32;
     let mut first = true;
     for c in text.chars() {
-        if c == '\n' {
-            break;
-        }
-        if c == '\r' {
-            continue;
+        match c {
+            '\n' => {
+                max_w = max_w.max(w + max_z.max(0.0) * scale);
+                w = 0.0;
+                max_z = 0.0;
+                first = true;
+                continue;
+            }
+            '\r' => continue,
+            _ => {}
         }
         let Some(g) = font.glyph(c) else { continue };
         let mut bearing = g.kerning[0];
@@ -29,7 +38,7 @@ pub(crate) fn font_width(font: &assets::UiFont, text: &str, scale: f32) -> f32 {
         max_z = g.kerning[2];
         first = false;
     }
-    w + max_z.max(0.0) * scale
+    (w + max_z.max(0.0) * scale).max(max_w)
 }
 
 /// `DynamicSpriteFont.DrawString`: the pen advances by `spacing + kerning.X`, the
@@ -219,10 +228,20 @@ pub(crate) enum BorderFont {
     Death,
 }
 
-/// `Color.Black` — every border pass of the port's bordered strings
-/// (`Utils.cs:2468`, `:2524-2533`; the ChatManager shadow, `ChatManager.cs:
-/// 200-205`).
+/// `Color.Black` — the **opaque** border of the four-way and big bordered-string
+/// styles: `Utils.DrawBorderStringFourWay` passes `Color.Black`
+/// (`Utils.cs:2466`) and `Utils.DrawBorderStringBig` draws its 3×3 ring in
+/// `Color.Black` (`Utils.cs:2531`). The *generic* `Utils.DrawBorderString`
+/// instead fades its shadow with the text alpha — see
+/// [`draw_border_string_faded`].
 const BORDER_BLACK: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
+
+/// `ChatManager.DrawColorCodedStringWithShadow`'s shadow (`ChatManager.cs:335`)
+/// is `baseColor.MultiplyRGBA(Color.Black)` = `(0, 0, 0, baseColor.A)`, so a
+/// generic bordered string's border alpha rides the text alpha.
+const fn border_shadow(color: [f32; 4]) -> [f32; 4] {
+    [0.0, 0.0, 0.0, color[3]]
+}
 
 /// One pass of a bordered string through [`BorderFont`]'s font.
 fn push_border_pass(
@@ -263,7 +282,50 @@ pub(crate) fn draw_border_string(
     color: [f32; 4],
     text: &str,
 ) {
-    draw_border_string_shadow(r, lookups, font, x, y, scale, ring, BORDER_BLACK, color, text);
+    draw_border_string_shadow(
+        r,
+        lookups,
+        font,
+        x,
+        y,
+        scale,
+        ring,
+        BORDER_BLACK,
+        color,
+        text,
+    );
+}
+
+/// [`draw_border_string`] for the **generic** `Utils.DrawBorderString`
+/// (`Utils.cs:2510-2518`, reached through
+/// `ChatManager.DrawColorCodedStringWithShadow`, `ChatManager.cs:333-344`):
+/// its shadow is `color.MultiplyRGBA(Color.Black)` (`:335`), i.e.
+/// `(0, 0, 0, color.A)`, so the border fades with the text's alpha. The
+/// four-way / big styles keep the opaque [`BORDER_BLACK`] (`Utils.cs:2466`,
+/// `:2531`).
+pub(crate) fn draw_border_string_faded(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    font: BorderFont,
+    x: f32,
+    y: f32,
+    scale: f32,
+    ring: &[[f32; 2]],
+    color: [f32; 4],
+    text: &str,
+) {
+    draw_border_string_shadow(
+        r,
+        lookups,
+        font,
+        x,
+        y,
+        scale,
+        ring,
+        border_shadow(color),
+        color,
+        text,
+    );
 }
 
 /// [`draw_border_string`] with an explicit border colour — `UIText.ShadowColor`
@@ -312,7 +374,7 @@ pub(crate) fn border_string(
     tint: [f32; 4],
     text: &str,
 ) {
-    draw_border_string(
+    draw_border_string_faded(
         r,
         lookups,
         BorderFont::Ui,
@@ -354,10 +416,19 @@ pub(crate) fn large_text_width(r: &SpriteRenderer, lookups: &assets::Lookups, te
     }
 }
 
+/// `(float)(Main.screenWidth / 2) - width / 2f` (`Main.cs:45332`, `:45337`,
+/// `:45384`): `Main.screenWidth` is an `int`, so the midpoint is an integer
+/// division; only the measured half-width is a float subtraction.
+fn death_center_x(screen_x: f32, w: f32) -> f32 {
+    (screen_x as i32 / 2) as f32 - w / 2.0
+}
+
 /// The death screen's centered line through the Death font —
 /// `Main.DrawDeathText`'s `DrawString(DeathText, ...)` shape
 /// (`Main.cs:45330-45341`): the text centered at the screen's midpoint X at
-/// the given Y, the death-tint alpha applied by the caller.
+/// the given Y, the death-tint alpha applied by the caller. This is a single
+/// glyph pass — the source's `SpriteBatch.DrawString` draws no border/shadow
+/// (`DynamicSpriteFontExtensionMethods.DrawString` → `InternalDraw`).
 pub(crate) fn draw_death_string(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -370,18 +441,8 @@ pub(crate) fn draw_death_string(
         Some(f) => font_width(f, text, 1.0),
         None => r.text_width(text, 1.0),
     };
-    let x = screen_x / 2.0 - w / 2.0;
-    draw_border_string(
-        r,
-        lookups,
-        BorderFont::Death,
-        x,
-        y,
-        1.0,
-        &[[1.0, 1.0]],
-        color,
-        text,
-    );
+    let x = death_center_x(screen_x, w);
+    push_border_pass(BorderFont::Death, r, lookups, x, y, 1.0, color, text);
 }
 
 /// The death font's line height (`FontAssets.DeathText.MeasureString(...).Y`)
@@ -393,7 +454,8 @@ pub(crate) fn death_line_height(lookups: &assets::Lookups) -> f32 {
 
 /// The death screen's scaled line — `ChatManager.DrawColorCodedString` at the
 /// skip prompt's `(1 + num5) * num2` scale (`Main.cs:45363-45366`), centred
-/// like [`draw_death_string`].
+/// like [`draw_death_string`]. `DrawColorCodedString` is a single
+/// `SpriteBatch.DrawString` per snippet — no shadow (`ChatManager.cs:218-237`).
 pub(crate) fn draw_death_string_scaled(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -407,22 +469,13 @@ pub(crate) fn draw_death_string_scaled(
         Some(f) => font_width(f, text, scale),
         None => r.text_width(text, scale),
     };
-    let x = screen_x / 2.0 - w / 2.0;
-    draw_border_string(
-        r,
-        lookups,
-        BorderFont::Death,
-        x,
-        y,
-        scale,
-        &[[1.0, 1.0]],
-        color,
-        text,
-    );
+    let x = death_center_x(screen_x, w);
+    push_border_pass(BorderFont::Death, r, lookups, x, y, scale, color, text);
 }
 
 /// The death screen's small "Dropped coins" line — the `MouseText` font
-/// (`Main.cs:45336-45338`), centered like the big line above.
+/// (`Main.cs:45336-45338`), centered like the big line above and also a single
+/// `SpriteBatch.DrawString` pass (no four-way border shadow).
 pub(crate) fn draw_dropped_coins(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -432,8 +485,8 @@ pub(crate) fn draw_dropped_coins(
     text: &str,
 ) {
     let w = hud_text_width(r, lookups, text, 1.0);
-    let x = screen_x / 2.0 - w / 2.0;
-    border_string(r, lookups, x, y, color, text);
+    let x = death_center_x(screen_x, w);
+    push_border_pass(BorderFont::Ui, r, lookups, x, y, 1.0, color, text);
 }
 
 // --- UIText (the element half, W4-d83 research/18b row 53) --------------------

@@ -9,8 +9,10 @@
 //! (`:16899`, `DungeonUtils.InAnyPotentialDungeonBounds`) is skipped — the
 //! port has no potential-dungeon-bounds ledger (the dungeon is fixed
 //! Right); the skyblock count halving / budget-10 arms (`:16874-16878`)
-//! are moot — the step adapter gates plain skyblock out
-//! (`denySomeGeneration`, `:16855`); the `PlaceTile`/`Place2xX`
+//! key on `world.seeds`' SKYBLOCK flag here, because the C# pass gate is
+//! `!Skyblock.denySomeGeneration` (`:16855`) rather than plain
+//! `skyblockWorldGen` (the step adapter's plain-SKYBLOCK skip is the
+//! pipeline's approximation, tracked separately); the `PlaceTile`/`Place2xX`
 //! `SquareTileFrame` calls ride the deferred post-pipeline framing seam
 //! (105/349/135 are frame-important boot statics, `Main.cs:7707`/`:7727`/
 //! `:7721` — the framer keeps the stored frames).
@@ -191,8 +193,9 @@ fn place_statue_trap(world: &mut World, x: i32, y: i32, actually_no_traps: bool)
     }
 }
 
-/// The `Statues` pass (`WorldGen.cs:16853-16970`). The skyblock gate lives
-/// in the step adapter. Sub-vanilla size guard (the mining-explosives
+/// The `Statues` pass (`WorldGen.cs:16853-16970`). The C# gate is
+/// `!Skyblock.denySomeGeneration` (`:16855`); the step adapter's plain
+/// SKYBLOCK skip approximates it. Sub-vanilla size guard (the mining-explosives
 /// convention): the x band needs > 40 wide, the y band needs height − 300
 /// above its floor, and a remix world's discarded redraw band needs
 /// height − 400 above the surface — the C# `Next` throws otherwise.
@@ -214,18 +217,26 @@ pub(crate) fn pass_statues(
         return;
     }
     let list = statue_list();
+    let skyblock = world.seeds.contains(crate::seeds::SeedFlags::SKYBLOCK);
     // `:16858-16868` — the count: `statueList.Length * 2 * width/4200`,
-    // the no-traps ×15 (÷5 under anniversary/bees).
+    // the no-traps ×15 (÷5 under anniversary/bees), which the C# also
+    // requires to be a non-skyblock world (`:16861`).
     let mut num = 0usize;
     let num2 = world.width as f64 / 4200.0;
     let mut num3 = ((list.len() * 2) as f64 * num2) as i32;
-    if no_traps {
+    if no_traps && !skyblock {
         num3 *= 15;
         if anniversary_or_bees {
             num3 /= 5;
         }
     }
-    let num4 = 10000;
+    // `:16873-16878` — the retry budget: 10000, or 10 with the halved
+    // statue count on a skyblock world.
+    let mut num4 = 10000;
+    if skyblock {
+        num4 = 10;
+        num3 /= 2;
+    }
     let ocean_level = (world_surface + rock_layer) / 2.0 + 40.0;
     for _ in 0..num3 {
         // `:16881-16886` — the cycle and the current statue's kind/style.

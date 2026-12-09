@@ -128,6 +128,15 @@ pub struct WaterfallManager {
     /// the app's `gfx_quality` pass (E6-11). 1.0 = the full distance/count.
     gfx_quality: f32,
     find_waterfall_count: i32,
+    /// The `Main.ambientWaterfallX/Y/Strength` static triple. `Draw` never
+    /// resets it (`WaterfallManager.cs:1118-1173` only re-arms each fall and
+    /// clears `Main.drewLava`); the stores happen inside each `DrawWaterfall`
+    /// call (`:960-965`), so a frame with **no** active pass keeps the previous
+    /// frame's last-pass values. Seeded with the `Main.cs:67229-67234` world-load
+    /// reset (`AmbientScan::default()`) because the port's manager is per-world.
+    water_ambient: AmbientScan,
+    /// `Main.ambientLavafallX/Y/Strength`, same lifetime as [`Self::water_ambient`].
+    lava_ambient: AmbientScan,
     /// Bumped when a rescan changes the list, for the G6 world-range cache.
     list_revision: u64,
 
@@ -192,6 +201,10 @@ impl WaterfallManager {
             // (`Main.cs:6468`); one per world here, so a fresh world keeps the
             // vanilla 0-29-frame delay before its first scan.
             find_waterfall_count: 0,
+            // `Main.ambient*fall*` start at the `Main.cs:67229-67234` world-load
+            // reset; a no-active-pass frame keeps the previous frame's values.
+            water_ambient: AmbientScan::default(),
+            lava_ambient: AmbientScan::default(),
             list_revision: 0,
             w_fall_fr_counter: 0,
             regular_frame: 0,
@@ -509,8 +522,9 @@ impl WaterfallManager {
     /// (`WaterfallManager.cs:960-965` — each `DrawWaterfall` call overwrites
     /// both triples after resetting its locals at `:328-337`). Honey falls
     /// (kind 14) feed neither scan: the second ambience arm excludes them
-    /// verbatim (`:708`). No active pass leaves the `Main.cs:67230-67234`
-    /// load reset on both triples.
+    /// verbatim (`:708`). `Draw` never resets the statics, so a frame with no
+    /// active pass returns the previous frame's last-pass values (the
+    /// `Main.cs:67229-67234` load reset only until the first pass stores).
     #[allow(clippy::too_many_arguments)]
     pub fn draw(
         &mut self,
@@ -539,12 +553,12 @@ impl WaterfallManager {
         // list's `stop_at_step` bookkeeping, so it cannot borrow `self` twice.
         let mut quads = Vec::new();
         let mut lights = Vec::new();
-        // `Main.ambientWaterfall*`/`ambientLavafall*` start at the
-        // `Main.cs:67230-67234` load reset; each pass overwrites both triples
-        // (`WaterfallManager.cs:960-965`), so the last active pass wins. No
-        // active pass leaves the reset values.
-        let mut water_ambient = AmbientScan::default();
-        let mut lava_ambient = AmbientScan::default();
+        // `Main.ambientWaterfall*`/`ambientLavafall*` are manager-persistent
+        // statics: each pass overwrites both triples (`WaterfallManager.cs:960-965`),
+        // so the last active pass wins, and a frame with no active pass carries
+        // the previous frame's values forward instead of resetting them.
+        let mut water_ambient = self.water_ambient;
+        let mut lava_ambient = self.lava_ambient;
         // The sparkle draws use `Main.rand`; the port pins the stream to a
         // frame-derived seed so screenshots stay deterministic.
         let mut sparkle_rng = FastRandom::new(sparkle_seed);
@@ -580,6 +594,8 @@ impl WaterfallManager {
             }
         }
         self.pending_quads = quads;
+        self.water_ambient = water_ambient;
+        self.lava_ambient = lava_ambient;
         (lights, water_ambient, lava_ambient)
     }
 

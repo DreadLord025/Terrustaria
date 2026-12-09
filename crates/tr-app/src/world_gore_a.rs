@@ -267,10 +267,11 @@ pub fn tree_grow_fx_ash_shake(
 /// larva's three body gores (sites 6-8) + the nearest-player probe.
 /// `players` is the roster snapshot `(active, dead, x, y)` per slot
 /// (the `Main.player[0..255]` scan, `:53241-53252`); the return is the
-/// `NPC.SpawnOnPlayer(plr, 222)` claim (`:53253-53256`) — `Some(plr)`
-/// when the nearest live player is within 4800 Manhattan px and the
-/// game is not in the menu. The 3x3 validation / KillTile loop /
-/// TileFrame tail are the edit lane's.
+/// `NPC.SpawnOnPlayer(plr, 222)` claim (`:53253-53256`) — `Some(plr)` when
+/// the nearest live player is within 4800 Manhattan px and the game is not
+/// in the menu, with the C# fallback: a roster with no live player leaves
+/// `num14 = -1` (still `< 4800`) and `plr = 0`, so slot 0 is claimed. The
+/// 3x3 validation / KillTile loop / TileFrame tail are the edit lane's.
 pub fn larva_gores(
     i: i32,
     j: i32,
@@ -300,11 +301,11 @@ pub fn larva_gores(
             }
         }
     }
-    // `:53253-53256`. The C# calls `SpawnOnPlayer(plr, 222)` with `plr = 0`
-    // and `num14 = -1` when no live player was found (SP's slot 0 is always
-    // active, so that never happens there); the port's `players` IS the live
-    // roster, so an empty roster means there is no player to spawn on.
-    if num14 >= 0.0 && num14 < 4800.0 && !game_menu {
+    // `:53253-53256` — the gate is `num14 < 4800f && !Main.gameMenu` only.
+    // With no live player `num14` stays its initial `-1f`, which still passes
+    // the `< 4800f` test, and `plr` stays its initial `0`: vanilla spawns the
+    // Queen Bee on slot 0 anyway (`WorldGen.cs:53239-53255`).
+    if num14 < 4800.0 && !game_menu {
         Some(plr)
     } else {
         None

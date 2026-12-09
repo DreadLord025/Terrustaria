@@ -37,6 +37,7 @@
 //!   order — every NPC send rides the per-NPC tail above.
 
 use glam::Vec2;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// `NPC.netSpamPacketLimit` (`NPC.cs:6139`).
 pub(crate) const NET_SPAM_PACKET_LIMIT: i32 = 3;
@@ -78,8 +79,9 @@ pub(crate) struct NpcNetState {
     /// `NPC.playerNetSyncState[256]`.
     pub sync: [PlayerNetSyncState; 256],
     /// `NPC.oldHomeless` / `oldHomeTileX` / `oldHomeTileY` — the `60`
-    /// change-detect tail's previous values (`NPC.cs:90623-90629`).
-    pub old_home: Option<(bool, i32, i32)>,
+    /// change-detect tail's previous values (`NPC.cs:90623-90629`). The C#
+    /// field initialisers seed them `(false, -1, -1)` (`NPC.cs:6557-6561`).
+    pub old_home: (bool, i32, i32),
 }
 
 impl Default for NpcNetState {
@@ -92,7 +94,7 @@ impl Default for NpcNetState {
             net_stream: 0,
             spawn_needs_syncing: false,
             sync: [PlayerNetSyncState::default(); 256],
-            old_home: None,
+            old_home: (false, -1, -1),
         }
     }
 }
@@ -357,7 +359,7 @@ pub(crate) fn update_network_code(
     // NPC.cs:90621-90630: the town home change-detect tail.
     if view.active && view.town_npc && view.has_head_index {
         let (homeless, hx, hy) = view.home;
-        if st.old_home != Some((homeless, hx, hy)) {
+        if st.old_home != (homeless, hx, hy) {
             out.push(NpcSend::TownHome {
                 slot,
                 homeless,
@@ -365,7 +367,7 @@ pub(crate) fn update_network_code(
                 y: hy,
             });
         }
-        st.old_home = Some((homeless, hx, hy));
+        st.old_home = (homeless, hx, hy);
     }
 }
 
@@ -398,17 +400,35 @@ pub(crate) fn npc_sync_tick(
 }
 
 /// `NPC.StrikeNPC`'s client send (`NPC.cs:81204-81218`): a non-simulated
-/// strike goes to the server as `28` before the local damage applies.
+/// strike goes to the server as `28` before the local damage applies. The
+/// seeded-world `Slimefors` guard (`:81195-81198`) returns before the active
+/// check, and a `netMode == 1` strike from a foreign `owner` (`:81206-81210`)
+/// is the simulated-strike assert — it sends nothing.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn client_strike(
     st: &mut NpcNetState,
     view: &NpcView,
     slot: i16,
     net_mode: u8,
+    owner: i32,
+    my_player: i32,
+    npc_type: i32,
+    given_name: &str,
+    only_shimmer_ocean_worlds: bool,
     out: &mut Vec<NpcSend>,
 ) {
     let _ = st;
+    let owner = if owner < 0 { my_player } else { owner }; // NPC.cs:81191-81194
+    if only_shimmer_ocean_worlds && npc_type == 680 && given_name == "Slimefors" {
+        return; // NPC.cs:81195-81198
+    }
     if !view.active || view.life <= 0 {
         return; // NPC.cs:81199-81202
+    }
+    if net_mode == 1 && owner != my_player {
+        // NPC.cs:81206-81210: a simulated strike from another client asserts
+        // and never reaches the wire.
+        return;
     }
     if net_mode == 1 {
         out.push(NpcSend::Strike { slot, to: None }); // NPC.cs:81218
@@ -418,11 +438,15 @@ pub(crate) fn client_strike(
 /// The server's `28` path: `SendData`'s pre-switch cascade
 /// (`NetMessage.cs:102-107` — a `spawnNeedsSyncing` NPC gets a full `23`
 /// FIRST) then the `case 28` relay (`NetMessage.cs:1751-1762` — every
-/// connected client whose section is active, or all when the NPC died).
+/// connected client except the striker (`ignore_client`, the C#
+/// `ignoreClient`), whose section is active, or all when the NPC died). The
+/// `MessageBuffer` `28` handler then sends an immediate full `23` when the
+/// relayed strike killed the NPC (`MessageBuffer.cs:1807-1810`).
 pub(crate) fn server_relay_strike(
     st: &mut NpcNetState,
     view: &NpcView,
     slot: i16,
+    ignore_client: Option<u32>,
     players: &[PlayerView; 256],
     out: &mut Vec<NpcSend>,
 ) {
@@ -430,30 +454,37 @@ pub(crate) fn server_relay_strike(
         send_state(st, view, slot, None, players, out); // NetMessage.cs:105
     }
     for (i, p) in players.iter().enumerate() {
-        if p.connected && (view.life <= 0 || p.section_active) {
+        if Some(i as u32) != ignore_client && p.connected && (view.life <= 0 || p.section_active) {
             out.push(NpcSend::Strike {
                 slot,
                 to: Some(i as u32),
             }); // NetMessage.cs:1756-1758
         }
     }
+    if view.life <= 0 {
+        send_state(st, view, slot, None, players, out); // MessageBuffer.cs:1808-1811
+    }
 }
 
-/// `NPC.AddBuff`'s send sites (`NPC.cs:89926-89983`). `apply` runs the buff
-/// mutation between the two sends and returns whether the buff was actually
-/// written. NOTE: C# returns on `buffImmune` BEFORE the client's `53`
-/// (`NPC.cs:89928-89935`) and on a longer existing time after it
-/// (`:89941-89944`); the port's `apply` covers both after the `53`, so an
-/// immune buff still queues a `53` — a known divergence from the C#.
+/// `NPC.AddBuff`'s send sites (`NPC.cs:89926-89983`). `immune` is the C#
+/// `buffImmune[type]` check (`:89928-89931`), which returns BEFORE the
+/// client's `53`; `apply` runs the later mutation (the longer-existing-time
+/// early return included) between the two sends and returns whether the buff
+/// was actually written.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn add_buff(
     slot: i16,
     buff: u16,
     time: i16,
     net_mode: u8,
     quiet: bool,
+    immune: bool,
     out: &mut Vec<NpcSend>,
     apply: impl FnOnce() -> bool,
 ) {
+    if immune {
+        return; // NPC.cs:89928-89931
+    }
     if !quiet && net_mode == 1 {
         out.push(NpcSend::AddBuff { slot, buff, time }); // NPC.cs:89932-89935
     }
@@ -568,6 +599,10 @@ pub(crate) fn eel_whip_dot(
 /// the generation (`:49-56`) — a recycled slot's stale entry never matches.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct PendingDamage {
+    /// Stable handle identity (`_currentStrikePendingDamage` is the object
+    /// reference in C#, `NPC.cs:90683-90684`; a `Vec` index would shift on
+    /// `RemoveAt(0)` at `:90711`).
+    pub id: u64,
     /// `index` — the host's NPC slot (`(short)struck.whoAmI`, `:90680`).
     pub index: i16,
     /// `generation` — the slot's spawn generation (`:90681`).
@@ -591,33 +626,37 @@ impl PendingDamage {
 /// `NPC.PushPendingDamage` (`NPC.cs:90672-90685`): append a fresh entry for
 /// the struck slot (the `realLife` redirect `:90674-90677` is the caller's —
 /// the port resolves the carrier before pushing). Returns the new entry's
-/// index in the queue (the `_currentStrikePendingDamage` handle).
+/// stable id (the `_currentStrikePendingDamage` handle).
 pub(crate) fn push_pending_damage(
     queue: &mut Vec<PendingDamage>,
     slot: i16,
     generation: u8,
-) -> usize {
+) -> u64 {
+    static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     queue.push(PendingDamage {
+        id,
         index: slot,
         generation,
         damage: 0,
         phase_change: false,
     });
-    queue.len() - 1
+    id
 }
 
 /// `NPC.AddStrikeDamage` (`NPC.cs:90687-90693`): the landed damage folds
 /// into the CURRENT strike's entry when it matches the target (the client
-/// gate `netMode == 1` is the caller's).
+/// gate `netMode == 1` is the caller's). `current` is the stable id the
+/// matching [`push_pending_damage`] returned, not a queue index.
 pub(crate) fn add_strike_damage(
     queue: &mut [PendingDamage],
-    current: Option<usize>,
+    current: Option<u64>,
     slot: i16,
     generation: u8,
     damage: i32,
 ) {
-    if let Some(i) = current {
-        if let Some(p) = queue.get_mut(i) {
+    if let Some(id) = current {
+        if let Some(p) = queue.iter_mut().find(|p| p.id == id) {
             if p.matches(slot, generation) {
                 p.damage += damage; // `:90691`
             }
@@ -1115,14 +1154,14 @@ mod tests {
         let mut st = NpcNetState::default();
         let v = mob();
         let mut out = Vec::new();
-        client_strike(&mut st, &v, 3, 1, &mut out);
+        client_strike(&mut st, &v, 3, 1, -1, 0, 0, "", false, &mut out);
         assert_eq!(out, vec![NpcSend::Strike { slot: 3, to: None }]);
         out.clear();
-        client_strike(&mut st, &v, 3, 0, &mut out);
+        client_strike(&mut st, &v, 3, 0, -1, 0, 0, "", false, &mut out);
         assert!(out.is_empty(), "single-player never sends");
         let mut dead = mob();
         dead.life = 0;
-        client_strike(&mut st, &dead, 3, 1, &mut out);
+        client_strike(&mut st, &dead, 3, 1, -1, 0, 0, "", false, &mut out);
         assert!(out.is_empty(), "NPC.cs:81199-81202 blocks a dead target");
     }
 
@@ -1146,7 +1185,8 @@ mod tests {
         assert_eq!(get_pending_damage(&q, 3, 1), (65, false));
         assert_eq!(get_pending_damage(&q, 9, 1), (0, false));
         // The phase flag ORs across entries.
-        q[b].phase_change = true;
+        let bi = q.iter().position(|p| p.id == b).unwrap();
+        q[bi].phase_change = true;
         assert_eq!(get_pending_damage(&q, 3, 1), (65, true));
     }
 
@@ -1174,7 +1214,7 @@ mod tests {
         st.spawn_needs_syncing = true;
         let v = mob();
         let mut out = Vec::new();
-        server_relay_strike(&mut st, &v, 5, &p, &mut out);
+        server_relay_strike(&mut st, &v, 5, None, &p, &mut out);
         // Order: the priority 23 to BOTH clients (NetMessage.cs:105), then
         // the 28 only to the section-active client (NetMessage.cs:1756).
         assert_eq!(
@@ -1205,7 +1245,7 @@ mod tests {
         let mut v = mob();
         v.life = 0;
         let mut out = Vec::new();
-        server_relay_strike(&mut st, &v, 5, &p, &mut out);
+        server_relay_strike(&mut st, &v, 5, None, &p, &mut out);
         assert_eq!(
             out,
             vec![
@@ -1227,7 +1267,7 @@ mod tests {
     fn add_buff_sends_53_before_the_mutation_on_a_client_and_54_after_on_a_server() {
         let mut log: Vec<&str> = Vec::new();
         let mut out = Vec::new();
-        add_buff(2, 20, 300, 1, false, &mut out, || {
+        add_buff(2, 20, 300, 1, false, false, &mut out, || {
             log.push("apply");
             true
         });
@@ -1241,20 +1281,20 @@ mod tests {
         );
         assert_eq!(log, vec!["apply"]);
         out.clear();
-        add_buff(2, 20, 300, 2, false, &mut out, || true);
+        add_buff(2, 20, 300, 2, false, false, &mut out, || true);
         assert_eq!(out, vec![NpcSend::BuffList { slot: 2 }]);
         // The C# early-return (a longer existing buff) skips the server 54
         // but NOT the client 53 (NPC.cs:89941-89944 sits after :89934).
         out.clear();
-        add_buff(2, 20, 100, 2, false, &mut out, || false);
+        add_buff(2, 20, 100, 2, false, false, &mut out, || false);
         assert!(out.is_empty());
         out.clear();
-        add_buff(2, 20, 100, 1, false, &mut out, || false);
+        add_buff(2, 20, 100, 1, false, false, &mut out, || false);
         assert_eq!(out.len(), 1);
         // quiet suppresses both (NPC.cs:89932/89979).
         out.clear();
-        add_buff(2, 20, 100, 2, true, &mut out, || true);
-        add_buff(2, 20, 100, 1, true, &mut out, || true);
+        add_buff(2, 20, 100, 2, true, false, &mut out, || true);
+        add_buff(2, 20, 100, 1, true, false, &mut out, || true);
         assert!(out.is_empty());
     }
 
