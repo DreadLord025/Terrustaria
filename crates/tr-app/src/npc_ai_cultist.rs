@@ -1429,10 +1429,16 @@ mod tests {
         }
         let _ = mirror.next_range(-10, 11); // the :64589 latch pitch
         assert_eq!(rng, mirror);
-        // Ticks 2..420: ai[0] == -1 at entry — NO draws.
+        // Ticks 2..420: ai[0] == -1. The head gate short-circuits, but the
+        // >360 damp one-shot `PlaySound(29, .., 105)` gate (`:64613-64621`)
+        // pays one case-29 pitch `Next(-10, 11)` at ai[1] == 361 (localAI[2]
+        // was 10 from the >300 arm), then pins it to 13.
         for _ in 1..420 {
             cultist_ai_step(&mut s, &env, &mut [], &mut fx, &mut rng);
-            assert_eq!(rng, mirror, "the intro draws no RNG");
+            if s.ai1 == 361.0 {
+                let _ = mirror.next_range(-10, 11);
+            }
+            assert_eq!(rng, mirror, "only the >360 damp gate draws in the intro");
         }
         // Tick 420: ai[1] hits 420 -> ai[0] = 0, and the idle block
         // runs the same tick (ai[1] becomes 1, not 0).

@@ -344,6 +344,10 @@ pub fn turret_materialize_ring<R: DustRng>(
 /// at `((int)Center.X / 16, (int)(Center.Y - 10) / 16)` — the C#
 /// truncates each quotient. RNG-free.
 pub fn turret_light(ai1: f32, center: (f32, f32)) -> (i32, i32, [f32; 3]) {
+    // `ai1` is the NPC's state AFTER the step (`draw.rs` reads `n.ai[1]`):
+    // the fade block (`:35117-35131`) increments first and then emits with
+    // the POST-increment factor, so state 1..=120 carries the fade (the
+    // last sample is 120/60 = 2.0) and 121+ takes the constant (`:35175`).
     let rgb = if ai1 <= 120.0 {
         let f = ai1 / 60.0;
         [0.1 * f, 0.5 * f, 0.7 * f]
@@ -928,7 +932,8 @@ mod tests {
     }
 
     /// `NPC.cs:35167`/`:35175` — the draw-side light feed: the fade
-    /// scales by ai[1]/60 below 120, then the constant (0.1, 0.5, 0.7);
+    /// scales by ai[1]/60 while the POST-increment ai[1] is `<= 120`
+    /// (the last sample is factor 2.0), then the constant (0.1, 0.5, 0.7);
     /// both truncate EACH quotient ((int)Center.X / 16, not (int)(X/16)).
     #[test]
     fn the_light_feed_fades_then_pins_the_constant() {
@@ -937,15 +942,25 @@ mod tests {
         let (x, y, rgb) = turret_light(30.0, (1000.9, 1000.9));
         assert_eq!((x, y), (62, 61));
         assert_eq!(rgb, [0.1 * 0.5, 0.5 * 0.5, 0.7 * 0.5]);
-        // The last fade tick (119) still scales; 120 pins the constant.
-        let f = 119.0f32 / 60.0;
+        // The fade runs on the POST-increment ai[1] (`:35119-35131`):
+        // pre-increment 119 increments to 120, so factor 120/60 = 2.0 is
+        // the LAST fade sample; the `ai[1] < 120` gate then fails and 121
+        // pins the constant (`:35175`).
+        let f = 120.0f32 / 60.0;
+        let f119 = 119.0f32 / 60.0;
         let (_, _, rgb) = turret_light(119.0, (0.0, 0.0));
-        assert_eq!(rgb, [0.1 * f, 0.5 * f, 0.7 * f]);
+        assert_eq!(rgb, [0.1 * f119, 0.5 * f119, 0.7 * f119]);
         let (x, y, rgb) = turret_light(120.0, (32.9, 26.5));
+        assert_eq!(
+            (x, y, rgb),
+            (2, 1, [0.1 * f, 0.5 * f, 0.7 * f]),
+            ":35167 the 120 fade sample"
+        );
+        let (x, y, rgb) = turret_light(121.0, (32.9, 26.5));
         assert_eq!((x, y, rgb), (2, 1, [0.1, 0.5, 0.7]), ":35175 solid");
         // Negative-centre truncation toward zero: (int)(-0.5) = 0 and
         // (int)(-10.5)/16 = -10/16 = 0 (C# integer division truncates).
-        let (x, y, _) = turret_light(121.0, (-0.5, -0.5));
+        let (x, y, _) = turret_light(122.0, (-0.5, -0.5));
         assert_eq!((x, y), (0, 0));
     }
 
