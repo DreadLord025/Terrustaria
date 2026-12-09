@@ -467,7 +467,8 @@ pub fn draw_defense_counter(
     let ry = (pos.y - fh as f32 * 0.5) as i32;
     let mx = mouse.x as i32;
     let my = mouse.y as i32;
-    if !(mx >= rx && mx < rx + fw && my >= ry && my < ry + fh) {
+    let inside = mx >= rx && mx < rx + fw && my >= ry && my < ry + fh;
+    if !inside {
         return None;
     }
     // `text + " " + Lang.inter[10] + "\n" + UI.DefenseDamageReduction(num4)`
