@@ -2590,6 +2590,11 @@ pub struct Player {
     /// (`:11835-11838`), `HorizontalMovement`'s push arm reads it
     /// (`:19795-19817`). W4-c40.
     pub wind_pushed: bool,
+    /// `Player.vortexDebuff` (`Player.cs:2412`): the Moon Lord debuff
+    /// (buff 164) flag — `ResetEffects` clears it (`:18738`), the buff arm
+    /// re-grants it (`:11831-11834`) and the wet statics rebase zeroes the
+    /// gravity (`:24433`).
+    pub vortex_debuff: bool,
     /// `Player.carpetFrame` (`Player.cs:1094`, init `-1`): the Magic Carpet
     /// glide pose (leg row 0, body row 6).
     pub carpet_frame: i32,
@@ -5594,6 +5599,7 @@ impl Player {
             sliding: false,
             sand_storm: false,
             wind_pushed: false,
+            vortex_debuff: false,
             carpet_frame: -1,
             carpet: false,
             can_carpet: false,
@@ -12968,6 +12974,9 @@ impl Player {
                 // this block (`:12225`/`:13724`), so `self.trident` is the
                 // previous tick's value — same order.
                 trident: self.trident,
+                // `:24433-24436`: buff 164 (Moon Lord debuff) zeroes gravity —
+                // the buff arm sets `vortex_debuff`, `ResetEffects` clears it.
+                vortex_debuff: self.vortex_debuff,
                 ..WetStaticsFlags::default()
             };
             let (g, mf, jh, js) =
@@ -13030,8 +13039,10 @@ impl Player {
         self.frozen = false;
         self.webbed = false;
         // `Player.cs:16970`: `ResetEffects` clears `windPushed` — the buff-194
-        // arm below re-grants it per tick (W4-c40).
+        // arm below re-grants it per tick (W4-c40). `vortexDebuff` clears with
+        // it (`:16969`/`:18738`), re-armed by the buff-164 arm (`:11831-11834`).
         self.wind_pushed = false;
+        self.vortex_debuff = false;
         // `Player.cs:18489` (`inferno = false`) and `:18776`
         // (`defendedByPaladin = false`): the buff-116 / buff-43 arms below
         // re-grant per tick. `flameRingScale`/`flameRingRot` are NOT reset
@@ -13256,6 +13267,7 @@ impl Player {
         self.dripping_sparkle_slime = false;
         self.headcovered = false;
         self.bleed = false;
+        self.vortex_debuff = false;
         self.wind_pushed = false;
         self.withered_armor = false;
         self.withered_weapon = false;
@@ -14331,13 +14343,14 @@ impl Player {
                 _ => {}
             }
         }
-        // W4-e1 — `UpdateBuffs`' Solar shield arm (`Player.cs:10373-10407`):
-        // the live 170-172 buff re-affirms its 5-tick timer and derives
-        // `solarShields = 1 + buffType - 170`; a tier change clears the old
-        // slots, and `!setSolar` drops the shield + buff. The C# walks the
-        // buff slots with a `j--` rescan after each DelBuff compaction — the
-        // port re-reads the slot after a delete to match.
-        {
+        // W4-e1 keep-one — the `UpdateBuffs` Solar shield arm
+        // (`Player.cs:10373-10407`). With the live pool the canonical g27
+        // `buff_frame_wiring` orb arm owns the 170-172 slots (same slot order
+        // and `j--` rescan); this inline twin is kept ONLY for the no-pool
+        // wrapper ([`Self::update_with_grapple`], tests), whose tick skips
+        // the wiring pass — the two never run in the same tick.
+        // `rederive_beetle_solar_buffs` has no live caller (test-only).
+        if projectiles.is_none() {
             let mut j = 0usize;
             while j < crate::buffs::MAX_BUFFS {
                 let bt = self.buffs.buff_type[j];
