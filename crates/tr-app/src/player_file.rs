@@ -2030,6 +2030,7 @@ fn read_legacy_port_subset(
 /// The created character's inventory: the vanilla ctor's starter items are
 /// the copper shortsword/axe/pickaxe in slots 0-2 (`Player.cs:54356-54360`).
 /// The writer serializes whatever the caller passes.
+#[derive(Clone)]
 pub struct PlayerFileWrite {
     pub name: String,
     pub difficulty: u8,
@@ -2643,8 +2644,24 @@ pub fn set_favorite_marker(path: &Path, favorite: bool) -> std::io::Result<()> {
 }
 
 pub fn write_player_file(path: &Path, file: &PlayerFileWrite) -> Result<(), PlayerFileError> {
+    // `Player.cs:54909`: `Serialize` always writes a fresh
+    // `DateTime.UtcNow.ToBinary()`. The codec keeps a caller stamp so the
+    // C#-written golden fixture reproduces byte-for-byte; a disk save of a
+    // character that carries no stamp (the in-world re-save passes 0) gets
+    // the wall clock here, exactly like the C# (F2).
+    let stamped;
+    let file = if file.last_saved_binary == 0 {
+        stamped = {
+            let mut f = file.clone();
+            f.last_saved_binary = utc_now_binary();
+            f
+        };
+        &stamped
+    } else {
+        file
+    };
     // `Player.SavePlayer` (`Player.cs:54740-54744`) streams through
-    // `FileUtilities.WriteAllBytes` after the path's directory exists тАФ the
+    // `FileUtilities.WriteAllBytes` after the path's directory exists — the
     // Players dir may not exist yet on a first run.
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
