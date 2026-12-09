@@ -1,4 +1,4 @@
-﻿//! Surface dressing: slope tiles, trees, small flora and desert cacti.
+//! Surface dressing: slope tiles, trees, small flora and desert cacti.
 
 use std::collections::HashSet;
 
@@ -856,12 +856,15 @@ pub(crate) fn pass_surface_ore_and_stone(
     ore_patch_x: &mut Vec<i32>,
     rng: &mut Rng,
 ) {
-    // The sub-vanilla width guard: the stone scatter's count draw
-    // `Next(1, width*7/4200)` throws on a тЙд600-wide world (the C# never
-    // generates one), and the ore scatter's beach band
-    // `Next(380, width - 380)` collapses there too тАФ the port skips the
-    // whole pass before any draw (the evil pass's width-gate precedent).
-    if world.width * 7 / 4200 <= 1 {
+    // The sub-vanilla width guard. The C# pass does not terminate on narrow
+    // worlds: below 600 the stone count `Next(1, width*7/4200)` throws,
+    // below 760 the beach band `Next(380, width - 380)` throws (760 leaves
+    // it a single value), and the two centre-exclusion re-rolls
+    // (`:18460`/`:18492`) can only draw a column inside the excluded band
+    // until `380 < 0.47*width` (first true at 809), so vanilla spins forever
+    // for every width up to 808. The port skips the whole pass before any
+    // draw (the evil pass's width-gate precedent).
+    if world.width < 809 {
         return;
     }
     // --- the ore patches (`:18452-18483`) ----------------------------------
@@ -1049,8 +1052,10 @@ pub(crate) fn pass_place_fallen_log(
                     && ground_ok(world, num5 + 1)
                 {
                     j -= 1;
-                    // `PlaceTile(num5, j, 488)` тАФ the `Place3x2` route.
-                    super::evil::place_3x2(world, num5, j, 488, 0);
+                    // `PlaceTile(num5, j, 488)` (`:18640`) - the wrapper's gen
+                    // 488 veto (`:59345-59348`) + inactive-anchor `Clear`
+                    // (`:59473-59476`) + the `Place3x2` dispatch (`:59888`).
+                    place_tile_fallen_log(world, num5, j);
                     if world.tile(num5, j).is_some_and(|t| t.active() && t.kind == 488) {
                         if rng.range(0, 2) == 0 {
                             *log_anchor = Some((num5, j));
@@ -1230,15 +1235,39 @@ pub(crate) fn pass_sunflowers(world: &mut World, world_surface: f64, rng: &mut R
     }
 }
 
+/// The `PlaceTile` wrapper's free-seat wipe: `tile.Clear(TileDataType.Tile |
+/// TilePaint | Slope)` (`WorldGen.cs:59473-59476`, `Tile.cs:744-777`). Runs
+/// only on an INACTIVE anchor: kind/active/frames reset, block paint + the
+/// coatings (fullbright, echo/invisible) and slope/half-brick cleared; the
+/// wall, the liquid and the wiring survive. `place_dye`/`place_sunflower`/
+/// `place_2x2` write the anchor arm directly instead of calling the wrapper,
+/// so they carry this clear themselves.
+fn clear_place_seat(world: &mut World, x: i32, y: i32) {
+    if !world.in_bounds(x, y) || world.tile(x, y).is_some_and(|t| t.active()) {
+        return;
+    }
+    if let Some(t) = world.tile_mut(x, y) {
+        t.kind = 0;
+        t.flags &= !FLAG_ACTIVE;
+        t.frame_x = 0;
+        t.frame_y = 0;
+        t.set_paint(0);
+        t.flags &= !crate::tile::FLAG_FULLBRIGHT;
+        t.set_slope(0);
+        t.flags &= !FLAG_HALF_BRICK;
+    }
+    world.set_invisible_block(x, y, false);
+}
+
 /// `WorldGen.PlaceSunflower` (`WorldGen.cs:53636-53686`): the 2├Ч4 sunflower
 /// (tile 27) тАФ the surface gate, the eight-cell clear box (no active tile,
 /// no wall), the two grass/hallowed-grass floor cells (flat, not half
 /// brick), then the frame writes: the top two rows share one `Next(3)`
-/// style, the bottom two roll per cell. The `PlaceTile` liquid gate
-/// (`:59454-59471`: tile 27 refuses any liquid) rides ahead тАФ the C# runs
-/// it before the arm; a liquid cell refuses with NO draw, so the gate's
-/// position relative to the style draws is observable only through the
-/// refusal (the port keeps it first, the no-draw refusal is identical).
+/// style, the bottom two roll per cell. The `PlaceTile` wrapper runs the
+/// liquid gate (`:59454-59471`: tile 27 refuses any liquid) and then the
+/// inactive-anchor `Clear` (`:59473-59476`) before dispatching; both are
+/// no-draw refusals, so the gate order relative to the style draws is
+/// unobservable (the port keeps the gate first).
 fn place_sunflower(world: &mut World, x: i32, y: i32, world_surface: f64, rng: &mut Rng) {
     // `:53638-53641` тАФ below the surface line the arm refuses (the remix
     // bypass is `Main.remixWorld`, the runtime mirror of the gen flag).
@@ -1252,6 +1281,9 @@ fn place_sunflower(world: &mut World, x: i32, y: i32, world_surface: f64, rng: &
     if world.tile(x, y).is_some_and(|t| t.liquid > 0) {
         return;
     }
+    // `:59473-59476` - the wrapper's inactive-anchor `Clear` (27 passed the
+    // liquid gate above), before `PlaceSunflower`'s own clear box.
+    clear_place_seat(world, x, y);
     // `:53642-53664` тАФ the clear box + the floor.
     for i in x..x + 2 {
         for j in y - 3..y + 1 {
@@ -1620,9 +1652,13 @@ fn plant_dye(
 
 /// `WorldGen.PlaceDye` (`WorldGen.cs:53988-54064`): the per-style support
 /// and liquid rules, then the write тАФ `type 227, active, halfBrick false,
-/// slope 0, frameY 0, frameX 34 * style`. The classic styles only (0-7;
-/// the strange 8-11 are the exotic arm's).
+/// slope 0, frameY 0, frameX 34 * style`. Styles 0-7 (the classic arm) and
+/// 8-11 (the exotic arm's unconditional seat, `:54029-54034`); `plant_dye`
+/// only reaches 0-7 today.
 fn place_dye(world: &mut World, x: i32, y: i32, style: i32) {
+    // `PlaceTile`'s inactive-anchor `Clear` (`:59473-59476`) runs before the
+    // 227 dispatch; 227 is not on the `:59468` liquid-refusal list.
+    clear_place_seat(world, x, y);
     // `:53991-53994` тАФ both neighbours must exist.
     let (Some(above), Some(below)) = (world.tile(x, y - 1).copied(), world.tile(x, y + 1).copied())
     else {
@@ -1667,6 +1703,11 @@ fn place_dye(world: &mut World, x: i32, y: i32, style: i32) {
                     {
                         ok = true;
                     }
+                }
+                8 | 9 | 10 | 11 => {
+                    // `:54029-54034` - the exotic styles take the seat
+                    // unconditionally (no liquid/wall test).
+                    ok = true;
                 }
                 _ => {
                     if cell.liquid == 0 {
@@ -1936,8 +1977,14 @@ fn try_placing_chillet_egg(world: &mut World, x: i32, y: i32, rng: &mut Rng) -> 
 /// the 752 chillet egg's route): the 5-border gate, the 2├Ч2 clear box
 /// (`x-1..x+1`, `y-1..y+1`), the two floor cells `nactive` and
 /// (`SolidTile2` or `tileTable`), then the four writes at `(x-1+k, y-1+l)`
-/// with `frameX k*18`, `frameY style*36 + l*18`.
+/// with `frameX k*18`, `frameY style*36 + l*18`. The `PlaceTile` wrapper
+/// cleared the anchor `(x, y)` (`:59473-59476`) before the 752 dispatch;
+/// C# clears only that one of the four cells (the box refuses merely
+/// ACTIVE cells, so the other three keep their paint/slope).
 fn place_2x2(world: &mut World, x: i32, y: i32, kind: u16, style: i32) {
+    // `:59473-59476` - the wrapper's inactive-anchor `Clear`; 752 is not on
+    // the `:59468` liquid-refusal list, so the clear runs before dispatch.
+    clear_place_seat(world, x, y);
     // `:51336-51339` тАФ the border gate.
     if x < 5 || x > world.width - 5 || y < 5 || y > world.height - 5 {
         return;
