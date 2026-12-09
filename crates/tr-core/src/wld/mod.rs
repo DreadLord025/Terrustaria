@@ -1749,14 +1749,13 @@ mod tests {
         assert_eq!(world.moon_phase, 5);
     }
 
-    /// The tile `load_tiles` builds for an empty cell: frames -1, everything
-    /// else zero.
+    /// The tile `load_tiles` builds for an empty cell: `Tile::default()`.
+    /// `LoadHeader` seeds the grid from `WorldGen.clearWorld()` whose
+    /// `Tile.ClearEverything` leaves the frames at 0; only the ACTIVE
+    /// non-important arm writes -1 (`WorldFile.cs:2572-2576`), so an inactive
+    /// record never touches them (B4).
     fn air_tile() -> Tile {
-        Tile {
-            frame_x: -1,
-            frame_y: -1,
-            ..Default::default()
-        }
+        Tile::default()
     }
 
     #[test]
@@ -1801,11 +1800,22 @@ mod tests {
     #[test]
     fn the_importance_bitmap_round_trips_lsb_first() {
         let data = fixture();
-        let world = parse(&data).expect("synthetic world parses");
-        let imp = &world.frame_important;
+        // The file's own bitmap keys the tile decoder and is only 160 bits
+        // (`LoadFileFormatHeader:1929-1947`). `world.frame_important` mirrors
+        // the compiled `Main.tileFrameImportant` table (B3), so the parsed
+        // bitmap has to be read off the section table.
+        let table = SectionTable::open(&data).expect("opens");
+        let imp = &table.importance;
         assert_eq!(imp.len(), 160);
         assert!(imp[2] && imp[144]);
         assert!(!imp[0] && !imp[159]);
+        // The world still decodes through that bitmap: kind 2 and 144 carry
+        // their frames.
+        let world = parse(&data).expect("synthetic world parses");
+        assert_eq!(
+            (world.tiles[world.index(0, 2)].frame_x, world.tiles[world.index(0, 2)].frame_y),
+            (90, 18)
+        );
     }
 
     /// The `% 8 == 0` corner of the bitpack: 754 tile ids mean a 95-byte bitmap
@@ -1814,12 +1824,15 @@ mod tests {
     #[test]
     fn the_full_byte_bitmap_corner_parses() {
         let data = synthetic_file(VER, &[0, 7, 753], 754, 11);
-        let world = parse(&data).expect("synthetic world parses");
-        assert_eq!(world.frame_important.len(), 754);
-        assert!(world.frame_important[0]);
-        assert!(world.frame_important[7]);
-        assert!(world.frame_important[753]);
-        assert!(!world.frame_important[8]);
+        // `world.frame_important` mirrors the compiled table; the file's
+        // bitmap (what the tile decoder consumes) is the section-table copy.
+        let table = SectionTable::open(&data).expect("opens");
+        assert_eq!(table.importance.len(), 754);
+        assert!(table.importance[0]);
+        assert!(table.importance[7]);
+        assert!(table.importance[753]);
+        assert!(!table.importance[8]);
+        let _world = parse(&data).expect("synthetic world parses");
         // 754 ids tile the bitmap exactly: 70-byte prologue + count + 95 bytes.
         let header_at = 70 + 2 + 95;
         assert_eq!(data[header_at], 11); // first byte of "TileFixture"
@@ -3371,12 +3384,17 @@ mod tests {
         }
         let set = |w: &mut World, x: i32, y: i32, mut t: Tile| {
             let idx = w.index(x, y);
-            if !w
+            let important = w
                 .frame_important
                 .get(t.kind as usize)
                 .copied()
-                .unwrap_or(false)
-            {
+                .unwrap_or(false);
+            if t.flags & FLAG_ACTIVE == 0 {
+                // `LoadWorldTiles` never touches an inactive record's frames
+                // (`WorldFile.cs:2550-2580`); `clearWorld` leaves them 0.
+                t.frame_x = 0;
+                t.frame_y = 0;
+            } else if !important {
                 t.frame_x = -1;
                 t.frame_y = -1;
             }
@@ -3445,16 +3463,20 @@ mod tests {
         let mut t = tile(1, -1, -1); // stone: non-important in the fixture
         t.flags |= FLAG_HALF_BRICK;
         set(&mut world, 1, 6, t);
-        // The reader's `frameX = frameY = -1` branch (`LoadWorldTiles:2605`)
-        // applies to every non-important kind, including the untouched cells;
-        // the framer recomputes those frames from -1, so the reset is lossless.
+        // The reader sets -1 only on an ACTIVE non-important record
+        // (`WorldFile.cs:2572-2576`); an inactive cell (air) keeps the 0,0
+        // `clearWorld` left. Match both arms so the whole-grid round-trip
+        // assertion holds.
         for t in &mut world.tiles {
             let important = world
                 .frame_important
                 .get(t.kind as usize)
                 .copied()
                 .unwrap_or(false);
-            if !important {
+            if t.flags & FLAG_ACTIVE == 0 {
+                t.frame_x = 0;
+                t.frame_y = 0;
+            } else if !important {
                 t.frame_x = -1;
                 t.frame_y = -1;
             }
@@ -3979,7 +4001,13 @@ mod tests {
         let buf = to_bytes(&world, &SectionData::default(), 1).expect("writes");
         let back = parse(&buf).expect("the saved world parses");
         assert_eq!((back.width, back.height), (world.width, world.height));
-        assert_eq!(back.frame_important, world.frame_important);
+        // The parse mirrors the compiled `Main.tileFrameImportant` table, not
+        // the fixture's hand-built subset (`WorldFile.cs:1929-1947` keys only
+        // the decoder; `:1186` writes the compiled table, B3).
+        let compiled: Vec<bool> = (0..crate::tiledata::TILE_COUNT)
+            .map(|k| crate::tileobject::frame_important(k as u16))
+            .collect();
+        assert_eq!(back.frame_important, compiled);
         for y in 0..world.height {
             for x in 0..world.width {
                 let idx = world.index(x, y);
@@ -4247,7 +4275,15 @@ mod tests {
         // `SaveTileEntities:3302` (6), `SaveWeightedPressurePlates:3359` (7),
         // `SaveTownManager:3385` (8), `SaveBestiary:3396` (9),
         // `SaveCreativePowers:3412` (10).
-        let world = World::new("Sections".into(), 8, 6);
+        let mut world = World::new("Sections".into(), 8, 6);
+        // A saveable world carries `Main.tileFrameImportant` — the compiled
+        // table the loader mirrors (`WorldFile.cs:1186`/`:1929-1947`). A bare
+        // `World::new` leaves it empty, which would make the re-save write a
+        // different header bitmap from the one the load produces, breaking the
+        // byte-stability check below (B3).
+        world.frame_important = (0..crate::tiledata::TILE_COUNT)
+            .map(|k| crate::tileobject::frame_important(k as u16))
+            .collect();
         let data = section_zoo();
         let buf = to_bytes(&world, &data, 1).expect("writes");
         let back = parse_with_sections(&buf).expect("the saved world parses");

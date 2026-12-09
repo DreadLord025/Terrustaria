@@ -1410,8 +1410,12 @@ mod tests {
     // --- the defensive arms -----------------------------------------------
 
     #[test]
-    fn a_negative_count_is_refused() {
-        assert!(read_at(&(-1i32).to_le_bytes(), VER).0.is_none());
+    fn a_negative_count_reads_as_no_entities() {
+        // `for (int i = 0; i < num; i++)` (`WorldFile.cs:3320`) runs zero times
+        // for a negative count; the C# then stores the negative value in
+        // `TileEntitiesNextID` and the load continues (c1291 B4). The wire
+        // payload carries no next-id, so the port reads an empty list.
+        assert_eq!(read_at(&(-1i32).to_le_bytes(), VER).0, Some(Vec::new()));
     }
 
     #[test]

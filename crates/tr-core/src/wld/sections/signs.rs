@@ -353,11 +353,15 @@ mod tests {
     #[test]
     fn a_sign_count_past_the_array_is_refused() {
         // `Main.sign[i]` has 32 000 slots; a count past it is not a vanilla
-        // file, and a negative one is a hostile count.
+        // file (`LoadSigns:2841` would index past the array).
         let mut bytes = 32_001i16.to_le_bytes().to_vec();
         bytes.extend_from_slice(&vec![0u8; 32_001 * 8]);
         assert!(read_at(&bytes).0.is_none());
-        assert!(read_at(&(-1i16).to_le_bytes()).0.is_none());
+        // A negative count is "no signs", NOT a refusal: the C# loop is
+        // `for (i = 0; i < num; i++)` (`WorldFile.cs:2832`), so it runs zero
+        // times and the load continues (c1135 B3). The port returns the empty
+        // store the whole-store tail replace would leave.
+        assert_eq!(read_at(&(-1i16).to_le_bytes()).0, Some(Vec::new()));
     }
 
     #[test]
