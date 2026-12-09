@@ -45,22 +45,18 @@
 //!   (`:69885`) ARE ported (alpha view / `wants_ai_light`).
 //! - `AI_144`'s 1050 tree-shake `KillTile_MakeTileDust`/`PlaySounds`
 //!   (`:70217-70219`) — the dust body is the d54/g14 lane's
-//!   (`worldgen_dust_tile::kill_tile_make_tile_dust`, the cross-note in
-//!   the drain: the `:70218` call site is unclaimed by either dust
-//!   lane, the integrate wires their body on this stream) and the
-//!   sound plays through the break-cue table in the pass drain; the
-//!   `KillTile_DropItems` (`:70228`) rides the queued [`Dd2Shake`]
-//!   request (the pass resolves the per-cell rolls WITHOUT killing the
-//!   tile — `editing::dd2_shake_tile_drops`). The walk + ALL its
-//!   `Main.rand` draws stay (`Next(100)`, the conditional `Next(20)`,
-//!   the conditional `Next(5)`). `KillTile_MakeTileDust`'s own rolls
-//!   for the shakeable kinds ride `WorldGen.genRand` (the same swapped
-//!   stream — `WorldGen.cs:4445`) or `Main.rand` (the pool): while the
-//!   body stays skipped they are CENSUSED, not drawn; at the integrate
-//!   the gem `Next(10)` / 634 `Next(10)`+`Next(12)` draws join this
-//!   stream ahead of the drop resolver's (the cross-note's order).
-//!   `TileID.Sets.IsShakeable`
-//!   (`TileID.cs:488`) rides the generated
+//!   (`worldgen_dust_tile::kill_tile_make_tile_dust`) and the pass drain
+//!   now CALLS it at `:70218`; the sound plays through the break-cue
+//!   table in the same drain; the `KillTile_DropItems` (`:70228`) rides
+//!   the queued [`Dd2Shake`] request (the pass resolves the per-cell
+//!   rolls WITHOUT killing the tile — `editing::dd2_shake_tile_drops`).
+//!   The walk + ALL its `Main.rand` draws stay (`Next(100)`, the
+//!   conditional `Next(20)`, the conditional `Next(5)`).
+//!   `KillTile_MakeTileDust`'s own rolls for the shakeable kinds ride
+//!   the `frame_rng` mirror (C# aliases `WorldGen.genRand => Main.rand`,
+//!   `WorldGen.cs:4445`) or `Main.rand` (the pool), in the C# order dust
+//!   (`:70218`) -> sounds (`:70219`) -> drops (`:70228`).
+//!   `TileID.Sets.IsShakeable` (`TileID.cs:488`) rides the generated
 //!   `tr_core::tiledata::SET_IS_SHAKEABLE`.
 //! - `AI_148`'s `Star.StarFall` (`Star.cs:63-84`) picks a BACKGROUND star
 //!   and `Star.Fall()` rolls `Next(700,1001)` then `Next(-400,401)`. The
