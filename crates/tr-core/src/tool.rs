@@ -367,9 +367,11 @@ pub fn pickaxe_damage(
 /// `cursor_cell_is_tile_target` read; the dungeon x band, the hellforge
 /// underworld gate and the trap rows need the real world inputs — those
 /// callers pass [`pickaxe_damage`] with a full [`PickWorld`] directly.
-/// Here the dungeon band is the pre-i29 depth-only approximation
-/// (`max_tiles_x` at the sentinel keeps the middle-band arm free), recorded
-/// in ANALYSIS "The pickaxe mining census (S1-P-i29)".
+/// This helper gets no cursor `x`, so it probes the middle of the dungeon
+/// x window: the C# gate (`Player.cs:53955`) leaves the middle third
+/// (`0.35..0.65 * maxTilesX`) free — the least-wrong depth-only stand-in
+/// (the real mining pass reads the true x). Recorded in ANALYSIS "The
+/// pickaxe mining census (S1-P-i29)".
 pub fn pick_can_mine(kind: u16, pick_power: i32, below_surface: bool) -> bool {
     let w = PickWorld {
         // A below-surface target sits one row past the surface; an
@@ -379,8 +381,20 @@ pub fn pick_can_mine(kind: u16, pick_power: i32, below_surface: bool) -> bool {
         max_tiles_x: i32::MAX,
         ..PickWorld::default()
     };
-    pickaxe_damage(0, if below_surface { 1 } else { 0 }, pick_power, kind, 0, 0, &w, |_, _| None)
-        > 0
+    // The cursor x is not an argument here: probe the dungeon band's middle
+    // so its 0.35..0.65 window does not refuse a below-surface brick of
+    // unknown x (`:53955`). Only `is_dungeon_tile` kinds read `x`.
+    let band_mid_x = w.max_tiles_x / 2;
+    pickaxe_damage(
+        band_mid_x,
+        if below_surface { 1 } else { 0 },
+        pick_power,
+        kind,
+        0,
+        0,
+        &w,
+        |_, _| None,
+    ) > 0
 }
 
 #[cfg(test)]

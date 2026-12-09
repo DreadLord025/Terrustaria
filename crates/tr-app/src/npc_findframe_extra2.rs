@@ -49,12 +49,13 @@
 //! * the jellyfish group's 256 exclusion from the pulse gate
 //!   (`:73921` — the list is 63/64/103/242, so 103 pulses on
 //!   `ai[1] == 1`);
-//! * the humanoid group's town `ai[0]` sit/talk/attack pose zones
-//!   (`:68662-69488`, including their chat-bubble `Main.rand` draws
-//!   `:69412`/`:69436`) — the port's town machines do not model them
-//!   (the `npc.rs::humanoid_town_frame` / W4-d47 Steampunker
-//!   precedent); the walk/idle/air tail (`:69489-69655`) IS carried,
-//!   with Santa's `ExtraFramesCount[142]` = 9 wrap (`NPCID.cs:10464`,
+//! * the humanoid group's town `ai[0]` pose zones' chat-bubble
+//!   `Main.rand` draws (`:69412`/`:69436`, the 637/638/656 talk pairs
+//!   only — the port's `npc_findframe_pet` owns those kinds). Santa's
+//!   20-22 zone (`:68680-68917`) has no case block for 142: the current
+//!   row is held, so [`find_frame_extra2`] carries that hold; the
+//!   walk/idle/air tail (`:69489-69655`) is carried too, with Santa's
+//!   `ExtraFramesCount[142]` = 9 wrap (`NPCID.cs:10464`,
 //!   `townNPC = true` `NPC.cs:10793`) vs the fighters' 0;
 //! * the cursed-hammer group's 83/179 siblings (`:74622-74624`) — the
 //!   Enchanted Sword 84 shares the spin/bonk arm (179 rides d47).
@@ -555,11 +556,12 @@ pub fn find_frame_extra2(kind: FindFrameExtra2Kind, s: &mut FrameState, i: &Fram
         // band wraps at row 25 - 9 = 16 (rows 2..15). He is not a town
         // slime (`num108` = 6, `num109` = row 2), not the 140/489
         // idle-row-1 pair (idle snaps to row 0), and NOT in the
-        // `:69647` air pin list (the air holds row 1). The town
-        // `ai[0]` sit/talk/attack pose zones (`:68662-69488`, with
-        // their chat-bubble `Main.rand` draws) are the documented skip
-        // — the `npc.rs::humanoid_town_frame` / W4-d47 Steampunker
-        // precedent.
+        // `:69647` air pin list (the air holds row 1). The `ai[0]`
+        // 20-22 pose zone (`:68680-68917`) has no case block for 142
+        // (not a 637/638/656 pet, not a town slime), so the C# keeps
+        // the row it already had (`num62` → `frame.Y = num62 * num`)
+        // and leaves the counter alone; the chat-bubble `Main.rand`
+        // draws belong to the pet kinds' pair (`:69412`/`:69436`).
         FindFrameExtra2Kind::SantaClaus => {
             if i.vy == 0.0 {
                 // `:68649-68656` — only direction +/-1 writes.
@@ -569,7 +571,10 @@ pub fn find_frame_extra2(kind: FindFrameExtra2Kind, s: &mut FrameState, i: &Fram
                 if i.direction == -1 {
                     s.sprite_dir = -1;
                 }
-                if i.vx == 0.0 {
+                if (20.0..=22.0).contains(&i.ai[0]) {
+                    // `:68680-68917` — the pose zone: hold the current
+                    // row and counter (no case block matches 142).
+                } else if i.vx == 0.0 {
                     // `:69515-69519`.
                     s.row = 0;
                     s.counter = 0.0;

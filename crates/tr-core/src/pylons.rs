@@ -63,9 +63,13 @@ impl PylonType {
     }
 
     /// `GetPylonTypeFromPylonTileStyle` (`TETeleportationPylon.cs:175-178`):
-    /// the tile style IS the type (`frameX / 54`).
+    /// the tile style IS the type (`frameX / 54`). The C# cast accepts any
+    /// `int`; a style outside the 11 kinds is not a real pylon, so narrow
+    /// fallibly — a truncating `as u8` would fold `256..=265` onto real types
+    /// (e.g. 257 → Jungle) and skip `GetPylonItemTypeFromTileStyle`'s
+    /// `_ => 4876` default.
     pub fn from_tile_style(style: i32) -> Option<Self> {
-        Self::from_id(style as u8)
+        u8::try_from(style).ok().and_then(Self::from_id)
     }
 
     /// The inverse of [`Self::from_tile_style`] — the `SpriteFrame` column the

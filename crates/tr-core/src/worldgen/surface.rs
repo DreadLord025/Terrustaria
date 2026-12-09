@@ -36,24 +36,44 @@ pub(crate) fn apply_slopes(world: &mut World, width: i32, surface: &[i32]) {
     }
 }
 
-/// Grows the forest/snow trees: a port of `WorldGen.GrowTree`'s frame tables.
+/// Grows the forest/snow trees: a port of `WorldGen.GrowTree`'s frame tables,
+/// plus the faithful `AddTrees` beach palm arm.
 ///
-/// The beach palm arm is the `AddTrees` beach-band roll (`WorldGen.cs:31372-31386`):
-/// per column within `beachDistance` (380) of either edge, each row up to the
-/// surface rolls `NextDouble() < 0.1 + NextDouble() * 0.35` with a liquid-0
-/// gate, and a hit grows a palm on tile 323. The compact forest model keeps
-/// its own density (the full `AddTrees` per-tile forest arms belong to the
-/// faithful Trees pass тАФ M5-STRUCT's follow-up).
+/// The beach arm is verbatim (`WorldGen.cs:31365-31387`): the two densities
+/// `0.1 + NextDouble() * 0.35` are drawn once, then every column with
+/// `i < 380` / `i > maxTilesX - 380` rolls `NextDouble() < <density>` per row
+/// from 20 up to the surface with the liquid-0 gate, and a hit runs
+/// `TryGrowingTreeByType(323, i, j)` (the faithful `growth` palm).
+/// The forest model keeps the compact generator's own walk/density (the full
+/// `AddTrees` per-tile forest arms belong to the faithful Trees pass тАФ
+/// M5-STRUCT's follow-up), so the palm scan runs as its own per-column pass
+/// rather than interleaved with the forest rolls.
 pub(crate) fn plant_trees(world: &mut World, rng: &mut Rng, surface: &[i32], world_surface: i32) {
     let width = world.width;
+    // The two beach densities, drawn once before the column loop
+    // (`WorldGen.cs:31367-31368`).
+    let (palm_left, palm_right) = (0.1 + rng.next_f64() * 0.35, 0.1 + rng.next_f64() * 0.35);
+    // `:31372-31387` — the beach palm roll: per column, per row, in both
+    // bands. The C# logic is `if (i < 380) { NextDouble() ... } else if
+    // (i > maxTilesX - 380 && NextDouble() ...)`, so only the two bands draw
+    // and the middle band skips without a roll.
+    for i in 1..width - 1 {
+        let prob = if i < super::ocean::ZONE_MARGIN {
+            palm_left
+        } else if i > width - super::ocean::ZONE_MARGIN {
+            palm_right
+        } else {
+            continue;
+        };
+        for j in 20..world_surface {
+            if rng.next_f64() < prob && world.tile(i, j).is_some_and(|t| t.liquid == 0) {
+                // `TryGrowingTreeByType(323, i, j)` → `GrowPalmTree`.
+                crate::growth::try_growing_tree_by_type(world, 323, i, j, rng);
+            }
+        }
+    }
     let mut last = -20;
     let mut x = 12;
-    // The two beach densities, drawn once before the column loop
-    // (`WorldGen.cs:31373-31374`).
-    let (palm_left, palm_right) = (
-        0.1 + rng.next_f64() * 0.35,
-        0.1 + rng.next_f64() * 0.35,
-    );
     while x < width - 12 {
         // Forest density, like vanilla: a tree every 6-14 columns with gaps.
         x += rng.range(5, 15);
@@ -62,21 +82,6 @@ pub(crate) fn plant_trees(world: &mut World, rng: &mut Rng, surface: &[i32], wor
         }
         if x - last < 5 {
             continue;
-        }
-        // The AddTrees beach palm arm (`WorldGen.cs:31372-31386`): the
-        // per-column, per-row roll inside the beach bands.
-        if x < super::ocean::ZONE_MARGIN || x >= width - super::ocean::ZONE_MARGIN {
-            let prob = if x < super::ocean::ZONE_MARGIN {
-                palm_left
-            } else {
-                palm_right
-            };
-            for j in 20..world_surface {
-                let idx = world.index(x, j);
-                if rng.next_f64() < prob && world.tiles[idx].liquid == 0 {
-                    super::ocean::grow_palm_tree(world, x, j, 0, false, rng);
-                }
-            }
         }
         let top = surface[x as usize];
         let ground = *world.tile(x, top).unwrap_or(&Tile::default());
@@ -1171,10 +1176,14 @@ pub(crate) fn pass_spawn_point(
     if flags.contains(crate::seeds::SeedFlags::REMIX) {
         world.spawn_x = world.width / 2;
         let mut num14 = world.height - 10;
+        // The C# loop has no lower bound: an out-of-range `Main.tile` read
+        // throws and `SolidTile`'s catch ends the walk. Bounding the index at
+        // 0 is the port's equivalent (a null tile reads solid), so the raw
+        // `num14 + 1` is already >= 1 — no clamp.
         while num14 > 0 && solid_tile_patch(world, world.spawn_x, num14) {
             num14 -= 1;
         }
-        world.spawn_y = (num14 + 1).max(1);
+        world.spawn_y = num14 + 1;
     }
 }
 

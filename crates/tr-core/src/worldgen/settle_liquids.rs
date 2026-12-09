@@ -113,8 +113,15 @@ pub(crate) fn settle_liquids(world: &mut World, gv: &GenVars, remix: bool) {
     sys.quick_water(world, &mut gen_rng, 3, -1);
     // `WorldGen.LiquidInteractionsCleanup` (`:144-147`) — inside `QuickWater`,
     // after the post-sweep shimmer arm; it stays driver-local (the union
-    // quick_water documents it as the gen driver's).
-    liquid_interactions_cleanup(world);
+    // quick_water documents it as the gen driver's). The C# call is gated on
+    // `WorldGen.generatingWorld && !Main.skyblockWorld` (`Liquid.cs:144`);
+    // this driver only runs as a generation pass (the `Settle Liquids` step
+    // and tests), so `generatingWorld` is inherently up here and the skyblock
+    // half is the one that can differ — a skyblock world keeps its 56/659
+    // merge blocks (vanilla never runs the strip there).
+    if !world.seeds.contains(crate::seeds::SeedFlags::SKYBLOCK) {
+        liquid_interactions_cleanup(world);
+    }
 
     // --- the settle loop (`WorldGen.cs:16158-16206`) -----------------------
     // The union engine owns `WaterCheck` re-registration, `quickSettle` up,

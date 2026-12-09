@@ -320,11 +320,14 @@ impl LanguageManager {
             .map(String::as_str)
     }
 
-    /// `LanguageManager.ProcessCopyCommandsInTexts`: expands `{$(Category.Key)}` until
-    /// the text stops changing (the original caps this at 100 iterations).
+    /// `LanguageManager.ProcessCopyCommandsInTexts` (`LanguageManager.cs:157-182`):
+    /// expands `{$(Category.Key)}` until the text stops changing; the original caps
+    /// this at 100 iterations and `Invariant.Assert`s that it stabilised.
     fn process_copy_commands_in_texts(&mut self) {
+        let english = self.active_culture == Some(GameCulture::DEFAULT);
         let keys: Vec<String> = self.localized_texts.keys().cloned().collect();
         for key in keys {
+            let mut stabilised = false;
             for _ in 0..100 {
                 let current = self
                     .localized_texts
@@ -333,12 +336,26 @@ impl LanguageManager {
                     .unwrap_or_default();
                 let next = expand_copy_commands(&current, &self.localized_texts);
                 if next == current {
+                    stabilised = true;
                     break;
                 }
                 if let Some(text) = self.localized_texts.get_mut(&key) {
-                    text.set_value(next, false);
+                    // `value.SetValue(text)` (`LanguageManager.cs:178`) records the
+                    // expanded text as the English value while the default culture is
+                    // active (`LocalizedText.cs:60-63`).
+                    text.set_value(next, english);
                 }
             }
+            // `Invariant.Assert(condition, "Replacement loop created when attempts to
+            // parse: {0}", value.UnformattedValue)` (`LanguageManager.cs:180`).
+            debug_assert!(
+                stabilised,
+                "Replacement loop created when attempts to parse: {}",
+                self.localized_texts
+                    .get(&key)
+                    .map(|t| t.unformatted_value())
+                    .unwrap_or_default()
+            );
         }
     }
 
@@ -356,7 +373,12 @@ impl LanguageManager {
     /// original for unknown keys.
     pub fn get_text(&mut self, key: &str) -> &LocalizedText {
         if !self.localized_texts.contains_key(key) {
-            let text = LocalizedText::new(key, key, false);
+            // `new LocalizedText(key, key)` (`LanguageManager.cs:443`): `SetValue`
+            // records the key as the English value only while the default culture is
+            // active (`LocalizedText.cs:47-63`), so `has_value()` is false for a
+            // placeholder created under English.
+            let english = self.active_culture == Some(GameCulture::DEFAULT);
+            let text = LocalizedText::new(key, key, english);
             self.insert_text(key.to_string(), text);
         }
         &self.localized_texts[key]
