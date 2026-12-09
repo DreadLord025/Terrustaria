@@ -158,11 +158,10 @@ pub fn visible_commands(search: &str) -> Vec<usize> {
 }
 
 /// `CanCurrentlyBeUsed` (`UIDebugCommandItem.cs:73-80`): a SinglePlayer-only
-/// command greys out when `Main.netMode != 0`. The port's `is_client` is the
-/// `netMode == 1` arm; a hosted server is `netMode == 2` in the C# but the
-/// port's host plays locally, so only the client grey-out applies.
-pub fn can_currently_be_used(command: &DebugCommand, is_client: bool) -> bool {
-    !((command.requirements & !req::SINGLE_PLAYER) == 0 && is_client)
+/// command greys out whenever `Main.netMode != 0` — on a client and on a
+/// hosted server alike; only `netMode == 0` (single player) shows it.
+pub fn can_currently_be_used(command: &DebugCommand, multiplayer: bool) -> bool {
+    !((command.requirements & !req::SINGLE_PLAYER) == 0 && multiplayer)
 }
 
 /// The `CommandRequirement` flags' `ToString` — the named composites first
@@ -368,7 +367,7 @@ pub fn draw_screen(
     search: &str,
     scroll: f32,
     mouse: Vec2,
-    is_client: bool,
+    multiplayer: bool,
 ) {
     let container = container_rect(screen);
     let panel = panel_rect(&container);
@@ -399,7 +398,14 @@ pub fn draw_screen(
         let Some(&row) = rows.get(first + slot) else { break };
         let rect = row_rect(&list, first + slot);
         let shifted = [rect[0], rect[1] - scroll, rect[2], rect[3]];
-        draw_row(r, lookups, shifted, &COMMANDS[row], in_rect(mouse, shifted), is_client);
+        draw_row(
+            r,
+            lookups,
+            shifted,
+            &COMMANDS[row],
+            in_rect(mouse, shifted),
+            multiplayer,
+        );
     }
     r.pop_clip();
 
@@ -520,7 +526,7 @@ fn draw_row(
     rect: [f32; 4],
     command: &DebugCommand,
     hover: bool,
-    is_client: bool,
+    multiplayer: bool,
 ) {
     if hover {
         panel::draw_panel(r, lookups, lookups.ui_panel_bg, rect, color::tint(ROW_HOVER_BG));
@@ -528,7 +534,7 @@ fn draw_row(
     }
     // `SetPadding(6)` (`:32`) — the inner rect the texts ride.
     let inner = uistate::inner(rect, [6.0; 4]);
-    let usable = can_currently_be_used(command, is_client);
+    let usable = can_currently_be_used(command, multiplayer);
     let (name_color, desc_color) = if usable {
         ([1.0; 4], GOLD)
     } else {
@@ -543,7 +549,7 @@ fn draw_row(
         inner[0] + 12.0,
         inner[1] - 2.0,
         1.1,
-        &[[1.0, 1.0]],
+        &text::BORDER_STRING_SHADOW,
         name_color,
         command.name,
     );
@@ -558,7 +564,7 @@ fn draw_row(
         inner[0] + 208.0,
         desc_y,
         0.8,
-        &[[1.0, 1.0]],
+        &text::BORDER_STRING_SHADOW,
         desc_color,
         command.description,
     );

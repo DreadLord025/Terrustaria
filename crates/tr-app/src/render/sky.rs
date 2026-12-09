@@ -2239,10 +2239,30 @@ pub(crate) fn draw_surface_bg(
     // `Cloud.UpdateCloudParallax` (`Cloud.cs:295-316`, called per draw at
     // `Main.cs:61833`) already shifted it against the camera pan and
     // `Cloud.Update` integrates the wind drift (`Cloud.cs:391`).
-    // `num5 = ProcessCloudAlpha() * Main.atmo` (`Main.cs:59330`): no custom
-    // skies are active in-world, so `ProcessCloudAlpha` clamps 1
-    // (`SkyManager.cs` `ProcessCloudAlpha`) and the factor is `atmo` itself.
-    let global_cloud_alpha = atmo;
+    // `num5 = ProcessCloudAlpha() * Main.atmo` (`Main.cs:59330`):
+    // `ProcessCloudAlpha` multiplies every ACTIVE sky's `GetCloudAlpha()` and
+    // clamps to `[0,1]` (`SkyManager.cs:101-108`). Every ported sky inherits
+    // the base 1 (`CustomSky.cs:21-24`); only the lunar-pillar skies
+    // (`SolarSky.cs:119-121`, the Nebula/Vortex/Stardust twins) and the two
+    // `MoonLordSky`s (`MoonLordSky.cs:71-74`) override it, and the port draws
+    // neither sky. The in-world `MoonLord` sky IS active while
+    // `SceneMetrics.ClosestNPCPosition[398] != Vector2.Zero`
+    // (`SceneState.cs:85`), and its `Activate` pins `_fadeOpacity = 1`
+    // (`MoonLordSky.cs:76-87`; `Update` ramps only the for-player monolith
+    // instance, `:28-42`), so its factor is exactly 0: the vanilla cloud
+    // passes vanish for the whole Moon Lord fight. Mirror that; the pillar
+    // skies' `(1 - fadeOpacity) * 0.3 + 0.7` and the `MonolithMoonLord` fade
+    // stay unported with their draw passes.
+    let moon_lord_cloud_alpha = if metrics
+        .closest_npc_position
+        .get(398)
+        .is_some_and(|p| *p != [0.0, 0.0])
+    {
+        0.0
+    } else {
+        1.0
+    };
+    let global_cloud_alpha = atmo * moon_lord_cloud_alpha;
     // The closer/closest block's own gate (`Main.cs:59354`): `!drunkWorldGen &&
     // flag && screenPosition.Y / 16 <= worldSurface + 10`; each pass then
     // re-checks the tighter `screenPosition.Y < worldSurface * 16 + 16`

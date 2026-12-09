@@ -131,7 +131,12 @@ pub struct ItemPort {
 }
 
 /// `SmartCursorUsageInfo` (`SmartCursorHelper.cs:14-41`): the per-call
-/// inputs every step shares.
+/// inputs every step shares. The C# usage info is a reference type, so two
+/// steps (`Step_Hammers` :1543-1555 and `Step_Pickaxe_MineSolids`
+/// :2359-2381) mutate `mouse` in place and every later step reads the
+/// snapped value; [`smart_cursor_lookup`] clones the lookup once to replay
+/// that leak without changing the caller's input.
+#[derive(Clone)]
 pub struct Lookup {
     /// The held item.
     pub item: ItemPort,
@@ -1424,16 +1429,38 @@ fn can_hit_with_check(
     check: impl Fn(i32, i32) -> bool,
 ) -> bool {
     let (max_x, max_y) = (w.width, w.height);
-    // `:493-518` — the two centre tiles, clamped to the C#'s windows
-    // (columns 1..maxTilesX-1, rows 1..maxTilesY-40).
+    // `:493-527` — the two centre tiles, clamped to the C#'s windows by the
+    // C#'s own sequential `if`s (maxTilesX-1 columns, maxTilesY-40 rows).
+    // `clamp` would panic on a degenerate world (`min > max`); the sequential
+    // form is the C# verbatim and keeps the same edge results.
     let mut num = ((p1.0 + (w1 / 2) as f32) / 16.0) as i32;
     let mut num2 = ((p1.1 + (h1 / 2) as f32) / 16.0) as i32;
     let mut num3 = ((p2.0 + (w2 / 2) as f32) / 16.0) as i32;
     let mut num4 = ((p2.1 + (h2 / 2) as f32) / 16.0) as i32;
-    num = num.clamp(1, max_x - 1);
-    num3 = num3.clamp(1, max_x - 1);
-    num2 = num2.clamp(1, max_y - 40);
-    num4 = num4.clamp(1, max_y - 40);
+    if num <= 1 {
+        num = 1;
+    }
+    if num >= max_x {
+        num = max_x - 1;
+    }
+    if num3 <= 1 {
+        num3 = 1;
+    }
+    if num3 >= max_x {
+        num3 = max_x - 1;
+    }
+    if num2 <= 1 {
+        num2 = 1;
+    }
+    if num2 >= max_y - 40 {
+        num2 = max_y - 40;
+    }
+    if num4 <= 1 {
+        num4 = 1;
+    }
+    if num4 >= max_y - 40 {
+        num4 = max_y - 40;
+    }
     loop {
         // `:523-548` — the Manhattan step: the wider axis advances first,
         // and a full solid tower on both sides of the crossed column blocks.
@@ -2005,6 +2032,44 @@ fn player_center(l: &Lookup) -> (f32, f32) {
         l.player_position.0 + (l.player_width as f32) / 2.0,
         l.player_position.1 + (l.player_height as f32) / 2.0,
     )
+}
+
+/// `SmartCursorHelper.cs:1543-1555` — `Step_Hammers`' in-place axis snap of
+/// the shared `providedInfo.mouse` (the caller checks the step's gate).
+/// The C# usage info is a reference type, so this write is visible to every
+/// later step; [`smart_cursor_lookup`] replays that leak.
+fn hammers_snap_mouse(l: &Lookup) -> (f32, f32) {
+    let center = player_center(l);
+    let (vx, vy) = (l.mouse.0 - center.0, l.mouse.1 - center.1);
+    let mut m = l.mouse;
+    if vx.abs() > vy.abs() * 3.0 {
+        m.1 = center.1;
+    }
+    if vy.abs() > vx.abs() * 3.0 {
+        m.0 = center.0;
+    }
+    m
+}
+
+/// `SmartCursorHelper.cs:2359-2381` — `Step_Pickaxe_MineSolids`' in-place
+/// mouse: the idle-gamepad override straight ahead of the player, then the
+/// same 3× axis snap. The C# usage info is a reference type, so the write
+/// also reaches the steps after it (the `SmartAxeAfterPickaxe` axe pass on a
+/// Picksaw, `:125-128`/`:2681`); [`smart_cursor_lookup`] replays that.
+fn mine_solids_mouse(l: &Lookup) -> (f32, f32) {
+    let center = player_center(l);
+    let mut m = l.mouse;
+    if l.using_gamepad && l.gamepad_idle {
+        m = (center.0 + l.direction as f32 * 1000.0, center.1);
+    }
+    let (dx, dy) = (m.0 - center.0, m.1 - center.1);
+    if dx.abs() > dy.abs() * 3.0 {
+        m.1 = center.1;
+    }
+    if dy.abs() > dx.abs() * 3.0 {
+        m.0 = center.0;
+    }
+    m
 }
 
 /// `Vector2.SafeNormalize` (`Utils.cs:1837-1844`): the unit vector, or the
@@ -2642,29 +2707,14 @@ pub fn step_pickaxe_mine_solids(
     if l.item.pick <= 0 || fx != -1 || fy != -1 {
         return None;
     }
-    // `:2359-2368` — the gamepad override: with the sticks idle the mouse
-    // is re-pointed straight ahead of the player (the direction × 1000 px).
-    let mut mouse = l.mouse;
-    if l.using_gamepad && l.gamepad_idle {
-        mouse = (
-            player_center(l).0 + l.direction as f32 * 1000.0,
-            player_center(l).1,
-        );
-    }
+    // `:2359-2381` — the in-place mouse: the idle-gamepad override straight
+    // ahead of the player, then the 3× axis snap (the shared helper is the
+    // same write [`smart_cursor_lookup`] replays for the later steps).
+    let mouse = mine_solids_mouse(l);
     let center = player_center(l);
-    // `:2370-2381` — the axis snap: an axis beyond 3× the other zeroes its
-    // perpendicular and pins the mouse to the centre's axis.
     let (dx, dy) = (mouse.0 - center.0, mouse.1 - center.1);
-    let mut num = math_sign(dx);
-    let mut num2 = math_sign(dy);
-    if dx.abs() > dy.abs() * 3.0 {
-        num2 = 0;
-        mouse.1 = center.1;
-    }
-    if dy.abs() > dx.abs() * 3.0 {
-        num = 0;
-        mouse.0 = center.0;
-    }
+    let num = math_sign(dx);
+    let num2 = math_sign(dy);
     // `:2383-2384` — the C#'s two decompiler artifacts (`_ =
     // (int)Center.X / 16` — no side effects, dropped).
     let (position, width) = (l.player_position, l.player_width);
@@ -3006,39 +3056,29 @@ fn hit_line_wall(w: &crate::World, x1: i32, y1: i32, x2: i32, y2: i32) -> (i32, 
 /// clear — the caller does that for the port when the step hits.
 pub fn step_hammers(w: &crate::World, l: &Lookup, fx: i32, fy: i32) -> Option<(i32, i32)> {
     let (width, height) = (l.player_width, l.player_height);
-    // `:1546-1555` mutates the shared `providedInfo.mouse`; the wall phase
-    // below votes with that snapped value (`:1707`).
-    let vote_mouse = {
-        let mut m = l.mouse;
-        if l.item.hammer > 0 && fx == -1 && fy == -1 {
-            let center = player_center(l);
-            let (vx, vy) = (l.mouse.0 - center.0, l.mouse.1 - center.1);
-            if vx.abs() > vy.abs() * 3.0 {
-                m.1 = center.1;
-            }
-            if vy.abs() > vx.abs() * 3.0 {
-                m.0 = center.0;
-            }
-        }
-        m
+    // `:1543-1555` mutates the shared `providedInfo.mouse`; the wall phase
+    // below votes with that snapped value (`:1707`) and the chain keeps the
+    // write visible to the later steps.
+    let vote_mouse = if l.item.hammer > 0 && fx == -1 && fy == -1 {
+        hammers_snap_mouse(l)
+    } else {
+        l.mouse
     };
     // `:1539` — the hammer's beam gate.
     if l.item.hammer > 0 && fx == -1 && fy == -1 {
         let center = player_center(l);
-        // `:1541-1556` — the axis snap (the hammer's own copy, the same 3×
-        // rule as the pickaxe's).
+        // `:1541-1555` — the aim signs come from the PRE-snap vector; the
+        // snap itself is [`hammers_snap_mouse`] (already applied).
         let (vector_x, vector_y) = (l.mouse.0 - center.0, l.mouse.1 - center.1);
         let mut num = math_sign(vector_x);
         let mut num2 = math_sign(vector_y);
-        let mut mouse = vote_mouse;
         if vector_x.abs() > vector_y.abs() * 3.0 {
             num2 = 0;
-            mouse.1 = center.1;
         }
         if vector_y.abs() > vector_x.abs() * 3.0 {
             num = 0;
-            mouse.0 = center.0;
         }
+        let mouse = vote_mouse;
         // `:1558-1559` — the C#'s two decompiler artifacts (`_ =
         // (int)Center.X / 16` — no side effects, dropped).
         let position = l.player_position;
@@ -3194,7 +3234,10 @@ pub const SIMPLE_TILE_REACH_LIMIT: i32 = 20;
 /// every step scans. `tile_boost` is the C#'s `TB` (the held item's
 /// `tileBoost` + the builder `blockRange` — neither is ported, so 0
 /// today; `SmartCursorHelper.cs:94-101` adds the blockRange only for the
-/// tile/wall/tileWand-placing items).
+/// tile/wall/tileWand-placing items). `GetTileRegion` itself does not
+/// clamp; the C# call site then `Utils.Clamp`s all four edges to
+/// `[10, maxTiles - 10]` (`SmartCursorHelper.cs:100-103`), so the caller
+/// owns that clamp.
 pub fn reachable_rect(
     pos: (f32, f32),
     width: i32,
@@ -3235,8 +3278,9 @@ pub fn reachable_rect(
 /// The interactable-block gate (`IsHoveringOverAnInteractableTileThatBlocksSmartCursor`,
 /// :193-209) runs at the chain head: an active `DisableSmartCursor` tile (or a
 /// track 314 at normal gravity) on the screen target returns `None` while that
-/// target sits inside the reachable rect. The rect clamps stay the caller's
-/// (the C# clamps in `GetTileRegion`, `TileReachCheckSettings.cs:45-52`).
+/// target sits inside the reachable rect. The screen-target and reach-region
+/// clamps (`:86-87`, `:100-103`) are applied by the caller after building the
+/// rect (`GetTileRegion` itself is unclamped, `TileReachCheckSettings.cs:45-54`).
 ///
 /// Returns the re-pointed tile or `None` (the C# writeback
 /// `Main.SmartCursorX/Y = fX/fY`, :157-162, stands when nothing moved).
@@ -3259,6 +3303,11 @@ pub fn smart_cursor_lookup(
     fy: i32,
     state: &mut ContinuityState,
 ) -> Option<(i32, i32)> {
+    // `SmartCursorUsageInfo` is a reference type in C#: `Step_Hammers` and
+    // `Step_Pickaxe_MineSolids` write `mouse` in place and every later step
+    // reads the snapped value. A local clone replays that leak; the caller's
+    // lookup is never written.
+    let mut l = l.clone();
     // `:66-67` — the continuity-lock reset: the locks survive only while the
     // use button is held, the smart cursor is on and the held item places a
     // platform (`UsingSmartCursorWithContinuity`, :167-175). The C#'s
@@ -3289,44 +3338,67 @@ pub fn smart_cursor_lookup(
     // `SmartAxeAfterPickaxe` off (the default), the axe runs before the
     // force-cursor step.
     if !l.smart_axe_after_pickaxe {
-        if let Some(p) = step_axe(w, l, focus.0, focus.1) {
+        if let Some(p) = step_axe(w, &l, focus.0, focus.1) {
             focus = p;
         }
     }
-    // `:122-124` — force cursor, then the two pickaxe steps.
-    let pickaxe: [fn(&crate::World, &Lookup, i32, i32) -> Option<(i32, i32)>; 3] = [
-        step_force_cursor,
-        step_pickaxe_mine_shinies,
-        step_pickaxe_mine_solids,
-    ];
+    // `:122-123` — force cursor, then the shiny step.
+    let pickaxe: [fn(&crate::World, &Lookup, i32, i32) -> Option<(i32, i32)>; 2] =
+        [step_force_cursor, step_pickaxe_mine_shinies];
     for step in pickaxe {
-        if let Some(p) = step(w, l, focus.0, focus.1) {
+        if let Some(p) = step(w, &l, focus.0, focus.1) {
             focus = p;
         }
+    }
+    // `:124` — `Step_Pickaxe_MineSolids` rewrites the shared
+    // `providedInfo.mouse` (gamepad override + 3× axis snap, :2359-2381)
+    // before it scans; the C# write survives for the rest of the chain, so
+    // the chain's copy takes it now (a Picksaw's axe-after pass reads the
+    // snapped mouse at :2681). The gate is the step's own early-return
+    // condition, which runs before the mutation.
+    if l.item.pick > 0 && focus == (-1, -1) {
+        let snapped = mine_solids_mouse(&l);
+        l.mouse = snapped;
+    }
+    if let Some(p) = step_pickaxe_mine_solids(w, &l, focus.0, focus.1) {
+        focus = p;
     }
     // `:125-128` — the axe step's second call site, directly after the
     // pickaxe steps and before the wrench/hammer family.
     if l.smart_axe_after_pickaxe {
-        if let Some(p) = step_axe(w, l, focus.0, focus.1) {
+        if let Some(p) = step_axe(w, &l, focus.0, focus.1) {
             focus = p;
         }
     }
-    // `:129-133` — the wrench and hammer family in the C# order.
-    let wrenches: [fn(&crate::World, &Lookup, i32, i32) -> Option<(i32, i32)>; 5] = [
-        step_colored_wrenches,
-        step_multicolor_wrench,
-        step_hammers,
-        step_actuation_rod,
-        step_wire_cutter,
-    ];
+    // `:129-130` — the two wrench steps.
+    let wrenches: [fn(&crate::World, &Lookup, i32, i32) -> Option<(i32, i32)>; 2] =
+        [step_colored_wrenches, step_multicolor_wrench];
     for step in wrenches {
-        if let Some(p) = step(w, l, focus.0, focus.1) {
+        if let Some(p) = step(w, &l, focus.0, focus.1) {
+            focus = p;
+        }
+    }
+    // `:131` — `Step_Hammers` rewrites the shared `providedInfo.mouse` the
+    // same way (:1543-1555); the write reaches every later step, so the
+    // chain's copy takes it after the hammer's own gate.
+    if l.item.hammer > 0 && focus == (-1, -1) {
+        let snapped = hammers_snap_mouse(&l);
+        l.mouse = snapped;
+    }
+    if let Some(p) = step_hammers(w, &l, focus.0, focus.1) {
+        focus = p;
+    }
+    // `:132-133` — actuation rod, then wire cutter.
+    let wrenches: [fn(&crate::World, &Lookup, i32, i32) -> Option<(i32, i32)>; 2] =
+        [step_actuation_rod, step_wire_cutter];
+    for step in wrenches {
+        if let Some(p) = step(w, &l, focus.0, focus.1) {
             focus = p;
         }
     }
     // `:134` — the platform step, after the wire cutter; it is the only
     // step that writes the continuity state.
-    if let Some(p) = step_platforms(w, l, focus.0, focus.1, state) {
+    if let Some(p) = step_platforms(w, &l, focus.0, focus.1, state) {
         focus = p;
     }
     // `:135-156` — tracks through the seed/torch/placement steps.
@@ -3354,7 +3426,7 @@ pub fn smart_cursor_lookup(
         step_staff_of_regrowth,
     ];
     for step in steps {
-        if let Some(p) = step(w, l, focus.0, focus.1) {
+        if let Some(p) = step(w, &l, focus.0, focus.1) {
             focus = p;
         }
     }

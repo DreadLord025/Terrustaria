@@ -371,8 +371,11 @@ fn tree_marker_light(
 }
 
 /// `TileDrawing.DrawTrees`: canopy and branch sprites anchored to the transparent
-/// marker tiles of a tree. The pass scans a slightly larger rect than the tile loop
-/// because an 80x80 canopy sticks out above and beside its anchor. The sway is
+/// marker tiles of a tree. `DrawTrees` walks only `_specialPositions[Tree]`, which
+/// `CacheSpecialDraws_Part1` fills for the cells the `Draw` loop visits
+/// (`TileDrawing.cs:504-506`, `:4260-4283`), so the scan rect is exactly the
+/// draw-loop rect passed in — an 80x80 canopy's overhang is the renderer's
+/// business, not an extra scan band. The sway is
 /// `GetWindCycle(x, y, _treeWindCounter)` (`TileDrawing.cs:8137-8245`), skipped
 /// when the marker tile sits in front of a wall (`flag`, line 8073), and every
 /// top/branch rolls for an ambient leaf (`EmitTreeLeaves`).
@@ -407,10 +410,13 @@ pub(crate) fn draw_tree_foliage(
     if emit_effects {
         tree_lights.clear();
     }
-    let fx0 = (x0 - 4).max(0);
-    let fx1 = (x1 + 4).min(world.width - 1);
-    let fy0 = (y0 - 5).max(0);
-    let fy1 = (y1 + 1).min(world.height - 1);
+    // `x0..=x1` / `y0..=y1` is the `Draw` loop's padded rect (already
+    // `GetScreenDrawArea` + draw-loop padding); the C# marker set is registered
+    // over exactly that domain, so no further widening (B3/F3).
+    let fx0 = x0.max(0);
+    let fx1 = x1.min(world.width - 1);
+    let fy0 = y0.max(0);
+    let fy1 = y1.min(world.height - 1);
     let mut quads = 0;
     for ty in fy0..=fy1 {
         for tx in fx0..=fx1 {
@@ -755,12 +761,13 @@ fn emit_tree_leaves(
     }
 }
 
-/// `WorldGen.GetCommonTreeFoliageData`'s downward walk
-/// (`WorldGen.cs:62882-63025`): the first non-tree tile in the column.
+/// `WorldGen.GetCommonTreeFoliageData`'s downward walk (`WorldGen.cs:62898-63022`):
+/// the first tile whose kind is one of the ten ground families; every other cell
+/// (trunk, herb, torch, foreign block) keeps the walk going.
 fn ground_tile(world: &World, x: i32, y: i32) -> Option<u16> {
     for dy in 0..100 {
         let t = world.tile(x, y + dy)?;
-        if t.active() && !tree::is_tree(t.kind) {
+        if t.active() && tree::is_common_ground(t.kind) {
             return Some(t.kind);
         }
     }

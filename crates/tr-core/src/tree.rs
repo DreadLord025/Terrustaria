@@ -308,11 +308,11 @@ pub struct Foliage {
 }
 
 impl Foliage {
-    /// Chooses the texture set from the ground tile the tree grows on. The original
-    /// also randomises forest styles per world region (`TreeTops.GetTreeStyle`); our
-    /// generated world uses style 0, so loaded forest trees do too. World-dependent
-    /// variants (jungle surface/underground, snow, hallow) are layered on top by
-    /// [`Foliage::for_ground_at`].
+    /// Chooses the kind-only texture set from the ground tile the tree grows on.
+    /// The world-dependent overrides — the forest region styles
+    /// (`TreeTops.GetTreeStyle(0..3)`), the jungle surface/underground split, the
+    /// snow variants and the hallow style — are layered on top by
+    /// [`Foliage::for_ground_at`]; this table's forest default is style 0.
     pub fn for_ground(kind: u16, ground_kind: u16, frame_y: i16) -> Option<Self> {
         let frame = tree_frame(frame_y);
         match TreeVariant::of(kind) {
@@ -391,16 +391,20 @@ impl Foliage {
 
     /// `WorldGen.GetCommonTreeFoliageData` (`WorldGen.cs:62882-63025`): the
     /// world-dependent overrides on top of [`Foliage::for_ground`]'s kind table —
-    /// the jungle surface/underground split (`TreeTops.GetTreeStyle(5)` at
-    /// `:62934-62943`), the snow `TreeTops.GetTreeStyle(6)` variants
-    /// (`:62945-62978`) and the hallow `GetHollowTreeFoliageStyle` style/frame
-    /// (`:62979-63020`). `marker_x` is the canopy/branch marker column (the C#
-    /// `i` of the `i % 3` / `i % 6` / `i % 10` bumps) and `ground_y` the walked
-    /// ground row (`floorY`, for the jungle `floorY > Main.worldSurface` test).
+    /// the forest region styles (`TreeTops.GetTreeStyle(0..3)` at
+    /// `:62900-62918`), the jungle surface/underground split
+    /// (`TreeTops.GetTreeStyle(5)` at `:62934-62943`), the snow
+    /// `TreeTops.GetTreeStyle(6)` variants (`:62945-62978`) and the hallow
+    /// `GetHollowTreeFoliageStyle` style/frame (`:62979-63020`). `marker_x` is
+    /// the canopy/branch marker column (the C# `i` of the `i % 3` / `i % 6` /
+    /// `i % 10` bumps), `trunk_x` the trunk column the C# `num = i + xoffset`
+    /// uses for the forest region pick, and `ground_y` the walked ground row
+    /// (`floorY`, for the jungle `floorY > Main.worldSurface` test).
     /// The gem/vanity/ash tables have no world-dependent arm.
     pub fn for_ground_at(
         world: &World,
         marker_x: i32,
+        trunk_x: i32,
         ground_y: i32,
         kind: u16,
         ground_kind: u16,
@@ -414,6 +418,26 @@ impl Foliage {
             return Some(f);
         }
         match ground_kind {
+            // `:62900-62918` — forest: the trunk column picks one of the four
+            // `TreeTops` regions (`Main.treeX[0..2]`); the style value 0 stays
+            // sheet 0, 5 is sheet 10, every other value is `5 + style`.
+            2 | 477 => {
+                let region = if trunk_x <= world.tree_x[0] {
+                    0
+                } else if trunk_x <= world.tree_x[1] {
+                    1
+                } else if trunk_x > world.tree_x[2] {
+                    3
+                } else {
+                    2
+                };
+                let num4 = world.tree_tops[region] as i32;
+                f.style = match num4 {
+                    0 => 0,
+                    5 => 10,
+                    _ => (5 + num4) as usize,
+                };
+            }
             // `:62930-62944` — jungle: surface style 2 (114 px), style 11 when
             // `TreeTops(5) == 1`, and style 13 (116 px) underground (last wins).
             60 => {
@@ -506,7 +530,7 @@ pub fn foliage_at(
                 _ => variant.ground_valid(t.kind as i32),
             };
             if t.active() && ground_ok {
-                return Foliage::for_ground_at(world, x, y + dy, kind, t.kind, frame_y);
+                return Foliage::for_ground_at(world, x, tx, y + dy, kind, t.kind, frame_y);
             }
         }
         return None;
@@ -518,16 +542,22 @@ pub fn foliage_at(
         // `GetCommonTreeFoliageData` switches on the cell's type and only the
         // ten ground families return true (`WorldGen.cs:62898-62922`); anything
         // else (a herb, a torch, a foreign trunk) falls through to the next cell.
-        let ground = matches!(
-            t.kind,
-            2 | 477 | 23 | 661 | 70 | 199 | 662 | 60 | 147 | 109 | 492
-        );
-        if t.active() && ground {
-            return Foliage::for_ground_at(world, x, y + dy, kind, t.kind, frame_y);
+        if t.active() && is_common_ground(t.kind) {
+            return Foliage::for_ground_at(world, x, tx, y + dy, kind, t.kind, frame_y);
         }
     }
     // `return false` (`WorldGen.cs:63024`): no ground within 100 cells, no canopy.
     None
+}
+
+/// `GetCommonTreeFoliageData`'s ground switch (`WorldGen.cs:62898-62922`):
+/// only these kinds end the downward walk; every other cell falls through.
+#[inline]
+pub fn is_common_ground(kind: u16) -> bool {
+    matches!(
+        kind,
+        2 | 477 | 23 | 661 | 70 | 199 | 662 | 60 | 147 | 109 | 492
+    )
 }
 
 /// Biome section of the trunk sheet (`Tiles_5.png`), the `GetTileDrawData`

@@ -8,9 +8,10 @@
 //! when the stack is positive — by `(i32 type, u8 prefix)`.
 //!
 //! The file is untrusted input: nothing here pre-allocates from a hostile
-//! count, a record count above [`MAX_CHESTS`] or a `maxItems` outside
-//! `0..=AbsoluteMaxItems…` is refused rather than trusted, and every arm
-//! mirrors a C# branch so a crafted stream cannot desynchronise the cursor.
+//! count, a record count above [`MAX_CHESTS`] or a negative `maxItems` is
+//! refused rather than trusted (a negative chest count reads as zero chests,
+//! as the C# loop does), and every arm mirrors a C# branch so a crafted
+//! stream cannot desynchronise the cursor.
 
 use super::{SectionData, SectionPayload};
 use crate::binio::{Reader, Writer};
@@ -18,9 +19,10 @@ use crate::binio::{Reader, Writer};
 /// `Chest.DefaultMaxItems` (`Chest.cs:64`): the per-chest slot count a chest
 /// carries until the file says otherwise.
 pub const DEFAULT_MAX_ITEMS: i32 = 40;
-/// `Chest.AbsoluteMaxItemsWeCanEverReachInAChestForNow` (`Chest.cs:69`): the
-/// vanilla ceiling on a `Resize` (`Chest.cs:118-130`) — the port refuses a
-/// file that asks for more (the C# would `Array.Resize` a hostile size).
+/// `Chest.AbsoluteMaxItemsWeCanEverReachInAChestForNow` (`Chest.cs:66`): the
+/// vanilla ceiling on a `Resize` (`Chest.cs:118-130`). The reader accepts any
+/// non-negative `maxItems` (the C# `Array.Resize` only refuses a negative
+/// size); this is simply the size vanilla itself never exceeds.
 pub const ABSOLUTE_MAX_ITEMS: i32 = 200;
 /// `Main.maxChests` (`Main.cs:1033`) — the array `SaveChests`/`LoadChests`
 /// index; a file claiming more chests than slots is not a vanilla file
@@ -65,8 +67,12 @@ pub fn payload(value: Vec<WldChest>) -> SectionPayload {
 /// and live in `crate::chest` — see `chest::from_wld` / `fix_dresser_chests`.
 pub fn read(r: &mut Reader, version: i32) -> Option<Vec<WldChest>> {
     let count = r.i16()?;
-    if !(0..=MAX_CHESTS).contains(&count) {
-        return None; // `Main.chest[i]` has 8000 slots (`LoadChests:2734`)
+    // `Main.chest[i]` has 8000 slots (`LoadChests:2734`), so a larger count
+    // indexes out of the array. A negative count is *not* refused: the C#
+    // `for (i = 0; i < num; i++)` (`:2732`) runs zero iterations and the tail
+    // removal (`:2797-2800`) leaves the chest table empty.
+    if count > MAX_CHESTS {
+        return None;
     }
     // Pre-294 files carry the shared slot count before the loop
     // (`LoadChests:2726-2729`); every later file's per-chest count replaces it
@@ -97,9 +103,9 @@ fn read_chest(r: &mut Reader, version: i32, shared: &mut i32) -> Option<WldChest
     // (`Chest.cs:107-109`) and the shared count alone drives the read below.
     let max_items = if version >= 294 {
         let n = r.i32()?;
-        // The vanilla ceiling on a `Resize` (`Chest.cs:69`), refused rather
-        // than trusted.
-        if !(0..=ABSOLUTE_MAX_ITEMS).contains(&n) {
+        // `Chest.Resize(n)` (`Chest.cs:118-130`) accepts any non-negative size
+        // (`Array.Resize`); only a negative size is impossible.
+        if n < 0 {
             return None;
         }
         // `num2 = num3` (`LoadChests:2741`): the split below then works off the
@@ -117,7 +123,11 @@ fn read_chest(r: &mut Reader, version: i32, shared: &mut i32) -> Option<WldChest
     } else {
         (max_items, *shared - max_items)
     };
-    let mut slots: Vec<WldChestSlot> = Vec::with_capacity(read_n as usize);
+    // A foreign `maxItems` may exceed the vanilla ceiling, so cap the
+    // pre-allocation at the default and let the loop grow only for records
+    // the stream actually carries.
+    let mut slots: Vec<WldChestSlot> =
+        Vec::with_capacity(read_n.clamp(0, DEFAULT_MAX_ITEMS) as usize);
     for _ in 0..read_n {
         slots.push(read_slot(r)?);
     }

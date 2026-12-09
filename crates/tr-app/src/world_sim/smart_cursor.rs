@@ -14,8 +14,9 @@ use tr_core::smart_cursor::{self, Lookup};
 
 /// The smart cursor's gate — the vanilla runtime state
 /// (`Main.SmartCursorIsUsed` → `Main.SmartCursorWanted_Mouse`,
-/// `Main.cs:2011`/`:2889`): the press-edge flag flipped by the left-Shift
-/// toggle (`Player.TryToToggleSmartCursor`, `Player.cs:28814-28820`), with
+/// `Main.cs:2011`/`:2889`): the press-edge flag flipped by the
+/// left-Control toggle — `Main.cSmart` (`Main.cs:67175`),
+/// `Player.TryToToggleSmartCursor` (`Player.cs:28814-28820`) — with
 /// the `TR_SMARTCURSOR=0` pin as the debug kill switch.
 ///
 /// The persisted `settings.smart_cursor_toggle` is the toggle-mode flag
@@ -59,6 +60,22 @@ fn item_port(app: &App) -> smart_cursor::ItemPort {
 fn tile_boost(app: &App) -> i32 {
     let _ = app; // tileBoost/blockRange unported — 0 either way
     0
+}
+
+/// `Utils.Clamp(value, 10, maxTiles - 10)` (`Utils.cs:223-231`, the
+/// `SmartCursorHelper.cs:86-87`/`:100-103` tile clamps): the C# generic
+/// clamp tests the max first and the min second, so a degenerate world
+/// (max < min) keeps the max instead of panicking. The port's worlds are
+/// always larger, but the order is reproduced exactly.
+fn clamp_tile(v: i32, max_tiles: i32) -> i32 {
+    let max = max_tiles - 10;
+    if v > max {
+        max
+    } else if v < 10 {
+        10
+    } else {
+        v
+    }
 }
 
 /// The render zoom the world is actually drawn at — `Main.GameViewMatrix.
@@ -136,6 +153,12 @@ pub(crate) fn repoint(app: &mut App, tx: i32, ty: i32, mouse: (f32, f32)) -> Opt
             (mouse.1 / tr_core::TILE_PX).floor() as i32,
         )
     };
+    // `SmartCursorHelper.cs:86-87` — the screen target is `Utils.Clamp`ed to
+    // the 10-tile world margin before any step or the block gate reads it.
+    let (tx, ty) = (
+        clamp_tile(tx, app.world.width),
+        clamp_tile(ty, app.world.height),
+    );
     let Some(player) = app.player.as_ref() else {
         return None;
     };
@@ -144,6 +167,13 @@ pub(crate) fn repoint(app: &mut App, tx: i32, ty: i32, mouse: (f32, f32)) -> Opt
         crate::player::WIDTH as i32,
         player.height as i32,
         tile_boost(app),
+    );
+    // `:100-103` — the four reachable-rect edges get the same clamp.
+    let (start_x, start_y, end_x, end_y) = (
+        clamp_tile(start_x, app.world.width),
+        clamp_tile(start_y, app.world.height),
+        clamp_tile(end_x, app.world.width),
+        clamp_tile(end_y, app.world.height),
     );
     // `SmartCursorHelper.cs:106-116` — the `_grappleTargets` fill: the
     // player's grappling projectiles' centers over 16. The hooks live in the

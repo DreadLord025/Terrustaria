@@ -46,11 +46,11 @@ pub struct SceneMetrics {
     pub graveyard_tile_count: i32,
     /// `metrics.DesertSandTileCount` (`SceneMetrics.cs:658`).
     pub desert_sand_tile_count: i32,
-    /// `metrics.JungleTileCount` (`SceneMetrics.cs:610-612`, non-remix branch).
+    /// `metrics.JungleTileCount` (`SceneMetrics.cs:598-609`, both branches).
     pub jungle_tile_count: i32,
-    /// `metrics.EvilTileCount` (`SceneMetrics.cs:613`, non-remix branch).
+    /// `metrics.EvilTileCount` (`SceneMetrics.cs:598-609`, both branches).
     pub evil_tile_count: i32,
-    /// `metrics.BloodTileCount` (`SceneMetrics.cs:614`, non-remix branch).
+    /// `metrics.BloodTileCount` (`SceneMetrics.cs:598-609`, both branches).
     pub blood_tile_count: i32,
     /// `metrics.HoneyBlockCount` (`SceneMetrics.cs:595`: `_tileCounts[229]`).
     pub honey_block_count: i32,
@@ -69,6 +69,15 @@ pub struct SceneMetrics {
     /// carries the world flag here so `calculate_zones` reads it.
     /// (g67 `f8c4b659` fold, research/134 R5.)
     pub skyblock_low_tiles: bool,
+    /// `Main.remixWorld` (`WorldGen.cs:11121`, the remix seed option) copied
+    /// in by the scan driver. Selects the `AggregateTileCounts` id-set branch
+    /// (`SceneMetrics.cs:598-608`) and the `IsSurfaceForAtmospherics` remix
+    /// arm plus the remix/`ZoneDungeon` override (`:693-697`).
+    pub remix_world: bool,
+    /// `Main.infectedSeed` (`WorldGen.cs:559-562`, the `worldIsInfected`
+    /// secret seed) copied in by the scan driver. Triples the sunflower
+    /// suppression from `-10` to `-30` (`SceneMetrics.cs:581-585`).
+    pub infected_seed: bool,
     /// `metrics.ZoneSnow` (`SceneMetrics.cs:675`).
     pub zone_snow: bool,
     /// `metrics.ZoneDesert` (`SceneMetrics.cs:676`).
@@ -273,6 +282,9 @@ pub struct Auras {
     pub star_in_bottle: bool,
     pub sunflower: bool,
     pub cat_bast: bool,
+    /// `Player.SceneMetrics.ZoneShadowCandle` -> `AddBuff(350, 2)`
+    /// (`Player.cs:25528-25531`): the Shadow Candle indicator buff, granted
+    /// when a Shadow Candle is either placed or held (`SceneMetrics.cs:759`).
     pub shadow_candle: bool,
     /// `Player.SceneMetrics.ZoneWaterCandle` -> `AddBuff(86, 2)`
     /// (`Player.cs:25520-25523`, F5-A4): the Water Candle indicator buff.
@@ -518,6 +530,8 @@ impl SceneMetrics {
             zone_rain: false,
             deerclops_near: false,
             skyblock_low_tiles: false,
+            remix_world: false,
+            infected_seed: false,
             zone_snow: false,
             zone_desert: false,
             zone_sandstorm: false,
@@ -592,7 +606,7 @@ impl SceneMetrics {
             star_in_bottle: self.has_star_in_bottle,
             sunflower: self.has_sunflower,
             cat_bast: self.has_cat_bast,
-            shadow_candle: self.shadow_candle_count > 0,
+            shadow_candle: self.zone_shadow_candle,
             water_candle: self.zone_water_candle,
             peace_candle: self.zone_peace_candle,
             // `Player.cs:25556`: `!this.behindBackWall && this.ZoneSandstorm`
@@ -682,12 +696,13 @@ impl SceneMetrics {
 
     /// `SceneMetrics.AggregateTileCounts` (`SceneMetrics.cs:573-660`).
     /// The `HasGardenGnome` marker landed with W4-e26 (the luck input); the
-    /// `infectedSeed ×3` sunflower scaling (`:576-579`) and the remixWorld
-    /// count branch (`:604-609`) belong to seeds the port does not generate.
+    /// `infectedSeed ×3` sunflower scaling (`:581-585`) and the remixWorld
+    /// id-set branch (`:598-608`) read the driver-copied world flags.
     pub fn aggregate_tile_counts(&mut self) {
-        // `num = -10` (`:575`): each sunflower counts as −10 evil/blood tiles
-        // (vanilla's sunflower suppression). `infectedSeed` would scale it ×3.
-        let sunflower_term: i32 = self.count(27) * -10;
+        // `num = -10` (`:581`), tripled to `-30` on the infection seed
+        // (`:582-585`): each sunflower counts as −10 evil/blood tiles
+        // (vanilla's sunflower suppression).
+        let sunflower_term: i32 = self.count(27) * if self.infected_seed { -30 } else { -10 };
         // `SceneMetrics.cs:589`:
         self.holy_tile_count = self.count(109)
             + self.count(492)
@@ -706,33 +721,62 @@ impl SceneMetrics {
             + self.count(164)
             + self.count(163)
             + self.count(200);
-        // `SceneMetrics.cs:610-614`, non-remix branch (`:616-619`):
-        self.jungle_tile_count = self.count(60)
-            + self.count(61)
-            + self.count(62)
-            + self.count(74)
-            + self.count(226)
-            + self.count(225);
-        self.evil_tile_count = self.count(23)
-            + self.count(661)
-            + self.count(24)
-            + self.count(25)
-            + self.count(32)
-            + self.count(112)
-            + self.count(163)
-            + self.count(400)
-            + self.count(398)
-            + sunflower_term;
-        self.blood_tile_count = self.count(199)
-            + self.count(662)
-            + self.count(201)
-            + self.count(203)
-            + self.count(200)
-            + self.count(401)
-            + self.count(399)
-            + self.count(234)
-            + self.count(352)
-            + sunflower_term;
+        // `SceneMetrics.cs:598-608`: the remix branch drops 226 from the
+        // jungle set and adds the remix-only 474 (evil) / 195 (blood) tiles;
+        // the non-remix branch keeps 226.
+        if self.remix_world {
+            self.jungle_tile_count =
+                self.count(60) + self.count(61) + self.count(62) + self.count(74) + self.count(225);
+            self.evil_tile_count = self.count(23)
+                + self.count(661)
+                + self.count(24)
+                + self.count(25)
+                + self.count(32)
+                + self.count(112)
+                + self.count(163)
+                + self.count(400)
+                + self.count(398)
+                + sunflower_term
+                + self.count(474);
+            self.blood_tile_count = self.count(199)
+                + self.count(662)
+                + self.count(201)
+                + self.count(203)
+                + self.count(200)
+                + self.count(401)
+                + self.count(399)
+                + self.count(234)
+                + self.count(352)
+                + sunflower_term
+                + self.count(195);
+        } else {
+            self.jungle_tile_count = self.count(60)
+                + self.count(61)
+                + self.count(62)
+                + self.count(74)
+                + self.count(226)
+                + self.count(225);
+            self.evil_tile_count = self.count(23)
+                + self.count(661)
+                + self.count(24)
+                + self.count(25)
+                + self.count(32)
+                + self.count(112)
+                + self.count(163)
+                + self.count(400)
+                + self.count(398)
+                + sunflower_term;
+            self.blood_tile_count = self.count(199)
+                + self.count(662)
+                + self.count(201)
+                + self.count(203)
+                + self.count(200)
+                + self.count(401)
+                + self.count(399)
+                + self.count(234)
+                + self.count(352)
+                + sunflower_term;
+        }
         // `SceneMetrics.cs:610`: the glowing-mushroom block set.
         self.mushroom_tile_count =
             self.count(70) + self.count(71) + self.count(72) + self.count(528);
@@ -919,7 +963,8 @@ impl SceneMetrics {
     /// (`ZoneOverworldHeight`, …) derive straight from `tile_center` in the
     /// phase-3 driver. The `drunkWorld` dungeon override (`:683-685`) is applied
     /// by the scan driver before this call (`scene_scan::scan_scene_full`); the
-    /// remix atmospherics override (`:699-701`) is not ported.
+    /// remix atmospherics arm and the remix/`ZoneDungeon` override
+    /// (`:693-697`) read the driver-copied [`Self::remix_world`].
     pub fn calculate_zones(
         &mut self,
         world_surface: f64,
@@ -969,8 +1014,22 @@ impl SceneMetrics {
             self.tile_center.1,
         );
         // `SceneMetrics.cs:693` via `WorldGen.IsSurfaceForAtmospherics`
-        // (`WorldGen.cs:10976-10985`; the remix branch is not ported):
-        self.surface_atmospherics = self.tile_center.1 as f64 <= world_surface;
+        // (`WorldGen.cs:10976-10987`): the classic arm is the surface band;
+        // the remix arm is the rock layer down to `maxTilesY - 350`.
+        self.surface_atmospherics = if self.remix_world {
+            if (self.tile_center.1 as f64) > rock_layer {
+                self.tile_center.1 < max_tiles_y - 350
+            } else {
+                false
+            }
+        } else {
+            self.tile_center.1 as f64 <= world_surface
+        };
+        // `SceneMetrics.cs:694-697`: on a remix world the dungeon never counts
+        // as surface for atmospherics (no rain/snow there).
+        if self.remix_world && self.zone_dungeon {
+            self.surface_atmospherics = false;
+        }
         // `SceneMetrics.cs:698-703` (the 1.4.5.8 lines; the earlier
         // :701/:703/:704-707 citations were the pre-fold numbering):
         // `ZoneRain = raining && SurfaceAtmospherics`,
@@ -1029,14 +1088,16 @@ impl SceneMetrics {
         self.zone_marble = wall == 183 || wall == 178; // `:696`
         self.zone_hive = wall == 108 || wall == 86; // `:697`
         self.zone_gem_cave = (48..=53).contains(&wall); // `:698`
+
         // `:699`: the desert zone + under the surface + a sandstone wall
-        // (the conversion sets + 223) + no house wall.
+        // (the conversion sets + 223) + no house wall (`Main.wallHouse`,
+        // the FULL 279-id table in `crate::edit::wall_house`).
         self.zone_underground_desert = self.zone_desert
             && self.below_surface
             && (SANDSTONE_WALLS.contains(&wall)
                 || HARDENED_SAND_WALLS.contains(&wall)
                 || wall == 223)
-            && !HOUSE_WALLS.contains(&wall);
+            && !crate::edit::wall_house(wall);
     }
 
     /// `CalculateZones`' dual-dungeons tail (`SceneMetrics.cs:709-724`): on a
@@ -1078,12 +1139,13 @@ impl SceneMetrics {
         self.zone_jungle = flags.zone_jungle;
         self.zone_hallow = flags.zone_hallow;
         self.zone_lihzhard_temple = flags.zone_lihzhard_temple;
-        // `:723`: the desert wall triple gate + no house wall.
+        // `:723`: the desert wall triple gate + no house wall (the FULL
+        // `Main.wallHouse` table via `crate::edit::wall_house`).
         self.zone_underground_desert = flags.zone_underground_desert
             && (SANDSTONE_WALLS.contains(&wall)
                 || HARDENED_SAND_WALLS.contains(&wall)
                 || wall == 223)
-            && !HOUSE_WALLS.contains(&wall);
+            && !crate::edit::wall_house(wall);
     }
 }
 
@@ -1255,12 +1317,10 @@ const TEMPLE_BRICK_WALL: u16 = 87;
 /// `CreateBoolSet(64, 204, 205, 206, 207, 15)`.
 const DUAL_DUNGEONS_JUNGLE_WALLS: [u16; 6] = [64, 204, 205, 206, 207, 15];
 
-/// `Main.wallHouse` (`Main.cs:9741-9782`): the house walls — the
-/// underground-desert zone refuses them.
-const HOUSE_WALLS: [u16; 30] = [
-    60, 224, 225, 226, 227, 231, 323, 324, 325, 326, 327, 328, 329, 330, 331,
-    332, 333, 334, 335, 336, 337, 338, 339, 340, 341, 342, 343, 344, 345, 346,
-];
+// `Main.wallHouse` is the FULL 279-id table; it lives in one place,
+// [`crate::edit::wall_house`], and the underground-desert zone (here and in
+// the dual-dungeons rescan) refuses those walls through it. `Main.cs:9741-9789`
+// + `:10353-10577`.
 
 /// `WallID.Sets.Conversion.Sandstone` (`WallID.cs:42`).
 const SANDSTONE_WALLS: [u16; 8] = [187, 220, 222, 221, 275, 308, 310, 309];

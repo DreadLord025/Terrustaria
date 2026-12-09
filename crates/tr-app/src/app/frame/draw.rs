@@ -5130,7 +5130,7 @@ impl App {
                     // treatment — the state draws over whatever the frame
                     // rendered (`IngameFancyUI.OpenUIState`).
                     if self.debug_commands_open {
-                        let is_client = matches!(self.net, crate::app::NetRole::Client(_));
+                        let multiplayer = !matches!(self.net, crate::app::NetRole::Off);
                         ui::debug_commands::draw_screen(
                             renderer,
                             lookups,
@@ -5138,7 +5138,7 @@ impl App {
                             &self.debug_commands_search,
                             self.debug_commands_scroll,
                             ui_mouse,
-                            is_client,
+                            multiplayer,
                         );
                     }
                     // `UIDebugLoadoutsList` (W4-d85 row 8) — the twin overlay.

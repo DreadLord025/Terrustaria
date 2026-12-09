@@ -425,6 +425,10 @@ pub struct ManageControlsState {
     /// sound-12 edge (`UIManageControls.cs:924-929`; the C# event fires on the
     /// false→true transition).
     pub back_was_hover: bool,
+    /// `UIScrollbar._isHoveringOverHandle` (`UIScrollbar.cs:15`, refreshed by
+    /// `DrawSelf` `:113-120`): the truncated-pointer handle hover latch.
+    /// `Cell` because `draw_screen` reads and writes it through `&self`.
+    pub scroll_hover: std::cell::Cell<bool>,
     /// `SnapButtonClick`/`RadialButtonClick`'s `SoundEngine.PlaySound(12)`
     /// (`UIManageControls.cs:744`/`:780`): `click_screen` records the cue, the
     /// host drains it through [`Self::take_click_cue`].
@@ -466,6 +470,7 @@ impl ManageControlsState {
             scroll_drag: None,
             slider_lock: None,
             back_was_hover: false,
+            scroll_hover: std::cell::Cell::new(false),
             click_cue: false,
             last_bound: None,
             kb_tabs_hovered: std::cell::Cell::new(false),
@@ -1263,7 +1268,10 @@ pub fn layout(screen: Vec2, state: &ManageControlsState) -> ControlsLayout {
     ];
     // `UITextPanel` title: HAlign 0.5, `Left.Set(-10f)` (`:251`), Top -45,
     // Padding 15 (`:248-254`); the plate's min size is the large-font text
-    // (`UITextPanel.cs:132-134`).
+    // (`UITextPanel.cs:132-134`). The C# sets no `Width` (`:248-254`), so
+    // `Recalculate` clamps the width up to `MinWidth` (`UIElement.cs:315`); the
+    // 220 here is only the HAlign centre anchor and the drawn plate uses the
+    // measured minimum (`draw_screen`, F11).
     let title_h = 32.0 * 0.7 + 30.0;
     let title_w = 220.0;
     let title = [
@@ -1668,13 +1676,20 @@ pub fn draw_screen(
         border: [0, 0, 0, 255],
     };
     let title = crate::lang::text("UI.Keybindings");
-    // `UITextPanel.SetText` (`UITextPanel.cs:132-134`): `MinWidth =
-    // MeasureString * _textScale + PaddingLeft + PaddingRight` — the plate
-    // grows to the localized title instead of clipping at the old fixed 220.
     let title_text_w = crate::ui::text::death_font_width(lookups, &title).unwrap_or(120.0);
-    let grown = uistate::text_panel_rect(&title_style, title_text_w, l.title);
-    // `HAlign = 0.5f` (`UIManageControls.cs:249`): the grown plate stays
-    // centred on the container.
+    // `UITextPanel.SetText` (`UITextPanel.cs:132-134`): `MinWidth =
+    // MeasureString * _textScale + PaddingLeft + PaddingRight`. The C# title
+    // panel sets no `Width` (`UIManageControls.cs:248-254`), so the layout
+    // clamps 0 up to `MinWidth` (`UIElement.cs:315`) — pass a zero width hint so
+    // the plate is exactly the measured title + 30, with no 220 px floor (F11).
+    let grown = uistate::text_panel_rect(
+        &title_style,
+        title_text_w,
+        [l.title[0], l.title[1], 0.0, l.title[3]],
+    );
+    // `HAlign = 0.5f` + `Left.Set(-10f)` (`UIManageControls.cs:249-251`): the
+    // grown plate is centred on the layout anchor, which is itself the container
+    // centre shifted 10 px left by `Left`.
     let title_rect = [
         l.title[0] + (l.title[2] - grown[2]) * 0.5,
         grown[1],
@@ -1834,6 +1849,26 @@ pub fn draw_screen(
     // height (`UIList.cs:134-135`).
     let view = list_view(l.list).max(1.0);
     let max_view = content.height.max(view);
+    // `UIScrollbar.DrawSelf`'s handle hover update (`UIScrollbar.cs:113-120`):
+    // the truncated-pointer hit-test refreshes `_isHoveringOverHandle`; the
+    // helper also returns the sound-12 false→true edge (see the F9 note in the
+    // report — the cue's drain lives in the host's `ingame_options::update`).
+    let (hovering, _edge) = crate::ui::panel::scrollbar_hover_tick(
+        l.scrollbar,
+        view,
+        max_view,
+        scroll,
+        mouse,
+        state.scroll_hover.get(),
+    );
+    state.scroll_hover.set(hovering);
+    // `UIScrollbar.cs:122`: `Color.White * ((_isDragging ||
+    // _isHoveringOverHandle) ? 1f : 0.85f)`.
+    let handle_alpha = if state.scroll_drag.is_some() || hovering {
+        1.0
+    } else {
+        0.85
+    };
     crate::ui::panel::draw_scrollbar_themed(
         r,
         lookups,
@@ -1845,10 +1880,7 @@ pub fn draw_screen(
         // (`UIScrollbar.cs:29`, `UIManageControls.cs:240-247`).
         false,
         lookups.ui_scrollbar_blue,
-        // `UIScrollbar.cs:122`: the handle alpha is 1.0 only while hovered or
-        // dragged. This window has no scrollbar hover latch (K3-10 tracks the
-        // drag only), so the resting 0.85 applies.
-        0.85,
+        handle_alpha,
     );
 }
 
@@ -2094,27 +2126,34 @@ pub fn click_screen(
     if crate::ui::in_rect(mouse, l.back) {
         return Some(ControlsAction::Back);
     }
-    if crate::ui::in_rect(mouse, l.keyboard) {
+    // `UIElement.GetElementAt` scans children in reverse append order
+    // (`UIElement.cs:324-338`); `_uilist` is appended after the tabs
+    // (`UIManageControls.cs:143-247`) and its inner list answers
+    // `ContainsPoint` true (`UIList.cs:14-19`), so a click inside the list rect
+    // belongs to the list branch — including the 34 px band where the tab
+    // strip overlaps it (F7). The tabs therefore only answer outside the list.
+    let in_list = crate::ui::in_rect(mouse, l.list);
+    if !in_list && crate::ui::in_rect(mouse, l.keyboard) {
         state.click_keyboard_tab();
         return None;
     }
-    if crate::ui::in_rect(mouse, l.gamepad) {
+    if !in_list && crate::ui::in_rect(mouse, l.gamepad) {
         state.click_gamepad_tab();
         return None;
     }
-    if crate::ui::in_rect(mouse, l.gameplay) {
+    if !in_list && crate::ui::in_rect(mouse, l.gameplay) {
         state.click_gameplay_tab();
         return None;
     }
-    if crate::ui::in_rect(mouse, l.menu) {
+    if !in_list && crate::ui::in_rect(mouse, l.menu) {
         state.click_menu_tab();
         return None;
     }
-    if crate::ui::in_rect(mouse, l.glyph) {
+    if !in_list && crate::ui::in_rect(mouse, l.glyph) {
         state.click_glyph_style();
         return None;
     }
-    if crate::ui::in_rect(mouse, l.profile) {
+    if !in_list && crate::ui::in_rect(mouse, l.profile) {
         state.click_profile();
         return None;
     }
@@ -2138,9 +2177,14 @@ pub fn click_screen(
         return None;
     }
     for row in &content.rows {
-        // `UIList` clips its children (`OverflowHidden`, `UIList.cs:59-60`):
-        // a row outside the viewport is not hittable.
-        if row.rect[1] + row.rect[3] <= l.list[1] || row.rect[1] >= l.list[1] + l.list[3] {
+        // `UIElement.GetElementAt` only recurses into `_uilist` when the point is
+        // inside its rect (`UIElement.cs:330`), and `UIList` clips its children
+        // (`OverflowHidden`, `UIList.cs:59-60`): a row outside the viewport is
+        // not hittable.
+        if !in_list
+            || row.rect[1] + row.rect[3] <= l.list[1]
+            || row.rect[1] >= l.list[1] + l.list[3]
+        {
             continue;
         }
         if !crate::ui::in_rect(mouse, row.rect) {

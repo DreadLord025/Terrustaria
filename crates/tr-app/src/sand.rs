@@ -37,12 +37,19 @@ const MAX_SCREEN_W: f32 = 4096.0;
 
 pub struct Sand {
     rng: u64,
+    /// The colour sampler's own generator. `WeightedRandom<Color>` owns a
+    /// private `UnifiedRandom` (`WeightedRandom.cs:17-20`), so vanilla's
+    /// `Get()` draw never advances `Main.rand`; a second splitmix keeps that
+    /// separation (and the module stream's length) while staying
+    /// deterministic.
+    color_rng: u64,
 }
 
 impl Sand {
     pub fn new(seed: u64) -> Self {
         Self {
             rng: (seed ^ 0x2545_F491_4F6C_DD1D).wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1,
+            color_rng: (seed ^ 0xA076_1D64_78BD_642F).wrapping_mul(0xE703_7ED1_A0B4_28DB) | 1,
         }
     }
 
@@ -52,16 +59,24 @@ impl Sand {
         &mut self.rng
     }
 
-    fn next_u64(&mut self) -> u64 {
-        self.rng = self.rng.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.rng;
+    fn next_u64_at(state: &mut u64) -> u64 {
+        *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = *state;
         z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
         z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
         z ^ (z >> 31)
     }
 
+    fn next_u64(&mut self) -> u64 {
+        Self::next_u64_at(&mut self.rng)
+    }
+
+    fn rand01_at(state: &mut u64) -> f32 {
+        (Self::next_u64_at(state) >> 40) as f32 / (1u32 << 24) as f32
+    }
+
     fn rand01(&mut self) -> f32 {
-        (self.next_u64() >> 40) as f32 / (1u32 << 24) as f32
+        Self::rand01_at(&mut self.rng)
     }
 
     /// `Main.rand.Next(max)` — `Next(0)` rolls 0 (XNA), so an empty range
@@ -88,6 +103,11 @@ impl Sand {
         world: &World,
         pool: &mut DustPool,
     ) {
+        // `:142-145`: a paused tick returns before computing anything (and
+        // before any draw).
+        if ctx.game_paused {
+            return;
+        }
         if !show_visuals {
             return;
         }
@@ -96,6 +116,10 @@ impl Sand {
         if desert_sand < 100 {
             return;
         }
+        // `:147`: the tail of the C# gate — `Main.rand.Next(1)` is always 0,
+        // so it never returns, but it still advances the generator
+        // (`UnifiedRandom.cs:134-141`); keep the draw for stream fidelity.
+        self.next_int(1);
         // `:148-153`: the wind carries the sand; dead calm returns.
         let num = wind_speed_current.signum();
         let num2 = wind_speed_current.abs();
@@ -228,7 +252,8 @@ impl Sand {
                 slot.velocity.x = num3 * 5.0 + self.rand01() + num3 * num13 * 20.0;
                 slot.fade_in += num13 * 0.2;
                 // `:229-234`: the severity scaling, the weighted colour (the
-                // implicit `Get()` rolls once), and `dust.scale = 0.9f`
+                // sampler's `Get()` draws from its own generator, not this
+                // stream — `WeightedRandom.cs:62`), and `dust.scale = 0.9f`
                 // overwriting the pool's rolled scale.
                 slot.velocity *= 1.0 + num12 * 0.5;
                 slot.color = self.pick_weighted(&weights);
@@ -251,11 +276,14 @@ impl Sand {
         }
     }
 
-    /// `WeightedRandom<Color>`'s draw (`WeightedRandom.cs:64-71`): one
+    /// `WeightedRandom<Color>`'s draw (`WeightedRandom.cs:56-73`): one
     /// `NextDouble` roll over the summed weights, first entry on a zero total.
+    /// The roll comes from the sampler's private stream (`color_rng`), as the
+    /// C# `WeightedRandom` ctor constructs its own `UnifiedRandom`
+    /// (`WeightedRandom.cs:17-20`) — it does not touch the sand stream.
     fn pick_weighted(&mut self, weights: &[(Color, f32); 4]) -> Color {
         let total: f32 = weights.iter().map(|w| w.1).sum();
-        let mut r = self.rand01() * total;
+        let mut r = Self::rand01_at(&mut self.color_rng) * total;
         for w in weights {
             r -= w.1;
             if r < 0.0 {
@@ -283,7 +311,8 @@ impl Sand {
 /// `Main.DrawDust`'s generic path (`Main.cs:39005-39013`) over the pool's
 /// type-268 slots: the light-tinted base pass, then the `GetColor` overlay
 /// with the weighted spawn colour (`Dust.cs:2716-2728`), skipped when the sum
-/// stays dark. Full-dark dusts die at the draw (`Main.cs:39015-39017`).
+/// stays dark. Full-dark dusts draw their (black) base quad, then die
+/// (`Main.cs:39005`, `:39015-39018`).
 pub fn draw(
     pool: &mut DustPool,
     r: &mut SpriteRenderer,
@@ -322,11 +351,10 @@ pub fn draw(
             (raw[1] * brightness).min(1.0),
             (raw[2] * brightness).min(1.0),
         ];
-        // `Main.cs:39015-39017`: `newColor == Color.Black` deactivates.
-        if !c.iter().any(|&v| v > 0.0) {
-            pool.slot_mut(i).active = false;
-            continue;
-        }
+        // `Main.cs:39015-39017`: `newColor == Color.Black` deactivates — but
+        // only after the C# draws the (black) base/overlay quad below, so the
+        // death frame still emits one dark sprite.
+        let black = !c.iter().any(|&v| v > 0.0);
         let d = pool.slot(i);
         // The 268 sheet cell (`Dust.cs:174-188`): the pool's per-100 shift
         // gives x = 680, y = 60 + 10*row; the source cell is 8×8 (`:187-188`).
@@ -361,6 +389,10 @@ pub fn draw(
                 [oc[0], oc[1], oc[2], oa],
                 0.0,
             );
+        }
+        // `Main.cs:39015-39018`: the black check runs after both draws.
+        if black {
+            pool.slot_mut(i).active = false;
         }
     }
 }
