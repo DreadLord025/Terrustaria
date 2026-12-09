@@ -20231,7 +20231,12 @@ impl Player {
     /// runs those at :25656/:26011, both before the run-speed merge — the
     /// combined method keeps their relative order. Only reachable while not
     /// grappling (the caller's `:26622` branch).
-    fn update_mount(&mut self, world: &World, raining: bool, wind: Option<&tr_core::wind::Wind>) {
+    fn update_mount_effects(
+        &mut self,
+        world: &World,
+        raining: bool,
+        wind: Option<&tr_core::wind::Wind>,
+    ) {
         if !self.mount.is_active() {
             return;
         }
@@ -20300,6 +20305,17 @@ impl Player {
             && self.vx.abs() > self.mount.dash_speed() - self.mount.run_speed() / 2.0
         {
             self.no_knockback = true;
+        }
+    }
+
+    /// The `Mount.UpdateFrame` / `UpdateJumpHeight` tail of the movement
+    /// block (`Player.cs:19619-19631`, `:26625-26686`) — gated by the
+    /// caller's `:26494` arm (`!grappling && !tongued`, and the pulley
+    /// `else-if`); `UpdateEffects` itself runs unconditionally in
+    /// [`Self::update_mount_effects`].
+    fn update_mount(&mut self, world: &World, raining: bool, wind: Option<&tr_core::wind::Wind>) {
+        if !self.mount.is_active() {
+            return;
         }
         // `Player.cs:19619-19631`: the jump statics — replace, or additive
         // when the mount says so; `:19635-19637` the sticky clamp after (the
