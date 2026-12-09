@@ -74,11 +74,17 @@ pub(crate) fn layout(screen: Vec2) -> Layout {
     // `controlListArea`: Left 10, Top 30, Width 450, Height = screenH - 60.
     let area = [10.0, 30.0, 450.0, (screen.y - 60.0).max(0.0)];
     // The control panel (50 px + 2 gap, `:1015`) is not drawn (d86 scope), so
-    // the scroll panel starts at the area top. `scrollPanel` PaddingTop 8
-    // (`:1025`); the GenPassList Top 30 (`:1050`) sits below the search bar
-    // (28 px, `:1037`) the port does not draw — the list starts at the panel
-    // top + 8 (the search bar's slot is folded into the padding).
-    let list = [area[0] + 4.0, area[1] + 8.0, area[2] - 8.0 - 20.0, area[3] - 16.0];
+    // the scroll panel starts at the area top. `scrollPanel` PaddingTop 8 and
+    // PaddingLeft 4 (`:1025-1028`); the GenPassList `Top = 30f` and
+    // `Height = -30f + 100%` (`:1050-1052`) sit below the 28 px search bar
+    // (`:1037`) the port does not draw either — the list's top is the panel
+    // inner top + 30 and its height excludes that slot.
+    let list = [
+        area[0] + 4.0,
+        area[1] + 8.0 + 30.0,
+        area[2] - 8.0 - 20.0,
+        (area[3] - 16.0 - 30.0).max(0.0),
+    ];
     // `UIScrollbar`: HAlign 1 (right edge), Left -1, Top 34, Height = -38 + 1f.
     let scrollbar = [
         area[0] + area[2] - 20.0 - 1.0,
@@ -223,7 +229,9 @@ pub(crate) fn draw(
         if y + ROW_HEIGHT < l.list[1] || y > l.list[1] + l.list[3] {
             continue;
         }
-        let row = [l.list[0], y, l.list[2], ROW_HEIGHT];
+        // `GenPassElement.Width = -4f` (`:1063`): each row is the GenPassList
+        // width minus 4.
+        let row = [l.list[0], y, l.list[2] - 4.0, ROW_HEIGHT];
         let state = pass_state(step, i, feed, "");
         let is_hover = in_rect(mouse, row);
         let (row_bg, row_border) = elements::pass_panel_colors(&state, is_hover);

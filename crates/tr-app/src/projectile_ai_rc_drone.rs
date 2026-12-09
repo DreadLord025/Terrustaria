@@ -15,8 +15,12 @@
 //! RC car's does not (`:70855-70864` — only the 1020 arm stops).
 //!
 //! ZERO gameplay draws on the sound path — the variation/pitch picks ride the
-//! two audio-only statics. The AI machines' own dust draws stay on the
-//! `UpdateProjectiles` stream (the d21/d20 census).
+//! two audio-only statics. The AI machines' dust BODIES stay skipped, but
+//! every `Dust.NewDust*` internal now spends its six `Main.rand` draws on the
+//! same `UpdateProjectiles` stream as the explicit gates (B479-2: the jump
+//! toggle, the wall exhaust, the landing puffs and the drone's ground probe).
+//! The pool's own pressure-band draws (`Dust.cs:114-148`) stay unmodelled —
+//! this seam has no `DustPool`.
 //!
 //! CODE-ONLY MODE (W4-d80): the witness tests at the bottom are WRITTEN NOT
 //! RUN (no compiler invoked).
@@ -54,6 +58,11 @@ fn engine_envelope(lai0: f32, lai1: f32) -> (f32, f32) {
 /// The single-player port folds `Main.myPlayer == owner` to `owner == 0`;
 /// `gravDir == -1` is unreachable (upright-only). The input bits read the
 /// live player's control flags (the `LocalInputCache` stand-in).
+///
+/// Dust: the jump toggle's 2 type-226 `NewDustDirect` bodies, the wall
+/// exhaust's type-31 pair and the landing burst's type-31 pair stay skipped
+/// as BODIES, but their six `NewDust` internals are consumed on the caller's
+/// stream (B479-2).
 pub(crate) fn ai_remote_control_car(
     p: &mut Projectile,
     world: &World,
@@ -109,10 +118,24 @@ pub(crate) fn ai_remote_control_car(
         if cj {
             out |= 1 << 4;
         }
-        // `:38106-38117` — the jump press toggles fly (the sound + 2 dust
-        // are the skip; no explicit draws — NewDustDirect).
+        // `:38106-38117` — the jump press toggles fly (the sound skip). The
+        // C# then spawns 2 type-226 `Dust.NewDustDirect` bodies; the bodies
+        // stay skipped, but each `NewDust` spends its six internals on this
+        // stream (B479-2, `Dust.cs:170-190`): position `Next(w-4)`/
+        // `Next(h-4)`, velocity `Next(-20,21)`×2, frame `Next(3)`, scale
+        // `Next(-20,21)`.
         if !flag2 && cj && p.vel.y != 0.0 {
             flag3 = !flag3;
+            let w = (p.w as i32).max(5);
+            let h = (p.h as i32).max(5);
+            for _ in 0..2 {
+                let _ = rng.next_range(0, w - 4); // position X
+                let _ = rng.next_range(0, h - 4); // position Y
+                let _ = rng.next_range(-20, 21); // velocity X
+                let _ = rng.next_range(-20, 21); // velocity Y
+                let _ = rng.next_range(0, 3); // frame Y
+                let _ = rng.next_range(-20, 21); // scale
+            }
         }
         if flag3 {
             out |= 1 << 5;
@@ -200,11 +223,22 @@ pub(crate) fn ai_remote_control_car(
             0
         };
         if num6 != 0 {
-            if rng.next_range(0, num6) == 0 {
-                let _ = next_vector2_circular(rng, 0.3, 0.3);
-            }
-            if rng.next_range(0, num6) == 0 {
-                let _ = next_vector2_circular(rng, 0.3, 0.3);
+            // `:38230-38247` — the two exhaust puffs: the `Next(num6)` gate,
+            // the `NextVector2Circular(0.3, 0.3)` velocity kick, then the
+            // type-31 `Dust.NewDustPerfect` body. The body stays skipped but
+            // its six `NewDust(0,0)` internals ride this stream (B479-2):
+            // position `Next(1)`×2, velocity `Next(-20,21)`×2, frame
+            // `Next(3)`, scale `Next(-20,21)` (`Dust.cs:170-190`).
+            for _ in 0..2 {
+                if rng.next_range(0, num6) == 0 {
+                    let _ = next_vector2_circular(rng, 0.3, 0.3);
+                    let _ = rng.next_range(0, 1); // position X
+                    let _ = rng.next_range(0, 1); // position Y
+                    let _ = rng.next_range(-20, 21); // velocity X
+                    let _ = rng.next_range(-20, 21); // velocity Y
+                    let _ = rng.next_range(0, 3); // frame Y
+                    let _ = rng.next_range(-20, 21); // scale
+                }
             }
         }
         // `:38248-38267` — the engine-speed lerp + the tracked sound
@@ -327,8 +361,8 @@ pub(crate) fn ai_remote_control_car(
         p.pos = wd.0;
         p.vel = wd.1;
         // `:38419-38451` — the landing dust (the ground + any-direction
-        // gate): the 3-tile drop probe, then 2×(NextFloat gate + the
-        // NextVector2CircularEdge draw).
+        // gate): the 3-tile drop probe, then 2×(NextFloat gate,
+        // NextVector2CircularEdge kick, type-31 `NewDustPerfect` internals).
         if flag17 & flag11 {
             let mut num21 = 0.0f32;
             let num23 = 16.0 * 3.0;
@@ -349,11 +383,23 @@ pub(crate) fn ai_remote_control_car(
                 }
             }
             if num21 != num23 {
+                // `:38436-38450` — the type-31 landing puffs stay skipped as
+                // bodies, but each taken branch spends the
+                // `NextVector2CircularEdge(2.5, 1)` kick and the six
+                // `NewDust(0,0)` internals on this stream (B479-2):
+                // position `Next(1)`×2, velocity `Next(-20,21)`×2, frame
+                // `Next(3)`, scale `Next(-20,21)` (`Dust.cs:170-190`).
                 for _ in 0..2 {
                     if rng.next_float() < 0.66 {
                         continue;
                     }
                     let _ = next_vector2_circular_edge(rng, 2.5, 1.0);
+                    let _ = rng.next_range(0, 1); // position X
+                    let _ = rng.next_range(0, 1); // position Y
+                    let _ = rng.next_range(-20, 21); // velocity X
+                    let _ = rng.next_range(-20, 21); // velocity Y
+                    let _ = rng.next_range(0, 3); // frame Y
+                    let _ = rng.next_range(-20, 21); // scale
                 }
             }
         }
@@ -387,7 +433,9 @@ pub(crate) fn ai_remote_control_car(
 /// (`!flag6`) and the 3-step probe found a floor within 48 px (`num7 != 48`).
 /// TWO iterations, each a `NextFloat` gate; on the taken branch
 /// (`!(NextFloat < 0.66)`) a `NextVector2CircularEdge(2.5, 1)` (one float,
-/// `Utils.cs:1271-1273`) then a `Next(2)` dust-type pick. The dust body skips.
+/// `Utils.cs:1271-1273`) then a `Next(2)` dust-type pick. The type-31/16
+/// `NewDustPerfect` BODY stays skipped, but its six internals are consumed
+/// on this stream (B479-2).
 ///
 /// The row keeps stock `tileCollide = true`; the blocked-move arm
 /// (`:18057-18067`) reverses the blocked axis at ×0.25 when |last| > 1 —
@@ -535,10 +583,22 @@ pub(crate) fn ai_jims_drone(
             }
         }
         if num7 != num9 as f32 {
+            // `:41050-41063` — the type-31/16 ground puffs stay skipped as
+            // bodies, but each taken branch spends the
+            // `NextVector2CircularEdge(2.5, 1)` kick, the `Next(2)` type
+            // pick and the six `NewDust(0,0)` internals on this stream
+            // (B479-2): position `Next(1)`×2, velocity `Next(-20,21)`×2,
+            // frame `Next(3)`, scale `Next(-20,21)` (`Dust.cs:170-190`).
             for _ in 0..2 {
                 if !(rng.next_float() < 0.66) {
-                    let _ = rng.next_float(); // NextVector2CircularEdge(2.5, 1)
+                    let _ = next_vector2_circular_edge(rng, 2.5, 1.0);
                     let _ = rng.next_range(0, 2); // the dust-type pick (31 / 16)
+                    let _ = rng.next_range(0, 1); // position X
+                    let _ = rng.next_range(0, 1); // position Y
+                    let _ = rng.next_range(-20, 21); // velocity X
+                    let _ = rng.next_range(-20, 21); // velocity Y
+                    let _ = rng.next_range(0, 3); // frame Y
+                    let _ = rng.next_range(-20, 21); // scale
                 }
             }
         }
@@ -902,8 +962,9 @@ mod tests {
     /// The RNG contract: the engine-loop cue path draws nothing on the
     /// gameplay stream (the envelope is pure math; the tracked play's
     /// variation/pitch picks ride the audio-only statics at the drain).
-    /// The AI machines' dust draws DO ride the stream (the d21/d20 census) —
-    /// this witness pins the envelope alone.
+    /// The AI machines' dust BODIES stay skipped, but their `NewDust`
+    /// internals now ride the stream (B479-2) — this witness pins the
+    /// envelope alone.
     #[test]
     fn w4_d80_the_engine_envelope_is_draw_free() {
         let mut rng = FastRandom::new(7);

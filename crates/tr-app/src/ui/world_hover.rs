@@ -45,16 +45,27 @@ pub fn mouse_world_point(mouse: Vec2, camera: Vec2, zoom: f32, screen: Vec2) -> 
     )
 }
 
+/// `Item.GetDrawHitbox(type, null).Size()` (`Item.cs:49595-49631`): the hover
+/// box is the item FRAME, not the whole sheet — food `Frame(1, 3, 0, 1)` (the
+/// middle third, `:49602-49605`), 75's `Frame(1, 8)` (`:49608-49609`), the
+/// 520/521/547/548/549/575/3453-3455/3580/3581/4068-4070 `Frame(1, 4)` strip
+/// (`:49610-49624`), else the `itemAnimations` frame (`:49626-49630`).
+/// `Utils.Frame` divides the native size (`Utils.cs:1344-1349`). Delegated to
+/// the shared `crate::ui::slot::item_draw_hitbox_size` so the cursor interact
+/// icon and this world hover cannot drift; with no atlas icon the 16x16 `WorldItem` box
+/// stands in (`WorldItem.cs:138` — `width = height = 16`).
+fn draw_hitbox_size(kind: u16, lookups: &assets::Lookups) -> (f32, f32) {
+    crate::ui::slot::item_draw_hitbox_size(lookups, kind).unwrap_or((16.0, 16.0))
+}
+
 /// The dropped item's hover rect (`Main.cs:42893-42895`):
-/// `Item.GetDrawHitbox(type)` bottom-centred on `item.Bottom`. The port's
-/// `GetDrawHitbox` stand-in is the atlas icon quad (`item.rs::draw`'s
-/// convention); with no icon the 16x16 `WorldItem` box stands in
-/// (`WorldItem.cs:138` — `width = height = 16`), bottom-centred the same.
+/// `Item.GetDrawHitbox(type)` bottom-centred on `item.Bottom`, with the
+/// `(int)` cast applied AFTER the subtraction (unlike the grab rect's
+/// `(int)position - range`, `Player.cs:34926`). With no atlas icon the 16x16
+/// `WorldItem` box stands in (`WorldItem.cs:138` — `width = height = 16`),
+/// bottom-centred the same.
 pub fn drop_hover_rect(drop: &ItemDrop, lookups: &assets::Lookups) -> [f32; 4] {
-    let (w, h) = lookups
-        .item_icon(drop.kind)
-        .map(|(_, w, h)| (w, h))
-        .unwrap_or((16.0, 16.0));
+    let (w, h) = draw_hitbox_size(drop.kind, lookups);
     // `item.Bottom` = position + (width/2, height) (`Entity.cs`), the
     // port's box top-left + SIZE.
     let bottom_x = drop.pos.x + crate::item::SIZE * 0.5;

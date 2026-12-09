@@ -128,8 +128,7 @@ impl<T: Default> SlotVector<T> {
     pub fn remove(&mut self, id: SlotId) -> bool {
         if id.is_active() {
             let index = id.index() as usize;
-            let (slot, _) = self.array[index];
-            self.array[index] = (slot.to_inactive(self.free_head), T::default());
+            self.array[index] = (id.to_inactive(self.free_head), T::default());
             self.free_head = index as u32;
             self.count -= 1;
             true
