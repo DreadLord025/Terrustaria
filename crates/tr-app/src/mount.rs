@@ -2571,12 +2571,26 @@ impl MountState {
                         });
                     }
                 }
-                // `:3894-3902` — the Unicorn body (ANY state, flag7).
+                // `:3894-3902` - the Unicorn body (ANY state, flag7).
                 if self.kind == 10 && flag7 {
                     dust_out.push(Req::UnicornBody {
                         pos,
                         width: snap.width as i32,
                         height: snap.height as i32,
+                    });
+                }
+                // `:3903-3914` - the WoF goat's flames: `type == 47 && flag7`
+                // and `velocity.Y == 0`, probing the tile row below the feet.
+                if self.kind == 47 && flag7 && vy == 0.0 {
+                    let tx = (center.x as i32) / 16;
+                    let ty = ((pos.y + snap.height - 1.0) as i32) / 16 + 1;
+                    dust_out.push(Req::WofGoatFlames {
+                        tx,
+                        ty,
+                        position: glam::Vec2::new(
+                            tx as f32 * 16.0 + 8.0,
+                            (ty - 1) as f32 * 16.0 + 16.0,
+                        ),
                     });
                 }
                 state
@@ -5475,6 +5489,7 @@ mod w4_e4_mount_extras_tests {
     //! ramp + trail count, and the WoF goat's tile-gated flame request. The
     //! emitter bodies' draw counts ride `mount_dust.rs`'s own witnesses.
     use super::*;
+    use crate::mount_dust::{MountDustRequest, MountFrameSnap};
 
     fn ctx() -> MountFrameContext {
         MountFrameContext {
@@ -5491,27 +5506,46 @@ mod w4_e4_mount_extras_tests {
         }
     }
 
+    fn snap(c: &MountFrameContext) -> MountFrameSnap {
+        MountFrameSnap {
+            pos_x: c.position.x,
+            pos_y: c.position.y,
+            center_x: c.centre.x,
+            center_y: c.centre.y,
+            width: c.width,
+            height: c.height,
+            facing: c.direction,
+            basilisk_charge: 0.0,
+        }
+    }
+
     /// `Mount.cs:3849-3892` — the unicorn's dash ring fires only while
     /// frameExtra < 6 (the pre-increment gate); the ramp increments per
     /// dash tick and resets below the speed gate. The ring request carries
-    /// the POST-increment frameExtra.
+    /// the POST-increment frameExtra. (`frame_extras` owns the extras; the
+    /// emitter bodies drain through `mount_dust`.)
     #[test]
     fn w4_e4_the_unicorn_ring_gates_on_frame_extra_under_six() {
         let mut m = MountState::default();
         assert!(m.set_mount(10, false).is_some());
         let c = ctx();
-        let mut charge = 0.0;
+        let s = snap(&c);
         // The unicorn's dash gate: |vx| > 12 − 4/2 = 10. vx = 11 passes.
         let mut rings = 0;
         for _ in 0..8 {
-            m.update_frame_extras(FRAME_RUNNING, 11.0, 0.0, &c, &mut charge);
-            rings += m.take_mount_dust().iter().filter(|r| matches!(r, MountDustRequest::UnicornRing { .. })).count();
+            let mut out = Vec::new();
+            m.frame_extras(FRAME_RUNNING, 11.0, 0.0, &s, &mut out);
+            rings += out
+                .iter()
+                .filter(|r| matches!(r, MountDustRequest::UnicornGoatRing { .. }))
+                .count();
         }
         // frameExtra ramps 1..6 then the gate (pre-increment < 6) closes:
         // rings fire on the first 6 ticks (frameExtra 0..5 pre-increment).
         assert_eq!(rings, 6, "the ring fires while frameExtra < 6");
         // Below the gate the ramp resets.
-        m.update_frame_extras(FRAME_RUNNING, 5.0, 0.0, &c, &mut charge);
+        let mut out = Vec::new();
+        m.frame_extras(FRAME_RUNNING, 5.0, 0.0, &s, &mut out);
         assert_eq!(m.frame_extra, 0, "the sub-gate tick resets frameExtra");
     }
 
@@ -5523,64 +5557,58 @@ mod w4_e4_mount_extras_tests {
         let mut m = MountState::default();
         assert!(m.set_mount(44, false).is_some());
         let c = ctx();
-        let mut charge = 0.0;
+        let s = snap(&c);
         // The wolf's gate: |vx| > dash − run/4. Drive above it.
         let dash = m.dash_speed();
         let run = m.run_speed();
         let fast = dash - run / 4.0 + 1.0;
         let slow = dash - run / 4.0 - 1.0;
-        let count_rings = |m: &mut MountState| {
-            m.take_mount_dust().iter().filter(|r| matches!(r, MountDustRequest::WolfRing { .. })).count()
+        let tick = |m: &mut MountState, vx: f32| {
+            let mut out = Vec::new();
+            m.frame_extras(FRAME_RUNNING, vx, 0.0, &s, &mut out);
+            out.into_iter()
+                .filter(|r| matches!(r, MountDustRequest::DashRing20 { .. }))
+                .count()
         };
-        m.update_frame_extras(FRAME_RUNNING, fast, 0.0, &c, &mut charge);
-        assert_eq!(count_rings(&mut m), 1, "the rising edge fires once");
-        m.update_frame_extras(FRAME_RUNNING, fast, 0.0, &c, &mut charge);
-        assert_eq!(count_rings(&mut m), 0, "the held gate does not re-fire");
-        m.update_frame_extras(FRAME_RUNNING, slow, 0.0, &c, &mut charge);
-        let _ = count_rings(&mut m);
-        m.update_frame_extras(FRAME_RUNNING, fast, 0.0, &c, &mut charge);
-        assert_eq!(count_rings(&mut m), 1, "the drop + re-rise re-arms");
+        assert_eq!(tick(&mut m, fast), 1, "the rising edge fires once");
+        assert_eq!(tick(&mut m, fast), 0, "the held gate does not re-fire");
+        let _ = tick(&mut m, slow);
+        assert_eq!(tick(&mut m, fast), 1, "the drop + re-rise re-arms");
     }
 
-    /// `Mount.cs:4087-4139` — the basilisk charge ramps +1/180 per dash tick
-    /// (clamped 0..1), zeroes below the gate; the trail's iteration count is
-    /// (int)(3×charge) and fires only when Sign(vx) == direction.
+    /// `Mount.cs:4087-4140` — the basilisk charge ramps +1/180 per dash tick
+    /// (clamped 0..1), zeroes below the gate; the request carries the
+    /// POST-fold charge and the trail count rides the emitter. The fold is
+    /// player-side (`basilisk_charge_update`, `Player.basiliskCharge`).
     #[test]
     fn w4_e4_the_basilisk_charge_ramps_and_gates_the_trail() {
         let mut m = MountState::default();
         assert!(m.set_mount(14, false).is_some());
-        let mut c = ctx();
+        let c = ctx();
         let run = m.run_speed();
         let fast = run / 2.0 + 1.0;
-        c.pvx = fast;
-        c.direction = 1;
+        // `:4087-4093` — 180 gated ticks ramp the charge to 1.0 (clamped).
         let mut charge = 0.0;
-        // 180 ticks at the gate ramps the charge to 1.0 (clamped).
         for _ in 0..180 {
-            m.update_frame_extras(FRAME_RUNNING, fast, 0.0, &c, &mut charge);
-            let _ = m.take_mount_dust();
+            charge = crate::mount_dust::basilisk_charge_update(charge, fast, run);
         }
         assert!((charge - 1.0).abs() < 1e-4, "the charge clamps at 1: {charge}");
-        // The trail request carries the charge; at 1.0 the count is 3.
-        m.update_frame_extras(FRAME_RUNNING, fast, 0.0, &c, &mut charge);
-        let trail = m.take_mount_dust().into_iter().find_map(|r| match r {
-            MountDustRequest::BasiliskTrail { charge, .. } => Some(charge),
+        // `:4083` — below the gate the fold zeroes.
+        assert_eq!(
+            crate::mount_dust::basilisk_charge_update(charge, 0.0, run),
+            0.0,
+            "the sub-gate tick zeroes the charge"
+        );
+        // The request carries the post-fold charge (the emitter counts
+        // `(int)(3*charge)` = 3 at 1.0 and breaks on sign mismatch).
+        let s = MountFrameSnap { basilisk_charge: charge, ..snap(&c) };
+        let mut out = Vec::new();
+        m.frame_extras(FRAME_RUNNING, fast, 0.0, &s, &mut out);
+        let trail = out.into_iter().find_map(|r| match r {
+            MountDustRequest::Basilisk { charge, .. } => Some(charge),
             _ => None,
         });
-        assert_eq!(trail, Some(1.0), "the trail reads the full charge");
-        // Below the gate the charge zeroes.
-        m.update_frame_extras(FRAME_RUNNING, 0.0, 0.0, &c, &mut charge);
-        assert_eq!(charge, 0.0, "the sub-gate tick zeroes the charge");
-        // That tick still met `sign(ctx.pvx) == direction` (c.pvx is +fast),
-        // so drain its trail request before the sign-mismatch assertion.
-        let _ = m.take_mount_dust();
-        // Sign(vx) != direction skips the trail.
-        c.pvx = -fast;
-        c.direction = 1;
-        charge = 1.0;
-        m.update_frame_extras(FRAME_RUNNING, -fast, 0.0, &c, &mut charge);
-        let has_trail = m.take_mount_dust().iter().any(|r| matches!(r, MountDustRequest::BasiliskTrail { .. }));
-        assert!(!has_trail, "the sign mismatch skips the trail");
+        assert_eq!(trail, Some(1.0), "the request reads the full charge");
     }
 
     /// `Mount.cs:3903-3914` — the WoF goat's flames queue only while
@@ -5591,24 +5619,31 @@ mod w4_e4_mount_extras_tests {
         let mut m = MountState::default();
         assert!(m.set_mount(47, false).is_some());
         let c = ctx();
-        let mut charge = 0.0;
+        let s = snap(&c);
         let dash = m.dash_speed();
         let run = m.run_speed();
         let fast = dash - run / 2.0 + 1.0;
-        // vy == 0 + the dash gate → one flame request.
-        m.update_frame_extras(FRAME_RUNNING, fast, 0.0, &c, &mut charge);
-        let flames: Vec<_> = m.take_mount_dust().into_iter().filter_map(|r| match r {
-            MountDustRequest::WofGoatFlames { tx, ty, position } => Some((tx, ty, position)),
-            _ => None,
-        }).collect();
+        // vy == 0 + the dash gate -> one flame request.
+        let mut out = Vec::new();
+        m.frame_extras(FRAME_RUNNING, fast, 0.0, &s, &mut out);
+        let flames: Vec<_> = out
+            .into_iter()
+            .filter_map(|r| match r {
+                MountDustRequest::WofGoatFlames { tx, ty, position } => Some((tx, ty, position)),
+                _ => None,
+            })
+            .collect();
         assert_eq!(flames.len(), 1, "the gated dash queues one flame probe");
         let (tx, ty, pos) = flames[0];
         assert_eq!(tx, c.centre.x as i32 / 16);
         assert_eq!(ty, (c.position.y + c.height - 1.0) as i32 / 16 + 1);
         assert_eq!(pos, Vec2::new(tx as f32 * 16.0 + 8.0, (ty - 1) as f32 * 16.0 + 16.0));
         // Airborne (vy != 0) skips the flames.
-        m.update_frame_extras(FRAME_RUNNING, fast, 1.0, &c, &mut charge);
-        let airborne = m.take_mount_dust().iter().any(|r| matches!(r, MountDustRequest::WofGoatFlames { .. }));
+        let mut out = Vec::new();
+        m.frame_extras(FRAME_RUNNING, fast, 1.0, &s, &mut out);
+        let airborne = out
+            .iter()
+            .any(|r| matches!(r, MountDustRequest::WofGoatFlames { .. }));
         assert!(!airborne, "the airborne tick skips the flames");
     }
 }

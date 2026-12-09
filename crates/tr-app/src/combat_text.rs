@@ -658,12 +658,19 @@ mod tests {
         assert_eq!(bar_color(0.1), [255, 0, 0]);
     }
 
-    /// `Main.cs:45835` / `:21911-21914`: a full-health mob draws nothing.
+    /// `Main.cs:45835` / `:21911-21919`: the NPC render loop calls the bar only
+    /// when `life != lifeMax`, and `DrawHealthBar` itself rejects only
+    /// `Health <= 0` then clamps the ratio to 1 — so a mob healed ABOVE its max
+    /// still draws a full 36 px bar.
     #[test]
     fn full_health_mobs_draw_no_bar() {
         let box_ = Rect { x: 0.0, y: 0.0, width: 32.0, height: 48.0 };
         assert_eq!(health_bar_rect(box_, 100, 100), None);
-        assert_eq!(health_bar_rect(box_, 101, 100), None);
+        assert_eq!(
+            health_bar_rect(box_, 101, 100),
+            Some(Rect { x: -2.0, y: 58.0, width: 36.0, height: 12.0 }),
+            "an above-max life clamps the ratio to 1 and still draws"
+        );
         assert_eq!(health_bar_rect(box_, 0, 100), None);
         assert!(health_bar_rect(box_, 50, 100).is_some());
     }

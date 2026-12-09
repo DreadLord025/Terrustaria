@@ -890,12 +890,12 @@ mod tests {
         // The overflow's scatter rides the `UpdatePlayers` stream (the
         // player-inventory action's swap, the extractinator cursor-drop
         // precedent): the banner 1683 is non-prefixable, so the drop pays
-        // exactly the three velocity draws and nothing else.
+        // exactly the TWO integer lattice draws (`Item.cs:49749-49750`) and
+        // nothing else — `Prefix(-1)`'s `CanHavePrefixes` gate draws none.
         use crate::app::RngKey;
         let mut witness = app.rngs.stream(RngKey::UpdatePlayers).clone();
-        let _r1 = witness.next_float();
-        let _r2 = witness.next_float();
-        let _r3 = witness.next_float();
+        let _r1 = witness.next_range(-30, 31);
+        let _r2 = witness.next_range(-40, -15);
         let mut twin = app.rngs.stream(RngKey::UpdatePlayers).clone();
         crate::world_sim::items::spawn_item_drop_px(
             &mut Vec::new(),
@@ -906,7 +906,7 @@ mod tests {
         );
         assert_eq!(
             twin, witness,
-            "the overflow paid exactly the three velocity draws on UpdatePlayers"
+            "the overflow paid exactly the two scatter draws on UpdatePlayers"
         );
     }
 }

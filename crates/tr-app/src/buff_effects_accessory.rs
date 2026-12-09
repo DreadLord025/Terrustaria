@@ -695,8 +695,14 @@ mod tests {
             .iter()
             .find(|s| s.active && s.kind == 934)
             .unwrap();
-        assert!((king.pos.x - (cx - 10.0)).abs() < 1e-4);
-        assert!((queen.pos.x - (cx + 10.0)).abs() < 1e-4);
+        // `Projectile.NewProjectile` (`Projectile.cs:10876-10877`) sets
+        // `position = spawn - size * 0.5`, so the 20x20 pets' stored position
+        // is the requested centre minus 10 px; assert the CENTRE the C# asks
+        // for (cx ∓ 10), not the raw top-left.
+        let half = crate::projectile::proj_data(881).unwrap().w * 0.5;
+        assert!((king.pos.x + half - (cx - 10.0)).abs() < 1e-4);
+        let half = crate::projectile::proj_data(934).unwrap().w * 0.5;
+        assert!((queen.pos.x + half - (cx + 10.0)).abs() < 1e-4);
         // Facing left mirrors the pair.
         let mut p = player();
         let mut pool = ProjectilePool::default();
@@ -714,8 +720,10 @@ mod tests {
             .iter()
             .find(|s| s.active && s.kind == 934)
             .unwrap();
-        assert!((king.pos.x - (cx + 10.0)).abs() < 1e-4);
-        assert!((queen.pos.x - (cx - 10.0)).abs() < 1e-4);
+        let half = crate::projectile::proj_data(881).unwrap().w * 0.5;
+        assert!((king.pos.x + half - (cx + 10.0)).abs() < 1e-4);
+        let half = crate::projectile::proj_data(934).unwrap().w * 0.5;
+        assert!((queen.pos.x + half - (cx - 10.0)).abs() < 1e-4);
     }
 
     #[test]

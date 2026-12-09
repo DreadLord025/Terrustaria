@@ -2895,11 +2895,17 @@ pub(crate) enum MountDustRequest {
     PirateRunPuff { bottom: Vec2, width: i32, run_speed: f32, vx: f32 },
     /// `Mount.cs:4023` — the Spooky dash body.
     SpookyBody { center: Vec2, vel: Vec2 },
-    /// `Mount.cs:4103`/`:4123` — the Basilisk run pair + charge dust.
+    /// `Mount.cs:4103`/`:4123` - the Basilisk run pair + charge dust.
     Basilisk {
         charge: f32, center: Vec2, bottom_left: Vec2, width: i32,
         facing: i32, vel: Vec2, vx: f32, vy: f32, run_speed: f32,
     },
+    /// `Mount.cs:3903-3914` - the WoF goat's tile-gated flames: the drain
+    /// probes `tile[tx, ty]` (active && liquid == 0 &&
+    /// SolidTileAllowBottomSlope) and only then spawns the orchestra at
+    /// `position` (= `(tx*16+8, (ty-1)*16+16)`). The probe needs `&World`,
+    /// so it defers with the request.
+    WofGoatFlames { tx: i32, ty: i32, position: Vec2 },
     /// `Mount.cs:4703` — the gem-minecart sparkle (the caller folds
     /// `Center + (0,10)*Directions` through `RotatedRelativePoint`).
     GemSparkle { spawn_point: Vec2, dust_type: i32 },
@@ -3009,6 +3015,24 @@ pub(crate) fn drain_mount_dust(
                     charge, center, bottom_left, width, facing, vel, run_speed,
                     rng, dust, ctx, world,
                 );
+            }
+            MountDustRequest::WofGoatFlames { tx, ty, position } => {
+                // `Mount.cs:3907-3908` - the tile-below probe: active, dry,
+                // SolidTileAllowBottomSlope. A pass spawns the goat flames.
+                let pass = world.tile(tx, ty).is_some_and(|t| {
+                    t.active()
+                        && t.liquid == 0
+                        && crate::projectile_ai026_c::solid_tile_allow_bottom_slope(world, tx, ty)
+                });
+                if pass {
+                    let s = crate::orchestrator_dust::OrchestraSettings {
+                        position,
+                        movement: Vec2::ZERO,
+                        info: 0,
+                        invoker: 0,
+                    };
+                    crate::orchestrator_dust::wof_goat_mount_flames(&s, rng, dust, ctx, world);
+                }
             }
             MountDustRequest::GemSparkle { spawn_point, dust_type } => {
                 gem_minecart_sparkle(spawn_point, dust_type, rng, dust, ctx, world);

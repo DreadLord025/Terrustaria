@@ -164,8 +164,8 @@ pub fn update_potion_set_buff_arms(
     let mut j = 0usize;
     while j < MAX_BUFFS {
         let buff = slots.buff_type[j];
-        if buff <= 0 || slots.buff_time[j] < 0 {
-            j += 1; // `:9867-9870`
+        if buff <= 0 || slots.buff_time[j] <= 0 {
+            j += 1; // `:9867-9870` — `buffType[j] <= 0 || buffTime[j] <= 0`
             continue;
         }
         let rescan = match buff {
