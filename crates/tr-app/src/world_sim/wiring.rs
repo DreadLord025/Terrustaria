@@ -124,9 +124,22 @@ pub(crate) fn update_pressure_plates(
         (player_x + 1.0, player_y + 1.0),
         (player_x + width - 1.0, player_y + height - 1.0),
     );
-    // The player's box, deflated by one pixel on each side (`:65-66`).
-    let hit = (player_x + 1.0, player_y + 1.0, width - 2.0, height - 2.0);
-    let old_hit = (last_x + 1.0, last_y + 1.0, width - 2.0, height - 2.0);
+    // The player's box (`Player.Hitbox`, `:57-62`): the C# rectangle truncates
+    // the float position to int, then `Inflate(-1,-1)` grows the origin by one.
+    let hit = (
+        (player_x as i32) as f32 + 1.0,
+        (player_y as i32) as f32 + 1.0,
+        width - 2.0,
+        height - 2.0,
+    );
+    // `hitbox2` starts from the current `Hitbox` but overwrites X/Y with the
+    // int-truncated last position (`:59-62`).
+    let old_hit = (
+        (last_x as i32) as f32 + 1.0,
+        (last_y as i32) as f32 + 1.0,
+        width - 2.0,
+        height - 2.0,
+    );
     // The plate's own rect: the tile's top ten pixels
     // (`pressurePlateBounds`, `PressurePlateHelper.cs:11`/:70-71).
     let plate_rect = |x: i32, y: i32| (x as f32 * 16.0, y as f32 * 16.0 + 6.0, 16.0, 10.0);
@@ -1315,14 +1328,25 @@ fn extractinator_roll(app: &mut App, i: i32, j: i32, kind: u16) {
     }
 }
 
-/// `WorldGen.BunnyCannonCanFire` (`WorldGen.cs:50700-50747`): at least one free
-/// NPC slot (of the first 100) survives the live type-281 projectiles, and the
-/// bunnies never reach 4. The port's npc list holds only live NPCs, so the
-/// free-slot count is `100 - live` bounded by the list.
+/// `WorldGen.BunnyCannonCanFire` (`WorldGen.cs:50703-50744`): at least one free
+/// NPC slot (of the first 100) survives the live type-281 projectiles and the
+/// live type-614 bunnies, and neither family reaches 4. The port's npc list
+/// holds only live NPCs, so the free-slot count is `100 - live` bounded by the
+/// list.
 fn bunny_cannon_can_fire(app: &App) -> bool {
     let live = app.npcs.len().min(100);
     let mut free = (100 - live) as i32;
     let mut bunnies = 0;
+    // `WorldGen.cs:50710-50725`: live type-614 NPCs (the For-the-Worthy bunny
+    // remap) count toward the 4 cap before the projectile scan.
+    for n in app.npcs.iter() {
+        if n.kind == NpcKind::ExplosiveBunny {
+            bunnies += 1;
+            if bunnies >= 4 {
+                return false;
+            }
+        }
+    }
     for p in app.projectiles.slots().iter().filter(|p| p.active) {
         if p.kind == crate::projectile::CANNON_BUNNY {
             bunnies += 1;
