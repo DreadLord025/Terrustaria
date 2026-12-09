@@ -11,21 +11,27 @@
 //! 355-366 and the d49 high-2 367/374/375/377/378/379/380/430-436/591)
 //! leaves 279 ids; this module owns the first 15:
 //! **121, 137, 141, 142, 148, 149, 181, 182, 185, 195, 196, 198, 199,
-//! 201, 202**. Commit 1 carries the first 6 (121/137/141/142/148/149);
-//! the next 15 (203/204/205/209/217/218/219/220/221/224/226/229/230/
-//! 231/232) ride `task/W4-e14-findframe-extra-2`.
+//! 201, 202**. That tally is NOT a uniqueness claim: this is the live
+//! owner, but the same C# cases are re-implemented as DEAD parity twins
+//! — `npc_findframe_extra2` carries the 121/137/141/142/148/149/181
+//! tail, `npc_findframe_extra3` the 182/185/195/196/198/199/201/202
+//! tail, and `npc_findframe_low2` the 84..120 band; all three bridges
+//! have zero call sites, so only this module is reached from
+//! `find_frame` (`find_frame_unwired_waves`). Commit 1 carries the first
+//! 6 (121/137/141/142/148/149); the next 15 (203/204/205/209/217/218/
+//! 219/220/221/224/226/229/230/231/232) ride
+//! `task/W4-e14-findframe-extra-2`.
 //!
-//! Shape: the kinds are NOT in `NpcKind` yet (the roster waves
-//! `task/W4-d34..d43-npc-kinds-*` own them), so — the
-//! `npc_findframe_b.rs` (S1-D-3 wave B) / `npc_findframe_mid1.rs`
-//! (W4-d46) precedent — the frame machines land first as pure
-//! functions over a [`FrameState`]/[`FrameInput`] pair, wired through
-//! a `cs_id`-keyed hook at the head of `npc.rs::find_frame`
-//! ([`find_frame_kind_for_cs_id`] + `Npc::find_frame_wave_extra1`).
-//! NO current kind's `cs_id` lands in the set (verified over the hand
-//! rows + the bestiary net ids), so the hook is stream-inert today and
-//! auto-activates when the roster wave adds the kinds. No arm draws
-//! `Main.rand` (the floater group's dust is types 60/634's, the eye
+//! Shape: the kinds ARE in `NpcKind` (the roster waves landed) and this
+//! module is dispatched live — `npc.rs::find_frame`'s wildcard calls
+//! `find_frame_unwired_waves`, which routes each of these `NpcKind`s to
+//! `Npc::find_frame_wave_extra1` (the copy-in/copy-out bridge). The
+//! frame machines stay pure functions over a [`FrameState`]/
+//! [`FrameInput`] pair, the `npc_findframe_b.rs` (S1-D-3 wave B) /
+//! `npc_findframe_mid1.rs` (W4-d46) precedent. The `cs_id`-keyed
+//! [`find_frame_kind_for_cs_id`] is the vanilla-id seam only: it has no
+//! production caller (the live bridge keys on `NpcKind`, not `cs_id`).
+//! No arm draws `Main.rand` (the floater group's dust is types 60/634's, the eye
 //! group's is type 23's, the humanoid pose zones' draws are the
 //! documented skip below), so the wiring cannot move a stream.
 //!
@@ -52,13 +58,15 @@
 //! compiles alone; the merger dedupes to one shared arm (the keep-one
 //! pattern, the d49 scorpion precedent), noted in ANALYSIS.
 
-// The `npc.rs::find_frame` wiring is a later commit (the kinds are not
-// in `NpcKind` yet) — the `npc_findframe_b.rs` precedent.
+// The `#![allow(dead_code)]` covers the vanilla-id/`cs_id` seam
+// ([`find_frame_kind_for_cs_id`], no production caller — the live bridge
+// keys on `NpcKind`) and the [`FindFrameExtra1Kind::vanilla_type`]
+// accessor, which only the witnesses call.
 #![allow(dead_code)]
 
 /// The extra-1 kinds, keyed by their VANILLA `NPC.type`
-/// (`ID/NPCID.cs`'s `public const short` rows — the port-local
-/// `NpcKind` ids do not exist for them yet).
+/// (`ID/NPCID.cs`'s `public const short` rows; the `NpcKind` variants
+/// exist and are the live dispatch key).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FindFrameExtra1Kind {
     /// `NPCID.Slimer` = 121 — the `case 2` eye group's winged slime.
@@ -151,11 +159,11 @@ impl FindFrameExtra1Kind {
     }
 }
 
-/// The `cs_id` → [`FindFrameExtra1Kind`] mapping the
-/// `npc.rs::find_frame` hook reads. Returns `None` for every id outside
-/// this wave's set — so the hook is inert for all current kinds (none
-/// has a `cs_id` in the set) and fires only once the roster wave adds
-/// them.
+/// The vanilla `cs_id` → [`FindFrameExtra1Kind`] seam. NO production
+/// caller: the live dispatch (`npc.rs::find_frame_unwired_waves`) keys on
+/// `NpcKind` and calls `Npc::find_frame_wave_extra1` directly, so these
+/// kinds ARE live today (the roster wave landed them). Returns `None` for
+/// every id outside this set.
 pub fn find_frame_kind_for_cs_id(cs_id: u16) -> Option<FindFrameExtra1Kind> {
     Some(match cs_id {
         121 => FindFrameExtra1Kind::Slimer,
