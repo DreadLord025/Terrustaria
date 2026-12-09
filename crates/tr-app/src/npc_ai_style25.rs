@@ -10,7 +10,7 @@
 //! * Mimic 85 (`NPCID.cs` `Mimic = 85`, `SetDefaults`
 //!   `NPC.cs:9905-9925`: 24×24, dmg 80, def 30, 500 HP, kb 0.3,
 //!   NPCHit4/NPCDeath6, value 100000, rarity 4; pre-hardmode
-//!   dmg 30 / def 12 / 300 HP / value `Item.buyPrice(0, 2)` = 200);
+//!   dmg 30 / def 12 / 300 HP / value `Item.buyPrice(0, 2)` = 20000);
 //! * PresentMimic 341 (`NPC.cs:13314-13326`) — ALREADY PORTED and
 //!   WIRED: `npc_ai_frost_mob.rs::present_mimic_ai_retarget` (S1-D-3
 //!   W-6, the kind-gated axis arm `25 if kind == PresentMimic`).
@@ -70,7 +70,7 @@ use tr_core::World;
 /// One member's `SetDefaults` row (the census above).
 /// `SoundID.NPCHit4`/`NPCDeath6` = `LegacySoundStyle(3, 4)`/`(4, 6)`.
 /// The pre-hardmode tier (`:9918-9924` / `:17099-17105`) is carried
-/// as the `_nm` fields (`Item.buyPrice(0, 2)` = 200, `Item.cs`).
+/// as the `pre_hardmode` fields (`Item.buyPrice(0, 2)` = 20000, `Item.cs`).
 pub struct MimicDefaults {
     pub ty: i32,
     pub width: i32,
@@ -104,7 +104,7 @@ pub const MIMIC: MimicDefaults = MimicDefaults {
     value: 100000.0,
     rarity: 4,
     cold_damage: false,
-    pre_hardmode: (30, 12, 300, 200.0),
+    pre_hardmode: (30, 12, 300, 20000.0),
 };
 
 /// `NPC.cs:17085-17106` — `else if (this.type == 629)` (IceMimic).
@@ -122,7 +122,7 @@ pub const ICE_MIMIC: MimicDefaults = MimicDefaults {
     value: 100000.0,
     rarity: 4,
     cold_damage: true,
-    pre_hardmode: (30, 12, 300, 200.0),
+    pre_hardmode: (30, 12, 300, 20000.0),
 };
 
 /// The target slot's candidate — the `npc_ai_style17.rs::target_of`
