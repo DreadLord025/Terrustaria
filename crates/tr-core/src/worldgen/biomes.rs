@@ -77,14 +77,18 @@ pub(crate) fn plan_spans(
     dungeon_location: i32,
 ) -> BiomeSpans {
     // The faithful jungle band: `JunglePass` (`JunglePass.cs:24-62`) spreads
-    // the mud around `jungleOriginX` — the blob walk drifts at most
-    // ±(100+250+400)*ws and the body disc adds ±300*ws around the blob mean.
-    // The interim band covers that reach (±700*ws) so the shape-level
-    // consumers (the shrines, hives, mushroom patches and underground trees)
-    // stay on the mud until their own faithful ports (the plan's
-    // interim-alignment fallback; re-derived per M5-BIOME phase 3).
+    // the mud around `jungleOriginX` — the three `ApplyRandomMovement` legs
+    // drift the walk at most ±(100+250+400)*ws = ±750*ws, and every mud blob
+    // adds its own disc: the first-pass blob at that ±750*ws endpoint reaches
+    // a further ±250*ws (`PlaceFirstPassMud`, `:73-78`), while the main body
+    // (±300*ws of its `Next(400,600)*ws` strength) rides the closer ±400*ws
+    // mean (`:48-54`). The interim band covers the walk plus a full body-disc
+    // bound (±1050*ws) so the shape-level consumers (the shrines, hives,
+    // mushroom patches and underground trees) stay on the mud until their own
+    // faithful ports (the plan's interim-alignment fallback; re-derived per
+    // M5-BIOME phase 3).
     let ws = width as f64 / 4200.0 * 1.5;
-    let reach = (700.0 * ws) as i32;
+    let reach = (1050.0 * ws) as i32;
     // The inland clamp rides the vanilla beach anchors (`GenVars.cs:90-92`):
     // the jungle band starts past the left beach and the dungeon keeps the
     // `dungeonBeachPadding` = 50 off the right beach (`GenVars.cs:452`,

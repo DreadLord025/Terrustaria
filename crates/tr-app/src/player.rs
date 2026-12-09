@@ -7432,13 +7432,6 @@ impl Player {
         self.wet_count = 0;
     }
 
-    /// `Player.Spawn`'s `jump = 0` (`Player.cs:37641`) — the recall/teleport
-    /// spawn clears the held-jump boost (gate V3: the i38 module reaches the
-    /// private counter through this seam, the `reset_fall_damage` pattern).
-    pub fn reset_jump_boost(&mut self) {
-        self.jump = 0;
-    }
-
     pub fn respawn(&mut self) {
         self.x = self.spawn_x;
         self.y = self.spawn_y;

@@ -33,9 +33,13 @@ fn next_from_list(rng: &mut Rng, list: &[u16]) -> u16 {
 }
 
 /// The `Water Chests` pass (`WorldGen.cs:17245-17355`). The skyblock gate
-/// (`denyAllGeneration`, `:17247`) lives in the step adapter. Sub-vanilla
-/// size guard: the scatter bands need > 100 wide, UnderworldLayer > 50
-/// and the surface below it — the C# `Next` throws otherwise.
+/// (`denyAllGeneration`, `:17247`) lives in the step adapter. The treasure
+/// anchors run first and unconditionally (`:17250-17270`); the scatter bands
+/// (`Next(50, maxTilesX-50)`, `Next(1, UnderworldLayer)`,
+/// `Next(50, UnderworldLayer)` and `Next(worldSurface, UnderworldLayer)`)
+/// throw in the C# only when a band is inverted, so the port skips the
+/// scatter at that first invalid band on a sub-vanilla fixture rather than
+/// panicking.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn pass_water_chests(
     world: &mut World,
@@ -48,10 +52,8 @@ pub(crate) fn pass_water_chests(
     mut stock: Option<&mut super::chest_stock::ChestStockHook<'_>>,
 ) {
     let uw = underworld_layer(world);
-    if world.width <= 100 || uw <= 50 || (world_surface as i32) >= uw {
-        return;
-    }
-    // `:17250-17270` — the ocean-cave treasure anchors.
+    // `:17250-17270` — the ocean-cave treasure anchors (unconditional; every
+    // `Next` band here is always valid).
     for i in 0..gv.num_ocean_cave_treasure as usize {
         // `:17252-17256`: the 5-item list is drawn UNCONDITIONALLY; the
         // extraLiquid arm draws the 6-item list on top of it.
@@ -72,13 +74,15 @@ pub(crate) fn pass_water_chests(
             } else {
                 (num2 as f64 - num / 2.0) as i32
             };
-            // `:17265-17268` — the deep-water gate, then the style-17
-            // trySlope place.
-            let water = world.tile(num2, num3).is_some_and(|t| {
+            // `:17265-17268` — `WorldGen.InWorld(num2, num3)` (fluff 0)
+            // gates the tile read (the C# `&&` short-circuit), then the
+            // deep-water gate and the style-17 trySlope place.
+            let in_world = world.in_bounds(num2, num3);
+            let water = in_world && world.tile(num2, num3).is_some_and(|t| {
                 t.liquid > 250
                     && (t.liquid_kind() == LiquidKind::Water || flags.not_the_bees || flags.remix)
             });
-            if num2 >= 0 && num2 < world.width && num3 >= 0 && num3 < world.height && water {
+            if water {
                 if let Some(p) = add_buried_chest(
                     world, num2, num3, main, false, 17, true, 0,
                     world_surface, rock_layer, flags,
@@ -93,7 +97,13 @@ pub(crate) fn pass_water_chests(
             }
         }
     }
-    // `:17271-17277` — the scatter count (the extraLiquid ×3).
+    // `:17271-17277` — the scatter. `Next(50, maxTilesX-50)` throws below a
+    // 100-wide world and the first `Next(1, UnderworldLayer)` below 1; the
+    // port returns instead (sub-vanilla fixtures only). The count below is
+    // the extraLiquid ×3.
+    if world.width < 100 || uw < 1 {
+        return;
+    }
     let mut num4 = 0;
     let mut num5 = world.width as f64 / 4200.0;
     if extra_liquid {
@@ -135,6 +145,11 @@ pub(crate) fn pass_water_chests(
                     && (t.liquid_kind() == LiquidKind::Water || flags.not_the_bees || flags.remix)
             }) {
                 num8 = rng.range(50, world.width - 50);
+                // `Next(50, UnderworldLayer)` throws when it is below 50; the
+                // C# draws `num8` first, then this band throws.
+                if uw < 50 {
+                    return;
+                }
                 num9 = rng.range(50, uw);
             }
             let try_slope = num8 < BEACH_DISTANCE || num8 > world.width - BEACH_DISTANCE;
@@ -160,6 +175,11 @@ pub(crate) fn pass_water_chests(
         let mut num7 = 0;
         while !flag2 {
             let mut num10 = rng.range(50, world.width - 50);
+            // `Next(worldSurface, UnderworldLayer)` throws when the surface is
+            // not below the underworld; the C# draws `num10` first.
+            if (world_surface as i32) > uw {
+                return;
+            }
             let mut num11 = rng.range(world_surface as i32, uw);
             while !world.tile(num10, num11).is_some_and(|t| {
                 t.liquid >= 250 && (t.liquid_kind() == LiquidKind::Water || flags.not_the_bees)

@@ -15,8 +15,8 @@
 //!   `UsesGlobalLiquidChecks`, the flag `ApplyNaturalObjectRules`
 //!   (`:1847-1851`) sets on every natural object.
 //!
-//! WRITTEN NOT RUN (task constraint: no cargo in this lane); expected values
-//! hand-derived from the cited C# lines + the generated registry defs.
+//! Expected values are hand-derived from the cited C# lines and the generated
+//! registry defs; these are ordinary `#[test]`s, executed by `cargo test`.
 
 use std::sync::atomic::{AtomicI32, Ordering};
 
@@ -202,7 +202,7 @@ fn w4_d114_origin_to_top_left_shifts_by_resolved_origin() {
     assert_eq!(origin_to_top_left(21, 0, Point16::new(10, 12)), Point16::new(10, 11));
     // Oasis plants 530: Origin (1,1) (Style3x2 :3171, chain :3266-3272).
     assert_eq!(origin_to_top_left(530, 0, Point16::new(10, 12)), Point16::new(9, 11));
-    // Sub-tile resolution: piano 87 style 15 keeps Origin (1,1) (:3205 copy).
+    // Sub-tile resolution: piano 87 style 15 keeps Origin (1,1) (:3245 CopyFrom).
     assert_eq!(origin_to_top_left(87, 15, Point16::new(10, 12)), Point16::new(9, 11));
 }
 
@@ -232,7 +232,7 @@ fn w4_d114_water_death_style_def_wins_when_not_global() {
         assert!(!def_for_tile(kind).unwrap().water_death);
         assert!(!check_water_death_for_style(kind, 0));
     }
-    // Lava lamp 215: WaterDeath true (global table too, :8061) → true.
+    // Campfire 215 (TileID.cs:616): WaterDeath true (global table too, :8061) → true.
     assert!(check_water_death_for_style(215, 0));
 }
 
@@ -258,14 +258,14 @@ fn w4_d114_water_death_style_natural_objects_read_the_global_table() {
 #[test]
 fn w4_d114_lava_death_style_def_vs_global_and_subtile_resolution() {
     // Piano 87 base: LavaDeath true (Style3x2 :3178) → true; style 15 sub-tile
-    // sets LavaDeath = false (:3206) → false — the STYLE resolution matters.
+    // sets LavaDeath = false (:3246) → false — the STYLE resolution matters.
     assert!(check_lava_death_for_style(87, 0));
     assert!(!check_lava_death_for_style(87, 15));
     assert!(!def_for_tile(87).unwrap().uses_global_liquid_checks);
     // Natural objects read Main.tileLavaDeath: oasis plants 530 def LavaDeath
     // false (:3268) but natural (:3271) and Main.tileLavaDeath[530] = true
     // (Main.cs:7387) → true. Ash plants 637 def LavaDeath true (inherited
-    // from Style1x1Plant_Height22 :4292) but natural (:4326) and
+    // from Style1x1Plant_Height22 :4285) but natural (:4322) and
     // Main.tileLavaDeath[637] = false (Main.cs:7383) → false. Grass 3:
     // natural (:4298), table true (Main.cs:8068) → true.
     assert!(check_lava_death_for_style(530, 0));
@@ -306,6 +306,7 @@ fn w4_d114_apply_natural_object_rules_flag_census() {
     // :4699) CopyFrom the natural newTile — the flags ride the copy
     // (alternate indices 1..=3).
     let base = def_for_tile(184).unwrap();
+    assert_eq!(base.alternates.len(), 3, "addAlternate 33/66/99");
     for alt in 1..=3 {
         let a = get_tile_data(base, 0, alt).unwrap();
         assert!(a.uses_global_liquid_checks, "184 alt{alt} copies :4687");

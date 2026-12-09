@@ -24,14 +24,16 @@
 //!   batch-H keep-one compose feeds the `(kind, time)` pair in; the
 //!   `flag | cache` gate (`:45063-45066`) keeps the pass alive while the
 //!   flag is down, but the icon drawn is still `num` (never the cached id).
-//! * `Item.GetAlpha`'s spectre gFade arm (`Item.cs:49246-49252`) needs
-//!   `Main.gFade` (unported); every tint here is `GetAlpha`'s default arm
-//!   at alpha 0 — white (`Item.cs:49324-49339`). `ItemSlot.GetItemLight`'s
-//!   disco/pulse arms (`ItemSlot.cs:3760-3800`) need the essScale/disco
-//!   feeds the HUD pass does not carry — white stands, like the slot draws.
-//! * `Item.GetDrawHitbox`'s animation-frame arms (`Item.cs:49595-49632`)
-//!   are unported — the icon rect is the item's own sheet, the
-//!   `slot::draw_item_icon` precedent.
+//! * `Item.GetAlpha`'s spectre gFade arm (`Item.cs:49246-49252`) needs a
+//!   sub-255 `Main.gFade`, and `ItemSlot.GetItemLight`'s disco/pulse arms
+//!   (`ItemSlot.cs:3760-3800`) need the essScale/disco feeds the HUD pass
+//!   does not carry — the tint stands at `GetAlpha`'s default arm, alpha 0
+//!   (white, `Item.cs:49324-49339`), like the slot draws. The local pulse
+//!   supplies only the frame clock (`Player.miscCounter`).
+//! * `Item.GetDrawHitbox` (`Item.cs:49595-49632`) is ported
+//!   (`slot::item_draw_hitbox_size`) for the icon's CENTRE, and the icon
+//!   source is `DrawItemIcon`'s live `Main.itemAnimations` frame
+//!   (`ItemSlot.cs:2854-2865`) through `slot::draw_item_icon_pulse`.
 
 use tr_render::SpriteRenderer;
 
@@ -170,15 +172,31 @@ pub(crate) fn draw(
     // override; it is never drawn. The icon is ALWAYS `num` — the current
     // post-biome, post-override `kind`, in both the flag and linger lanes.
 
+    // W4-g35 clock: `Main.itemAnimations[*].Frame` advances once per tick, the
+    // same rate as `Player.miscCounter` — the clock every other slot draw's
+    // `UiPulse` carries. The essScale/disco/gFade feeds stay the recorded
+    // deviation (default pulse), so only the frame rides in here.
+    let pulse = super::UiPulse {
+        misc_counter: p.misc_counter,
+        ..super::UiPulse::default()
+    };
     // `:45072-45081` — the tint chain reduces to white: the gFade/GetItemLight
     // arms are unported, and the `cursorItemIconID != 0` white override
     // (`:45074-45078`) matches that default white anyway. `:45087-45092` —
     // the main icon at cursorScale, sizeLimit 9999 (no clamp), pushed by
     // `cursorItemIconPush`.
     if kind > 0 {
-        if let Some((uv, iw, ih)) = slot::item_icon_rect(lookups, kind) {
+        // `ItemSlot.cs:2854-2865` — the source rect is `DrawItemIcon`'s LIVE
+        // `Main.itemAnimations[type].GetFrame` (the pulse's `miscCounter`);
+        // `Main.cs:45090-45091` then centres on `Item.GetDrawHitbox(num).Size()`,
+        // a DIFFERENT rect (one frame cell for the animated sets, one row of
+        // three for food).
+        if let (Some((uv, iw, ih)), Some((hit_w, hit_h))) = (
+            slot::item_icon_rect(lookups, kind, pulse.misc_counter),
+            slot::item_draw_hitbox_size(lookups, kind),
+        ) {
             let pushed = [mouse[0] + icon_push as f32, mouse[1] + icon_push as f32];
-            let center = icon_center(pushed, iw, ih, cursor_scale);
+            let center = icon_center(pushed, hit_w, hit_h, cursor_scale);
             let icon = ItemSlot { kind, ..held };
             if icon_reversed {
                 // `:45083-45086` — `SpriteEffects.FlipHorizontally` mirrors
@@ -186,10 +204,27 @@ pub(crate) fn draw(
                 let s = cursor_scale;
                 let (w, h) = (iw * s, ih * s);
                 let mirrored = [uv[2], uv[1], uv[0], uv[3]];
-                r.push_ui_sprite([center.0 - w * 0.5, center.1 - h * 0.5], [w, h], mirrored, [1.0; 4]);
+                r.push_ui_sprite(
+                    [center.0 - w * 0.5, center.1 - h * 0.5],
+                    [w, h],
+                    mirrored,
+                    [1.0; 4],
+                );
             } else {
-                // The cursor icon's fade half is unported (white tint, no fade).
-                slot::draw_item_icon(r, lookups, &icon, center, cursor_scale, [1.0; 4], 9999.0, 1.0);
+                // The cursor icon's fade half is unported (white tint, no
+                // fade); the local frame clock gives `DrawItemIcon`'s live
+                // `Main.itemAnimations` frame (`ItemSlot.cs:2854-2865`).
+                slot::draw_item_icon_pulse(
+                    r,
+                    lookups,
+                    &icon,
+                    center,
+                    cursor_scale,
+                    [1.0; 4],
+                    9999.0,
+                    1.0,
+                    pulse,
+                );
             }
         }
         // `:45093-45100` — the ammo preview, only while the drawn kind IS
@@ -198,7 +233,11 @@ pub(crate) fn draw(
         if kind == held.kind {
             if let Some((ammo, offset)) = crate::item::paint_tool_preview(held.kind, inventory, equip)
             {
-                if let Some((uv, iw, ih)) = slot::item_icon_rect(lookups, ammo.kind) {
+                if let Some((uv, iw, ih)) = slot::item_icon_rect(lookups, ammo.kind, 0) {
+                    // `:45099` passes `Item.GetDrawHitbox(type, null)` as the
+                    // source rect (not the animation frame); the paint/coating
+                    // ids `TryGetAmmo` returns are static, so tick 0's unsplit
+                    // rect is that whole sheet.
                     let (pos, size) = preview_rect(mouse, offset, iw, ih, cursor_scale);
                     // `:45099` passes the same `effects` as the main icon;
                     // mirror the preview UV too when `cursorItemIconReversed`.

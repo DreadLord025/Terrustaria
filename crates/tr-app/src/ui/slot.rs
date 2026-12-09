@@ -301,14 +301,47 @@ fn hud_item_text_shadowed(
     hud_item_text(r, lookups, x, y, scale, color, text);
 }
 
-/// The item's own icon rect — `Item_<id>` first, the plain 16 px sheet as
-/// the fallback (the `draw_item_icon` lookup, shared with the cursor
-/// interact-icon pass, `Main.DrawInterface_40_InteractItemIcon`).
+/// The item's own icon rect at a live animation frame — `Item_<id>` first, the
+/// plain 16 px sheet as the fallback (the `draw_item_icon` lookup, shared with
+/// the cursor interact-icon pass, `Main.DrawInterface_40_InteractItemIcon`).
+/// `ticks` is `Main.itemAnimations[*].Frame`'s clock (the player
+/// `miscCounter`); a caller that draws a static frame passes 0.
 pub(crate) fn item_icon_rect(
     lookups: &assets::Lookups,
     kind: u16,
+    ticks: u32,
 ) -> Option<([f32; 4], f32, f32)> {
-    item_source_rect(lookups, kind, 0)
+    item_source_rect(lookups, kind, ticks)
+}
+
+/// `Item.GetDrawHitbox(type, null).Size()` (`Item.cs:49595-49632`): the size the
+/// cursor interact icon centres on (`Main.cs:45090-45091`). Food is one row of
+/// the `Frame(1,3,0,1)` strip (`:49599-49602`); 75's `Frame(1,8)` and the
+/// `Frame(1,4)` animation set are the first frame cell of that many rows
+/// (`:49604-49617`); any other `Main.itemAnimations` entry (5644) is its live
+/// `GetFrame` rect with the `Height -= 2` trim (`:49619-49625`); everything else
+/// is `Frame()`, the whole texture (`:49627-49631`).
+pub(crate) fn item_draw_hitbox_size(lookups: &assets::Lookups, kind: u16) -> Option<(f32, f32)> {
+    let (_, w, h) = match lookups.item_icon(kind) {
+        Some(v) => v,
+        None => lookups.plain_tex(kind).map(|t| (t.uv, 16.0, 16.0))?,
+    };
+    if crate::sortdata::IS_FOOD.get(kind) {
+        return Some((w, h / 3.0));
+    }
+    match kind {
+        // `Frame(1, 8)` (`Item.cs:49604-49605`).
+        75 => return Some((w, h / 8.0)),
+        // `Frame(1, 4)` (`Item.cs:49606-49617`).
+        520 | 521 | 547 | 548 | 549 | 575 | 3453 | 3454 | 3455 | 3580 | 3581 | 4068 | 4069
+        | 4070 => return Some((w, h / 4.0)),
+        _ => {}
+    }
+    if let Some((_, frames, _, _)) = item_animation(kind) {
+        let frames = frames.max(1) as f32;
+        return Some((w, (h / frames - 2.0).max(1.0)));
+    }
+    Some((w, h))
 }
 
 /// `Main.InitializeItemAnimations` (`Main.cs:3634-3680`) reduced to the
@@ -398,8 +431,8 @@ pub(crate) fn icon_size_limit_scale(w: f32, h: f32, size_limit: f32) -> f32 {
 /// the inventory scale ([`icon_size_limit_scale`]), tinted through the full
 /// `DrawItem_GetColorAndScale` → `GetItemLight` → `GetAlpha` chain
 /// (`ItemSlot.cs:2874/2961-2976/2881`, K1-10) and the animation frame
-/// (`:2856-2865`, K1-11). This non-pulsed wrapper keeps the cursor / debug
-/// callers' `UiPulse::default()` (no pulse/disco state).
+/// (`:2856-2865`, K1-11). This non-pulsed wrapper keeps the static
+/// `UIItemIcon` caller's `UiPulse::default()` (no pulse/disco state, frame 0).
 pub(crate) fn draw_item_icon(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,

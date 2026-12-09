@@ -133,7 +133,10 @@ foreach (Match m in Regex.Matches(tileIdSrc,
         || left.StartsWith("Conversion.HardenedSand")
         || left.StartsWith("Conversion.Sandstone")
         || left.StartsWith("Conversion.Stone")
-        || left.StartsWith("Conversion.Moss");
+        || left.StartsWith("Conversion.Moss")
+        // `Conversion.Dirt` collides with `Sets.Dirt` as a last segment; keep
+        // the conversion table's own name (SET_CONVERSION_DIRT).
+        || left.StartsWith("Conversion.Dirt");
     var name = keepDotted ? left : LastSegment(left);
     var ids = new SortedSet<int>();
     var tokens = SplitTopLevel(m.Groups["args"].Value).Select(x => x.Trim())

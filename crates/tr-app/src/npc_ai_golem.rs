@@ -156,9 +156,9 @@ pub fn head_tether_velocity(
 }
 
 /// The fists' tether anchor (`NPC.cs:19258-19259`): `body.Center +
-/// body.velocity + (0, -9 * scale)`, then X += -84 (type 247, the LEFT
-/// fist) or +78 (type 248). The v1 folded only `velocity.X` — the Y term
-/// was missing (the World now carries `golem_vy`).
+/// body.velocity + (0, -9 * scale)`, then X += (-84 (type 247, the LEFT
+/// fist) / +78 (type 248)) * scale. The v1 folded only `velocity.X` — the
+/// Y term was missing (the World now carries `golem_vy`).
 pub fn fist_anchor(
     body_cx: f32,
     body_cy: f32,
@@ -167,7 +167,7 @@ pub fn fist_anchor(
     left: bool,
     scale: f32,
 ) -> (f32, f32) {
-    let x = body_cx + body_vx + if left { -84.0 } else { 78.0 } * scale;
+    let x = body_cx + body_vx + (if left { -84.0 } else { 78.0 }) * scale;
     let y = body_cy + body_vy - 9.0 * scale;
     (x, y)
 }
