@@ -532,7 +532,9 @@ pub fn interact_at(
     // defs for 356/663 (they place through the legacy single-tile route), so
     // this arm reads the kind the same way, before the registry lookup.
     if t.kind == 356 || t.kind == 663 {
-        return dial_interaction(world, t.kind == 356);
+        // `Main.netMode == 1` — the port is singleplayer (same convention as
+        // the smart-interact candidate provider, `smart_interact.rs:755`).
+        return dial_interaction(world, t.kind == 356, false);
     }
     // The right-click toggle family (`Player.cs:32228-32284`), in the C#
     // chain order: the music box 139, the Campfires set, the fountain 207,
@@ -969,17 +971,20 @@ pub fn sleeping_target_info(world: &World, x: i32, y: i32) -> Option<(f32, f32, 
 
 /// The dial use-trigger (`Player.cs:32636-32653`): the click is consumed
 /// unconditionally (`flag2 = true`, `:32637`); the arm fires only under the
-/// compound gate `!fastForwardTimeToX && cooldown == 0` (`:32638`/:32648 —
-/// the `netMode == 1` disjunct is the net client's, not ported). On fire,
-/// `Main.Sundialing()`/`Moondialing()` (`Main.cs:6169-6196`, SP branch) arm
-/// the fast-forward and start the 8-day cooldown; a refused click changes
-/// nothing and plays no sound. `sundial` selects the dial (356) over the
-/// moondial (663).
-fn dial_interaction(world: &mut World, sundial: bool) -> TileInteraction {
+/// compound gate `!fastForwardTimeToX && (netMode == 1 || cooldown == 0)`
+/// (`:32639`/:32648). `is_mp_client` is the `Main.netMode == 1` disjunct —
+/// a client bypasses the cooldown and arms the send (not the local timer)
+/// via `Main.Sundialing`'s client branch (`Main.cs:6173-6177`); the port is
+/// single-player, so the sole caller passes `false` (`Main.netMode == 0`).
+/// On fire, `Main.Sundialing()`/`Moondialing()` (`Main.cs:6169-6196`, SP
+/// branch) arm the fast-forward and start the 8-day cooldown; a refused
+/// click changes nothing and plays no sound. `sundial` selects the dial
+/// (356) over the moondial (663).
+fn dial_interaction(world: &mut World, sundial: bool, is_mp_client: bool) -> TileInteraction {
     let (already_ff, cooling) = if sundial {
         (
             world.fast_forward_to_dawn,
-            world.sundial_cooldown != 0, // `Main.sundialCooldown == 0`, `:32638`
+            world.sundial_cooldown != 0, // `Main.sundialCooldown == 0`, `:32639`
         )
     } else {
         (
@@ -987,8 +992,13 @@ fn dial_interaction(world: &mut World, sundial: bool) -> TileInteraction {
             world.moondial_cooldown != 0, // `Main.moondialCooldown == 0`, `:32648`
         )
     };
-    if already_ff || cooling {
-        // Refused: the gate at `:32638`/:32648 is false — the click was still
+    // `:32639`/:32648 — `Main.netMode == 1` short-circuits the cooldown
+    // conjunct, so a client still enters the arm while its own copy of the
+    // cooldown is running (the authority sends the FF). The port has no
+    // session net mode; the caller passes `false`, which reduces this to the
+    // single-player `cooldown == 0` gate.
+    if already_ff || (!is_mp_client && cooling) {
+        // Refused: the gate at `:32639`/:32648 is false — the click was still
         // consumed, but no dial arms and no sound plays.
         return TileInteraction::DialRefused;
     }
