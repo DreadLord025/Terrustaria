@@ -8678,7 +8678,7 @@ impl Npc {
             // the boss's tick makes is the trail bubble's scale
             // (`Main.rand.Next(80, 121)`, `NPC.cs:49481`) вЂ” the adapter
             // draws it at request time on the caller's stream.
-            69 => self.ai_069_fishron(world, player, rng),
+            69 => self.ai_069_fishron(world, player, rng, dust, dust_ctx),
             // `else if (this.aiStyle == 68)` (`NPC.cs:34623-34879`) вЂ” the
             // waterfowl swimmers Duck2 363 / DuckWhite2 365 / Seagull2 603
             // / Grebe2 609. W4-c10: the faithful `npc_ai_style68::ai_style_68`
@@ -13097,17 +13097,28 @@ impl Npc {
 
     /// S1-D-3 W-9 wiring — the aiStyle-69 adapter: the live `Npc` fields
     /// ride into the faithful pure core (`npc_ai_fishron::fishron_ai_step`,
-    /// `AI_069_DukeFishron`, `NPC.cs:48774-49754`) and back. RNG by
-    /// construction: AI_069 draws ZERO `Main.rand` (the charge dust loops
-    /// are the documented skip), so no stream parameter. The
-    /// `TargetClosest` request is resolved by re-running the core with the
+    /// `AI_069_DukeFishron`, `NPC.cs:48774-49754`) and back. RNG: the
+    /// four dust sites roll on the caller's `UpdateNPCs` stream through
+    /// the live `DustPool` (`fishron_dust_sites`, PRE-step — `:49029`,
+    /// `:49181`, `:49449`, `:49661`); the despawn and first-latch ticks
+    /// skip them because the C# rewrites `ai[0]`/`ai[2]` before the state
+    /// switch there. The trail bubble's scale draw (`:49481`) happens
+    /// HERE, at request time — the C# draws inside the boss's own tick.
+    /// The `TargetClosest` request is resolved by re-running the core with the
     /// fresh target (the C# re-reads the player after `:48850`'s call); the
     /// bubble/sharknado spawns are REQUESTS the sim drains (`wants_sphere`
     /// shape). The `EncourageDespawn(10)` rides the port's despawn window.
-    /// The trail bubble's scale draw (`:49481`) happens HERE, at request
-    /// time — the C# draws inside the boss's own tick.
-    fn ai_069_fishron(&mut self, world: &World, player: &Player, rng: &mut UnifiedRandom) {
-        use crate::npc_ai_fishron::{fishron_ai_step, FishronEnv, FishronRequest, FishronState};
+    fn ai_069_fishron(
+        &mut self,
+        world: &World,
+        player: &Player,
+        rng: &mut UnifiedRandom,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+    ) {
+        use crate::npc_ai_fishron::{
+            FishronEnv, FishronRequest, FishronState, fishron_ai_step, fishron_dust_sites,
+        };
         let cand = crate::npc_target::session_candidate(player);
         let (pcx, pcy) = player.center();
         // The target re-pick gate (`:48848-48853`) resolved AHEAD of the
@@ -13168,6 +13179,17 @@ impl Npc {
             def_damage: crate::npc_ai_fishron::FISHRON_DEF_DAMAGE,
             def_defense: crate::npc_ai_fishron::FISHRON_DEF_DEFENSE,
         };
+        // The four dust sites (`NPC.cs:49029`, `:49181`, `:49449`,
+        // `:49661`) run PRE-step on the caller's stream. The C# state
+        // heads never execute on a despawn tick (`:48854-48867` rewrites
+        // ai[0]/ai[2] before the switch) nor on the first-tick latch
+        // (`:48877-48887` pins ai[0] = -1), so the pre-step gate must skip
+        // those ticks or it would emit dust/RNG the C# does not.
+        let despawn_tick = player.dead || dist0 > 5600.0;
+        let latch_tick = s.local_ai0 == 0.0;
+        if !despawn_tick && !latch_tick {
+            fishron_dust_sites(&s, rng, dust, dust_ctx, world);
+        }
         let out = fishron_ai_step(&mut s, &env);
         // The state writes back (the C#'s field writes, `:48774-49754`).
         self.ai = [s.ai0, s.ai1, s.ai2, s.ai3];
@@ -15979,7 +16001,7 @@ impl Npc {
             // claimed by the aiStyle-69/70/71 axis above (the Spazmatism
             // precedent вЂ” this arm keeps the kind match exhaustive and
             // routes to the same machines for direct-kind callers).
-            NpcKind::DukeFishron => self.ai_069_fishron(world, player, rng),
+            NpcKind::DukeFishron => self.ai_069_fishron(world, player, rng, dust, dust_ctx),
             NpcKind::DetonatingBubble => self.ai_070_bubble(world, player, rng),
             NpcKind::Sharkron | NpcKind::Sharkron2 => self.ai_071_sharkron(world, player),
             // W4-c3 (the style-10 family): the three kinds ride the style
