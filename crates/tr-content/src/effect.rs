@@ -91,7 +91,9 @@ mod tests {
     /// DW-2.4: the pass names extracted from the retail `ScreenShader.xnb` carry
     /// every pass `ScreenEffectInitializer.Load` registers
     /// (`ScreenEffectInitializer.cs:14-48`). The XNB set is a strict superset: the
-    /// extra `FilterColor` pass exists in the effect but no initializer row uses it.
+    /// extra `FilterColor` pass plus the non-`Filter` passes (`Default` via
+    /// `SimpleOverlay.cs:23-27`; the others are real techniques compiled into the
+    /// effect) exist in the blob but no initializer row uses them (c0479 F4).
     #[test]
     fn test_DW_2_4_xnb_pass_names_match_initializer() {
         // The 22 unique pass names handed to `new ScreenShaderData(..)` /
@@ -134,13 +136,26 @@ mod tests {
                 "pass {pass} missing from ScreenShader.xnb (found: {names:?})"
             );
         }
-        // The one XNB-only pass (documented above).
+        // The XNB-only passes: `FilterColor` plus the five non-`Filter`
+        // techniques the widened CamelCase scan now keeps.
         assert!(names.contains(&"FilterColor".to_owned()), "{names:?}");
-        assert_eq!(names.len(), 23, "{names:?}");
+        for pass in [
+            "Default",
+            "OverlayGlow",
+            "MonoFix",
+            "WaterDebugDraw",
+            "Technique1",
+        ] {
+            assert!(names.contains(&pass.to_owned()), "{pass} missing: {names:?}");
+        }
+        // 22 initializer passes + FilterColor + those five.
+        assert_eq!(names.len(), 28, "{names:?}");
     }
 
-    /// Pure scan on a synthetic payload: `Filter*` identifiers are kept in order,
-    /// `u*` parameters / other pass names / short runs / non-ASCII are not.
+    /// Pure scan on a synthetic payload: CamelCase identifiers are kept in
+    /// order — the `Filter*` screen filters, but also non-prefixed passes
+    /// such as `Default` (`SimpleOverlay.cs:23-27`); `u*` parameters, runs
+    /// with punctuation/spaces, short runs and non-ASCII are not.
     #[test]
     fn test_pass_names_from_payload_pure() {
         // Correct "size" i32, then the blob: parameter, two passes, a stray short
@@ -158,7 +173,13 @@ mod tests {
         payload.extend_from_slice(b"FilterTower\0FilterTest2\0Fil\0");
         payload.extend_from_slice(b"Filter-Type\0Microsoft HLSL\0");
         let names = pass_names_from_payload(&payload).unwrap();
-        assert_eq!(names, ["FilterGraveyard", "FilterTower", "FilterTest2"]);
+        // `Default` is a real pass name (non-`Filter` passes are kept); the
+        // space-bearing `Microsoft HLSL` and the hyphenated `Filter-Type` are
+        // compiler strings, and `Fil`/`uColor` fail the shape gate.
+        assert_eq!(
+            names,
+            ["FilterGraveyard", "Default", "FilterTower", "FilterTest2"]
+        );
     }
 
     /// Malformed blobs are errors, not garbage lists.

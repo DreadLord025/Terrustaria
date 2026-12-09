@@ -2273,8 +2273,12 @@ mod tests {
         solid(&mut w, 5, 5, 1);
         frame_world(&mut w);
         let t = *w.tile(5, 5).unwrap();
+        // Stone 1's merge relation marks every dirt 0 neighbour as the `-2`
+        // transition side, so the all-`-2` arm (`WorldGen.cs:83701-83717`)
+        // frames `(108 + variant*18, 198)`. The old plain 3x3
+        // `(18/36/54, 18)` was the pre-`tileMerge` stand-in (c0522 F3/F6).
         assert!(
-            matches!((t.frame_x, t.frame_y), (18, 18) | (36, 18) | (54, 18)),
+            matches!((t.frame_x, t.frame_y), (108, 198) | (126, 198) | (144, 198)),
             "merged stone frame was {:?}",
             (t.frame_x, t.frame_y)
         );

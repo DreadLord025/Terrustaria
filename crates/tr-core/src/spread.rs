@@ -2849,13 +2849,14 @@ mod tests {
         // `:55139-55205`: the corruption targets (the ebonstone 25, the
         // corrupt grass 23, the ebonsand 112, the purple ice 163, 398, 400)
         // and the crimson twins (203, 199, 234, 200, 399, 401).
-        // The corruption (type 1): the ebonstone 25, the corrupt grass 23,
-        // the ebonsand 112, the purple ice 163, 398, 400. The crimson
-        // (type 4): the crimstone 203, the crimson grass 199, the jungle
-        // grass 662, the crimsand 234, the red ice 200, 399, 401.
+        // The corruption (type 1): the ebonstone 25, the jungle grass 661
+        // (`Conversion.JungleGrass` is the 661 arm, `:55307-55309`), the
+        // corrupt grass 23, the ebonsand 112, the purple ice 163, 398, 400.
+        // The crimson (type 4): the crimstone 203, the crimson grass 199,
+        // the jungle grass 662, the crimsand 234, the red ice 200, 399, 401.
         assert_eq!(convert_tile(1, true), Some(25));
         assert_eq!(convert_tile(2, true), Some(23));
-        assert_eq!(convert_tile(60, true), Some(23));
+        assert_eq!(convert_tile(60, true), Some(661));
         assert_eq!(convert_tile(53, true), Some(112));
         assert_eq!(convert_tile(161, true), Some(163));
         assert_eq!(convert_tile(397, true), Some(398));

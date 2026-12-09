@@ -3882,8 +3882,10 @@ mod tests {
 
     #[test]
     fn test_smart_1_alchemy_seeds_respect_the_style_ground() {
-        // `Step_AlchemySeeds` :509-556 — style 0 (daybloom) accepts the
-        // stone floor, style 1 (moonglow) refuses jungle grass (60).
+        // `Step_AlchemySeeds` :509-556 — the per-style required ground. The
+        // C# switch is exact: style 0 wants {78,380,2,477,109,492}; style 1
+        // wants {78,380,60}. Jungle grass 60 therefore belongs to style 1,
+        // not style 0 (the old witness asserted the inversion, c0205 F4).
         let mut jungle = w();
         put_row(&mut jungle, 20, 40, 20, 60);
         let l0 = lookup(
@@ -3900,8 +3902,8 @@ mod tests {
         );
         assert_eq!(
             step_alchemy_seeds(&jungle, &l0, -1, -1),
-            Some((25, 19)),
-            "style 0 plants on jungle grass"
+            None,
+            "style 0 does not accept jungle grass (case 0 ground set)"
         );
         let l1 = lookup(
             ItemPort {
@@ -3917,15 +3919,23 @@ mod tests {
         );
         assert_eq!(
             step_alchemy_seeds(&jungle, &l1, -1, -1),
-            None,
-            "style 1 refuses jungle grass ground"
+            Some((25, 19)),
+            "style 1 plants on jungle grass (`case 1`: 78/380/60)"
         );
-        // The same style 1 on stone plants.
+        // Plain stone (the `w()` floor) is in no style's ground set.
         let stone = w();
         assert_eq!(
             step_alchemy_seeds(&stone, &l1, -1, -1),
+            None,
+            "stone is not a style-1 ground"
+        );
+        // Style 0 accepts the plain dirt 2 ground (`case 0`: 78/380/2/…).
+        let mut dirt = w();
+        put_row(&mut dirt, 20, 40, 20, 2);
+        assert_eq!(
+            step_alchemy_seeds(&dirt, &l0, -1, -1),
             Some((25, 19)),
-            "style 1 plants on stone"
+            "style 0 plants on dirt"
         );
     }
 

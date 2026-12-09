@@ -2618,12 +2618,12 @@ mod tests {
             sitting_target_info(&w, 10, 20, 1),
             Some((184.0, 384.0, 1, (0.0, 0.0)))
         );
-        // The picnic table (487): `frameX % 72 / 18 == 0` → facing -1,
-        // `seatDownOffset.Y--`.
+        // The picnic table (487): `frameX % 72 / 18 == 0` → `num7 <= 1` so
+        // `(num7 <= 1).ToDirectionInt()` is +1; `seatDownOffset.Y--`.
         put(&mut w, 487, 0, 0);
         assert_eq!(
             sitting_target_info(&w, 10, 20, 1),
-            Some((168.0, 352.0, -1, (0.0, -1.0)))
+            Some((168.0, 352.0, 1, (0.0, -1.0)))
         );
         // The bench (89), style 0 (`frameX / 54 == 0`): the side pick with
         // the player facing -1 takes `vector`, `+= zero2` (1, 0), and the

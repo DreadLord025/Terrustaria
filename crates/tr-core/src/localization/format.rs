@@ -721,8 +721,11 @@ mod w4_f28_tests {
         assert_eq!(format_net("{1}", &["a".into()]), "{1}");
         // A non-numeric argument passes through even with a numeric spec.
         assert_eq!(format_net("{0:+0;-#}", &["x".into()]), "x");
-        // A standard (non-section) specifier keeps the ignore behaviour.
-        assert_eq!(format_net("{0:N0}", &["1234".into()]), "1234");
+        // A standard (non-section) specifier is honoured, not ignored: .NET
+        // `AppendFormat` renders a numeric argument with its standard
+        // specifier (`LocalizedText.cs:166-169`, `VariableText.cs:108`), so
+        // `N0` groups `1234` as "1,234" (C# `Substitution`/`apply_standard_spec`).
+        assert_eq!(format_net("{0:N0}", &["1234".into()]), "1,234");
     }
 
     /// The zero-padding and optional-digit holes of the custom grammar

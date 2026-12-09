@@ -428,7 +428,10 @@ mod tests {
         assert!(!pick_can_mine(58, 35, false));
         assert!(pick_can_mine(58, 65, false));
         assert!(!pick_can_mine(56, 35, true));
-        assert!(!pick_can_mine(41, 35, true));
+        // The dungeon gate has no cursor x, so the depth-only helper probes
+        // the middle of the 0.35..0.65 band (c1215 F1): a mid-band dungeon
+        // brick below the surface is free with any pick (`Player.cs:53953-53959`).
+        assert!(pick_can_mine(41, 35, true));
         assert!(pick_can_mine(41, 100, true));
         // The demonite gate only bites below the surface.
         assert!(pick_can_mine(22, 35, false));
@@ -557,9 +560,10 @@ mod tests {
         assert_eq!(dmg(41, 35, 4100, 200), 0, "x > 0.65*4200");
         assert!(dmg(41, 35, 2100, 200) > 0, "the middle band is free");
         assert!(dmg(41, 35, 100, 50) > 0, "above the surface: free");
-        // The depth-only helper keeps the pre-i29 dungeon approximation
-        // (no x band — the full path above carries it).
-        assert!(!pick_can_mine(41, 35, true));
+        // The depth-only helper has no cursor x, so it probes the middle of
+        // the dungeon band and reads a mid-band brick minable with any pick
+        // (`Player.cs:53953-53959`, c1215 F1).
+        assert!(pick_can_mine(41, 35, true));
         assert!(pick_can_mine(41, 100, true));
         // The trap rows (`:53946-53951`): frameY/18 1..=4 need 210.
         let w = PickWorld {

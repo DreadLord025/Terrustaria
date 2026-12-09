@@ -1113,8 +1113,22 @@ mod tests {
             &mut first,
         );
         assert_eq!(first.len(), 1);
-        assert_eq!(first[0].x, (100 * 16 - 7) as f32);
-        assert_eq!(first[0].y, (40 * 16 + 6) as f32);
+        // `Dust.NewDust` re-draws the point inside the 10x8 request box:
+        // `position.X += Next(10 - 4) + 4`, `position.Y += Next(8 - 4) + 4`
+        // (`Dust.cs:170-171`), so the corner `(100*16 - 7, 40*16 + 6)` is
+        // offset by [+4,+9] x [+4,+7] on the same stream (c1270 B1).
+        let corner_x = (100 * 16 - 7) as f32;
+        let corner_y = (40 * 16 + 6) as f32;
+        assert!(
+            (corner_x + 4.0..=corner_x + 9.0).contains(&first[0].x),
+            "sparkle x {} outside the Dust.NewDust box",
+            first[0].x
+        );
+        assert!(
+            (corner_y + 4.0..=corner_y + 7.0).contains(&first[0].y),
+            "sparkle y {} outside the Dust.NewDust box",
+            first[0].y
+        );
         // A fresh RNG on the same seed grants the identical spawn.
         let mut second = Vec::new();
         try_sparkling(

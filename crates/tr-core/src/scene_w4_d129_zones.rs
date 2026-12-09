@@ -161,9 +161,11 @@ fn w4_d129_the_underground_desert_wall_sets_and_gates() {
     // HardenedSand set || 223) && !wallHouse. The sets are
     // `WallID.cs:42-43`: Sandstone {187,220,222,221,275,308,310,309},
     // HardenedSand {216,217,219,218,304,305,307,306}.
+    // `Main.wallHouse` (Main.cs:10353-10577) covers 275 and 304-310, so the
+    // non-house members are the arming witnesses below (c1112 B3/F1).
     let mut w = World::new("t".into(), 200, 200);
     let idx = w.index(100, 100);
-    for wall in [223u16, 220, 275, 216, 304] {
+    for wall in [223u16, 220, 187, 216, 217] {
         w.tiles[idx].wall = wall;
         let mut m = metrics_at(100, 100);
         m.zone_desert = true;
@@ -172,12 +174,15 @@ fn w4_d129_the_underground_desert_wall_sets_and_gates() {
         assert!(m.zone_underground_desert, "wall {wall} arms the zone");
     }
     // Each gate alone refuses: no desert, above surface, a house wall (60),
-    // an unrelated wall (1).
+    // an unrelated wall (1), and the in-set ids that are also wallHouse
+    // (275, 304) — the `!Main.wallHouse[wall]` clause (`SceneMetrics.cs:692`).
     for (desert, below, wall) in [
         (false, true, 223u16),
         (true, false, 223),
         (true, true, 60),
         (true, true, 1),
+        (true, true, 275),
+        (true, true, 304),
     ] {
         w.tiles[idx].wall = wall;
         let mut m = metrics_at(100, 100);

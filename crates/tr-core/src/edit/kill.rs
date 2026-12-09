@@ -9065,6 +9065,12 @@ mod tests {
         // survives the first framing pass (its support is still alive) and
         // its verdict comes from inside `Check3x2`'s flag-wrapped loop.
         let kill = kill_tile_rng(&mut w, 10, 19, false).unwrap();
+        // C# order: the pot is killed by the *unguarded* `CheckOnTable1x1`
+        // (:43503-43546) while the table's own `destroyObject` loop is in
+        // flight, so its 78 row records immediately; the table's guarded
+        // record is held and pushed only after the cell kills
+        // (`Check3x2` :49418-49431 then the table drop :49432-49435). Hence
+        // the pot's ObjectDrop leads (A4-F1, kill.rs:1498-1502).
         assert_eq!(kill.kind, 14);
         assert_all_gone(
             &w,
@@ -9082,15 +9088,15 @@ mod tests {
             kill.object_drops,
             vec![
                 ObjectDrop {
-                    style: 0, tile_kind: 14,
-                    x: 10,
-                    y: 18,
-                    item: None,
-                },
-                ObjectDrop {
                     style: 0, tile_kind: 78,
                     x: 11,
                     y: 17,
+                    item: None,
+                },
+                ObjectDrop {
+                    style: 0, tile_kind: 14,
+                    x: 10,
+                    y: 18,
                     item: None,
                 },
             ]
@@ -9115,19 +9121,23 @@ mod tests {
         let kill = kill_tile_rng(&mut w, 11, 20, false).unwrap();
         assert_eq!(kill.kind, 18);
         assert_all_gone(&w, &[(10, 20), (11, 20), (10, 19)]);
+        // Same C# order as above: the pot's unguarded `CheckOnTable1x1` row
+        // records inside the bench's loop; the bench's guarded record is
+        // pushed after the kills (`Check2x1` :47108-47116 then the drop
+        // :47128-47131, A4-F1).
         assert_eq!(
             kill.object_drops,
             vec![
                 ObjectDrop {
-                    style: 0, tile_kind: 18,
-                    x: 10,
-                    y: 20,
-                    item: None,
-                },
-                ObjectDrop {
                     style: 0, tile_kind: 78,
                     x: 10,
                     y: 19,
+                    item: None,
+                },
+                ObjectDrop {
+                    style: 0, tile_kind: 18,
+                    x: 10,
+                    y: 20,
                     item: None,
                 },
             ]
@@ -9162,13 +9172,26 @@ mod tests {
 
     #[test]
     fn test_DW_3_2_herb_event_gated_by_no_item() {
-        // The herb event stands for a `KillTile_DropItems` roll — the C#
-        // `noItem` gate suppresses it like the records (:63860-63864).
+        // (Historical name: the noItem flag does NOT gate the herb event.)
+        // The herb event is a `CheckAlch`-level drop event, not a
+        // `KillTile_DropItems` record: its nested `KillTile` runs with the C#
+        // default `noItem: false` (`WorldGen.cs:46090`), so the hit cell's
+        // `noItem` never suppresses it. Only the per-cell item records are
+        // gated (`:63860-63864`). A4-F4 (kill.rs:1505-1510).
         let mut w = object_world();
         set_object_cell(&mut w, 10, 19, 84, 0, 0);
         let kill = kill_tile_rng(&mut w, 10, 20, true).unwrap();
         assert_all_gone(&w, &[(10, 19)]);
-        assert!(kill.herb_events.is_empty());
+        assert_eq!(
+            kill.herb_events,
+            vec![HerbEvent {
+                kind: 84,
+                style: 0,
+                x: 10,
+                y: 19
+            }],
+            "the noItem hit flag does not gate the herb event"
+        );
     }
 
     #[test]

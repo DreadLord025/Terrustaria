@@ -1489,8 +1489,9 @@ mod tests {
         w.tiles[idx] = Tile { kind: 2, flags: FLAG_ACTIVE, ..Default::default() };
         let tree_idx = w.index(10, 19);
         w.tiles[tree_idx] = Tile { kind: 5, flags: FLAG_ACTIVE, ..Default::default() };
-        // Jungle grass over the wood grass: the plain write (60 is not a
-        // conversion dirt), and the forest tree survives a jungle ground.
+        // Jungle grass over the wood grass: 60 is not a dispatch target
+        // (23/661/199/662/109), so the plain write runs; a forest trunk over
+        // a grass side survives (`:54846-54848`).
         spread_grass(&mut w, 10, 20, 2, 60);
         assert_eq!(w.tile(10, 20).unwrap().kind, 60);
         assert!(w.tile(10, 19).is_some_and(|t| t.active()), "jungle keeps the tree");
@@ -1503,7 +1504,14 @@ mod tests {
         w2.tiles[tree_idx] = Tile { kind: 5, flags: FLAG_ACTIVE, ..Default::default() };
         spread_grass(&mut w2, 10, 20, 2, 112);
         assert_eq!(w2.tile(10, 20).unwrap().kind, 112);
-        assert!(!w2.tile(10, 19).is_some_and(|t| t.active()), "sand kills the forest tree");
+        // The C# `!flag` switch cross-converts a forest trunk over sand to
+        // the ebonwood trunk 323 (`case 5:` → `ConvertTreeAndGround(…, 323)`,
+        // `WorldGen.cs:54873-54884`) instead of killing it.
+        assert_eq!(
+            w2.tile(10, 19).map(|t| t.kind),
+            Some(323),
+            "sand cross-converts the forest tree to 323"
+        );
     }
 
     /// DW-2.8: the conversion arm — the corruption spread over a

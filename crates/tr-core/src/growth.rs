@@ -2961,12 +2961,15 @@ pub(super) mod tests {
     fn the_driver_picks_at_the_verbatim_rates() {
         // 4200×400 tiles at rate 1: the overground 3e-5·tiles = 50 picks,
         // ×1.5 raining = 75; the underground 1.5e-5·tiles = 25.
+        // The C# loops are `for (i; (double)i < count; i++)`
+        // (`WorldGen.cs:71568/71607/71619`), so a fractional bound takes
+        // `ceil(bound)` picks: 50.4→51, 75.6→76, 25.2→26 (c0531 F1).
         let mut w = world();
         let mut rng = UnifiedRandom::new(9);
         let picks = update_world(&mut w, 1, false, false, true, true, 0.0, 0.0, &mut rng);
-        assert_eq!(picks, 50 + 25);
+        assert_eq!(picks, 51 + 26);
         let picks = update_world(&mut w, 1, true, false, true, true, 0.0, 0.0, &mut rng);
-        assert_eq!(picks, 75 + 25);
+        assert_eq!(picks, 76 + 26);
         // The frozen time picks nothing.
         let picks = update_world(&mut w, 1, false, true, true, true, 0.0, 0.0, &mut rng);
         assert_eq!(picks, 0);
@@ -2974,7 +2977,7 @@ pub(super) mod tests {
         // only hands `AllowedToSpreadInfections` to the tile arms
         // (`:71502-71507`).
         let picks = update_world(&mut w, 1, false, false, false, true, 0.0, 0.0, &mut rng);
-        assert_eq!(picks, 50 + 25);
+        assert_eq!(picks, 51 + 26);
     }
 
     /// W4-g83 wiring witness (contract §3): the overground vine chain rides
@@ -3111,7 +3114,10 @@ pub(super) mod tests {
             let mut rng = UnifiedRandom::new(seed);
             let picks = update_world(&mut w2, 24, false, false, true, true, 0.0, 0.0, &mut rng);
             let area = w2.width as f64 * w2.height as f64;
-            let expected = (area * 3e-5 * 24.0) as u32 + (area * 1.5e-5 * 24.0) as u32;
+            // The C# pick loops take `ceil` of a fractional bound
+            // (`WorldGen.cs:71568/71607/71619`, c0531 F1).
+            let expected = (area * 3e-5 * 24.0).ceil() as u32
+                + (area * 1.5e-5 * 24.0).ceil() as u32;
             assert_eq!(picks, expected, "the gate must not skip the pick (seed {seed})");
             assert!(
                 w2.tiles.iter().any(|t| t.active() && t.kind == 82),
@@ -3585,7 +3591,9 @@ pub(super) mod tests {
         w.world_surface = 40.0; // `isThereAWorldSurface` false
         let mut rng = UnifiedRandom::new(1);
         let picks = update_world(&mut w, 24, false, false, true, true, 0.0, 0.0, &mut rng);
-        let expected = (w.width as f64 * w.height as f64 * 1.5e-5 * 24.0) as u32;
+        // The underground loop's C# bound is `(double)i < count`, i.e.
+        // `ceil(area * 1.5e-5 * 24)` picks (`WorldGen.cs:71619`, c0531 F1).
+        let expected = (w.width as f64 * w.height as f64 * 1.5e-5 * 24.0).ceil() as u32;
         assert_eq!(picks, expected, "only the underground loop ran");
         assert!(!w.grow_grass_underground, "the flag is cleared after the loop");
     }

@@ -2760,12 +2760,13 @@ mod report_tests {
 
     #[test]
     fn the_rerolls_report_the_at_least_one_chance() {
-        // `CommonDropWithRerolls.ReportDroprates`: `1 - (1 - 1/denominator)^rerolls`.
+        // `CommonDropWithRerolls.ReportDroprates` tries every roll:
+        // `1 - (1 - 1/denominator)^(rerolls + 1)` (`CommonDropWithRerolls.cs`).
         let mut drops = Vec::new();
         let rule = CommonDropWithRerolls::new(23, 2, 2, 1, 1);
         rule.report_droprates(&mut drops, &DropRateInfoChainFeed::new(1.0));
-        // 1 - (1 - 1/2)^2 = 0.75
-        assert!((drops[0].drop_rate - 0.75).abs() < 1e-6, "{:?}", drops);
+        // 1 - (1 - 1/2)^(2+1) = 0.875
+        assert!((drops[0].drop_rate - 0.875).abs() < 1e-6, "{:?}", drops);
     }
 
     #[test]
@@ -3060,7 +3061,9 @@ mod tests {
 
         // Gate MISS: the stack STILL draws (the argument is evaluated
         // before the call), the gate (0,4) = 3 misses, nothing drops —
-        // but the money reset still fires (the unconditional tail).
+        // but the money reset still fires (`CommonCode.cs:55`, signalled as
+        // the item-less `{ item: 0, resets_money: true }` request,
+        // loot.rs:2191-2203).
         let mut rng = ScriptRng::new(&[], &[1, 3]);
         let mut i = DropAttemptInfo {
             is_master: true,
@@ -3072,7 +3075,9 @@ mod tests {
             &mut i,
             &mut out,
         );
-        assert!(out.is_empty(), "the 1/4 gate missed");
+        assert_eq!(out.len(), 1, "only the money-reset request");
+        assert_eq!((out[0].item, out[0].stack), (0, 0), "no item row");
+        assert!(out[0].resets_money, "the 1/4 miss still zeroes npc.value");
         drop(i);
         assert_eq!(rng.ranges, [(1, 2), (0, 4)], "the stack drew anyway");
 
