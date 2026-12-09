@@ -153,8 +153,6 @@ fn flames_faded(p: &Projectile) -> bool {
 ///
 /// Claimed elsewhere (cross-notes, NOT re-ported here):
 /// * 188 `localAI[0] < 5` — W4-d4's DOC-SWEEP gate (tip 509b9943c);
-/// * the aiStyle-113 sticker family 598/636/614/971/975/1024 `ai[0] == 1`
-///   — W4-d12's census (tip 719ffb76c, the whole-arm stuck gate);
 /// * aiStyle 15 `ai[0] == 0 && localAI[1] <= 12` — already ported in
 ///   `flail_damage_adjust` (`:12448`, the hold's first 12 ticks).
 ///
@@ -182,6 +180,13 @@ fn damage_kind_gate_refuses(p: &Projectile) -> bool {
             | 439 | 444 | 500 | 653 | 1018 | 1056 | 1090 | 460 | 633
             | 600 | 601 | 602 | 535 | 651 | 831 | 970 | 861 | 1007
     ) {
+        return true;
+    }
+    // `:12448` — the aiStyle-113 sticker family's stuck gate
+    // (`(type == 598 || 636 || 614 || 971 || 975 || 1024) && ai[0] == 1`):
+    // a pinned Daybreak/Bone-Javelin/Stardust-Cell/etc sticker deals nothing
+    // between the Kill-time boxed walk's re-checks.
+    if matches!(p.kind, 598 | 636 | 614 | 971 | 975 | 1024) && p.ai[0] == 1.0 {
         return true;
     }
     // `:12448` — the Storm Tigers' pounce state (`ai[0] == 4`): the
@@ -333,28 +338,33 @@ fn proj_pet_contact_refuses(p: &Projectile) -> bool {
 
 /// `Projectile.CanExplodeTile`'s guard set (`Projectile.cs:78640-78700`):
 /// the per-tile permission for the bomb crater. The hardmode gates (the
-/// ores 107/108/111/221-223, the chests 37/58, the altars 77) stay closed вЂ”
-/// the port has no hardmode flag yet (M5-HARDFORCE).
+/// ores 107/108/111/221-223, the chests 37/58, hellforge 77) stay as the
+/// C# pre-hardmode branches; the port has no hardmode flag yet
+/// (M5-HARDFORCE), so those stay closed exactly as C# pre-hardmode.
 fn can_explode_tile(kind: u16, frame_y_variant: i32) -> bool {
+    // `:78642` — `Main.tileDungeon` (41/43/44/677-679, `Main.cs:7992-7997`)
+    // and `TileID.Sets.BasicChest` ({21 World chest, 467 Containers2})
+    // refuse the crater; the C# reads the SETs, not literal pairs.
+    // (`Chest.cs:609-623`'s store gate then protects a stocked chest whose
+    // SUPPORT the same blast removes.)
+    if matches!(kind, 41 | 43 | 44 | 677 | 678 | 679 | 21 | 467) {
+        return false;
+    }
     match kind {
-        // `:78642` — `TileID.Sets.BasicChest` ({21 World chest, 467
-        // Containers2}) refuses the crater; the C# reads the SET, not a pair
-        // of literals. (`Chest.cs:609-623`'s store gate then protects a
-        // stocked chest whose SUPPORT the same blast removes.)
-        21 | 467 => false,
-        // `:78655-78668`: the chests, the dolls, the sensors, the other
-        // untouchables.
-        122 | 150 | 211 | 226 | 237 | 248 | 249 | 250 | 346 | 470 | 475 | 504 | 685 | 686 => false,
-        // The hardmode ores (`:78669-78673`) вЂ” the `explodeHardmodeOres`
+        // `:78652-78669`: the altar/dresser/cobalt-brick, the chests, the
+        // dolls, the sensors, the other untouchables.
+        26 | 88 | 121 | 122 | 150 | 211 | 226 | 237 | 248 | 249 | 250 | 346 | 470 | 475 | 504 | 685 | 686 => false,
+        // The hardmode ores (`:78670-78676`) вЂ” the `explodeHardmodeOres`
         // flag is only true for 1086/1087 (not ported).
         107 | 108 | 111 | 221 | 222 | 223 => false,
         // The shadow orb / crimson heart containers, pre-hardmode.
         37 | 58 => false,
-        // The demon altar (`:78676-78679`).
+        // The hellforge 77 (`:78684-78689`) — pre-hardmode only; no
+        // hardmode flag yet, so the C# !hardMode branch stays closed.
         77 => false,
-        // The pressure plates (`:78680-78684` вЂ” the getGood gate).
+        // The pressure plates (`:78690-78696` вЂ” the getGood gate).
         48 | 232 => false,
-        // The trap family (`:78685-78690`): the variants 1-4
+        // The trap family (`:78697-78702`): the variants 1-4
         // (superdart/flame/spear/boulder) stay guarded until Golem.
         137 => !(1..=4).contains(&frame_y_variant),
         _ => true,
@@ -1062,6 +1072,9 @@ pub struct Projectile {
     /// The 578's 580 spawn (`Projectile.cs:33838-33841`): the (x, y,
     /// vx, vy, ai0) payload the world_sim resolves into the pool.
     pub wants_ritual_bolt: Option<(f32, f32, f32, f32, f32)>,
+    /// The 578's `ai1 = Main.rand.Next(80)` for the 580 (drawn at the spawn
+    /// tick, so it stays on the `UpdateProjectiles` stream in C# order).
+    pub wants_ritual_bolt_ai1: Option<f32>,
     /// B2 review P1 — the 580 wand's 1-in-4 fork (`Projectile.cs:32251-32258`):
     /// (x, y, vx, vy, ai0, ai1) payloads the world_sim resolves into child
     /// `VORTEX_RITUAL_BOLT`s. A Vec: a bolt can fork on more than one wand
@@ -1425,6 +1438,7 @@ impl Default for Projectile {
             wants_mark_spawn: Vec::new(),
             wants_ritual_npc_spawn: None,
             wants_ritual_bolt: None,
+            wants_ritual_bolt_ai1: None,
             wants_vortex_bolt_forks: Vec::new(),
             wants_shark_spawn: None,
             wants_cloud_segment: None,
@@ -4591,8 +4605,8 @@ impl Projectile {
         let mut hit = range;
         let mut steps = 0;
         while (steps as f32) * 32.0 < range {
-            let sx = self.pos.x + self.vel.x * steps as f32;
-            let sy = self.pos.y + self.vel.y * steps as f32;
+            let sx = self.pos.x + self.vel.x * (steps as f32 * 32.0);
+            let sy = self.pos.y + self.vel.y * (steps as f32 * 32.0);
             let tx = (sx / TILE_PX) as i32;
             let ty = (sy / TILE_PX) as i32;
             if world
@@ -4881,10 +4895,18 @@ impl Projectile {
                 self.wants_sound = Some((2, 113, self.pos.x, self.pos.y, 0.0, 1.0));
             }
             if self.kind == VORTEX_LIGHTNING {
-                // `:33838-33841`'s 580: the aim vector times 8 behind the
-                // centre, `ai0 = ai[1]`.
+                // `:33838-33841`'s 580: `Center - vector128`, `ai0 = ai[1]`,
+                // `ai1 = Next(80)`, hard-coded Damage 50 / KnockBack 1.
                 let (vx, vy) = (self.ai[1].cos() * 8.0, self.ai[1].sin() * 8.0);
-                self.wants_ritual_bolt = Some((self.pos.x - vx, self.pos.y - vy, vx, vy, self.ai[1]));
+                let ai1 = rng.next_range(0, 80) as f32;
+                self.wants_ritual_bolt = Some((
+                    self.pos.x + self.w * 0.5 - vx,
+                    self.pos.y + self.h * 0.5 - vy,
+                    vx,
+                    vy,
+                    self.ai[1],
+                ));
+                self.wants_ritual_bolt_ai1 = Some(ai1);
             } else if self.kind == BLOOD_NAUTILUS_TEARS {
                 // `:33792-33795` вЂ” the non-flag53 arm's Item8 cue.
                 self.wants_sound = Some((2, 8, self.pos.x, self.pos.y, 0.0, 1.0));
@@ -7768,8 +7790,11 @@ impl Projectile {
                     self.local_ai[1] += 1.0;
                     let angle = std::f32::consts::PI * 10.0 * (self.local_ai[1] / 60.0)
                         * eff_dir as f32;
+                    // `:43889` вЂ” `new Vector2(player.direction)` is (dir, dir),
+                    // not (dir, 0): the base vector is diagonal (в€љ2 longer).
                     let mut orbit =
-                        Vec2::new(eff_dir as f32, 0.0).rotate(Vec2::from_angle(angle));
+                        Vec2::new(eff_dir as f32, eff_dir as f32)
+                            .rotate(Vec2::from_angle(angle));
                     orbit.y *= 0.8;
                     if orbit.y > 0.0 {
                         orbit.y *= 0.5; // gravDir 1 (no flipped gravity ported)
@@ -13557,7 +13582,7 @@ impl Projectile {
                     );
                     let pos = [
                         seg.x - crate::yoyo_string::line_x_offset(),
-                        seg.y,
+                        seg.y + crate::yoyo_string::line_y_offset(),
                     ];
                     let snapped = crate::render::entities::snap_to_screen_pub(
                         pos, camera, zoom, screen,
@@ -13586,6 +13611,11 @@ impl Projectile {
                 }
             }
         }
+        // `Main.cs:28047-28050` — the dropped ghost (`ai[0] == -3`) draws the
+        // string only, then `return`s before the sprite.
+        if self.ai[0] == -3.0 {
+            return;
+        }
         // The sprite (`drawLayer` 0 for the counterweights вЂ” they draw in the
         // plain pass, ahead of the yoyo the loop emits them before).
         let Some(sheet) = lookups.yoyo_sprites.get(&self.kind).copied() else {
@@ -13594,7 +13624,11 @@ impl Projectile {
         let atlas = (sheet.width.max(1), sheet.height.max(1));
         let uv = assets::uv_rect(&sheet, atlas, 0, 0, sheet.width, sheet.height);
         let c = world_light(self.pos.x, self.pos.y);
-        let alpha = (self.alpha as f32 / 255.0).clamp(0.0, 1.0);
+        // `Projectile.GetAlpha` (`:79744-79757`): the light colour scales by
+        // `(255 - alpha)/255` (RGB AND alpha) — NOT `alpha/255`, which inverted
+        // the fade (normal yoyos alpha 0 drew fully transparent, the -3 ghost
+        // opaque).
+        let fade = (1.0 - self.alpha as f32 / 255.0).clamp(0.0, 1.0);
         let pos = [
             self.pos.x + self.w * 0.5,
             self.pos.y + self.h * 0.5,
@@ -13608,7 +13642,7 @@ impl Projectile {
                 self.w.max(self.h) * self.scale * zoom,
             ],
             uv,
-            [c[0], c[1], c[2], alpha],
+            [c[0] * fade, c[1] * fade, c[2] * fade, fade],
             self.rot,
             [
                 self.w.max(self.h) * self.scale * zoom * 0.5,
@@ -13774,12 +13808,16 @@ impl Projectile {
         ];
         // `Projectile.scale` multiplies the sprite (`Main.DrawProj`'s
         // `float scale = projectile.scale`), and the sheet's own frame size is
-        // the quad вЂ” not the 16 px hitbox stand-in.
+        // the quad вЂ” not the 16 px hitbox stand-in. The tint is the default
+        // `GetAlpha` (`:79744-79757`): the light colour scales by
+        // `(255 - alpha)/255` in RGB AND alpha, so every alpha>0 projectile
+        // fades instead of drawing at full opacity.
+        let fade = (1.0 - self.alpha as f32 / 255.0).clamp(0.0, 1.0);
         r.push_ui_sprite_rot(
             pos,
             [sprite_w * draw_scale, sprite_h * draw_scale],
             uv,
-            [c[0], c[1], c[2], 1.0],
+            [c[0] * fade, c[1] * fade, c[2] * fade, fade],
             self.rot,
         );
         // W4-d13 вЂ” `Main.cs:34007-34027`: the 650's spelunker pointer draws
@@ -19888,8 +19926,8 @@ impl Projectile {
         let mut hit = range;
         let mut steps = 0;
         while (steps as f32) * 32.0 < range {
-            let sx = ccx + self.vel.x * steps as f32;
-            let sy = ccy + self.vel.y * steps as f32;
+            let sx = ccx + self.vel.x * (steps as f32 * 32.0);
+            let sy = ccy + self.vel.y * (steps as f32 * 32.0);
             if world
                 .tile((sx / TILE_PX) as i32, (sy / TILE_PX) as i32)
                 .is_some_and(|t| t.active() && tr_core::tiledata::TILE_SOLID.has(t.kind))
@@ -24834,12 +24872,14 @@ impl ProjectilePool {
 
     /// `AI_108`'s 578 bolt spawn (`Projectile.cs:33838-33841`): the lightning
     /// marker resolves into a `VORTEX_RITUAL_BOLT` (580) with the marker's
-    /// owner/damage/knockBack and the aim payload `(x, y, vx, vy, ai0)`.
-    pub fn drain_ritual_bolts(&mut self) -> Vec<(u8, i32, f32, f32, f32, f32, f32, f32)> {
+    /// owner and the aim payload `(x, y, vx, vy, ai0, ai1)`; the C# hard-codes
+    /// the child's Damage 50 / KnockBack 1 (`:33841`).
+    pub fn drain_ritual_bolts(&mut self) -> Vec<(u8, f32, f32, f32, f32, f32, f32)> {
         let mut out = Vec::new();
         for p in self.slots.iter_mut() {
             if let Some((x, y, vx, vy, ai0)) = p.wants_ritual_bolt.take() {
-                out.push((p.owner, p.damage, p.knock_back, x, y, vx, vy, ai0));
+                let ai1 = p.wants_ritual_bolt_ai1.take().unwrap_or(0.0);
+                out.push((p.owner, x, y, vx, vy, ai0, ai1));
             }
         }
         out
@@ -25975,7 +26015,11 @@ impl ProjectilePool {
         let Some(settings) = p.whip_settings else {
             return;
         };
-        let damage = (p.damage as f32 * 0.22) as i32;
+        // `:13941`/`:13940` — the call passes `this.damage * 2` as
+        // `calcDamage`, then `(int)(calcDamage * 0.22f)` (`:13940`), i.e.
+        // `0.44 · damage` (the whip's own fan is HALF the C# value if the
+        // doubling is dropped).
+        let damage = ((p.damage * 2) as f32 * 0.22) as i32;
         let kb = p.knock_back;
         let owner = p.owner;
         let direction = p.sprite_direction;
@@ -26407,7 +26451,7 @@ impl ProjectilePool {
                 for k in (i - 1)..=(i + 1) {
                     for l in (j - 1)..=(j + 1) {
                         if let Some(wt) = world.tile(k, l) {
-                            if wt.wall != 0 && wt.wall != 350 {
+                            if wall_splode && wt.wall != 0 && wt.wall != 350 {
                                 let _ = tr_core::edit::break_wall(world, k, l);
                             }
                         }
@@ -27605,8 +27649,23 @@ impl ProjectilePool {
         } else {
             (damage, knock_back)
         };
+        // `ai_style4` hands back the C# `NewProjectile` X/Y, which is the child's
+        // CENTRE; the port's spawn seam takes the top-left, so subtract the
+        // child's half box (`Projectile.cs:10876-10877`).
+        let (half_w, half_h) = proj_data(kind)
+            .map(|d| (d.w * 0.5, d.h * 0.5))
+            .unwrap_or((0.0, 0.0));
         self.spawn_with_data_ai_owned(
-            kind, owner, x, y, vel.x, vel.y, damage, knock_back, 0.0, ai1,
+            kind,
+            owner,
+            x - half_w,
+            y - half_h,
+            vel.x,
+            vel.y,
+            damage,
+            knock_back,
+            0.0,
+            ai1,
         );
     }
 
@@ -29029,17 +29088,40 @@ impl ProjectilePool {
             _ => 4.0,
         };
         let p = &self.slots[slot];
-        let ctx = ((p.pos.x + p.w * 0.5) / 16.0) as i32;
-        let cty = ((p.pos.y + p.h * 0.5) / 16.0) as i32;
-        let r = radius as i32;
-        let min_i = (ctx - r).max(0);
-        let max_i = (ctx + r).min(world.width - 1);
-        let min_j = (cty - r).max(0);
-        let max_j = (cty + r).min(world.height - 1);
+        // `:77338` вЂ” `center2 = base.position` (the top-left of the resized
+        // box; only 716/718/773/1086/1087 take `base.Center`, none here).
+        let ccx = p.pos.x / 16.0;
+        let ccy = p.pos.y / 16.0;
+        let r = radius;
+        let min_i = ((ccx - r) as i32).max(0);
+        let max_i = ((ccx + r) as i32).min(world.width - 1);
+        let min_j = ((ccy - r) as i32).max(0);
+        let max_j = ((ccy + r) as i32).min(world.height - 1);
+        // `:78616-78633` вЂ” `ShouldWallExplode`: walls break only when some
+        // in-radius tile has an EMPTY wall (wall == 0); otherwise the crater
+        // leaves every wall standing (`ExplodeTiles` `:78738-78752`).
+        let wall_splode = {
+            let mut found = false;
+            'wall: for ty in min_j..=max_j {
+                for tx in min_i..=max_i {
+                    let dx = (tx as f32 - ccx).abs();
+                    let dy = (ty as f32 - ccy).abs();
+                    if dx * dx + dy * dy < radius * radius {
+                        if let Some(t) = world.tile(tx, ty) {
+                            if t.wall == 0 {
+                                found = true;
+                                break 'wall;
+                            }
+                        }
+                    }
+                }
+            }
+            found
+        };
         for ty in min_j..=max_j {
             for tx in min_i..=max_i {
-                let dx = (tx as f32 - ctx as f32).abs();
-                let dy = (ty as f32 - cty as f32).abs();
+                let dx = (tx as f32 - ccx).abs();
+                let dy = (ty as f32 - ccy).abs();
                 if (dx * dx + dy * dy).sqrt() >= radius {
                     continue;
                 }
@@ -29066,7 +29148,7 @@ impl ProjectilePool {
                         let Some(wt) = world.tile(wx, wy) else {
                             continue;
                         };
-                        if wt.wall != 0 && wt.wall != 350 {
+                        if wall_splode && wt.wall != 0 && wt.wall != 350 {
                             // `WorldGen.KillWall` вЂ” the port's wall break
                             // discards the item (the C# KillWall drops the
                             // wall item; the explosion path drops nothing вЂ”
@@ -29250,7 +29332,7 @@ impl ProjectilePool {
                     for k in (i - 1)..=(i + 1) {
                         for l in (j - 1)..=(j + 1) {
                             if let Some(wt) = world.tile(k, l) {
-                                if wt.wall != 0 && wt.wall != 350 {
+                                if wall_splode && wt.wall != 0 && wt.wall != 350 {
                                     let _ = tr_core::edit::break_wall(world, k, l);
                                 }
                             }
@@ -31734,6 +31816,10 @@ impl ProjectilePool {
                     p.ai[0] = 1.0;
                     p.net_update = true;
                     p.friendly = false;
+                } else if p.kind == 656 {
+                    // `:14181-14184` — the friendly Sandnado's hit counter
+                    // (30 hits -> the fade / damage-zero / early death).
+                    p.local_ai[0] += 1.0;
                 }
                 // `:14199` — `this.numHits++` on every landed hit (the
                 // ghostHeal 0.2 - numHits*0.05 share and the OnHit chains).
@@ -37664,6 +37750,29 @@ impl ProjectilePool {
                                     &self.local_immunity[i * 256..(i + 1) * 256],
                                 )
                             }
+                            // W4-d80 — the two DD2 aiStyle-1 tracked-shot
+                            // riders (706 Phantom Phoenix / 709 Sky Dragon's
+                            // Fury alt), gated to `projectile_ai_dd2_shots`'s
+                            // own kind list (the 706 is disjoint; 709 is
+                            // claimed here with the tracked-cue arm, so this
+                            // gate is ordered BEFORE slice E's 709).
+                            kind if crate::projectile_ai_dd2_shots::covers(kind) => {
+                                crate::projectile_ai_dd2_shots::step(&mut self.slots[i], world)
+                            }
+                            // W4-f20 slice E — the 3 rowed aiStyle-1 kinds the
+                            // earlier slices left on the generic `ai_arrow`
+                            // (435 Martian Turret Bolt / 576 Nebula Laser /
+                            // 709 Monk Staff T3 alt, `Projectile.cs:54002-
+                            // 57794`), gated to `projectile_ai001_e`'s own
+                            // kind list ONLY (disjoint from A/B/C/D).
+                            kind if crate::projectile_ai001_e::covers(kind) => {
+                                crate::projectile_ai001_e::step(
+                                    &mut self.slots[i],
+                                    world,
+                                    &npcs[..],
+                                    &self.local_immunity[i * 256..(i + 1) * 256],
+                                )
+                            }
                             // S1-D-4 — the Frost Moon family's four
                             // aiStyle-1 kinds (345/348/349/350,
                             // `projectile_ai_frostmoon`): kind-disjoint
@@ -37763,7 +37872,7 @@ impl ProjectilePool {
                             // the frostmoon and moonlord sets): every other
                             // kind keeps its existing arm byte-identical.
                             kind if crate::projectile_special_bullets::covers(kind) => {
-                                crate::projectile_special_bullets::step(
+                                crate::projectile_special_bullets::step_dust(
                                     &mut self.slots[i],
                                     world,
                                     npcs,
@@ -37772,6 +37881,10 @@ impl ProjectilePool {
                                     // gate rides the pass stream (the
                                     // other eleven kinds draw nothing).
                                     rng,
+                                    // W4-g63 — thread the LIVE pool/ctx so the
+                                    // 207's `alpha < 170` trail renders.
+                                    dust,
+                                    dust_ctx,
                                 )
                             }
                             // S1-P-i28 — the Javelin (507, `AI_001`'s
@@ -43649,6 +43762,19 @@ impl ProjectilePool {
             // spawns the blast, exactly once (the flag) and only for the bolt
             // kind (so the blast cannot chain a second spawn).
             if !self.slots[i].active {
+                // The death-dust lane's snapshot (`projectile_death_dust.rs`,
+                // W4-g65): the `Kill()` dust arms read the live slot, so the
+                // snapshot is taken HERE, before any death arm mutates the
+                // corpse. The out-of-world direct deactivate never runs
+                // `Kill()`, so it queues nothing. The pass tail drains these
+                // onto the live `DustPool` on the `UpdateProjectiles` stream.
+                if !died_out_of_world {
+                    let mut snap =
+                        crate::projectile_death_dust::DeathSnapshot::of(&self.slots[i]);
+                    snap.apprentice_t3 =
+                        player.as_deref().is_some_and(|p| p.set_apprentice_t3);
+                    self.death_dust.push(snap);
+                }
                 // `Kill()`'s channel-cancel head (`Projectile.cs:70651-
                 // 70659`): the slot died this pass — whichever of the death
                 // paths above ended it — so the tracked-shot match drops the
@@ -43692,6 +43818,10 @@ impl ProjectilePool {
                 // the Partisan orb's death cue + the rowless-1128 child
                 // burst (the draws kept, the spawn declines until its row).
                 self.chlorophyte_orb_kill(i, rng);
+                // W4-f42 — `Kill()`'s 596 DesertDjinnCurse arm (`:72470-72501`):
+                // resize to 60×60, damage 30/22, `Damage()`, the blast cue and
+                // the dust census. Was a dead fn (test-only callers).
+                self.djinn_curse_kill(i, player.as_deref_mut(), rng);
                 // (Resync keep-one: the i22 `spawn_electrosphere` call was
                 // dropped — main's i16 `dart_electro_firework_kill` below
                 // owns the 442 arm (:73528-73552), keeping both would
@@ -58257,6 +58387,7 @@ mod phasmal_projectile_tests {
             ignore_water: false,
             wants_mark_spawn: Vec::new(),
             wants_ritual_bolt: None,
+            wants_ritual_bolt_ai1: None,
             wants_shark_spawn: None,
             wants_cloud_segment: None,
             wants_heal_text: None,
@@ -58881,6 +59012,7 @@ mod ritual_projectile_tests {
             ignore_water: false,
             wants_mark_spawn: Vec::new(),
             wants_ritual_bolt: None,
+            wants_ritual_bolt_ai1: None,
             wants_shark_spawn: None,
             wants_cloud_segment: None,
             wants_heal_text: None,
