@@ -5,17 +5,33 @@
 //! `ALCH_SOILS`) stay in the parent module; a child module sees its parent's
 //! private items, so no seam changed.
 
-use super::{
-    after_edit, ensure_frame_important, liquid_flags, touch, ALCH_SOILS, WALL_UNBREAKABLE,
-};
+use super::{after_edit, ensure_frame_important, touch, ALCH_SOILS, WALL_UNBREAKABLE};
 use crate::framing;
 use crate::tile::Tile;
 use crate::tiledata as td;
 use crate::world::World;
 
 /// Places a block/torch into an empty cell, preserving the wall. The caller checks
-/// reach, support and player overlap.
+/// reach and support; [`place_tile_with_entities`] additionally applies the C#
+/// `Collision.EmptyTile` player/NPC veto (`Collision.cs:1359-1381`).
 pub fn place_tile(world: &mut World, x: i32, y: i32, kind: u16) -> bool {
+    place_tile_with_entities(world, x, y, kind, true)
+}
+
+/// [`place_tile`] with the entity half of `Collision.EmptyTile` threaded in
+/// (`Collision.cs:1359-1381`): `entity_free` is false when a live, non-dead,
+/// non-ghost player rectangle or any active NPC rectangle intersects the
+/// target cell. The core [`World`] carries no live entity list, so the app's
+/// direct projectile callers (the Ice Rod block, the rope coil) compute it and
+/// pass it (`projectile.rs`); every other caller places in an entity-free
+/// context and uses [`place_tile`].
+pub fn place_tile_with_entities(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    kind: u16,
+    entity_free: bool,
+) -> bool {
     // `WorldGen.cs:59349-59352` - `if (num >= TileID.Count) return false;`,
     // the very first gate: an out-of-range kind from the net packet 17 read
     // (`:1165-1174`, `e.value` is an arbitrary `i16`) used to land in the
@@ -66,7 +82,12 @@ pub fn place_tile(world: &mut World, x: i32, y: i32, kind: u16) -> bool {
         || (num == 70 && t.kind == 59 && t.active())
         || (num == 633 && t.kind == 57 && t.active())
         || (td::TILE_MOSS.has(num) && (t.kind == 1 || t.kind == 38) && t.active());
-    if !(!t.active() || !solid || convert) {
+    // `:59373` — `Collision.EmptyTile` is the tile half (`!t.active()`) AND
+    // the entity half (no player/NPC rectangle); `!solid` and the convert
+    // arms bypass it. The core `World` carries no entity list, so the
+    // `entity_free` argument holds the entity half the app callers compute.
+    let empty = !t.active() && entity_free;
+    if !(empty || !solid || convert) {
         return false;
     }
     // The post-gate equality checks (`:59378-59424`).
@@ -162,16 +183,52 @@ pub fn place_tile(world: &mut World, x: i32, y: i32, kind: u16) -> bool {
         return false;
     }
     let i = world.index(x, y);
-    let mut tile = Tile {
-        kind: num,
-        wall: t.wall,
-        liquid: t.liquid,
-        frame_x: -1,
-        frame_y: -1,
-        flags: liquid_flags(t.flags),
-        ..Default::default()
-    };
+    // `:59473-59482` — `Clear(Tile | TilePaint | Slope)` (`Tile.cs:744-790`)
+    // runs only on an INACTIVE cell: it resets type/frames/paint/coating/
+    // slope/half-brick, while the wall, liquid, wiring and the Actuator/
+    // `inActive` bits survive. Starting from the occupant mirrors that mask
+    // instead of rebuilding a fresh `Tile` (the port used to drop every flag
+    // but the liquid kind and write the `-1` frame sentinel — F6/F4).
+    let mut tile: Tile = t;
+    if !t.active() {
+        tile.frame_x = 0;
+        tile.frame_y = 0;
+        tile.set_paint(0);
+        tile.flags &= !crate::tile::FLAG_FULLBRIGHT;
+        world.set_invisible_block(x, y, false); // `ClearBlockPaintAndCoating`
+        tile.set_slope(0);
+        tile.flags &= !crate::tile::FLAG_HALF_BRICK;
+    } else if crate::tiledata::SET_RESETS_HALF_BRICK_PLACEMENT_ATTEMPT.has(num)
+        && !world
+            .frame_important
+            .get(t.kind as usize)
+            .copied()
+            .unwrap_or(false)
+    {
+        // `:59477-59482` — the ACTIVE-cell reset: half-brick + frames only,
+        // and only when the occupant is not frame-important. The convert-on-
+        // place kinds are excluded from the set (`TileID.cs:497`), so their
+        // paint/coating/slope survive (B5).
+        tile.flags &= !crate::tile::FLAG_HALF_BRICK;
+        tile.frame_x = 0;
+        tile.frame_y = 0;
+    }
+    // `:60234-60248` — the default arm (active + type), then the 53/396/397
+    // paint arm the forced route already carried (B4). The rainbow arm folds
+    // off (`SpecialSeedFeatures.RainbowSandAndBlackSandWalls` is the shimmer
+    // ocean mode the port does not generate, the forced-route precedent).
+    tile.kind = num;
     tile.flags |= crate::tile::FLAG_ACTIVE;
+    if matches!(num, 53 | 396 | 397)
+        && world.seeds.contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY)
+        && !world.seeds.intersects(
+            crate::seeds::SeedFlags::REMIX
+                | crate::seeds::SeedFlags::NOT_THE_BEES
+                | crate::seeds::SeedFlags::DONT_STARVE,
+        )
+    {
+        tile.set_paint(7);
+    }
     world.tiles[i] = tile;
     touch(world, x, y);
     // `WorldGen.TileFrame` runs `CheckTorch` for torch tiles: the frame follows the
@@ -200,12 +257,12 @@ pub fn place_tile(world: &mut World, x: i32, y: i32, kind: u16) -> bool {
 /// 3/20/24/27/32/51/69/72/201/352/529/624/637/656/697/700/701). The cell
 /// gate is the caller's (`Kill_ExplodeTiles`'s `!Main.tile[..].active()`
 /// `:77516` — the forced route itself does NOT re-check occupancy). The
-/// port serves the free-cell shape (the only caller today); an occupied
-/// cell would keep its wall/liquid but reset paint/frames ahead of the
-/// re-frame — the C# keeps the occupant's paint (no Clear on the active
-/// branch, and the `:59477` `ResetsHalfBrickPlacementAttempt` reset never
-/// matches a served kind), a recorded micro-deviation for a path no
-/// caller reaches.
+/// port serves the free-cell shape (the only caller today) and, if an
+/// occupied cell is ever passed, starts from the occupant and mirrors the
+/// C# active branch (no `Clear`; the `:59477`
+/// `ResetsHalfBrickPlacementAttempt` reset only for a non-frame-important
+/// occupant), so the occupant's paint/coating/slope survive exactly as in
+/// the `place_tile` write.
 ///
 /// The write is the legacy default arm (`:60234-60250`: `active = true`,
 /// `type = num`): the `:59473-59476` `Clear(Tile | TilePaint | Slope)` on
@@ -231,18 +288,34 @@ pub fn place_tile_forced(world: &mut World, x: i32, y: i32, kind: u16) -> bool {
     // never fires at runtime (the flag folds false).
     let i = world.index(x, y);
     let prev = world.tiles[i];
-    // `:59473-59476` — the free cell's Clear: wall + liquid survive.
-    let mut tile = Tile {
-        kind,
-        wall: prev.wall,
-        liquid: prev.liquid,
-        frame_x: -1,
-        frame_y: -1,
-        flags: liquid_flags(prev.flags),
-        ..Default::default()
-    };
+    // `:59473-59476` — `Clear(Tile | TilePaint | Slope)` on the free cell
+    // (`Tile.cs:744-790`): the wall, liquid, wiring and the Actuator/
+    // `inActive` bits survive. Starting from the occupant keeps those bits
+    // instead of rebuilding a fresh `Tile` (F6).
+    let mut tile = prev;
+    if !prev.active() {
+        tile.frame_x = 0;
+        tile.frame_y = 0;
+        tile.set_paint(0);
+        tile.flags &= !crate::tile::FLAG_FULLBRIGHT;
+        world.set_invisible_block(x, y, false); // `ClearBlockPaintAndCoating`
+        tile.set_slope(0);
+        tile.flags &= !crate::tile::FLAG_HALF_BRICK;
+    } else if crate::tiledata::SET_RESETS_HALF_BRICK_PLACEMENT_ATTEMPT.has(kind)
+        && !world
+            .frame_important
+            .get(prev.kind as usize)
+            .copied()
+            .unwrap_or(false)
+    {
+        // `:59477-59482` — the active-cell reset, mirroring the plain route.
+        tile.flags &= !crate::tile::FLAG_HALF_BRICK;
+        tile.frame_x = 0;
+        tile.frame_y = 0;
+    }
+    // `:60234-60247` — the default arm, then the sand paint arm.
+    tile.kind = kind;
     tile.flags |= crate::tile::FLAG_ACTIVE;
-    // `:60237-60247` — the sand paint arms (53 is the only served member).
     if kind == 53
         && world.seeds.contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY)
         && !world.seeds.intersects(
@@ -552,11 +625,14 @@ pub fn place_torch(world: &mut World, x: i32, y: i32, style: i32) -> bool {
     cell.frame_y = (22 * style) as i16;
     touch(world, x, y);
     ensure_frame_important(world, 4);
-    // `:59840`/`:60261` — `SquareTileFrame`: the attachment re-frame. An
-    // unsupported torch (the gate above can pass on a wall the `CheckTorch`
-    // 3x3 scan then judges differently — e.g. the edge-of-world early return)
-    // is removed again and the caller keeps the item.
-    let kept = crate::torch::check_torch(world, x, y).is_none();
+    // `:59840`/`:60261` — `SquareTileFrame` → `WorldGen.TileFrame`, which
+    // returns immediately within five tiles of any edge (`WorldGen.cs:81330`).
+    // There `CheckTorch` never runs, so the torch keeps the frame written
+    // above and the item is consumed. Away from the edge an unsupported torch
+    // (the gate above can pass on a wall the `CheckTorch` 3x3 scan then judges
+    // differently) is removed again and the caller keeps the item.
+    let edge = x <= 5 || y <= 5 || x >= world.width - 5 || y >= world.height - 5;
+    let kept = edge || crate::torch::check_torch(world, x, y).is_none();
     after_edit(world, x, y);
     kept
 }
@@ -618,9 +694,10 @@ pub fn place_alch(world: &mut World, x: i32, y: i32, style: i32) -> bool {
         return false;
     }
     // :45458-45477 — the write: `active, type = 82, frameX = 18 * style,
-    // frameY = 0` plus `CopyPaintAndCoating(tile2)` (`Tile.cs:867-873` —
-    // color and fullbright; the port has no invisibleBlock state, which only
-    // special-world tiles carry). Wall and liquid of the cell stay.
+    // frameY = 0` plus `CopyPaintAndCoating(tile2)` (`Tile.cs:867-872` —
+    // color, the Echo/`invisibleBlock` coating and fullbright). Wall and
+    // liquid of the cell stay.
+    let soil_echo = world.invisible_block(x, y + 1);
     let i = world.index(x, y);
     let cell = &mut world.tiles[i];
     cell.flags |= crate::tile::FLAG_ACTIVE;
@@ -630,6 +707,7 @@ pub fn place_alch(world: &mut World, x: i32, y: i32, style: i32) -> bool {
     cell.set_paint(soil.paint());
     cell.flags =
         (cell.flags & !crate::tile::FLAG_FULLBRIGHT) | (soil.flags & crate::tile::FLAG_FULLBRIGHT);
+    world.set_invisible_block(x, y, soil_echo);
     touch(world, x, y);
     // `Main.tileFrameImportant[82..84]` are boot statics (`Main.cs:7685-7687`);
     // mirror all three so the re-frame below keeps the fresh herb and any
