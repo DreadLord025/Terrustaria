@@ -6237,6 +6237,7 @@ impl Player {
             ignore_water: false,
             trident: false,
             acc_flipper: false,
+            arctic_diving_gear: false,
             can_float_in_water: false,
             lava_vision: false,
             spiked_boots: 0,
@@ -11681,6 +11682,9 @@ impl Player {
                 self.acc_diving_helm = true;
             }
             1861 => {
+                self.arctic_diving_gear = true;
+                self.acc_flipper = true;
+                self.acc_diving_helm = true;
                 self.ice_skate = true;
             }
             // W4-c46 — the frog boots (`:14426-14431` Frog Flipper 3994,
@@ -14519,6 +14523,7 @@ impl Player {
         self.has_luck_wilted_clover = false;
         self.discount_equipped = false;
         self.ice_skate = false;
+        self.arctic_diving_gear = false;
         self.desert_boots = false;
         self.rocket_boots = 0;
         // W4-d51 — the boot-run visual clears (`Player.cs:18315-18316`,
