@@ -8216,6 +8216,11 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // block sets `ignoreWater` (`Projectile.cs:6290`); the 578/579
             // rows predated the flag list, the 813 joins them.
             || matches!(kind, VORTEX_LIGHTNING | VORTEX_PORTAL | BLOOD_NAUTILUS_TEARS)
+            // W6-03 B8 — `Projectile.cs:5399`/`:6301`: the Cultist lightning
+            // orb arc (466) and the Vortex ritual bolt (580) set
+            // `ignoreWater = true`; both are hostile (not minions), so the
+            // derived gate above misses them.
+            || matches!(kind, CULTIST_LIGHTNING_ORB_ARC | VORTEX_RITUAL_BOLT)
             // W4-d16 — `Projectile.cs:7679`/`:9215`/`:9277`/`:9897`/`:7722`/
             // `:7773`: the four aiStyle-152 slashes + the toilet pop + the
             // snake coil set ignoreWater.
