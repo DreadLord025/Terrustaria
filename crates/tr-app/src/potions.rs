@@ -1739,6 +1739,10 @@ mod tests {
         let mut p = Player::spawn(&w);
         p.hp = 10;
         p.max_hp = 400; // headroom: the rolled heal must not clamp
+        // `Player.cs:18388` — ResetEffects derives `statLifeMax2 = statLifeMax`
+        // each tick; the headless rig bypasses it, so mirror it or the heal
+        // clamps through the field's 100 default.
+        p.stat_life_max2 = p.max_hp;
         let mut rng = UnifiedRandom::new(9);
         let mut twin = UnifiedRandom::new(9);
         let times = PotionDelayTimes::rebuild(false);
@@ -2075,6 +2079,8 @@ mod tests {
         let p = app.player.as_mut().unwrap();
         p.hp = 10;
         p.max_hp = 400; // headroom: the rolled heal must not clamp
+        // `Player.cs:18388` — the ResetEffects mirror (see the seed-9 test).
+        p.stat_life_max2 = p.max_hp;
         let held = app.inventory[0];
         assert!(use_potion_item(&mut app, held));
         let p = app.player.as_ref().unwrap();
@@ -2141,6 +2147,9 @@ mod tests {
         let mut app = drink_app();
         let p = app.player.as_mut().unwrap();
         p.max_hp = 400;
+        // `Player.cs:18388` — ResetEffects sets `statLifeMax2 = statLifeMax`;
+        // the headless rig bypasses it (the chooser reads `stat_life_max2`).
+        p.stat_life_max2 = p.max_hp;
         p.hp = 300; // missing 100
         app.inventory[0] = slot(28, 1); // 50 -> -50
         app.inventory[1] = slot(227, 1); // 90 -> -10 (+30 grace -> 0)
@@ -2154,6 +2163,9 @@ mod tests {
         let mut app = drink_app();
         let p = app.player.as_mut().unwrap();
         p.max_hp = 400;
+        // `Player.cs:18388` — the ResetEffects mirror (see the
+        // smallest-overheal test).
+        p.stat_life_max2 = p.max_hp;
         p.hp = 100; // missing 300 — nothing covers it
         app.inventory[0] = slot(28, 1); // -250
         app.inventory[1] = slot(188, 1); // -200
