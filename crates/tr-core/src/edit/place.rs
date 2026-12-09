@@ -86,8 +86,9 @@ pub fn place_tile_with_entities(
         || (td::TILE_MOSS.has(num) && (t.kind == 1 || t.kind == 38) && t.active());
     // `:59373` — `Collision.EmptyTile` is the tile half (`!t.active()`) AND
     // the entity half (no player/NPC rectangle); `!solid` and the convert
-    // arms bypass it. The core `World` carries no entity list, so the
-    // `entity_free` argument holds the entity half the app callers compute.
+    // arms bypass it. The core `World` carries no entity list, so
+    // `entity_free` holds the entity half an aware caller would compute
+    // (`place_tile` passes true — see [`place_tile_with_entities`]).
     let empty = !t.active() && entity_free;
     if !(empty || !solid || convert) {
         return false;
