@@ -568,10 +568,7 @@ const RANDOM_NAME_NOUN: &str = "RandomWorldName_Noun.";
 /// unresolved placeholders intact for [`format_world_name`]. `next_max(0)`
 /// pays the C# `Next(0)` draw on an empty category.
 fn select_random_text(rng: &mut UnifiedRandom, prefix: &str, check_conditions: bool) -> String {
-    let mut keys = crate::lang::dialog_prefix_keys(prefix);
-    if check_conditions {
-        keys.retain(|key| crate::lang::conditions_met(key));
-    }
+    let keys = crate::lang::dialog_prefix_keys(prefix, check_conditions);
     let index = rng.next_max(keys.len() as i32);
     // `Language.SelectRandom`'s `--num == index` walk returns the row at the
     // REVERSE position (`LanguageManager.cs:403-409`).

@@ -1530,13 +1530,15 @@ pub(crate) fn dye_trader_turn_in(app: &mut App, dye_trader_idx: usize) -> bool {
     // `:40019` — `Lang.DyeTraderQuestChat(gotDye)` (`Lang.cs:300-304`): a
     // random line from the HasPlant/NoPlant sub-category. The draw rides the
     // bare global stream (the talk/turn-in handlers run outside every
-    // SwapRandom block, the S1-A-10 contract).
+    // SwapRandom block, the S1-A-10 contract). `Lang.CreateDialogFilter`'s
+    // default `checkConditions: true` (`Lang.cs:422-425`) excludes conditional
+    // rows whose gate fails.
     let prefix = if got_dye {
         "DyeTraderSpecialText.HasPlant"
     } else {
         "DyeTraderSpecialText.NoPlant"
     };
-    let keys = crate::lang::dialog_prefix_keys(prefix);
+    let keys = crate::lang::dialog_prefix_keys(prefix, true);
     if !keys.is_empty() {
         let index = app.rngs.global().next_max(keys.len() as i32) as usize;
         app.npc_chat_text = crate::lang::text(&keys[index]);
