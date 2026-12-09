@@ -1232,36 +1232,49 @@ mod tests {
         }
     }
 
-    /// 462 (`:55272-55279`): the ONE Next(2) cue pick — 0 → Item124, else
-    /// Item125 — rides UpdateProjectiles; the dust count stays skipped.
+    /// 462 (`:55272-55289`): the `Next(2)` cue pick — 0 → Item124, else
+    /// Item125 — then the `Next(5, 10)` dust count and each body's six
+    /// internal draws, all riding UpdateProjectiles.
     #[test]
     fn s1_e_21h_d76_the_phantasmal_bolt_picks_its_cue_on_one_draw() {
         let w = air();
-        struct Seq(Vec<i32>, usize);
+        // The first draw answers the cue; every later draw returns its `min`
+        // (so the count roll `Next(5, 10)` yields 5 bodies).
+        struct Seq {
+            first: i32,
+            n: usize,
+        }
         impl DropRng for Seq {
-            fn next_range(&mut self, _min: i32, _max: i32) -> i32 {
-                let v = self.0[self.1];
-                self.1 += 1;
-                v
+            fn next_range(&mut self, min: i32, _max: i32) -> i32 {
+                self.n += 1;
+                if self.n == 1 {
+                    self.first
+                } else {
+                    min
+                }
             }
-            fn next_float(&mut self) -> f32 { 0.5 }
+            fn next_float(&mut self) -> f32 {
+                0.5
+            }
         }
         // Next(2) = 0 → Item124.
         let mut p = shot(PHANTASMAL_BOLT);
-        let mut seq = Seq(vec![0], 0);
+        let mut seq = Seq { first: 0, n: 0 };
         step(&mut p, &w, None, &mut seq);
         assert_eq!(p.wants_sound, Some((2, 124, 1600.0, 800.0, 0.0, 1.0)));
-        assert_eq!(seq.1, 1, "exactly ONE Next(2) — the dust count is skipped");
+        // 1 cue + 1 count + 5 bodies x 6 (`:55281-55289`).
+        assert_eq!(seq.n, 32, "the cue, the count and five dust bodies");
         // Next(2) = 1 → Item125.
         let mut q = shot(PHANTASMAL_BOLT);
-        let mut seq2 = Seq(vec![1], 0);
+        let mut seq2 = Seq { first: 1, n: 0 };
         step(&mut q, &w, None, &mut seq2);
         assert_eq!(q.wants_sound, Some((2, 125, 1600.0, 800.0, 0.0, 1.0)));
+        assert_eq!(seq2.n, 32, "the same stream, the other cue");
         // The latch holds: no second cue, no second draw.
         q.wants_sound = None;
         step(&mut q, &w, None, &mut seq2);
         assert_eq!(q.wants_sound, None);
-        assert_eq!(seq2.1, 1, "the latch gates the draw to one per life");
+        assert_eq!(seq2.n, 32, "the latch gates the draw to one per life");
     }
 
     /// 601 (`:54072-54095`): the alpha-1..15 portal window plays Item115

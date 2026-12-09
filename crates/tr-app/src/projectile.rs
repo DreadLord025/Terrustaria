@@ -71226,8 +71226,9 @@ mod s1_d_4b_8_tests {
 
     /// `:23520-23556` вЂ” the spark family: alpha pinned at 255, the fade-out
     /// kill at tick 60 (the kill does not return вЂ” the gravity tail runs),
-    /// the +0.1/0.99 fall past tick 20. The dust window's `Next(100)` roll
-    /// is skipped with the dust.
+    /// the +0.1/0.99 fall past tick 20. The dust window's `Next(100)` gate
+    /// draws from tick 4 on, and each pass adds the dust-6/135 spawn's seven
+    /// `NextRange` rolls (`:23541-23549`).
     #[test]
     fn s1_d_4b_8_the_spark_fades_out_at_sixty() {
         let w = world();
@@ -71240,7 +71241,9 @@ mod s1_d_4b_8_tests {
             }
             assert!(p.active, "kind {kind}: alive at 59");
             assert_eq!(p.alpha, 255);
-            assert_eq!(rng.ranges, 0, "kind {kind}: the dust roll is skipped");
+            // 56 gate rolls (ticks 4-59) + 37 passes x 7 (6 base + the
+            // type-6/135 velocity.y tweak).
+            assert_eq!(rng.ranges, 315, "kind {kind}: the gate + dust stream");
             tick(&mut p, &w, &mut rng);
             assert!(!p.active, "kind {kind}: the tick-60 kill");
             assert!(p.vel.y > 0.0, "kind {kind}: the gravity tail still ran");
@@ -71249,7 +71252,8 @@ mod s1_d_4b_8_tests {
 
     /// `:23659-23680` вЂ” the type-93 tail: the delay re-rolls every tick
     /// (`28 + Next(6)`), the threshold pins `ai[0] = 40`, and the five
-    /// rising kinds aim at `atan2 + 1.57`. RNG: one draw per tick, always.
+    /// rising kinds aim at `atan2 + 1.57`. RNG: the `Next(5)` head gate plus
+    /// the tail's `Next(6)` every tick, and six more on each dust pass.
     #[test]
     fn s1_d_4b_8_the_93_rerolls_its_delay_every_tick() {
         let w = world();
@@ -71257,8 +71261,15 @@ mod s1_d_4b_8_tests {
         p.vel = Vec2::new(3.0, -4.0);
         let mut rng = CountingRng::new();
         for i in 1..=40 {
+            let before = rng.ranges;
             tick(&mut p, &w, &mut rng);
-            assert_eq!(rng.ranges, i, "one draw per tick");
+            let delta = rng.ranges - before;
+            // `:23211-23218` Next(5) + `:23659` Next(6), plus the dust-57
+            // spawn's six NextRange rolls on a gate pass.
+            assert!(
+                delta == 2 || delta == 8,
+                "tick {i}: gate+tail (2) or a dust pass (8), got {delta}"
+            );
             if p.ai[0] < 40.0 && i < 34 {
                 let expect_rot = p.vel.y.atan2(p.vel.x) + 1.57;
                 assert!((p.rot - expect_rot).abs() < 1e-4, "the rising aim");
@@ -79614,8 +79625,9 @@ mod w4_g3_aimed_spell_kill_tests_extra {
     }
 
     /// The Flamelash resizes to 96 and queues Item10 at the POSITION (not the
-    /// centre — `:71418`). Empty ring: the 20-pair tail draws one fadeIn float
-    /// each (`:71474-71487`).
+    /// centre — `:71418`). Empty ring: the 20-pair tail draws three floats
+    /// each — `NextVector2Circular`'s two (`Utils.cs:1266-1269`) plus the
+    /// fadeIn (`:71478-71481`).
     #[test]
     fn w4_g3_the_flamelash_death_uses_the_96_box_and_position_cue() {
         let w = air();
@@ -79641,7 +79653,7 @@ mod w4_g3_aimed_spell_kill_tests_extra {
             vec![(2, 10, px, py, 0.0, 1.0)],
             "Item10 at the position via d77's map (`:71418`)"
         );
-        assert_eq!(rng.floats, 20, "the tail's one fadeIn float per pair");
+        assert_eq!(rng.floats, 60, "the tail's three floats per pair");
         assert!(rng.ranges.is_empty(), "the empty-ring tail rolls no ranges");
     }
 

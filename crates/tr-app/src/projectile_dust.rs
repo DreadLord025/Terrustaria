@@ -6803,13 +6803,15 @@ mod tests {
             md.no_gravity = true;
             md.velocity *= 3.0;
         }
-        let two_pi = std::f64::consts::PI * 2.0;
-        let a1 = mirror.next_double() * two_pi;
-        let a2 = mirror.next_double() * two_pi;
-        let a3 = mirror.next_double() * two_pi;
-        let r1 = 7.0 + mirror.next_double() * 7.0;
-        let r2 = 7.0 + mirror.next_double() * 7.0;
-        let r3 = 7.0 + mirror.next_double() * 7.0;
+        // The C# widens from FLOAT (`:34557-34562`): `(float)NextDouble() *
+        // ((float)Math.PI * 2f)` and `7f + (float)NextDouble() * 7f`.
+        let two_pi = (std::f32::consts::PI * 2.0) as f64;
+        let a1 = (mirror.next_double() as f32 * two_pi as f32) as f64;
+        let a2 = (mirror.next_double() as f32 * two_pi as f32) as f64;
+        let a3 = (mirror.next_double() as f32 * two_pi as f32) as f64;
+        let r1 = (7.0f32 + mirror.next_double() as f32 * 7.0f32) as f64;
+        let r2 = (7.0f32 + mirror.next_double() as f32 * 7.0f32) as f64;
+        let r3 = (7.0f32 + mirror.next_double() as f32 * 7.0f32) as f64;
         let rmax = r1.max(r2).max(r3);
         for i in 0..200 {
             let radius = if i > 150 { r3 } else if i > 100 { r1 } else if i > 50 { r2 } else { rmax };
