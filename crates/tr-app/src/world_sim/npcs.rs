@@ -11766,7 +11766,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         let from_prime_laser = app
             .npcs
             .get(owner_slot)
-            .map_or(false, |n| n.kind == NpcKind::PrimeLaser);
+            .is_some_and(|n| n.kind == NpcKind::PrimeLaser);
         // `Projectile.NewProjectile` stores the passed point as the
         // projectile's CENTRE (`Projectile.cs:10876-10877`:
         // `position.X = X - width * 0.5f`, `position.Y = Y - height * 0.5f`);
