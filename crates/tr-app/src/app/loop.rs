@@ -554,7 +554,7 @@ impl ApplicationHandler for App {
                         // stop the input (`:156-164`), Backspace trims, the
                         // printable text appends (the 50-char cap,
                         // `UISearchBar.cs:63`).
-                        if self.journey.search_writing {
+                        if self.journey.search_writing && self.journey_search_drawn() {
                             match code {
                                 KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Escape => {
                                     self.journey.search_writing = false;
@@ -1958,7 +1958,7 @@ impl App {
     /// the quick-use triggers must not see held keys in that state.
     pub(crate) fn text_input_active(&self) -> bool {
         self.chat.open
-            || self.journey.search_writing
+            || (self.journey.search_writing && self.journey_search_drawn())
             || crate::ui::crafting::search_focused()
             || (self.bestiary_open && self.bestiary_ui.search.bar.is_writing_text)
     }
@@ -2205,7 +2205,7 @@ impl App {
             self.chat_input_key(code, text, true);
             return;
         }
-        if self.journey.search_writing {
+        if self.journey.search_writing && self.journey_search_drawn() {
             if let Some(text) = text {
                 for ch in text.chars() {
                     if !ch.is_control() && self.journey.search.chars().count() < 50 {

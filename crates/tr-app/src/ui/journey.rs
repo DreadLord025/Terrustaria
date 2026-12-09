@@ -467,7 +467,8 @@ pub fn sheet_sizes(lookups: &assets::Lookups) -> ([f32; 2], [f32; 2], [f32; 2]) 
 
 /// `CreativeUI.Blocked` (`CreativeUI.cs:47-65`): talking blocks; the visible
 /// crafting panel unblocks; an open chest blocks. The tile-entity anchor arm
-/// (`:61`) has no port surface (no in-use TE UI), so it reads false.
+/// (`:61`) is applied by `App::journey_available` from `net_te_anchors` (the
+/// port has no separate in-use TE UI element).
 pub fn blocked(talk_npc: bool, chest_open: bool, crafting_open: bool) -> bool {
     if talk_npc {
         return true;
