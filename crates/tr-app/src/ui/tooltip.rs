@@ -28,13 +28,11 @@ const MOUSE_TEXT_MARGIN: f32 = 40.0;
 /// `Main.MouseTextInner`'s plain-text origin offset (`X = Main.mouseX + 14`,
 /// `Y = Main.mouseY + 14`, `Main.cs:20196-20197`).
 const MOUSE_TEXT_OFFSET: f32 = 14.0;
-/// `Main.cs:20402`: `new Color(23, 25, 81, 255) * 0.925f`.
-const TOOLTIP_BG: [f32; 4] = [
-    23.0 / 255.0 * 0.925,
-    25.0 / 255.0 * 0.925,
-    81.0 / 255.0 * 0.925,
-    0.925,
-];
+/// `Main.cs:20402`: `new Color(23, 25, 81, 255) * 0.925f`. XNA's `Color * float`
+/// stores each channel in a byte, so the multiply truncates per channel
+/// (`23*0.925 -> 21`, `25 -> 23`, `81 -> 74`, `255 -> 235`); the raw fractional
+/// product is not what the sprite batch sees.
+const TOOLTIP_BG: [f32; 4] = [21.0 / 255.0, 23.0 / 255.0, 74.0 / 255.0, 235.0 / 255.0];
 
 /// The nine destination rectangles of `Utils.DrawInvBG` (`Utils.cs:2548-2572`): 10 px
 /// corners, the middle/corner cells stretched to fill, clamped to a 20x20 minimum
@@ -90,6 +88,15 @@ pub fn draw_inv_bg(
     };
     let (aw, ah) = (lookups.atlas_size.0 as f32, lookups.atlas_size.1 as f32);
     let srcs = inv_bg_srcs(sheet.width as f32, sheet.height as f32);
+    // `Utils.cs:2543-2548`: the float overload truncates `x`, `y`, `w`, `h` to
+    // ints before the int overload's 20 px minimum clamp.
+    let [x, y, w, h] = rect;
+    let rect = [
+        x as i32 as f32,
+        y as i32 as f32,
+        w as i32 as f32,
+        h as i32 as f32,
+    ];
     let dst = inv_bg_rects(rect);
     for i in 0..9 {
         let [dx, dy, dw, dh] = dst[i];
@@ -985,11 +992,14 @@ pub fn hovered_slot(
     if inventory_open {
         let inv_scale = 0.85f32;
         let slot = 52.0 * inv_scale;
-        for j in 0..5usize {
-            for i in 0..10usize {
+        // `Main.cs:41024-41027`: `i` (columns) is the outer loop and `j` (rows) the
+        // inner one; the cell origin is `(int)(20f + i*56*scale)` — an int, so the
+        // hover rect truncates, it does not keep the fractional product.
+        for i in 0..10usize {
+            for j in 0..5usize {
                 let idx = i + j * 10;
-                let x = 20.0 + i as f32 * 56.0 * inv_scale;
-                let y = 20.0 + j as f32 * 56.0 * inv_scale;
+                let x = (20.0 + i as f32 * 56.0 * inv_scale) as i32 as f32;
+                let y = (20.0 + j as f32 * 56.0 * inv_scale) as i32 as f32;
                 if hit(x, y, slot) {
                     return (inventory[idx].count > 0).then_some(idx);
                 }
