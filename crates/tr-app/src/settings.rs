@@ -13,6 +13,14 @@ pub struct Settings {
     /// (`Put` `Main.cs:4099`, read back by `LoadSettings`'s
     /// `LanguageManager.SetLanguage(text)` `:4345`); the port applies it at
     /// startup (`lang::init`) and on the language-menu click.
+    ///
+    /// `LoadSettings` accepts the pre-1.4 **integer** form too:
+    /// `int.TryParse(text)` routes through `LanguageManager.SetLanguage(int)`
+    /// → `GameCulture.FromLegacyId` (`Main.cs:4336-4345`; ids 1..12,
+    /// `GameCulture.cs:49-64`). [`Settings::parse`] maps such an id to the
+    /// matching culture name, and an unknown id to `"en-US"`
+    /// (`FromLegacyId`'s out-of-table fallback to `DefaultCulture`,
+    /// `GameCulture.cs:40-46`).
     pub language: String,
     /// `Main.autoSave`.
     pub auto_save: bool,
@@ -86,6 +94,12 @@ pub struct Settings {
     /// `bgScroll = (int)((1f - 0.88f) * 500f)` = 60 and the trailing
     /// `Get("BackgroundParallax", ref bgScroll)` keeps it (`Main.cs:4405-4408`)
     /// — the screen shows "Parallax: 60" with the 0.88 backdrop factor.
+    ///
+    /// The pre-1.3 `"Parallax"` (float `caveParallax`) arm is a fallback:
+    /// `LoadSettings` always derives `bgScroll` from it first and then lets
+    /// `"BackgroundParallax"` overwrite (`Main.cs:4405-4408`). [`Settings::parse`]
+    /// reproduces that order-independently by applying it only when the
+    /// `"BackgroundParallax"` key did not parse.
     pub parallax_scroll: u8,
     /// `Main.FrameSkipMode`: 0 off, 1 on, 2 subtle (`FrameSkipMode.cs:3-8`);
     /// default **2** (Subtle) — `static Main()` (`Main.cs:67204`).
@@ -136,6 +150,12 @@ pub struct Settings {
     /// Persisted under `"StackToChestsPreferredMode"` (`Main.cs:4212/:4549`).
     pub stack_to_chests_mode: u8,
     /// `Main.GameZoomTarget` (`Zoom`): 1.0..=2.0, only changed in the settings UI.
+    /// `LoadSettings` stores the persisted value **unclamped**
+    /// (`Main.GameZoomTarget = configuration.Get("Zoom", 1f)`, `Main.cs:4483`);
+    /// the 1..2 bound is applied where the value is used (the +/- keys,
+    /// `:16801-16813`, and the draw matrix `:61999`). The port applies the same
+    /// clamp when it copies the value into `App.zoom` (`app/loop.rs:381`,
+    /// `app/mod.rs:5328`), so a hand-edited `Zoom` stays raw in `Settings`.
     pub zoom: f32,
     /// `Main._uiScaleWanted` (`Main.cs:251`), the persisted **wanted** UI scale
     /// — the value `Main.SaveSettings` writes under `"UIScale"`
@@ -257,6 +277,13 @@ pub struct Settings {
     /// `"New"`); the port's default is `"Default"` because the port renders
     /// the Classic set, so the row must show "Classic" like the HUD does
     /// (the deviation is recorded for Task 7).
+    ///
+    /// `SetActive` resolves a key that is not one of the six registered sets
+    /// to `_sets.Values.First()` (`PlayerResourceSetsManager.cs:67-83`, the
+    /// dictionary is filled New-first at `:42-47`), and `SetActiveFrame` then
+    /// rewrites `_activeSetConfigKey` to the resolved set (`:86-91`) — so an
+    /// unknown key normalises to `"New"` on load and a later save writes the
+    /// normalised value. [`Settings::parse`] reproduces that.
     pub resource_sets: String,
     /// `Main.DialoguePortraitPreference` (`Main.cs:2331`, a plain static:
     /// default 0 Detailed): the `DialoguePortraitDrawOption` of the menuMode
@@ -292,8 +319,11 @@ pub struct Settings {
     /// hint LINE itself (`Main.cs:21312-21316`) rides the tooltip lane.
     pub show_loadout_share_hint: bool,
     /// `Main.cUp`..`Main.cMount` (`Main.cs:67163-67176`): the 14 gameplay
-    /// binds of the menuMode 27 list, in the vanilla's declaration order
-    /// (`cUp, cLeft, cDown, cRight, ...` — **not** the typing order).
+    /// binds of the menuMode 27 list, in the **UI row order** the screen prints
+    /// and `Main.setKey` writes back (`cUp, cDown, cLeft, cRight, ...`,
+    /// `Main.cs:50505-50520`'s `array11`) — not the static seed's declaration
+    /// order (`Main.cs:67163-67176` assigns `cUp, cLeft, cDown, cRight`); see
+    /// [`crate::input_map`], whose `Action::ALL` carries this order.
     ///
     /// Vanilla keeps them as plain strings and reads them back from
     /// `config.json` under the `Key*` names (`Main.LoadSettings`,
@@ -473,35 +503,74 @@ impl Settings {
     /// eleven legacy spellings exists in the decompiled source (grep-verified),
     /// so the alias set is purely the restore path for the port's own configs.
     ///
-    /// KNOWN DEVIATION, deliberately **not** changed by the rename pass (recorded
-    /// here so docs own the ANALYSIS entry): the boolean arms coerce every token
-    /// that is not the bare literal `"true"` — quoted `"True"`, `7`, `null`
-    /// included — to `false`, where vanilla's `Preferences.Get` would keep the
-    /// field default on a `Convert.ChangeType` failure
-    /// (`Terraria/IO/Preferences.cs:176-190`). That coercion is port-wide and
-    /// pre-existing, so each alias arm behaves exactly like its vanilla sibling
-    /// (the one exception is `"GamepadInstructions"`, whose vanilla sibling is
-    /// the inverted "disable" flag — see that arm).
+    /// Boolean tokens follow `Preferences.Get<bool>`
+    /// (`Terraria/IO/Preferences.cs:171-192`): a JSON `true`/`false` is taken
+    /// as-is, a number is `!= 0`, a `"true"`/`"True"` string converts through
+    /// `Convert.ToBoolean`, and a `null`/unconvertible token keeps the field's
+    /// current value (the C# `try`/`catch` default arm). Each arm passes the
+    /// field itself as that default, so a dirty file cannot reset a
+    /// `true`-defaulting option (`craft_from_nearby_chests`, `blood`, …).
     pub fn parse(text: &str) -> Self {
         let mut me = Self::default();
+        // `LoadSettings` reads `LastLaunchedVersion` first (`Main.cs:4282`) and
+        // gates several legacy reads on it; `<= 162` enables the pre-1.3
+        // colour/`ThickMouseEdges` block (`:4566-4578`).
+        let mut last_launched_version = 0i32;
+        let mut legacy_thick_mouse = false;
+        let mut legacy_packed_color: Option<u32> = None;
+        let mut legacy_mouse_rgb: [Option<u8>; 3] = [None, None, None];
+        let mut legacy_parallax: Option<f32> = None;
+        let mut background_parallax_seen = false;
+        let mut frame_skip_mode_seen = false;
+        // The one-line dict arms (`"MouseColor": {"R": …}`) and the
+        // Json.NET-indented multi-line form both have to read: `Preferences`
+        // saves with `Formatting.Indented` (`IO/Preferences.cs:49-52`), so a
+        // real vanilla `config.json` puts each colour channel on its own line.
+        // `Some(border)` means we are inside `MouseColor` (false) or
+        // `MouseBorderColor` (true).
+        let mut color_dict: Option<bool> = None;
         for line in text.lines() {
             let line = line.trim().trim_end_matches(',');
             let Some((key, value)) = line.split_once(':') else {
+                if color_dict.is_some() && line.starts_with('}') {
+                    color_dict = None;
+                }
                 continue;
             };
             let key = key.trim().trim_matches('"');
             let value = value.trim();
-            let boolean = |v: &str| v.eq_ignore_ascii_case("true");
+            if let Some(border) = color_dict {
+                let v = value.trim_end_matches(',').trim();
+                if let Some(slot) = match key {
+                    "R" => Some(0usize),
+                    "G" => Some(1),
+                    "B" => Some(2),
+                    "A" => Some(3),
+                    _ => None,
+                } {
+                    if let Ok(byte) = v.parse::<u8>() {
+                        if border {
+                            me.mouse_border_color[slot] = byte;
+                        } else if slot < 3 {
+                            me.mouse_color[slot] = byte;
+                        }
+                    }
+                }
+                if value.ends_with('}') {
+                    color_dict = None;
+                }
+                continue;
+            }
             match key {
-                "AutoSave" => me.auto_save = boolean(value),
-                "AutoPause" => me.auto_pause = boolean(value),
+                "AutoSave" => me.auto_save = pref_bool(value, me.auto_save),
+                "AutoPause" => me.auto_pause = pref_bool(value, me.auto_pause),
                 // `Main.cs:4111-4129` (`SaveSettings`) / `:4292-4319`
                 // (`LoadSettings`): the display block is three bools + two ints.
                 // The ints are `Preferences.Get`'s `Convert.ChangeType` parse; a
                 // malformed token keeps the default (the `Get` failure arm).
-                "Fullscreen" => me.fullscreen = boolean(value),
-                "WindowMaximized" => me.window_maximized = boolean(value),
-                "WindowBorderless" => me.window_borderless = boolean(value),
+                "Fullscreen" => me.fullscreen = pref_bool(value, me.fullscreen),
+                "WindowMaximized" => me.window_maximized = pref_bool(value, me.window_maximized),
+                "WindowBorderless" => me.window_borderless = pref_bool(value, me.window_borderless),
                 "DisplayWidth" => {
                     if let Ok(v) = value.trim_matches(',').parse::<i32>() {
                         me.display_width = v;
@@ -513,48 +582,71 @@ impl Settings {
                     }
                 }
                 // `configuration.Put("Language", Language.ActiveCulture.Name)`
-                // (`Main.cs:4099`) writes a quoted string.
+                // (`Main.cs:4099`) writes a quoted string, but `LoadSettings`
+                // also accepts the legacy integer id (`:4336-4345`):
+                // `int.TryParse(text)` → `SetLanguage(int)` →
+                // `GameCulture.FromLegacyId`. An id outside the 1..12 table
+                // (and an id below 1, which `FromLegacyId` clamps to 1) resolves
+                // to English (`GameCulture.cs:32-46`).
                 "Language" => {
                     let v = value.trim();
-                    me.language = v
+                    let bare = v
                         .strip_prefix('"')
                         .and_then(|rest| rest.split_once('"').map(|(s, _)| s))
-                        .unwrap_or(v)
-                        .to_string();
+                        .unwrap_or(v);
+                    me.language = match bare.parse::<i32>() {
+                        Ok(id) => legacy_language_name(id).to_string(),
+                        Err(_) => bare.to_string(),
+                    };
                 }
-                "MapEnabled" => me.map_enabled = boolean(value),
+                // `LoadSettings` reads this before anything else (`Main.cs:4282`)
+                // and treats `currentValue < 219` as a pre-1.4 file; the port
+                // only needs it for the pre-1.3 legacy arms below, but stores
+                // the same value the C# `Put` writes (`:4136`, 326).
+                "LastLaunchedVersion" => {
+                    if let Ok(v) = value.parse::<i32>() {
+                        last_launched_version = v;
+                    }
+                }
+                "MapEnabled" => me.map_enabled = pref_bool(value, me.map_enabled),
                 // `configuration.Put("HidePasswords", Main.HidePassword)`
                 // (`Main.cs:4144`) and `Get` `:4422`. The port wrote the
                 // singular `"HidePassword"` before this pass, so both spellings
                 // are read and the vanilla name comes last: a file carrying
                 // both still resolves vanilla (the file's "last line wins").
-                "HidePassword" => me.hide_password = boolean(value),
-                "HidePasswords" => me.hide_password = boolean(value),
+                "HidePassword" => me.hide_password = pref_bool(value, me.hide_password),
+                "HidePasswords" => me.hide_password = pref_bool(value, me.hide_password),
                 // `configuration.Put("PlayWhenUnfocused",
                 // Main.SettingPlayWhenUnfocused)` (`Main.cs:4217`, read back at
                 // `:4352`). The port's old `"SettingPlayWhenUnfocused"` was its
                 // own invention and stays as the alias, with the port's name
                 // first so the vanilla spelling wins a file carrying both
                 // (the parser's "last line wins").
-                "SettingPlayWhenUnfocused" => me.play_when_unfocused = boolean(value),
-                "PlayWhenUnfocused" => me.play_when_unfocused = boolean(value),
+                "SettingPlayWhenUnfocused" => {
+                    me.play_when_unfocused = pref_bool(value, me.play_when_unfocused)
+                }
+                "PlayWhenUnfocused" => {
+                    me.play_when_unfocused = pref_bool(value, me.play_when_unfocused)
+                }
                 // `configuration.Put("ShowItemText", Main.showItemText)`
                 // (`Main.cs:4135`), read back at `:4409`; the port's old key
                 // `"PickupText"` was its own invention (vanilla has no such key).
-                "ShowItemText" => me.pickup_text = boolean(value),
-                "PickupText" => me.pickup_text = boolean(value),
+                "ShowItemText" => me.pickup_text = pref_bool(value, me.pickup_text),
+                "PickupText" => me.pickup_text = pref_bool(value, me.pickup_text),
                 // `configuration.Put("InvasionBarMode", Main.invasionProgressMode)`
                 // (`Main.cs:4096`), read back at `:4332`; the port's old key was
-                // `"InvasionProgressMode"`.
-                "InvasionBarMode" => {
-                    me.event_progress = value.parse().unwrap_or(me.event_progress).min(2)
-                }
+                // `"InvasionProgressMode"`. `LoadSettings` reads the int
+                // unchecked (no clamp), so `3..=255` is kept as stored — only
+                // `Preferences.Get`'s own parse failure keeps the default.
+                "InvasionBarMode" => me.event_progress = value.parse().unwrap_or(me.event_progress),
                 "InvasionProgressMode" => {
-                    me.event_progress = value.parse().unwrap_or(me.event_progress).min(2)
+                    me.event_progress = value.parse().unwrap_or(me.event_progress)
                 }
-                "PlacementPreview" => me.placement_preview = boolean(value),
-                "HighlightNewItems" => me.highlight_new_items = boolean(value),
-                "MouseShowBuildingGrid" => me.tile_grid = boolean(value),
+                "PlacementPreview" => me.placement_preview = pref_bool(value, me.placement_preview),
+                "HighlightNewItems" => {
+                    me.highlight_new_items = pref_bool(value, me.highlight_new_items)
+                }
+                "MouseShowBuildingGrid" => me.tile_grid = pref_bool(value, me.tile_grid),
                 // `configuration.Put("GamepadDisableInstructionsDisplay",
                 // Main.GamepadDisableInstructionsDisplay)` (`Main.cs:4151`),
                 // read back at `:4427`. The stored flag is "disable" while this
@@ -564,14 +656,51 @@ impl Settings {
                 // like every other legacy spelling paired here, it was the
                 // port's own invention — and it already meant "shown", so it
                 // keeps the direct read.
-                "GamepadDisableInstructionsDisplay" => me.gamepad_instructions = !boolean(value),
-                "GamepadInstructions" => me.gamepad_instructions = boolean(value),
-                // `configuration.Get("BackgroundParallax", ref Main.bgScroll)`
-                // (`Main.cs:4407`); the slider only writes 0..=100 (`:51642`).
-                "BackgroundParallax" => {
-                    me.parallax_scroll = value.parse().unwrap_or(me.parallax_scroll).min(100)
+                "GamepadDisableInstructionsDisplay" => {
+                    me.gamepad_instructions = !pref_bool(value, !me.gamepad_instructions)
                 }
-                "FrameSkipMode" => me.frame_skip = value.parse().unwrap_or(me.frame_skip).min(2),
+                "GamepadInstructions" => {
+                    me.gamepad_instructions = pref_bool(value, me.gamepad_instructions)
+                }
+                // `configuration.Get("BackgroundParallax", ref Main.bgScroll)`
+                // (`Main.cs:4407`); the slider only writes 0..=100 (`:51642`),
+                // but `LoadSettings` reads the int unchecked — a hand-edited
+                // 101..=255 stays as stored (a port default of 60 otherwise).
+                "BackgroundParallax" => {
+                    if let Ok(v) = value.parse::<u8>() {
+                        me.parallax_scroll = v;
+                        background_parallax_seen = true;
+                    }
+                }
+                // The pre-1.3 float (`Main.cs:4405-4408`): the C# derives
+                // `bgScroll = (int)((1f - caveParallax) * 500f)` and then lets a
+                // `"BackgroundParallax"` key overwrite it, regardless of file
+                // order. Applied after the walk (`legacy_parallax`).
+                "Parallax" => {
+                    legacy_parallax = value.parse::<f32>().ok();
+                }
+                // `FrameSkipMode` is the one load value the C# **does** clamp:
+                // `if (< 0) 0; if (> 2) 2` (`Main.cs:4387-4397`), after reading
+                // the enum default as its starting value. So a stored `-1`
+                // becomes Off (0), not the port default Subtle (2).
+                "FrameSkipMode" => {
+                    let v = value
+                        .parse::<i32>()
+                        .unwrap_or(i32::from(me.frame_skip))
+                        .clamp(0, 2);
+                    me.frame_skip = v as u8;
+                    frame_skip_mode_seen = true;
+                }
+                // The pre-1.3 bool (`Main.cs:4374-4386`): a key present at all
+                // wins over the default; `false` = Subtle (2), `true` = On (1).
+                // The C# applies it *before* `"FrameSkipMode"`, so a file that
+                // carries both resolves through the mode key regardless of
+                // order (`frame_skip_mode_seen`).
+                "FrameSkip" => {
+                    if !frame_skip_mode_seen {
+                        me.frame_skip = if pref_bool(value, false) { 1 } else { 2 };
+                    }
+                }
                 // `LoadSettings` casts the stored int to the enum unchecked —
                 // `Lighting.Mode = (LightMode)currentValue6` (`Main.cs:4403`),
                 // which would make a 9 an undefined mode. The port instead
@@ -586,25 +715,33 @@ impl Settings {
                 // `configuration.Put("GraphicsQuality", Main.qaStyle)`
                 // (`Main.cs:4130`), read back at `:4371`; the port's old key was
                 // `"Quality"`.
-                "GraphicsQuality" => me.quality = value.parse().unwrap_or(me.quality).min(3),
-                "Quality" => me.quality = value.parse().unwrap_or(me.quality).min(3),
-                "BackgroundEnabled" => me.background = boolean(value),
+                "GraphicsQuality" => me.quality = value.parse().unwrap_or(me.quality),
+                "Quality" => me.quality = value.parse().unwrap_or(me.quality),
+                "BackgroundEnabled" => me.background = pref_bool(value, me.background),
                 // `configuration.Put("GoreVisualsAllowed", ChildSafety.Disabled)`
                 // (`Main.cs:4101`), read back at `:4349`; the port's old key was
                 // `"BloodAndGore"`.
-                "GoreVisualsAllowed" => me.blood = boolean(value),
-                "BloodAndGore" => me.blood = boolean(value),
+                "GoreVisualsAllowed" => me.blood = pref_bool(value, me.blood),
+                "BloodAndGore" => me.blood = pref_bool(value, me.blood),
                 // `configuration.Put("SettingsEnabled_MinersWobble",
                 // Main.SettingsEnabled_MinersWobble)` (`Main.cs:4153`), read back
                 // at `:4540`; the port's old key was `"MinersWobble"`.
-                "SettingsEnabled_MinersWobble" => me.miners_wobble = boolean(value),
-                "MinersWobble" => me.miners_wobble = boolean(value),
+                "SettingsEnabled_MinersWobble" => {
+                    me.miners_wobble = pref_bool(value, me.miners_wobble)
+                }
+                "MinersWobble" => me.miners_wobble = pref_bool(value, me.miners_wobble),
                 // `configuration.Put("SettingsEnabled_TilesSwayInWind",
                 // Main.SettingsEnabled_TilesSwayInWind)` (`Main.cs:4157`), read
                 // back at `:4543`; the port's old key was `"TilesSwayInWind"`.
-                "SettingsEnabled_TilesSwayInWind" => me.tiles_sway = boolean(value),
-                "TilesSwayInWind" => me.tiles_sway = boolean(value),
-                "Zoom" => me.zoom = value.parse::<f32>().unwrap_or(me.zoom).clamp(1.0, 2.0),
+                "SettingsEnabled_TilesSwayInWind" => {
+                    me.tiles_sway = pref_bool(value, me.tiles_sway)
+                }
+                "TilesSwayInWind" => me.tiles_sway = pref_bool(value, me.tiles_sway),
+                // `LoadSettings` stores the persisted zoom unclamped
+                // (`Main.cs:4483`); the 1..2 range is applied by the +/- keys
+                // (`:16801-16813`) and the draw matrix (`:61999`). The port
+                // clamps at its use site (`app/loop.rs:381`).
+                "Zoom" => me.zoom = value.parse::<f32>().unwrap_or(me.zoom),
                 // `configuration.Put("UIScale", Main._uiScaleWanted)`
                 // (`Main.cs:4201`), read back by `Main.UIScale =
                 // configuration.Get("UIScale", GetScaling())` (`:4487`). The
@@ -636,48 +773,92 @@ impl Settings {
                 }
                 // `configuration.Put("MouseColor", ...)` (`Main.cs:4164-4176`)
                 // is an R/G/B dict; `LoadSettings` reads the entries
-                // individually and leaves the alpha alone (`:4448-4460`).
+                // individually and leaves the alpha alone (`:4448-4460`). A
+                // `Preferences`-saved file is Json.NET-indented, so `value` may
+                // be just `{` and the channels arrive on the following lines
+                // (`color_dict` above).
                 "MouseColor" => {
-                    if let Some(v) = dict_byte(value, "R") {
-                        me.mouse_color[0] = v;
-                    }
-                    if let Some(v) = dict_byte(value, "G") {
-                        me.mouse_color[1] = v;
-                    }
-                    if let Some(v) = dict_byte(value, "B") {
-                        me.mouse_color[2] = v;
+                    if value == "{" {
+                        color_dict = Some(false);
+                    } else {
+                        if let Some(v) = dict_byte(value, "R") {
+                            me.mouse_color[0] = v;
+                        }
+                        if let Some(v) = dict_byte(value, "G") {
+                            me.mouse_color[1] = v;
+                        }
+                        if let Some(v) = dict_byte(value, "B") {
+                            me.mouse_color[2] = v;
+                        }
                     }
                 }
                 // The `"MouseBorderColor"` twin, with an `A` byte
                 // (`Main.cs:4179-4197`, `:4462-4478`).
                 "MouseBorderColor" => {
-                    if let Some(v) = dict_byte(value, "R") {
-                        me.mouse_border_color[0] = v;
+                    if value == "{" {
+                        color_dict = Some(true);
+                    } else {
+                        if let Some(v) = dict_byte(value, "R") {
+                            me.mouse_border_color[0] = v;
+                        }
+                        if let Some(v) = dict_byte(value, "G") {
+                            me.mouse_border_color[1] = v;
+                        }
+                        if let Some(v) = dict_byte(value, "B") {
+                            me.mouse_border_color[2] = v;
+                        }
+                        if let Some(v) = dict_byte(value, "A") {
+                            me.mouse_border_color[3] = v;
+                        }
                     }
-                    if let Some(v) = dict_byte(value, "G") {
-                        me.mouse_border_color[1] = v;
+                }
+                // The pre-1.3 `ThickMouseEdges` block (`Main.cs:4566-4578`):
+                // only read for a file at version <= 162. `PackedValue` is the
+                // XNA RGBA layout (R in the low byte) and the later
+                // `MouseColorR/G/B` entries override the *cursor* colour, not
+                // the border colour. Stored here and applied after the walk so
+                // the version gate is independent of key order.
+                "ThickMouseEdges" => legacy_thick_mouse = pref_bool(value, false),
+                "ThickMouseEdgesPackedColor" => {
+                    if let Ok(v) = value.parse::<u32>() {
+                        legacy_packed_color = Some(v);
                     }
-                    if let Some(v) = dict_byte(value, "B") {
-                        me.mouse_border_color[2] = v;
+                }
+                "MouseColorR" => {
+                    if let Ok(v) = value.parse::<u8>() {
+                        legacy_mouse_rgb[0] = Some(v);
                     }
-                    if let Some(v) = dict_byte(value, "A") {
-                        me.mouse_border_color[3] = v;
+                }
+                "MouseColorG" => {
+                    if let Ok(v) = value.parse::<u8>() {
+                        legacy_mouse_rgb[1] = Some(v);
+                    }
+                }
+                "MouseColorB" => {
+                    if let Ok(v) = value.parse::<u8>() {
+                        legacy_mouse_rgb[2] = Some(v);
                     }
                 }
                 // `configuration.Put("SmartCursorToggle", ...)` (`Main.cs:4094`,
                 // read back at `:4330`).
-                "SmartCursorToggle" => me.smart_cursor_toggle = boolean(value),
+                "SmartCursorToggle" => {
+                    me.smart_cursor_toggle = pref_bool(value, me.smart_cursor_toggle)
+                }
                 // The menuMode 2008 effect toggles, in `Main.SaveSettings`'s
                 // `Put` order. `configuration.Put("UseStormEffect",
                 // Main.UseStormEffects)` — singular (`Main.cs:4159`), read back
                 // at `:4435`.
-                "UseStormEffect" => me.use_storm_effects = boolean(value),
+                "UseStormEffect" => me.use_storm_effects = pref_bool(value, me.use_storm_effects),
                 // `configuration.Put("UseHeatDistortion", ...)` (`Main.cs:4160`,
                 // read back at `:4437`).
-                "UseHeatDistortion" => me.use_heat_distortion = boolean(value),
+                "UseHeatDistortion" => {
+                    me.use_heat_distortion = pref_bool(value, me.use_heat_distortion)
+                }
                 // `configuration.Put("ForegroundSunlightEffects", ...)`
                 // (`Main.cs:4161`, read back at `:4436`).
-                "ForegroundSunlightEffects" => me.foreground_sunlight = boolean(value),
+                "ForegroundSunlightEffects" => {
+                    me.foreground_sunlight = pref_bool(value, me.foreground_sunlight)
+                }
                 // `configuration.Put("WaveQuality", ...)` (`Main.cs:4162`);
                 // `LoadSettings` clamps the stored value to 0..=3 — values
                 // above 3 to 3, negatives to 0 (`:4438-4445`).
@@ -688,46 +869,59 @@ impl Settings {
                 }
                 // `configuration.Put("FlashyEffectsWorld", ...)`
                 // (`Main.cs:4215`, read back at `:4350`).
-                "FlashyEffectsWorld" => me.flashy_effects_world = boolean(value),
+                "FlashyEffectsWorld" => {
+                    me.flashy_effects_world = pref_bool(value, me.flashy_effects_world)
+                }
                 // `configuration.Put("UseScreenShake", ...)` (`Main.cs:4218`,
                 // read back at `:4552`).
-                "UseScreenShake" => me.use_screen_shake = boolean(value),
+                "UseScreenShake" => me.use_screen_shake = pref_bool(value, me.use_screen_shake),
                 // `configuration.Put("UseSmartAxeAfterSmartPickaxe",
                 // Player.SmartCursorSettings.SmartAxeAfterPickaxe)`
                 // (`Main.cs:4139`, read back at `:4412`).
-                "UseSmartAxeAfterSmartPickaxe" => me.smart_axe_first = boolean(value),
+                "UseSmartAxeAfterSmartPickaxe" => {
+                    me.smart_axe_first = pref_bool(value, me.smart_axe_first)
+                }
                 // `configuration.Put("UseSmartCursorForCommonBlocks",
                 // Player.SmartCursorSettings.SmartBlocksEnabled)`
                 // (`Main.cs:4138`, read back at `:4411`).
-                "UseSmartCursorForCommonBlocks" => me.smart_blocks = boolean(value),
+                "UseSmartCursorForCommonBlocks" => {
+                    me.smart_blocks = pref_bool(value, me.smart_blocks)
+                }
                 // `configuration.Put("DoorAutoOpeningMode",
                 // DoorOpeningHelper.PreferenceSettings)` (`Main.cs:4208`, read
                 // back at `:4545`); the enum is Disabled/GamepadOnly/Everything.
+                // `LoadSettings` casts the int unchecked, so an out-of-range
+                // value is kept (the enum arm's `_`/default decides on use).
                 "DoorAutoOpeningMode" => {
-                    if let Ok(v) = value.parse::<i32>() {
-                        me.smart_doors = v.clamp(0, 2) as u8;
+                    if let Ok(v) = value.parse::<u8>() {
+                        me.smart_doors = v;
                     }
                 }
                 // `configuration.Put("HoverControlMode",
                 // Player.Settings.HoverControl)` (`Main.cs:4209`/`:4546`).
                 "HoverControlMode" => {
-                    if let Ok(v) = value.parse::<i32>() {
-                        me.hover_control = v.clamp(0, 3) as u8;
+                    if let Ok(v) = value.parse::<u8>() {
+                        me.hover_control = v;
                     }
                 }
                 // `configuration.Put("SettingsEnabled_AutoReuseAllItems",
                 // Main.SettingsEnabled_AutoReuseAllItems)` (`Main.cs:4158`).
-                "SettingsEnabled_AutoReuseAllItems" => me.auto_reuse_all = boolean(value),
+                "SettingsEnabled_AutoReuseAllItems" => {
+                    me.auto_reuse_all = pref_bool(value, me.auto_reuse_all)
+                }
                 // `configuration.Put("CraftFromNearbyChests",
                 // Player.Settings.CraftFromNearbyChests)` (`Main.cs:4213`), the
                 // `Player.Settings` control pair read back through the same
                 // group; the port wrote no key for it before.
-                "CraftFromNearbyChests" => me.craft_from_nearby_chests = boolean(value),
+                "CraftFromNearbyChests" => {
+                    me.craft_from_nearby_chests = pref_bool(value, me.craft_from_nearby_chests)
+                }
                 // `configuration.Get("StackToChestsPreferredMode", ...)`
-                // (`Main.cs:4549`): the quick-stack mode byte (0/1).
+                // (`Main.cs:4549`): the quick-stack mode byte, read unchecked
+                // (only the `== 1` smart arm is meaningful).
                 "StackToChestsPreferredMode" => {
                     if let Ok(v) = value.parse::<u8>() {
-                        me.stack_to_chests_mode = v.min(1);
+                        me.stack_to_chests_mode = v;
                     }
                 }
                 // `configuration.Get("LockOnPriority", ...)` (`Main.cs:4496-4505`):
@@ -744,53 +938,73 @@ impl Settings {
                 // `configuration.Put("ReverseUpDownForArmorSetBonuses",
                 // Main.ReversedUpDownArmorSetBonuses)` (`Main.cs:4145`, read
                 // back at `:4424`).
-                "ReverseUpDownForArmorSetBonuses" => me.reversed_armor_bonuses = boolean(value),
+                "ReverseUpDownForArmorSetBonuses" => {
+                    me.reversed_armor_bonuses = pref_bool(value, me.reversed_armor_bonuses)
+                }
                 // `configuration.Put("DisableLeftShiftTrashCan",
                 // ItemSlot.Options.DisableLeftShiftTrashCan)` (`Main.cs:4141`,
                 // read back at `:4416`) and the `"DisableQuickTrash"` twin
                 // (`:4142`, `:4420`).
-                "DisableLeftShiftTrashCan" => me.disable_left_shift_trash = boolean(value),
-                "DisableQuickTrash" => me.quick_trash = boolean(value),
+                "DisableLeftShiftTrashCan" => {
+                    me.disable_left_shift_trash = pref_bool(value, me.disable_left_shift_trash)
+                }
+                "DisableQuickTrash" => me.quick_trash = pref_bool(value, me.quick_trash),
                 // `PlayerResourceSetsManager.Configuration_OnSave` writes
                 // `"PlayerResourcesSet"` (`PlayerResourceSetsManager.cs:37`);
                 // `Configuration_OnLoad` defaults the missing key to `"New"`
-                // (`:28`). The raw string is kept — an unknown name
-                // normalizes to the first set where it is used
-                // (`SetActive`, `:74-83`).
+                // (`:28`) and then `SetActive`/`SetActiveFrame` resolve and
+                // re-store the active key (`:57-91`). An unknown name therefore
+                // normalises to the first set (`"New"`) on load, and a later
+                // save writes the normalised value.
                 "PlayerResourcesSet" => {
                     // `"PlayerResourcesSet": "Default"` — the string runs
-                    // between the quotes.
+                    // between the quotes. An unknown key resolves to the first
+                    // registered set (`SetActive`, `PlayerResourceSetsManager.cs:67-83`)
+                    // and that resolved key is what a later save writes
+                    // (`SetActiveFrame`, `:86-91`); `_sets` is filled New-first
+                    // (`:42-47`), so the fallback is `"New"`.
                     let v = value.trim();
-                    me.resource_sets = v
+                    let bare = v
                         .strip_prefix('"')
                         .and_then(|rest| rest.split_once('"').map(|(s, _)| s))
-                        .unwrap_or(v)
-                        .to_string();
+                        .unwrap_or(v);
+                    me.resource_sets = if crate::menu::RESOURCE_SET_KEYS.contains(&bare) {
+                        bare.to_string()
+                    } else {
+                        crate::menu::RESOURCE_SET_KEYS[0].to_string()
+                    };
                 }
                 // `configuration.Put("PortraitPreference",
                 // Main.DialoguePortraitPreference)` (`Main.cs:4220`, read back
-                // at `:4551`); the byte clamps to the four enum values, whose
-                // `_` arms render anything above as Detailed anyway.
+                // at `:4551`). `LoadSettings` reads the int unchecked; the
+                // draw's switch `_` arm renders anything above 3 as Detailed
+                // (`IngameOptions.cs:808-814`), so `4..=255` must be kept.
                 "PortraitPreference" => {
-                    me.portrait_preference = value.parse().unwrap_or(me.portrait_preference).min(3)
+                    me.portrait_preference = value.parse().unwrap_or(me.portrait_preference)
                 }
                 // `BigProgressBarSystem.Configuration_Save` writes
                 // `"ShowBossBarHealthText"` (`BigProgressBarSystem.cs:231`),
                 // read back at `:236` — a missing key keeps the static-ctor
                 // `true` (`:259`).
-                "ShowBossBarHealthText" => me.boss_bar_text = boolean(value),
+                "ShowBossBarHealthText" => me.boss_bar_text = pref_bool(value, me.boss_bar_text),
                 // `configuration.Put("FlashyEffectsInterface",
                 // Main.FlashyEffectsInterface)` (`Main.cs:4216`, read back at
                 // `:4351`).
-                "FlashyEffectsInterface" => me.flashy_effects_interface = boolean(value),
+                "FlashyEffectsInterface" => {
+                    me.flashy_effects_interface = pref_bool(value, me.flashy_effects_interface)
+                }
                 // `configuration.Put("SettingsEnabled_OpaqueBoxBehindTooltips",
                 // ...)` (`Main.cs:4155`, read back at `:4542`).
-                "SettingsEnabled_OpaqueBoxBehindTooltips" => me.opaque_tooltip_box = boolean(value),
+                "SettingsEnabled_OpaqueBoxBehindTooltips" => {
+                    me.opaque_tooltip_box = pref_bool(value, me.opaque_tooltip_box)
+                }
                 // `configuration.Get("ShowLoadoutShareHint", ref
                 // Player.Settings.ShowLoadoutShareHint)` (`Main.cs:4553`);
                 // the static-ctor default true (`Player.cs:412`) survives a
                 // missing key.
-                "ShowLoadoutShareHint" => me.show_loadout_share_hint = boolean(value),
+                "ShowLoadoutShareHint" => {
+                    me.show_loadout_share_hint = pref_bool(value, me.show_loadout_share_hint)
+                }
                 // The 14 gameplay binds (`Main.cs:4582-4595`) and the 6 map
                 // binds (`:4596-4600`). A name the reader does not know keeps
                 // the row's default, like the vanilla `Get` leaving the field
@@ -807,6 +1021,33 @@ impl Settings {
                 _ => {}
             }
         }
+        // The pre-1.3 migrations whose ordering matters; `LoadSettings`
+        // (`Main.cs:4405-4408`, `:4566-4578`) applies them after the reads.
+        if !background_parallax_seen {
+            if let Some(cave_parallax) = legacy_parallax {
+                // `Main.bgScroll = (int)((1f - caveParallax) * 500f)`; the C#
+                // field is an int, the port stores a u8, so saturate rather
+                // than let Rust's `as` wrap an out-of-range legacy value.
+                let scroll = ((1.0 - cave_parallax) * 500.0) as i32;
+                me.parallax_scroll = scroll.clamp(0, 255) as u8;
+            }
+        }
+        if last_launched_version <= 162 && legacy_thick_mouse {
+            if let Some(packed) = legacy_packed_color {
+                // XNA `Color.PackedValue`: R is the low byte, A the high byte.
+                me.mouse_border_color = [
+                    packed as u8,
+                    (packed >> 8) as u8,
+                    (packed >> 16) as u8,
+                    (packed >> 24) as u8,
+                ];
+            }
+            for (slot, value) in legacy_mouse_rgb.iter().enumerate() {
+                if let Some(v) = value {
+                    me.mouse_color[slot] = *v;
+                }
+            }
+        }
         me
     }
 
@@ -815,7 +1056,12 @@ impl Settings {
     /// The key names are the **vanilla** `SaveSettings` `Put` names
     /// (`Main.cs:4089-4231`) so a vanilla `config.json` round-trips; the port's
     /// own pre-parity names are only accepted as aliases by [`Self::parse`].
-    /// The order stays as written here (this port's long-standing Put order).
+    /// The order stays as written here (this port's long-standing Put order,
+    /// with `LastLaunchedVersion`/`ResetDefaultUIScale` placed where the C#
+    /// writes them). `LastLaunchedVersion` is what makes a vanilla install
+    /// treat this file as current instead of pre-219: `LoadSettings` skips the
+    /// display/volume/quality/zoom/UIScale reads when it is below 219
+    /// (`Main.cs:4282-4295`, `:4369-4373`, `:4481-4488`).
     pub fn save(&self) -> std::io::Result<()> {
         let Some(path) = Self::path() else {
             return Ok(());
@@ -828,12 +1074,12 @@ impl Settings {
 
     pub fn to_json(&self) -> String {
         format!(
-            "{{\n  \"AutoSave\": {},\n  \"AutoPause\": {},\n  \"Language\": \"{}\",\n  \
+            "{{\n  \"ResetDefaultUIScale\": false,\n  \"AutoSave\": {},\n  \"AutoPause\": {},\n  \"Language\": \"{}\",\n  \
              \"Fullscreen\": {},\n  \"WindowMaximized\": {},\n  \
              \"WindowBorderless\": {},\n  \"DisplayWidth\": {},\n  \"DisplayHeight\": {},\n  \
              \"MapEnabled\": {},\n  \
              \"HidePasswords\": {},\n  \"PlayWhenUnfocused\": {},\n  \"ShowItemText\": {},\n  \
-             \"InvasionBarMode\": {},\n  \"PlacementPreview\": {},\n  \
+             \"LastLaunchedVersion\": 326,\n  \"InvasionBarMode\": {},\n  \"PlacementPreview\": {},\n  \
              \"HighlightNewItems\": {},\n  \"MouseShowBuildingGrid\": {},\n  \
              \"GamepadDisableInstructionsDisplay\": {},\n  \"BackgroundParallax\": {},\n  \
              \"FrameSkipMode\": {},\n  \
@@ -1015,6 +1261,61 @@ impl Settings {
 /// clamps a wanted scale down to this and never below the `1f` floor.
 pub fn ui_scale_max(real_screen_w: f32, real_screen_h: f32) -> f32 {
     1.0f32.max((real_screen_h / 600.0).min(real_screen_w / 800.0))
+}
+
+/// `Preferences.Get<bool>` (`Terraria/IO/Preferences.cs:171-192`) for one raw
+/// JSON token: a JSON bool is itself, a number is `!= 0` (both integer and
+/// floating forms, `Convert.ToBoolean`), a quoted `"true"`/`"false"` converts
+/// case-insensitively, and anything else (`null`, `"maybe"`) keeps `default` —
+/// the C# `Convert.ChangeType` failure falls into the `catch`/default arm.
+fn pref_bool(token: &str, default: bool) -> bool {
+    let t = token.trim();
+    if t.eq_ignore_ascii_case("true") {
+        return true;
+    }
+    if t.eq_ignore_ascii_case("false") {
+        return false;
+    }
+    if let Ok(n) = t.parse::<i64>() {
+        return n != 0;
+    }
+    if let Ok(n) = t.parse::<f64>() {
+        return n != 0.0;
+    }
+    // A JSON string keeps its quotes in this line parser; `Convert.ToBoolean`
+    // accepts only "True"/"False" (case-insensitive), never `"1"`.
+    let inner = t
+        .strip_prefix('"')
+        .and_then(|rest| rest.split_once('"').map(|(s, _)| s));
+    if let Some(s) = inner {
+        if s.eq_ignore_ascii_case("true") {
+            return true;
+        }
+        if s.eq_ignore_ascii_case("false") {
+            return false;
+        }
+    }
+    default
+}
+
+/// `GameCulture.FromLegacyId` (`GameCulture.cs:32-46` + the id table
+/// `:49-64`): ids 1..12 name a culture, an id below 1 is clamped to 1, and an
+/// unknown id falls back to `DefaultCulture` (English).
+fn legacy_language_name(id: i32) -> &'static str {
+    match id {
+        2 => "de-DE",
+        3 => "it-IT",
+        4 => "fr-FR",
+        5 => "es-ES",
+        6 => "ru-RU",
+        7 => "zh-Hans",
+        8 => "pt-BR",
+        9 => "pl-PL",
+        10 => "ja-JP",
+        11 => "ko-KR",
+        12 => "zh-Hant",
+        _ => "en-US",
+    }
 }
 
 /// The bare text of a JSON string value, as the `parse` pass sees it (the
@@ -1810,21 +2111,32 @@ mod tests {
         assert!(Settings::parse("{}").show_loadout_share_hint);
     }
 
+    #[test]
     fn test_DW_2_3_to_json_writes_the_vanilla_key_names() {
         let json = Settings::default().to_json();
         // The exact key sequence, in the writer's own order (the order the port
-        // has always written; only the names changed). The brace-aware reader
+        // has always written; only the names changed, plus the two keys the
+        // vanilla `SaveSettings` writes and the port used to omit:
+        // `ResetDefaultUIScale` at the head and `LastLaunchedVersion` after
+        // `ShowItemText`, `Main.cs:4093`, `:4136`). The brace-aware reader
         // keeps the two colour dicts as single pairs.
         assert_eq!(
             json_keys(&json),
             [
+                "ResetDefaultUIScale",
                 "AutoSave",
                 "AutoPause",
                 "Language",
+                "Fullscreen",
+                "WindowMaximized",
+                "WindowBorderless",
+                "DisplayWidth",
+                "DisplayHeight",
                 "MapEnabled",
                 "HidePasswords",
                 "PlayWhenUnfocused",
                 "ShowItemText",
+                "LastLaunchedVersion",
                 "InvasionBarMode",
                 "PlacementPreview",
                 "HighlightNewItems",
@@ -1845,6 +2157,7 @@ mod tests {
                 "FlashyEffectsWorld",
                 "UseScreenShake",
                 "Zoom",
+                "UIScale",
                 "VolumeMusic",
                 "VolumeSound",
                 "VolumeAmbient",
@@ -1854,7 +2167,11 @@ mod tests {
                 "SmartCursorToggle",
                 "UseSmartAxeAfterSmartPickaxe",
                 "UseSmartCursorForCommonBlocks",
+                "DoorAutoOpeningMode",
+                "HoverControlMode",
+                "SettingsEnabled_AutoReuseAllItems",
                 "CraftFromNearbyChests",
+                "StackToChestsPreferredMode",
                 "LockOnPriority",
                 "ReverseUpDownForArmorSetBonuses",
                 "DisableLeftShiftTrashCan",
@@ -1865,22 +2182,23 @@ mod tests {
                 "FlashyEffectsInterface",
                 "SettingsEnabled_OpaqueBoxBehindTooltips",
                 "ShowLoadoutShareHint",
+                "ResourcePacks",
                 "MinimapFrame",
                 // `Main.cUp`..`Main.cMount` (`Main.cs:67163-67176`) and the 6
                 // map binds (`:67190-67195`), written under the names
                 // `Main.LoadSettings` reads back (`:4582-4600`).
                 "KeyUp",
-                "KeyLeft",
                 "KeyDown",
+                "KeyLeft",
                 "KeyRight",
                 "KeyJump",
                 "KeyThrowItem",
+                "KeyInventory",
                 "KeyQuickHeal",
                 "KeyQuickMana",
                 "KeyQuickBuff",
                 "KeyUseHook",
                 "KeyAutoSelect",
-                "KeyInventory",
                 "KeySmartCursor",
                 "KeyMount",
                 "KeyMapStyle",
