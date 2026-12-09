@@ -1044,8 +1044,10 @@ impl WorldMap {
     }
 
     /// `WorldMap.UpdateType` (`WorldMap.cs:65-93`) — see the tr-core free fn.
-    pub fn update_type(&mut self, world: &World, x: i32, y: i32) -> bool {
-        crate::map::update_type(world, &mut self.tiles, x, y)
+    /// `tile_loaded` is the C# `Main.sectionManager.TileLoaded(x, y)` gate
+    /// (`:81-84`), fed from the app's `map_sections::MapSections`.
+    pub fn update_type(&mut self, world: &World, x: i32, y: i32, tile_loaded: bool) -> bool {
+        crate::map::update_type(world, &mut self.tiles, x, y, tile_loaded)
     }
 
     /// `WorldMap.QueueUpdate` (`WorldMap.cs:95-105`) — see the tr-core free fn.
@@ -4092,17 +4094,43 @@ impl MapUpdateQueue {
     /// C#'s: `UpdateTiles` first (`:66`, FIFO enqueue order), then
     /// `UpdateAreas` (`:67`, area enqueue order, each area walked
     /// column-major `i` outer / `j` inner — `:76-79`), both cleared after.
+    ///
+    /// The no-grid form: every tile answers `TileLoaded == true` (the
+    /// caller that owns `Main.sectionManager` uses [`Self::update_with_sections`]).
+    /// Test-only: production always drains with the section grid.
+    #[cfg(test)]
     pub fn update(&mut self, world: &World, map: &mut WorldMap) -> Vec<(i32, i32)> {
+        self.update_with_loaded(world, map, |_, _| true)
+    }
+
+    /// `update_with_sections` — the C# `Main.sectionManager.TileLoaded(x, y)`
+    /// gate (`WorldMap.cs:81-84`) read from the app's section grid. This is
+    /// the production drain; the plain `update` is the test-only no-grid form.
+    pub fn update_with_sections(
+        &mut self,
+        world: &World,
+        map: &mut WorldMap,
+        sections: &crate::map_sections::MapSections,
+    ) -> Vec<(i32, i32)> {
+        self.update_with_loaded(world, map, |x, y| sections.tile_loaded(x, y))
+    }
+
+    fn update_with_loaded(
+        &mut self,
+        world: &World,
+        map: &mut WorldMap,
+        tile_loaded: impl Fn(i32, i32) -> bool,
+    ) -> Vec<(i32, i32)> {
         let mut changed = Vec::new();
         for (x, y) in std::mem::take(&mut self.tiles) {
-            if map.update_type(world, x, y) {
+            if map.update_type(world, x, y, tile_loaded(x, y)) {
                 changed.push((x, y));
             }
         }
         for [x, y, w, h] in std::mem::take(&mut self.areas) {
             for i in x..x + w {
                 for j in y..y + h {
-                    if map.update_type(world, i, j) {
+                    if map.update_type(world, i, j, tile_loaded(i, j)) {
                         changed.push((i, j));
                     }
                 }

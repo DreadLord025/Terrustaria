@@ -851,9 +851,11 @@ pub(crate) fn style5_generic_dust(p: &Projectile, world: &World, d: &mut ProjDus
 /// `:24067-24098` — the 1037/1049 comet tail: the two `Next(2)` dust gates
 /// (each with the `Next(4)` type pick, the two velocity `NextFloat`s), then
 /// the `!wet` dust-6 perfect (the `NextVector2Circular(25,25)` pair).
+/// `vector9` normalizes with the unguarded XNA `Normalize` (`Projectile.cs`
+/// `:24067` — a zero velocity yields NaN, exactly like the C#).
 pub(crate) fn style5_comet_tail(p: &Projectile, world: &World, d: &mut ProjDust) {
     let (cx, cy) = p.center();
-    let vector9 = Vec2::new(cx, cy) + p.vel.normalize_or_zero() * 10.0;
+    let vector9 = Vec2::new(cx, cy) + xna_normalize(p.vel) * 10.0;
     for sign in [1.0f64, -1.0f64] {
         if d.rng.next_range(0, 2) == 0 {
             // `:24070`/`:24080` — the type arg draws Next(4) BEFORE NewDust.
@@ -1274,7 +1276,7 @@ pub(crate) fn star_slash_976(p: &Projectile, world: &World, d: &mut ProjDust) {
 /// scale 1.5 ×3). `num84` is 6 (the C#'s `type == 773` override at `:78334`
 /// is DEAD inside this arm — 773 takes the `:78211` branch first; kept as
 /// the caller's constant). The caller ran `Resize(22, 22)` (`:78332`).
-/// WIRED through `explode_bomb` (the port's kind gate admits
+/// WIRED through `explode_bomb_wired` (the port's kind gate admits
 /// 28/37/516/519 + the grenades 30/397/517; the 75/102/164 halves are
 /// cited — 75 unrowed, 102/164 are blast rows the gate refuses).
 pub(crate) fn bomb_family_dust(p: &Projectile, world: &World, d: &mut ProjDust) {
@@ -1335,8 +1337,10 @@ pub(crate) fn bomb_family_dust(p: &Projectile, world: &World, d: &mut ProjDust) 
 /// then 80× the pair (dust-6 scale 3 noGravity ×5 + scale 2 ×3). The caller
 /// resized first (the 29: 200×200 `:78389-78394`; the 1086/1087: 240×240
 /// `:78398-78403`; the rest keep the `PrepareBombToBlow` box). WIRED through
-/// `explode_bomb` for the dynamite 29; the 108/470/637/1002/1086/1087 halves
-/// cited (108 rowed but the gate refuses it, the rest unrowed).
+/// `explode_bomb_wired` for the dynamite 29 (the arm's 200×200 resize lands
+/// before the burst and the 10×10 shrink after it); the 108/470/637/1002/
+/// 1086/1087 halves cited (108 rowed but the gate refuses it, the rest
+/// unrowed).
 pub(crate) fn big_bomb_dust(p: &Projectile, world: &World, d: &mut ProjDust) {
     for _ in 0..50 {
         let idx = d.new_dust(

@@ -39,9 +39,11 @@ const PIECE_SHEETS: [&str; 4] = [
     "Misc/MoonExplosion/Head",
 ];
 
-/// `Color.Black * a` (XNA's byte product → floats): rgb stays 0, alpha is `a`.
+/// `Color.Black * a`: XNA's `Color operator*` truncates every channel to a
+/// byte, and `Color.Black` is `(0, 0, 0, 255)`, so rgb stays 0 and the alpha
+/// is `(byte)(255 * a)`.
 fn black(a: f32) -> [f32; 4] {
-    [0.0, 0.0, 0.0, a]
+    tint(scale_color([0, 0, 0, 255], a))
 }
 
 /// XNA `Color operator*(Color, float)` (`MonoGame Color.cs`): every channel
@@ -59,6 +61,14 @@ fn tint(c: [u8; 4]) -> [f32; 4] {
         c[2] as f32 / 255.0,
         c[3] as f32 / 255.0,
     ]
+}
+
+/// Recover the byte `Color` from a normalised `[r/255, …]` tint.
+/// `SceneState` stores `ScreenDarkness.frontColor` normalised (it is a
+/// `Color` in the C#), so this rounds back to the original channel bytes.
+fn color_bytes(c: [f32; 4]) -> [u8; 4] {
+    let f = |x: f32| (x * 255.0).round() as i32 as u8;
+    [f(c[0]), f(c[1]), f(c[2]), f(c[3])]
 }
 
 /// `Main.OurFavoriteColor` (`Main.cs:66748`): `new Color(255, 231, 69)`.
@@ -100,22 +110,24 @@ pub(crate) fn draw_darkness_front(r: &mut SpriteRenderer, screen: Vec2, state: &
     if state.screen_darkness != 0.0 {
         let c = state.screen_darkness_front;
         // `ScreenDarkness.cs:48`: `frontColor * screenObstruction` — XNA's
-        // `Color * float` scales EVERY channel, not just alpha (J6-4).
+        // `Color * float` scales every channel and truncates each product to a
+        // byte, so recover the stored `Color` bytes and run the byte product.
         let op = state.screen_darkness;
-        full_screen(r, screen, [c[0] * op, c[1] * op, c[2] * op, c[3] * op]);
+        full_screen(r, screen, tint(scale_color(color_bytes(c), op)));
     }
 }
 
 /// `MoonlordDeathDrama.DrawWhite`'s tint (`MoonlordDeathDrama.cs:223`):
 /// `Color.White * MoonlordDeathDrama.whitening`. XNA's `Color * float` scales
-/// **every** channel, so `Color.White * w` is `(w, w, w, w)` — not a full
-/// `[1, 1, 1]` rgb with an `w` alpha. The renderer blends premultiplied
+/// **every** channel with a byte truncation, so `Color.White * w` is
+/// `((byte)(255w), (byte)(255w), (byte)(255w), (byte)(255w))` — not a full
+/// `[1, 1, 1]` rgb with a `w` alpha. The renderer blends premultiplied
 /// `(One, OneMinusSrcAlpha)` (`tr-render/src/sprite.rs:103-113`), so the
 /// pre-fix `[1, 1, 1, w]` added unscaled white and the screen snapped to pure
-/// white the moment `whitening > 0`; `[w, w, w, w]` fades correctly
-/// (`w + dest*(1-w)`).
+/// white the moment `whitening > 0`; the byte-scaled `(c, c, c, c)` fades
+/// correctly (`c + dest*(1-c)`).
 fn white_flash_tint(whitening: f32) -> [f32; 4] {
-    [whitening, whitening, whitening, whitening]
+    tint(scale_color([255, 255, 255, 255], whitening))
 }
 
 /// `MoonlordDeathDrama.DrawWhite` (`MoonlordDeathDrama.cs:219-225`): the
@@ -150,19 +162,37 @@ pub(crate) fn draw_obstruction(
         return;
     };
     let color = black(amount);
-    let num = sheet.width as f32 * zoom;
-    let num2 = 10.0 * zoom;
-    // `:55-57`: inflate to the diamond's width, then shift up by `num2`.
-    let (mut w, mut h) = (player_rect[2], player_rect[3]);
-    let (mut x, mut y) = (player_rect[0], player_rect[1]);
-    let inflate_x = (num - w) / 2.0;
-    let inflate_y = (num - h) / 2.0 + num2 / 2.0;
-    x -= inflate_x;
-    y -= inflate_y;
-    w += inflate_x * 2.0;
-    h += inflate_y * 2.0;
-    y -= num2;
-    let (left, top, right, bottom) = (x, y, x + w, y + h);
+    // `:54-57`: the C# works on an integer `Rectangle` throughout —
+    // `getRect()` is whole world pixels, `Rectangle.Inflate` divides with
+    // integer truncation, and `Rectangle.Offset` uses the truncated
+    // `(int)Main.screenPosition` / `(int)gfxOffY`. The caller hands the rect
+    // over in framebuffer pixels (already multiplied by `zoom`), so undo the
+    // transform to pre-zoom screen pixels, run the C# integer steps, then put
+    // the integer rect back under `Main.Transform`:
+    // `fb = (screen_px - pivot) * zoom`, with `pivot = screen/2 * (1 - 1/zoom)`
+    // the term the caller folded into its `screen/2` centring.
+    let inv = 1.0 / zoom;
+    let pivot = [screen.x * 0.5 * (1.0 - inv), screen.y * 0.5 * (1.0 - inv)];
+    let num = sheet.width as i32;
+    let num2 = 10i32;
+    // `.Width`/`.Height` are whole world pixels (the caller scaled them).
+    let mut w = (player_rect[2] * inv).round() as i32;
+    let mut h = (player_rect[3] * inv).round() as i32;
+    // `rect.Inflate((num - Width) / 2, (num - Height) / 2 + num2 / 2)` — C#
+    // integer division truncates toward zero, exactly like Rust's `/`.
+    let inflate_x = (num - w) / 2;
+    let inflate_y = (num - h) / 2 + num2 / 2;
+    // `rect.Offset(-(int)screenPosition.X, … - num2)`: `(int)` truncates.
+    let mut x = (player_rect[0] * inv + pivot[0]) as i32 - inflate_x;
+    let mut y = (player_rect[1] * inv + pivot[1]) as i32 - inflate_y - num2;
+    w += inflate_x * 2;
+    h += inflate_y * 2;
+    let (left, top) = ((x as f32 - pivot[0]) * zoom, (y as f32 - pivot[1]) * zoom);
+    let (right, bottom) = (
+        ((x + w) as f32 - pivot[0]) * zoom,
+        ((y + h) as f32 - pivot[1]) * zoom,
+    );
+    let (w, h) = (right - left, bottom - top);
     // `:58-61` — `Rectangle.Union` of two 1×1 rects. The union's right/bottom is
     // `max(corner + 1, edge + 1)`, so the bars are one pixel LONGER than the
     // naive `right-1`/`top-1` span (J6-6).
@@ -188,6 +218,8 @@ pub(crate) fn draw_obstruction(
 
 /// `MoonlordPiece.GetLight` (`MoonlordDeathDrama.cs:65-84`): the mean of the
 /// `Lighting.GetColor` samples over the ±5-tile box, white when it is empty.
+/// The C# returns `new Color(zero / num)`, whose `Vector3` ctor truncates every
+/// channel to a byte (`(byte)(v * 255)`), so the mean is quantised here too.
 fn piece_light(light: &LightMap, p: [f32; 2]) -> [f32; 3] {
     let (tx, ty) = ((p[0] / TILE_PX) as i32, (p[1] / TILE_PX) as i32);
     let mut sum = [0.0f32; 3];
@@ -204,7 +236,8 @@ fn piece_light(light: &LightMap, p: [f32; 2]) -> [f32; 3] {
     if num == 0.0 {
         return [1.0; 3];
     }
-    [sum[0] / num, sum[1] / num, sum[2] / num]
+    let q = |v: f32| ((v * 255.0) as i32 as u8) as f32 / 255.0;
+    [q(sum[0] / num), q(sum[1] / num), q(sum[2] / num)]
 }
 
 /// `MoonlordDeathDrama.DrawPieces` (`MoonlordDeathDrama.cs:195-205`): the flung
@@ -367,9 +400,14 @@ pub(crate) fn draw_inferno_rings(
     // `:64313-64322`: three rings, each a 400×400 row of the sheet.
     for j in 0..3 {
         let (num4, num5) = inferno_ring_terms(num, j);
-        // `new Color(num5, num5, num5, num5 / 2)` — the float ctor normalises,
-        // so the tint is `(num5, num5, num5, num5/2)` directly (no byte step).
-        let color = [num5, num5, num5, num5 / 2.0];
+        // `:64321`: `new Color(num5, num5, num5, num5 / 2f)`. The XNA float
+        // ctor clamps to `[0, 1]` and stores `(byte)(v * 255)` per channel, so
+        // the tint is byte-quantised (rgb `(byte)(255 num5)`, alpha
+        // `(byte)(255 num5 / 2)`), not the raw floats.
+        let v = num5.clamp(0.0, 1.0);
+        let rgb = scale_color([255, 255, 255, 255], v);
+        let alpha = ((v / 2.0).clamp(0.0, 1.0) * 255.0) as i32 as u8;
+        let color = tint([rgb[0], rgb[1], rgb[2], alpha]);
         let uv = assets::uv_rect(&sheet, r.atlas_size, 0, 400 * j, 400, 400);
         let ring_rot = rot + std::f32::consts::FRAC_PI_3 * j as f32;
         // `:64321`: origin (200, 200), scale num4, about the player's centre.

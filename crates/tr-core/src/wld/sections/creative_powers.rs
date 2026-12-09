@@ -30,8 +30,9 @@
 //! `tr_app::creative::persistent_powers` before invoking
 //! `wld::to_bytes`/`wld::save`. The writer emits the caller's records in the
 //! C#'s `_powersById` walk order (ascending registration id) and never invents
-//! an id: powers the port has not ported (freeze rain/wind, the difficulty
-//! slider) are simply absent from the caller's list.
+//! an id: a persistent power the port has not ported would simply be absent
+//! from the caller's list (all six are ported today, including freeze
+//! rain/wind and the difficulty slider).
 //!
 //! The slider values are remapped here, not stored verbatim
 //! The two slider records' payload is `ASharedSliderPower._sliderCurrentValue
@@ -43,12 +44,20 @@
 //! and cache 1 is **x24**; the difficulty slider's is at `:1018-1027`). The
 //! port's state owner (`tr_app::creative::PowerState::Slider`) carries that
 //! *derived* quantity — the time rate 1..24, the difficulty strength
-//! 0.5..3 — so the codec remaps in both directions and this module is the
-//! only place that knows the two representations differ. The difficulty
-//! inverse picks the cache whose forward remap reads back the same
-//! quantised strength (the C# only ever writes the cache the slider held;
-//! the port stores the strength, so the inverse is the seam's own
-//! canonical pick — documented in `tr_app::creative`).
+//! 0.5..3 — so the codec remaps in both directions; this module is the
+//! canonical home of the two representations (`tr_app::ui::journey`
+//! re-implements the same forward/inverse maps for the slider fill). The
+//! difficulty inverse picks the cache whose forward remap reads back the same
+//! quantised strength (the C# only ever writes the cache the slider held; the
+//! port stores the strength, so the inverse is the seam's own canonical pick —
+//! documented in `tr_app::creative`).
+//!
+//! The derived value round-trips exactly, but the cache byte does not: a
+//! vanilla cache in the middle of a rate/strength cell is written back as that
+//! cell's canonical cache (the x12 middle-click cache 0.5 reads as 12 and
+//! saves as 11/23 ≈ 0.478). Gameplay is identical either way; only the on-disk
+//! cache differs. Retaining the exact byte needs the state owner to carry the
+//! cache, not just the derived value.
 
 use super::{SectionData, SectionPayload};
 use crate::binio::{Reader, Writer};

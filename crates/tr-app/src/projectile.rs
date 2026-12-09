@@ -3215,22 +3215,26 @@ impl Projectile {
     /// (`:19849-19853`: one last step into the tile, then `Kill()`) вЂ” a thrown
     /// item dies on the first solid tile, it never bounces.
     ///
-    /// The per-kind arms' dust, gore and sound spawns (`:23211-23218`,
-    /// `:23219-23244`, the 909/162/281/240/497/861/306/304 visual blocks) are
-    /// SKIPPED вЂ” the pool has no dust/gore/sound layer вЂ” while the state each
-    /// of them writes is ported where the trajectory reads it (`ai[0]`, the
-    /// `alpha`/`frame` markers, the `damage * 0.9f` decay of 304). The skipped
-    /// effects take their `Main.rand` gating rolls with them (the 93 dust
-    /// `Next(5)` `:23211`, the 968 dust loop's 16 `NextFloat` `:23229-23231`,
-    /// the 162/281/240 gore `Next(61,64)` `:23312`/`:23357`/`:23402`, the
-    /// spark dust `Next(100)` `:23541`, the 54 dust `Next(20)` `:23685`) вЂ”
-    /// the `ai_volcano`/yoyo precedent (ANALYSIS: no roll is consumed for an
-    /// unrendered effect).
+    /// The per-kind dust blocks (`:23211-23244`, the 162/281/240 `ai[0] == 3f`
+    /// bursts, the 497/306 trails, the 504/954/979 spark window and the 54
+    /// tail) are WIRED through `crate::projectile_dust` at their C# statement
+    /// positions, so their `Main.rand` gating rolls and `Dust.NewDust`
+    /// internals ride the pass's stream in the source order (the 93 `Next(5)`,
+    /// the 968 loop's 16 `NextFloat`, the 162/281/240 `Next(61,64)` gore type
+    /// draws, the spark `Next(100)`, the 54 `Next(20)`). The gore BODIES stay
+    /// the gore lane's skip (only their type draw is taken); sounds ride
+    /// `wants_sound`; the state the arms write (`ai[0]`, the `alpha`/`frame`
+    /// markers, the `damage * 0.9f` decay of 304) is ported where the
+    /// trajectory reads it.
     ///
     /// `rng` is the update pass's named stream: the 909 frame roll
     /// (`1 + Main.rand.Next(6)`, `:23268`) and the type-93 arm's
     /// `28 + Main.rand.Next(6)` delay (`:23662-23665`) are the branch's
     /// behaviour rolls, in the C#'s order.
+    ///
+    /// `dust`/`dust_ctx` are the live dust pool + frame spawn ctx (the
+    /// `update_dust` seam): the scratch callers hand a throwaway pool, so the
+    /// draws still leave the stream exactly as the C#.
     ///
     /// `npcs` feeds the snowball's town-NPC refusal (`:23570-23577`); the
     /// 861's `Main.myPlayer == this.owner` gate folds to the pool's `simulated`
@@ -3239,7 +3243,8 @@ impl Projectile {
     /// `wind` is the pool's `Main.windSpeedCurrent`, already folded with the
     /// pool's `Main.windPhysics` gate by the caller; the reference leaves that
     /// gate off, so the head is inert there.
-    fn ai_style2(
+    #[allow(clippy::too_many_arguments)]
+    fn ai_style2_wired(
         &mut self,
         world: &World,
         npcs: &[Npc],
@@ -3247,6 +3252,8 @@ impl Projectile {
         rng: &mut dyn tr_core::loot::DropRng,
         wind: f32,
         local_owner: u8,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
     ) {
         // `:23207-23210` вЂ” `Main.windPhysics`'s head (the general tail at
         // `:16777` applies the same term again to every eligible style, and
@@ -3257,15 +3264,41 @@ impl Projectile {
         if wind != 0.0 {
             self.vel.x += wind * WIND_PHYSICS_STRENGTH;
         }
-        // `:23219-23239` вЂ” the 968 head: the one-shot dust burst's state
-        // latch (the 8-dust loop SKIPPED, its 16 rolls with it), the
-        // `alpha - 50` fade and the `frame = (int)ai[1]` pin. This head owns
-        // no `ai[0]` counter вЂ” the 968 is absent from the per-kind chain
-        // below, so it falls to the default tail arm, which counts the age
-        // and applies the 20-tick gravity (`:23659-23675`).
+        // `:23211-23218` вЂ” the type-93 head: the `Next(5)` gate + the dust-57
+        // puff (the gate draws every tick the 93 flies).
+        {
+            let mut d = crate::projectile_dust::ProjDust {
+                pool: &mut *dust,
+                ctx: dust_ctx,
+                rng: &mut *rng,
+            };
+            crate::projectile_dust::style2_head_93(self, world, &mut d);
+        }
+        // `:23219-23239` вЂ” the 968 head: the one-shot dust burst (the 8-dust
+        // loop's 16 `NextFloat` rolls), the latch, the `alpha - 50` fade and
+        // the `frame = (int)ai[1]` pin. This head owns no `ai[0]` counter вЂ”
+        // the 968 is absent from the per-kind chain below, so it falls to the
+        // default tail arm, which counts the age and applies the 20-tick
+        // gravity (`:23659-23675`).
         if self.kind == 968 {
             if self.local_ai[0] == 0.0 {
                 self.local_ai[0] = 1.0;
+                // `:23224` вЂ” `Main.player[this.owner].velocity` (the local
+                // owner's live velocity; a foreign owner has no snapshot here
+                // and the emitter's zero convention applies).
+                let owner_vel = if self.owner as u8 == local_owner {
+                    player
+                        .map(|p| Vec2::new(p.vx, p.vy))
+                        .unwrap_or(Vec2::ZERO)
+                } else {
+                    Vec2::ZERO
+                };
+                let mut d = crate::projectile_dust::ProjDust {
+                    pool: &mut *dust,
+                    ctx: dust_ctx,
+                    rng: &mut *rng,
+                };
+                crate::projectile_dust::style2_burst_968(self, world, &mut d, owner_vel);
             }
             self.alpha = (self.alpha - 50).max(0);
             self.frame = self.ai[1] as i32;
@@ -3302,10 +3335,10 @@ impl Projectile {
                     self.frame = self.ai[1] as i32 - 1;
                 }
             }
-            // `:23276-23365` вЂ” the 18-tick pair (the "spent" alpha marker and
-            // the `SoundID.Item14` latch are the ported state; the dust/gore
-            // of the `ai[0] == 3f` burst are SKIPPED, the gore's
-            // `Next(61,64)` roll with them).
+            // `:23276-23365` — the 18-tick pair (the "spent" alpha marker and
+            // the `SoundID.Item14` latch are the ported state; the
+            // `ai[0] == 3f` dust/gore burst rides the `projectile_dust`
+            // emitter, whose trailing gore type draw is taken here).
             162 | 281 => {
                 if self.ai[1] == 0.0 {
                     self.ai[1] = 1.0;
@@ -3320,13 +3353,44 @@ impl Projectile {
                 }
                 if self.ai[0] > 2.0 {
                     self.alpha = 0;
+                    // `:23292-23318`/`:23337-23363` — the 10×31 + 5×6 pair +
+                    // the `Next(61,64)` gore type, at the detonation tick.
+                    if self.ai[0] == 3.0 {
+                        let mut d = crate::projectile_dust::ProjDust {
+                            pool: &mut *dust,
+                            ctx: dust_ctx,
+                            rng: &mut *rng,
+                        };
+                        crate::projectile_dust::style2_burst_31_6(self, world, &mut d, 10, 5);
+                    }
                 }
             }
-            // `:23366-23410` вЂ” the Dutchman's shell: the 16-tick arm.
-            240 => self.ai_dutchman_shell(),
-            // `:23411-23428` вЂ” the 30-tick arm that aims while rising (the
-            // per-tick dust 27 is SKIPPED вЂ” it rolls nothing).
+            // `:23366-23410` — the Dutchman's shell: the 16-tick arm (the
+            // `ai[0] == 3f` burst rides the same emitter after the state step).
+            240 => {
+                self.ai_dutchman_shell();
+                // `:23382-23408` — the 7×31 + 3×6 pair + the `Next(61,64)`
+                // gore type at the detonation tick.
+                if self.ai[0] == 3.0 {
+                    let mut d = crate::projectile_dust::ProjDust {
+                        pool: &mut *dust,
+                        ctx: dust_ctx,
+                        rng: &mut *rng,
+                    };
+                    crate::projectile_dust::style2_burst_31_6(self, world, &mut d, 7, 3);
+                }
+            }
+            // `:23411-23428` — the 30-tick arm that aims while rising (the
+            // per-tick dust-27 trail runs every tick, no gate).
             497 => {
+                {
+                    let mut d = crate::projectile_dust::ProjDust {
+                        pool: &mut *dust,
+                        ctx: dust_ctx,
+                        rng: &mut *rng,
+                    };
+                    crate::projectile_dust::style2_trail_497(self, world, &mut d);
+                }
                 self.ai[0] += 1.0;
                 if self.ai[0] >= 30.0 {
                     self.vel.x *= 0.99;
@@ -3438,18 +3502,35 @@ impl Projectile {
                     self.vel.y += 0.2;
                 }
             }
-            // `:23520-23556` вЂ” the spark family: the fade-out kill inside
+            // `:23520-23556` — the spark family: the fade-out kill inside
             // the `ai[0] > 3f` window (`ai[0] - 20f >= 40f` = tick 60, the
-            // kill does NOT return вЂ” the gravity tail still runs) and the
-            // `+0.1f`/`0.99` fall past tick 20. The dust window's 10Г—/40-tick
-            // fade ramps and the `Next(100)` gate are SKIPPED вЂ” no dust
-            // layer, the roll goes with them.
+            // kill does NOT return — the dust gate and the gravity tail still
+            // run), the 10×/40-tick probability ramp and the `Next(100)` dust
+            // gate, then the `+0.1f`/`0.99` fall past tick 20.
             504 | 954 | 979 => {
                 self.alpha = 255;
                 self.ai[0] += 1.0;
                 if self.ai[0] > 3.0 {
-                    if self.ai[0] > 20.0 && self.ai[0] - 20.0 >= 40.0 {
-                        self.kill();
+                    // `:23526-23540` — the fade window's probability.
+                    let mut num19 = 100i32;
+                    if self.ai[0] > 20.0 {
+                        let num21 = self.ai[0] - 20.0;
+                        num19 = (100.0 * (1.0 - num21 / 40.0)) as i32;
+                        if num21 >= 40.0 {
+                            self.kill();
+                        }
+                    }
+                    if self.ai[0] <= 10.0 {
+                        num19 = self.ai[0] as i32 * 10;
+                    }
+                    // `:23541-23549` — the gate + the dust-6 (979: 135).
+                    if rng.next_range(0, 100) < num19 {
+                        let mut d = crate::projectile_dust::ProjDust {
+                            pool: &mut *dust,
+                            ctx: dust_ctx,
+                            rng: &mut *rng,
+                        };
+                        crate::projectile_dust::style2_spark_dust(self, world, &mut d);
                     }
                 }
                 if self.ai[0] >= 20.0 {
@@ -3519,10 +3600,18 @@ impl Projectile {
                     self.vel.x *= 0.99;
                 }
             }
-            // `:23610-23631` вЂ” the fading, `pi/4`-oriented arm (the four
-            // trail dust are SKIPPED вЂ” they roll nothing). The C# arm owns
-            // no `ai[0]` counter.
+            // `:23610-23631` — the fading, `pi/4`-oriented arm (the four
+            // trail dust-184 run while `alpha <= 200`, ahead of the fade).
+            // The C# arm owns no `ai[0]` counter.
             306 => {
+                if self.alpha <= 200 {
+                    let mut d = crate::projectile_dust::ProjDust {
+                        pool: &mut *dust,
+                        ctx: dust_ctx,
+                        rng: &mut *rng,
+                    };
+                    crate::projectile_dust::style2_trail_306(self, world, &mut d);
+                }
                 self.alpha = (self.alpha - 50).max(0);
                 self.rot = self.vel.y.atan2(self.vel.x) + 0.785;
             }
@@ -3575,11 +3664,43 @@ impl Projectile {
         if self.vel.y > 32.0 {
             self.vel.y = 32.0;
         }
-        // `:23685-23688`: the poisoned knife's 1-in-20 trail gate (the dust
-        // body is the skip).
-        if self.kind == 54 && rng.next_range(0, 20) == 0 {}
+        // `:23685-23688`: the poisoned knife's 1-in-20 dust-40 tail (the
+        // emitter owns the `Next(20)` gate).
+        {
+            let mut d = crate::projectile_dust::ProjDust {
+                pool: &mut *dust,
+                ctx: dust_ctx,
+                rng: &mut *rng,
+            };
+            crate::projectile_dust::style2_tail_54(self, world, &mut d);
+        }
         // `:19849-19853` вЂ” the movement chain's default arm.
         self.kill_step(world);
+    }
+
+    /// Dust-free wrapper for the direct arm tests (the pre-wiring 6-arg shape,
+    /// the `ai_frost_bolt` precedent): the arm tests keep their streams and
+    /// the dust draws still leave them.
+    #[cfg(test)]
+    fn ai_style2(
+        &mut self,
+        world: &World,
+        npcs: &[Npc],
+        player: Option<&crate::player::Player>,
+        rng: &mut dyn tr_core::loot::DropRng,
+        wind: f32,
+        local_owner: u8,
+    ) {
+        let mut dust = tr_core::particles::DustPool::new();
+        let ctx = tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(world.width as f32 * TILE_PX, world.height as f32 * TILE_PX),
+            max_dust_to_draw: 6000,
+        };
+        self.ai_style2_wired(world, npcs, player, rng, wind, local_owner, &mut dust, &ctx);
     }
 
     /// `AI()`'s aiStyle-4 branch (`Projectile.cs:23694-23828`) вЂ” the
@@ -17364,8 +17485,8 @@ impl Projectile {
     /// the 16-tick gravity delay (`+0.18f` / `Г—0.991f`) and the alpha-0
     /// invisibility the `ai[0] > 2f` gate opens on the third tick (the shell
     /// spawns at alpha 255, `SetDefaults` `:3226`). The `ai[0] == 3f` dust
-    /// and gore burst is SKIPPED вЂ” no dust/gore layer, the gore's
-    /// `Next(61,64)` roll goes with it.
+    /// burst rides `projectile_dust::style2_burst_31_6` at the caller (7×31 +
+    /// 3×6 pair + the `Next(61,64)` gore type).
     fn ai_dutchman_shell(&mut self) {
         // `:23368-23372` вЂ” the sound latch (the sound itself is skipped).
         if self.ai[1] == 0.0 {
@@ -28762,9 +28883,20 @@ impl ProjectilePool {
 
     /// `Kill()`'s bomb path: `PrepareBombToBlow` (`Projectile.cs:46770-
     /// 46844`) resizes the box and re-arms the damage, `Damage()` walks the
-    /// NPCs through the resized box, `Kill_ExplodeTiles` (`:77265-77380`)
-    /// digs the radius circle, and the slot deactivates.
-    fn explode_bomb(&mut self, slot: usize, world: &mut World, npcs: &mut [Npc]) {
+    /// NPCs through the resized box, `Kill_Bombs_DoUsualKillCode`
+    /// (`:78329-78436`) emits the family's dust + gore-type draws,
+    /// `Kill_ExplodeTiles` (`:77265-77380`) digs the radius circle, and the
+    /// slot deactivates.
+    #[allow(clippy::too_many_arguments)]
+    fn explode_bomb_wired(
+        &mut self,
+        slot: usize,
+        world: &mut World,
+        npcs: &mut [Npc],
+        rng: &mut dyn tr_core::loot::DropRng,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+    ) {
         // S1-P-i28 вЂ” the grenades (30/397/517) resize to 128Г—128 and set
         // knockback 8 but KEEP their damage (`PrepareBombToBlow`
         // `Projectile.cs:46799-46803` вЂ” no `damage =` line), unlike the bombs
@@ -28806,6 +28938,55 @@ impl ProjectilePool {
             None,
             &mut tr_core::tile_light::FastRandom::new(0),
         );
+        // `:78329-78436` вЂ” `Kill_Bombs_DoUsualKillCode`'s dust + gore-type
+        // draws, at the C# order (after `Damage`, before the crater). The
+        // bomb-family branch resizes to 22Г—22 first (`:78332`); the dynamite
+        // takes the big-bomb arm's 200Г—200 (`:78389-78394`) and shrinks to
+        // 10Г—10 after the burst (`:78437-78440`). The crater below reads the
+        // centre only, which both resizes preserve.
+        {
+            let kind = self.slots[slot].kind;
+            if kind == DYNAMITE {
+                // `:78389-78394` вЂ” the 29's 200Г—200.
+                {
+                    let p = &mut self.slots[slot];
+                    let cx = p.pos.x + p.w * 0.5;
+                    let cy = p.pos.y + p.h * 0.5;
+                    p.w = 200.0;
+                    p.h = 200.0;
+                    p.pos = Vec2::new(cx - 100.0, cy - 100.0);
+                }
+                let mut d = crate::projectile_dust::ProjDust {
+                    pool: &mut *dust,
+                    ctx: dust_ctx,
+                    rng: &mut *rng,
+                };
+                crate::projectile_dust::big_bomb_dust(&self.slots[slot], &*world, &mut d);
+                // `:78437-78440` вЂ” the 10Г—10 shrink.
+                let p = &mut self.slots[slot];
+                let cx = p.pos.x + p.w * 0.5;
+                let cy = p.pos.y + p.h * 0.5;
+                p.w = 10.0;
+                p.h = 10.0;
+                p.pos = Vec2::new(cx - 5.0, cy - 5.0);
+            } else {
+                // `:78332` вЂ” `Resize(22, 22)` (centre-preserving).
+                {
+                    let p = &mut self.slots[slot];
+                    let cx = p.pos.x + p.w * 0.5;
+                    let cy = p.pos.y + p.h * 0.5;
+                    p.w = 22.0;
+                    p.h = 22.0;
+                    p.pos = Vec2::new(cx - 11.0, cy - 11.0);
+                }
+                let mut d = crate::projectile_dust::ProjDust {
+                    pool: &mut *dust,
+                    ctx: dust_ctx,
+                    rng: &mut *rng,
+                };
+                crate::projectile_dust::bomb_family_dust(&self.slots[slot], &*world, &mut d);
+            }
+        }
         // S1-P-i28 вЂ” `Kill_ExplodeTiles` (`Projectile.cs:77265-77296`): the
         // grenades (30/397/517) take the `ExplodeCrackedTiles` arm
         // (`:77271-77295` в†’ `:78758-78778`) вЂ” ONLY cracked-brick tiles in the
@@ -28914,6 +29095,23 @@ impl ProjectilePool {
         // The kill bookkeeping.
         self.slots[slot].active = false;
         self.slots[slot].time_left = 0;
+    }
+
+    /// Dust-free wrapper for the direct bomb tests (the pre-wiring 3-arg
+    /// shape, the `ai_frost_bolt` precedent).
+    #[cfg(test)]
+    fn explode_bomb(&mut self, slot: usize, world: &mut World, npcs: &mut [Npc]) {
+        let mut rng = tr_core::UnifiedRandom::default();
+        let mut dust = tr_core::particles::DustPool::new();
+        let ctx = tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(world.width as f32 * TILE_PX, world.height as f32 * TILE_PX),
+            max_dust_to_draw: 6000,
+        };
+        self.explode_bomb_wired(slot, world, npcs, &mut rng, &mut dust, &ctx);
     }
 
     /// S1-P-i16 вЂ” the launcher rockets' `Kill()` path
@@ -30332,7 +30530,7 @@ impl ProjectilePool {
             // mutation so the `p` borrow ends — the stick-pin E0502 precedent).
             let pkind = p.kind;
             let (ppx, ppy, pw, ph) = (p.pos.x, p.pos.y, p.w, p.h);
-            let (ptime_left, pai0) = (p.time_left, p.ai[0]);
+            let pai0 = p.ai[0];
             // `Projectile.cs:12955-13000` — `ownedBySomeone`'s particle-
             // orchestra request: `NextVector2FromRectangle(targetNPC.Hitbox)`
             // (the X then Y `NextFloat` pair) builds the settings position,
@@ -30521,7 +30719,6 @@ impl ProjectilePool {
             // (`:13252`) / StatusNPC / StrikeNPC, so the Daybroken gate
             // below reads the fresh pin. ALL scalars are copied before the
             // mutation so the `p` borrow ends here (E0502).
-            let hellfire_clamp = pkind == HELLFIRE_ARROW && ptime_left > 1;
             if pkind == BONE_JAVELIN && pai0 < 2.0 {
                 let (ncx, ncy) = n.center();
                 let (pcx, pcy) = (ppx + pw * 0.5, ppy + ph * 0.5);
@@ -30534,10 +30731,11 @@ impl ProjectilePool {
             // S1-P-i17 — `Damage_PVE_Inner`'s Hellfire clamp
             // (`Projectile.cs:13252-13255`): the 41's contact pins
             // `timeLeft = 1` (the C# site sits between DamageVar `:12938`
-            // and the yoyo doublings `:13389`, ABOVE the strike).
-            if hellfire_clamp {
-                self.slots[slot].time_left = 1;
-            }
+            // and the yoyo doublings `:13389`, ABOVE the strike). F4-S1 W5:
+            // the single implementation lives in the helper, so the
+            // `special_arrows` witness guards the live copy instead of a
+            // dead duplicate.
+            crate::special_arrows::hellfire_hit_clamp(&mut self.slots[slot]);
             // W4-g3 — `Damage_PVE_Inner`'s type-659 arm
             // (`Projectile.cs:13222-13225`): the Spirit Flame's contact
             // zeroes `timeLeft` — the flame detonates on its first hit (the
@@ -30787,16 +30985,23 @@ impl ProjectilePool {
             // S1-P-i17 — `StatusNPC(victimIndex)` (`Projectile.cs:13580`):
             // the per-type debuff arms run BEFORE the strike (`:13649`)
             // and unconditionally on the contact path — a statue/dodge
-            // refusal still applies the debuff. The ported arrow-family
-            // arms: the FlameArrow's 1/3 OnFire, the Frostburn's 1/3
-            // Frostburn, the Cursed/Ichor/Venom fixed durations and the
-            // Shadowflame roll (`special_arrows::status_npc`; the draws
-            // ride this pass's `UpdateProjectiles` stream in the C#'s
-            // order — AFTER the whip's 1/5, the kinds are disjoint). The
-            // accessory chains (`accPoisonBarb`/`meleeEnchant`
-            // /`frostBurn`/`magmaStone`) are unported player flags — the
-            // melee-only ones never fire for an arrow by construction.
-            crate::special_arrows::status_npc(self.slots[slot].kind, &mut npcs[idx], rng);
+            // refusal still applies the debuff. The projectile-level head is
+            // the AI_001_Features PhoenixQuivered arm (`:11176-11179`: any
+            // aiStyle-1 arrow whose ai[2] bit 2 is set applies Hellfire
+            // 323/300); then the arrow-family arms: the FlameArrow's 1/3
+            // OnFire, the Frostburn's 1/3 Frostburn, the Cursed/Ichor/Venom
+            // fixed durations and the Shadowflame roll
+            // (`special_arrows::status_npc_projectile`; the draws ride this
+            // pass's `UpdateProjectiles` stream in the C#'s order — AFTER
+            // the whip's 1/5, the kinds are disjoint). The accessory chains
+            // (`accPoisonBarb`/`meleeEnchant` /`frostBurn`/`magmaStone`) are
+            // unported player flags — the melee-only ones never fire for an
+            // arrow by construction.
+            crate::special_arrows::status_npc_projectile(
+                &self.slots[slot],
+                &mut npcs[idx],
+                rng,
+            );
             self.special_bullet_status_npc(slot, &mut npcs[idx], rng);
             // `:13585-13588` — `TryDoingOnHitEffects`: an owned shot on a
             // life > 5 victim runs `Player.OnHit`'s Hallowed arm (buff 59,
@@ -38832,26 +39037,29 @@ impl ProjectilePool {
                         157 => self.slots[i].ai_sharp_tears(world, rng),
                         // The aiStyle-2 thrown family
                         // (`Projectile.cs:23205-23689`): the wind head, the
-                        // per-kind gravity ladder and the fall clamp. The
-                        // 909 frame roll and the type-93 delay roll draw
-                        // the pass's named stream, and the wind head reads
+                        // per-kind dust blocks + gravity ladder and the fall
+                        // clamp. The 909 frame roll, the type-93 delay roll and
+                        // the per-kind dust/gore-type draws ride the pass's
+                        // named stream, and the wind head reads
                         // the pool's `Main.windSpeedCurrent` behind the
                         // `Main.windPhysics` gate (`:23207`, off in the
                         // reference - `Main.cs:66841`). The 240 shell arm
-                        // rides inside `ai_style2`'s per-kind ladder.
+                        // rides inside `ai_style2_wired`'s per-kind ladder.
                         2 => {
                             let wind = if self.wind_physics {
                                 self.wind_speed
                             } else {
                                 0.0
                             };
-                            self.slots[i].ai_style2(
+                            self.slots[i].ai_style2_wired(
                                 world,
                                 npcs,
                                 player.as_deref(),
                                 rng,
                                 wind,
                                 local_owner,
+                                dust,
+                                dust_ctx,
                             );
                         }
                         // S1-D-4 — `AI()`'s `else if (this.aiStyle == 58)`
@@ -43376,8 +43584,9 @@ impl ProjectilePool {
             // projectile dies.
             if self.slots[i].detonated {
                 // S1-P-i16 — the rocket death census rides the pass's
-                // `UpdateProjectiles` stream (the thrown bombs keep their
-                // frozen zero-rng `explode_bomb` path).
+                // `UpdateProjectiles` stream; the thrown bombs run
+                // `Kill_Bombs_DoUsualKillCode`'s dust on the same stream
+                // (`explode_bomb_wired`).
                 if is_launcher_rocket(self.slots[i].kind) {
                     let luck = player.as_deref().map(|p| p.luck_state.luck).unwrap_or(0.0);
                     self.explode_rocket(
@@ -43390,7 +43599,7 @@ impl ProjectilePool {
                         local_owner,
                     );
                 } else {
-                    self.explode_bomb(i, world, npcs);
+                    self.explode_bomb_wired(i, world, npcs, rng, dust, dust_ctx);
                 }
             }
             // The per-sub-step `Damage()` calls (`Projectile.cs:17078`) moved

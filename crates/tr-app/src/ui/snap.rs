@@ -77,10 +77,11 @@ pub fn get_snap_point(point: &mut Option<SnapPoint>, rect: [f32; 4]) -> Option<&
 
 /// `UIElement.GetSnapPoints` (`UIElement.cs:271-283`) over the flat element
 /// table: the element's own point first (`:274-277`), then each child's list in
-/// append order (`:278-281`). `rects` maps element id → `GetDimensions()` rect;
-/// `points` maps element id → its `_snapPoint`. Roots are elements with no
-/// parent in the table; the walk is pre-order DFS, so the result is exactly the
-/// C#'s depth-first flatten.
+/// append order (`:278-281`). `rects` maps element id → `GetDimensions()` rect
+/// (an id absent from `rects` falls back to that element's own `Element.rect`,
+/// the same outer box); `points` maps element id → its `_snapPoint`. Roots are
+/// elements with no parent in the table; the walk is pre-order DFS, so the
+/// result is exactly the C#'s depth-first flatten.
 pub fn get_snap_points(
     elements: &[super::framework::Element],
     points: &[(u32, SnapPoint)],
@@ -94,13 +95,23 @@ pub fn get_snap_points(
         rects: &[(u32, [f32; 4])],
         out: &mut Vec<SnapPoint>,
     ) {
-        // `:274-277` — this element's point, recalculated (`GetSnapPoint` :142).
+        // `:274-277` — this element's point. `GetSnapPoint` (`:142`) always
+        // recalculates against the element's `GetDimensions()` rect: `rects`
+        // may override with a freshly-resolved layout, otherwise the element's
+        // own outer rect is that same `GetDimensions()` box (`Element.rect`).
+        // A point is only emitted once it has been calculated — pushing the
+        // clone without one would leak a stale `position` (default 0,0).
         if let Some((_, p)) = points.iter().find(|(eid, _)| *eid == id) {
             let mut p = p.clone();
-            if let Some((_, rect)) = rects.iter().find(|(eid, _)| *eid == id) {
-                p.calculate(*rect);
+            let rect = rects
+                .iter()
+                .find(|(eid, _)| *eid == id)
+                .map(|(_, rect)| *rect)
+                .or_else(|| elements.iter().find(|e| e.id == id).map(|e| e.rect));
+            if let Some(rect) = rect {
+                p.calculate(rect);
+                out.push(p);
             }
-            out.push(p);
         }
         // `:278-281` — the children in append order, each recursed.
         for child in elements.iter().filter(|e| e.parent == Some(id)) {

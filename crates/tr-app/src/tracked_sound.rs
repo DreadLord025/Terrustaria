@@ -12,7 +12,7 @@
 //! `DetermineIntendedVolume`, `:142-165`), the looped plays carry a
 //! `LoopedPlayCondition` that stops them the moment it turns false, and the
 //! `MaxTrackedInstances` cap rejects new plays of a full style
-//! (`SoundEngine.cs:103-107`'s `GetActiveSoundCount` guard).
+//! (`SoundEngine.cs:126`'s `GetActiveSoundCount` guard).
 //!
 //! Engine deviations (ANALYSIS, S1-E-23): the per-frame re-pan is not
 //! reproducible on a rodio sink (the pan is baked at creation — the same
@@ -56,18 +56,32 @@ pub struct TrackedStyle {
     pub pitch_variance: f32,
     /// `SoundStyle.Type` (`SoundStyle.cs:20`).
     pub sound_type: SoundType,
-    /// `SoundStyle.MaxTrackedInstances` (`LegacySoundStyle.cs:26-33`) — 0 is
-    /// uncapped.
+    /// `LegacySoundStyle.MaxTrackedInstances` (`LegacySoundStyle.cs:18`'s
+    /// `_maxTrackedInstances`, getter `:34`) — 0 is uncapped.
     pub max_tracked_instances: u32,
+}
+
+/// `SoundID.CreateTrackable`'s `maxInstances` (`SoundID.cs:1210-1230`): the
+/// only trackable style with a non-zero cap is
+/// `DD2_FlameburstTowerShot = CreateTrackable("dd2_flameburst_tower_shot", 3,
+/// SoundType.Sound, 6)` (`SoundID.cs:1605`); every other `CreateTrackable`
+/// leaves the `0` default (`SoundEngine.cs:126` — 0 is uncapped). The
+/// generated `SOUND_STYLES` table carries no max-instances column, so the one
+/// non-zero value lives here.
+fn max_tracked_instances_for(cue: &str) -> u32 {
+    match cue {
+        "dd2_flameburst_tower_shot" => 6,
+        _ => 0,
+    }
 }
 
 impl TrackedStyle {
     /// W4-d80 — resolve a `SoundID` field name to its tracked style through
     /// the generated `SOUND_STYLES` table (`soundid.rs`, the `SoundID.cs`
     /// static-ctor port): the trackable base name, the variation count, the
-    /// baked volume/pitch-variance and the slider type. Every W4-d80 style
-    /// is a plain `CreateTrackable` (`SoundID.cs:1205-1213`, `maxInstances`
-    /// defaults 0 — uncapped). `None` for a non-trackable or unknown name.
+    /// baked volume/pitch-variance, the slider type and the
+    /// `maxInstances` cap (`max_tracked_instances_for`). `None` for a
+    /// non-trackable or unknown name.
     pub fn by_name(name: &str) -> Option<Self> {
         let def = crate::soundid::SOUND_STYLES.iter().find(|s| s.name == name)?;
         let cue = def.trackable?;
@@ -81,7 +95,7 @@ impl TrackedStyle {
                 2 => SoundType::Music,
                 _ => SoundType::Sound,
             },
-            max_tracked_instances: 0,
+            max_tracked_instances: max_tracked_instances_for(cue),
         })
     }
 
@@ -147,6 +161,10 @@ pub struct ActiveSound {
     /// `ActiveSound.Sound` (`:21`) — the engine instance: a rodio sink (the
     /// port's `SoundEffectInstance`; `None` headless).
     sound: Option<rodio::Sink>,
+    /// The explicit pause state: rodio exposes no `SoundState` query, so the
+    /// `Pause`/`Resume` pair (`:111-125`) records it here — `IsPlaying`
+    /// (`:25-35`) reads `State == Playing`, which is false while paused.
+    paused: bool,
     /// The pan baked at creation (the deviation: `DetermineIntendedVolume`
     /// re-pans the live XNA instance every update, `:148`; a rodio sink
     /// cannot).
@@ -183,6 +201,7 @@ impl ActiveSound {
             condition,
             style,
             sound,
+            paused: false,
             pan,
             #[cfg(test)]
             test_playing: false,
@@ -192,8 +211,14 @@ impl ActiveSound {
     }
 
     /// `ActiveSound.IsPlaying` (`:25-35`): the instance's `State == Playing`
-    /// — a finished rodio sink is empty; the test seam forces the state.
+    /// — a finished rodio sink is empty, and the explicit `paused` flag
+    /// stands in for the `State == Paused` arm (`SoundPlayer.Update` reaps a
+    /// paused sound, `SoundPlayer.cs:88-105`); the test seam forces the
+    /// state.
     pub fn is_playing(&self) -> bool {
+        if self.paused {
+            return false;
+        }
         #[cfg(test)]
         if self.test_playing || self.test_keep_alive {
             return true;
@@ -210,6 +235,7 @@ impl ActiveSound {
 
     /// `ActiveSound.Pause`/`Resume` (`:111-125`).
     pub fn pause(&mut self) {
+        self.paused = true;
         if let Some(sink) = &self.sound {
             sink.pause();
         }
@@ -217,6 +243,7 @@ impl ActiveSound {
 
     /// The `Resume` half (`:117-125`).
     pub fn resume(&mut self) {
+        self.paused = false;
         if let Some(sink) = &self.sound {
             sink.play();
         }
@@ -290,7 +317,7 @@ impl ActiveSound {
 /// `Terraria.Audio.SoundPlayer` (`SoundPlayer.cs:7-132`): the 4096-slot
 /// pool. `Update` runs per frame (`SoundEngine.cs:64`) and reaps the dead;
 /// `GetActiveSoundCount` feeds the `MaxTrackedInstances` cap
-/// (`SoundEngine.cs:103-107`).
+/// (`SoundEngine.cs:126`).
 pub struct SoundPlayer {
     tracked_sounds: SlotVector<Option<ActiveSound>>,
     /// `SoundEngine.AreSoundsPaused` (`SoundEngine.cs:66`): the pause flip's
@@ -309,7 +336,7 @@ impl Default for SoundPlayer {
 
 impl SoundPlayer {
     /// `SoundEngine.PlayTrackedSound`'s `MaxTrackedInstances` guard
-    /// (`SoundEngine.cs:104-107`): a full style rejects the play. The
+    /// (`SoundEngine.cs:126`): a full style rejects the play. The
     /// distance guard (`SoundPlayer.cs:17-20`) and the sink construction
     /// stay at the [`crate::audio::Audio`] seam (they need the decoded cue
     /// and the live listener).

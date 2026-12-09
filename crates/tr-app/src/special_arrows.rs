@@ -173,8 +173,9 @@ pub(crate) fn step(p: &mut Projectile, world: &World, npcs: &[Npc], immune: &[i3
 /// W4-g63 — the full step with the caller's `UpdateProjectiles` stream +
 /// the live dust pool: the 41/282 per-tick dusts (`:55483-55489` /
 /// `:55003-55011`) and the 120's gravity-arm trail (`:57251-57253`) are
-/// RE-ARMED at their C# statement positions. Every other kind's stream
-/// stays untouched (no emitter fires).
+/// RE-ARMED at their C# statement positions; F2-S1 W5 adds the
+/// `AI_001_Features` PhoenixQuivered dust gate (`:54005-54010`) at the
+/// head. Every other kind's stream stays untouched (no emitter fires).
 pub(crate) fn step_dust(
     p: &mut Projectile,
     world: &World,
@@ -186,6 +187,32 @@ pub(crate) fn step_dust(
 ) {
     // W4-f20 F7 — `immune` feeds the Harpy-charm tail (`:57769-57793`):
     // the special arrows ARE charm-eligible (the producer's `arrow` gate).
+    // `:54004-54011` — the `AI_001_Features` head ABOVE the type switch
+    // (F2-S1 W5): once `ai[2]` carries PhoenixQuivered (the 6181
+    // producer), EVERY tick draws `Next(3)`. The taken branch is the dust-6
+    // sparkle at `Center` with a `NextVector2Circular(3, 3)` velocity (2
+    // draws), `noGravity`, `scale = 1.3 + NextFloat() * 0.4`,
+    // `velocity += base.velocity * 0.1`. The port had the gate absent, so
+    // the charmed arrow's stream diverged on every tick.
+    if phoenix_quivered(p) && rng.next_range(0, 3) == 0 {
+        let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
+        let vel = crate::projectile_trail_dust::next_vector2_circular(rng, 3.0, 3.0);
+        let idx = dust.new_dust_perfect(
+            &mut crate::projectile_trail_dust::DustDraw(rng),
+            dust_ctx,
+            world,
+            center,
+            6,
+            Some(vel),
+            0,
+            tr_core::particles::Color::default(),
+            1.0,
+        );
+        let d = dust.slot_mut(idx);
+        d.no_gravity = true;
+        d.scale = 1.3 + rng.next_float() * 0.4;
+        d.velocity += p.vel * 0.1;
+    }
     // ---- 1. The hook group above the counter ------------------------------
     // `:55003-55011` — W4-g63: the 282 Venom Arrow's per-tick dust 171
     // RE-ARMED (the `Next(1,10)` scale draw rides the pass's stream).
@@ -443,8 +470,13 @@ fn chlorophyte_move(p: &mut Projectile, world: &World, npcs: &[Npc]) {
         let nc = Vec2::new(n.x + nw * 0.5, n.y + nh * 0.5);
         let center = p.pos + Vec2::new(p.w * 0.5, p.h * 0.5);
         let t = center.distance(nc);
-        // `Utils.GetLerpValue(0f, 300f, t)` clamped (`:18558`).
-        let lerp = crate::projectile::get_lerp_value(0.0, 300.0, t);
+        // `Utils.GetLerpValue(0f, 300f, t)` (`:18558`) — the C# omits the
+        // optional `clamped` argument and it defaults to FALSE
+        // (`Utils.cs:315`), so the ramp is the RAW `(t - 0) / (300 - 0)`
+        // and keeps growing past 300 px (up to ~1.17× the NPC height at
+        // the 800-px LOS range). F1-S1 W5: the port used the clamped
+        // helper and capped the lead at 0.5× height.
+        let lerp = t / 300.0;
         let lead = nh * 0.1 + (nh * 0.5 - nh * 0.1) * lerp;
         let aim = nc + Vec2::new(0.0, -lead) - center;
         let speed = p.vel.length();
@@ -470,6 +502,26 @@ fn chlorophyte_move(p: &mut Projectile, world: &World, npcs: &[Npc]) {
 // ---------------------------------------------------------------------------
 // StatusNPC — the hit-time debuffs (`Projectile.cs:11173-11725`)
 // ---------------------------------------------------------------------------
+
+/// `new AI_001_Features(ai[2]).PhoenixQuivered` (`Projectile.cs:267-277`):
+/// bit 2 of the `FloatIntUnion` read of `ai[2]`. The 6181 producer is
+/// `ApplyHarpyCharm` (`projectile_harpy_charm::apply_harpy_charm`).
+fn phoenix_quivered(p: &Projectile) -> bool {
+    crate::projectile_harpy_charm::bits(p) & crate::projectile_harpy_charm::PHOENIX_QUIVERED != 0
+}
+
+/// `StatusNPC`'s projectile-level head (`Projectile.cs:11173-11179`, the
+/// F2-S1 W5 arm): `aiStyle == 1 && PhoenixQuivered` applies Hellfire
+/// (323) for 300 ticks on EVERY hit, above the per-type chain. The port
+/// dispatches `StatusNPC` for every landed projectile, so the aiStyle
+/// gate is read from the row (the C# `this.aiStyle`). Draw-free.
+/// Then [`status_npc`]'s per-type chain runs in the C# order.
+pub(crate) fn status_npc_projectile(p: &Projectile, npc: &mut Npc, rng: &mut dyn DropRng) {
+    if crate::projectile::proj_data(p.kind).map_or(0, |d| d.ai_style) == 1 && phoenix_quivered(p) {
+        npc.buffs.add_buff(323, 300);
+    }
+    status_npc(p.kind, npc, rng);
+}
 
 /// The arrow-family arms of `StatusNPC`, in the C#'s own statement order.
 /// Called from `damage_pve`'s landed block at the `StatusNPC(victimIndex)`
