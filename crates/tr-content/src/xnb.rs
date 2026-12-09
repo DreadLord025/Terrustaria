@@ -78,7 +78,15 @@ impl XnbFile {
         if version != 5 {
             bail!("unsupported XNB version {version}");
         }
-        let compressed = raw[5] & 0x80 != 0;
+        // Header flags: 0x80 = LZX-compressed, 0x40 = LZ4-compressed (MonoGame
+        // extension, `ContentManager.ContentCompressedLz4`). Both carry the 4-byte
+        // decompressed size that the plain branch does not have, so an LZ4 file must
+        // be refused, not parsed as uncompressed. Only LZX is decoded here.
+        let flags = raw[5];
+        if flags & 0x40 != 0 {
+            bail!("LZ4-compressed XNB is not supported");
+        }
+        let compressed = flags & 0x80 != 0;
         let compressed_size = i32::from_le_bytes(raw[6..10].try_into().unwrap());
         if compressed_size < 0 || compressed_size as usize > raw.len() {
             bail!("bad compressed size {compressed_size} for a {} byte file", raw.len());
@@ -117,10 +125,14 @@ impl XnbFile {
             let _reader_version = r.read_i32()?;
             readers.push(String::from_utf8_lossy(bytes).into_owned());
         }
-        let shared_resources = r.read_7bit_encoded_int()?;
-        if shared_resources != 0 {
-            bail!("unexpected shared resources: {shared_resources}");
-        }
+        // `sharedResourceCount` is read before the primary object, which follows it
+        // regardless of the count (`ContentReader.InitializeTypeReaders` reads the
+        // count, then `ReadAsset` reads the primary object before `ReadSharedResources`).
+        // The shared-resource objects themselves trail the primary payload; they are not
+        // parsed here, so that trailing data is left in `payload`. The port's readers are
+        // length-delimited and ignore it (a shared-resource font would trip `read_font`'s
+        // exact-end check, but no retail XNB declares shared resources).
+        let _shared_resources = r.read_7bit_encoded_int()?;
         let type_id = r.read_7bit_encoded_int()?;
         let payload = r.read_bytes(r.remaining())?.to_vec();
         Ok(XnbFile { readers, type_id, payload })
