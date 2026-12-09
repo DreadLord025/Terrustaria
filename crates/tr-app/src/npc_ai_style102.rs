@@ -103,14 +103,18 @@
 //! (`Main.cs:67138`, the 540-549 row): a positive `ai[0]` picks the row
 //! directly (the charge strip 5-8 cycling `n/8 % 4`, the 9 hold, the
 //! 10-12 release `(n-114)/7`); otherwise the counter accumulates
-//! `velocity.Length()*0.1 + 1` (the C# adds in DOUBLE) and advances the
-//! 4-row walk at 8. [`elemental_find_frame`] ports it as the pure
-//! function (the style73 `turret_find_frame` convention).
+//! `velocity.Length()*0.1 + 1` and advances the 4-row walk at 8. The live
+//! machine is `npc_findframe_extra10` (`FindFrameExtra10Kind::SandElemental`);
+//! `elemental_find_frame` only adapts that arm to the `(row, counter)` pair
+//! the in-file witness uses.
 #![allow(dead_code)] // wiring deferred — the kind + dispatch arm land with the roster wave
 
 use crate::npc::Npc;
-use crate::npc_target::{target_closest, TargetCandidate};
 use crate::npc_ai_sand_elemental::catmull_rom;
+use crate::npc_findframe_extra10::{
+    FindFrameExtra10Kind, FrameInput, FrameState, find_frame_extra10,
+};
+use crate::npc_target::{NO_TARGET, TargetCandidate, target_closest};
 use glam::Vec2;
 use tr_core::particles::{Color, DustPool, SpawnCtx};
 use tr_core::stray::expand_vertically;
@@ -239,14 +243,17 @@ fn can_spawn_sandstorm_hostile(
 }
 
 /// The target slot's candidate — the style16 `target_of` fallback
-/// (`SetTargetTrackingValues`, `NPC.cs:77731-77734`).
+/// (`SetTargetTrackingValues`, `NPC.cs:77731-77734`). The C# reads the
+/// fixed 256-slot `Main.player` array, so an empty or short port slice
+/// reads the inactive dummy slot [`NO_TARGET`] instead of indexing
+/// `players[0]` (the `npc_target` seam).
 fn target_of<'a>(npc: &Npc, players: &'a [TargetCandidate]) -> &'a TargetCandidate {
     let i = if npc.target >= 0 && (npc.target as usize) < players.len() {
         npc.target as usize
     } else {
         0
     };
-    &players[i]
+    players.get(i).unwrap_or(&NO_TARGET)
 }
 
 /// `(int)((px) / 16f)`-style probe cell: solid (`nactive() &&
@@ -532,7 +539,7 @@ pub fn style102_step(npc: &mut Npc, npc_type: i32, env: &mut Style102Env<'_>) ->
             npc.local_ai[1] = npc.y;
             npc.local_ai[2] = 0.0;
         }
-        if retarget && !env.players.is_empty() {
+        if retarget {
             // `:40367` — TargetClosest() defaults faceTarget = true;
             // aiStyle 102 (not the fighter 3, the centre rule applies).
             target_closest(npc, env.world, env.players, true, 102, env.ticker);
@@ -676,47 +683,33 @@ pub fn style102_step(npc: &mut Npc, npc_type: i32, env: &mut Style102Env<'_>) ->
     out
 }
 
-/// `NPC.FindFrame` case 541 (`NPC.cs:69734-69772`) — one tick, as a
-/// pure function over `(frame_row, frameCounter)` (the style73
-/// `turret_find_frame` convention). `speed_len` is
-/// `base.velocity.Length()`; the idle counter adds in DOUBLE (`:69761`)
-/// and the 4-row walk wraps at `num * 4`. The charge arm leaves the
-/// counter UNTOUCHED (the C# writes only `frame.Y`).
+/// `NPC.FindFrame` case 541 (`NPC.cs:69734-69772`) — a `(frame_row,
+/// frameCounter)` adapter over the live `npc_findframe_extra10` arm
+/// (`FindFrameExtra10Kind::SandElemental`), kept for the in-file witness.
+/// `speed_len` is `base.velocity.Length()`; the 4-row idle walk wraps at
+/// `num * 4`, and the charge arm leaves the counter UNTOUCHED (the C#
+/// writes only `frame.Y`).
 pub fn elemental_find_frame(
     frame_row: u32,
     frame_counter: f32,
     ai0: f32,
     speed_len: f32,
 ) -> (u32, f32) {
-    if ai0 > 0.0 {
-        // `:69735-69758` — the charge strip.
-        let row = if ai0 < 6.0 {
-            4
-        } else if ai0 < 105.0 {
-            // `(int)(ai0 / 8f % 4f + 5f)` — the f32 modulo then truncate.
-            ((ai0 / 8.0) % 4.0 + 5.0) as u32
-        } else if ai0 < 114.0 {
-            9
-        } else if ai0 < 135.0 {
-            // `(int)((ai0 - 99f - 15f) / 7f + 10f)`.
-            ((ai0 - 99.0 - 15.0) / 7.0 + 10.0) as u32
-        } else {
-            1 // `frame.Y = num` — row ONE, not zero.
-        };
-        (row, frame_counter)
-    } else {
-        // `:69759-69771` — the idle walk: the DOUBLE accumulation.
-        let mut counter = frame_counter as f64 + (speed_len * 0.1) as f64 + 1.0;
-        let mut row = frame_row;
-        if counter >= 8.0 {
-            row += 1;
-            counter = 0.0;
-        }
-        if row >= 4 {
-            row = 0;
-        }
-        (row, counter as f32)
-    }
+    let mut state = FrameState {
+        row: frame_row,
+        counter: frame_counter,
+        ..FrameState::default()
+    };
+    // `speed_len` is a non-negative `Length()`; the live arm reads
+    // `hypot(vx, vy)`, so the X slot carries it and Y stays zero.
+    let input = FrameInput {
+        vx: speed_len,
+        vy: 0.0,
+        ai0,
+        ..FrameInput::default()
+    };
+    find_frame_extra10(FindFrameExtra10Kind::SandElemental, &mut state, &input);
+    (state.row, state.counter)
 }
 
 #[cfg(test)]
@@ -905,7 +898,8 @@ mod tests {
     /// 60 flips the facing + vx and rests on -180; justHit zeroes it.
     /// The raw-counter cases ride a non-541 type (the 541 head zeroes
     /// localAI[2] first — the first case pins that order) and an EMPTY
-    /// player slice so TargetClosest cannot re-face after the flip.
+    /// player slice (the inactive-dummy `TargetClosest` fallback still
+    /// runs, `:40367`).
     #[test]
     fn w4_d33_s102_the_stuck_flip_and_just_hit() {
         let w = air();
@@ -1152,8 +1146,8 @@ mod tests {
     /// upward Y clamp writes -num1385 (the X speed), not -num1387.
     /// Ground under the feet (flag113), vy = -0.88, directionY = -1:
     /// lift → -0.98, accel → -1.02 < -1 → clamp to -2 (full life). The
-    /// EMPTY player slice keeps TargetClosest from re-facing directionY
-    /// (the style24 select_target gate).
+    /// EMPTY slice exercises the inactive-dummy `TargetClosest` fallback
+    /// (`NPC.cs:40367`); the dummy's centre still picks directionY = -1.
     #[test]
     fn w4_d33_s102_the_40523_clamp_uses_the_x_speed() {
         let mut w = air();
@@ -1202,7 +1196,7 @@ mod tests {
 
     /// `NPC.cs:69734-69772` — the FindFrame rows: the charge strip, the
     /// release ladder, the ≥135 row-ONE fallback, and the idle 4-row
-    /// wrap with the double accumulation.
+    /// wrap over the live `npc_findframe_extra10` accumulator.
     #[test]
     fn w4_d33_s102_the_find_frame_rows() {
         assert_eq!(

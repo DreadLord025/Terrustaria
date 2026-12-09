@@ -38,8 +38,9 @@
 //!   ONLY `Main.rand` slot before the burst; the Legacy profiles (the eight
 //!   town slimes) roll the CONSTANT 0 with NO draw (`Profiles.cs:83-86`);
 //! * the name draw rides `WorldGen.genRand` (`Profiles.cs:221` →
-//!   `LanguageManager.RandomFromCategory` `LanguageManager.cs:419`) — a
-//!   DIFFERENT stream, injected separately;
+//!   `LanguageManager.RandomFromCategory` `LanguageManager.cs:419`) — the
+//!   SAME active `Main.rand` (the alias above), carried in its own slot only
+//!   for the unit witnesses;
 //! * the `PetExchange` burst (`NPC.cs:80951-80958`, SP arm) draws 8 per gore
 //!   × 13 gores = 104 on `Main.rand`: the position's
 //!   `NextVector2Circular(20, 20)` (`Utils.cs:1266-1269` = `NextFloat` angle
@@ -103,7 +104,9 @@ pub(crate) fn spawn_pet_exchange_burst(
         // `NextVector2Circular(20, 20)` (`Utils.cs:1266-1269`):
         // `NextVector2Unit()` (one NextFloat angle) * (20, 20) * NextFloat.
         let angle = rng.next_float() * std::f32::consts::PI * 2.0;
-        let unit = Vec2::new(angle.cos(), angle.sin());
+        // `Utils.ToRotationVector2(this float)` widens to double for
+        // `Math.Cos/Sin` then casts back (`Utils.cs:1665-1668`).
+        let unit = Vec2::new((angle as f64).cos() as f32, (angle as f64).sin() as f32);
         let radius = rng.next_float();
         let offset = unit * Vec2::new(20.0, 20.0) * radius;
         let position = center + Vec2::new(-20.0, -20.0) + offset;
@@ -112,7 +115,8 @@ pub(crate) fn spawn_pet_exchange_burst(
         // `Gore.NewGoreDirect(position, Vector2.Zero, type, scale)`.
         let slot = gore.new_gore_direct(rng, world, position, Vec2::ZERO, gore_type, scale);
         // `(2π·Next()).ToRotationVector2() * NextFloat() + MovementVector*0.5`
-        // — the raw `Next()` (NOT NextFloat), `Utils.cs:1665-1668`. The C#
+        // — the raw `Next()` (NOT NextFloat) through `Utils.cs:1665-1668`
+        // (double `Math.Cos/Sin` of the widened f32, cast back). The C#
         // draws these EVEN on a refused spawn (it writes `Main.gore[600]`),
         // so the stream census keeps them outside the sentinel guard.
         let rot = std::f32::consts::PI * 2.0 * rng.next() as f32;
@@ -120,7 +124,8 @@ pub(crate) fn spawn_pet_exchange_burst(
         if slot != tr_core::gore::GORE_SENTINEL {
             let g = gore.slot_mut(slot);
             g.alpha = 100;
-            g.velocity = Vec2::new(rot.cos(), rot.sin()) * speed + movement * 0.5;
+            g.velocity = Vec2::new((rot as f64).cos() as f32, (rot as f64).sin() as f32) * speed
+                + movement * 0.5;
         }
     }
 }
@@ -131,8 +136,10 @@ pub(crate) fn spawn_pet_exchange_burst(
 /// ≤100-draw loop keeps drawing while the index is unchanged (`:80941-80944`),
 /// success writes the new index + `GivenName` + `life = lifeMax`
 /// (`:80949-80950`) and fires the PetExchange burst (`:80951-80958`, SP).
-/// `roll_rng` is `Main.rand`, `name_rng` is `WorldGen.genRand` — two streams
-/// (the f43 census). `gore` is `None` on a headless caller (the burst's 104
+/// `roll_rng` and `name_rng` are BOTH the active `Main.rand` (`WorldGen.genRand`
+/// aliases it, `WorldGen.cs:4445`) — ONE stream split into two slots only so
+/// the witnesses can mirror each draw site. `gore` is `None` on a headless
+/// caller (the burst's 104
 /// draws then DO NOT run — the witness passes a pool so the stream census
 /// stays honest; the production caller always has `app.gore`).
 pub(crate) fn reroll_variation_for_kind(
@@ -148,12 +155,18 @@ pub(crate) fn reroll_variation_for_kind(
     let Some(slot) = npcs.iter_mut().find(|n| n.hp > 0 && n.kind.net_id() == net_id) else {
         return ExchangeOutcome::NoResident; // `:80930`
     };
+    // `:80935-80938` — `TownNPCProfiles.GetProfile` false = return false
+    // before ANY roll/heal/name (the `Fail` chat). The sibling production
+    // adapter gates the same way (`town_arrival_pets.rs::reroll_variation_for_npc_type`).
+    if !crate::town_arrival_pets::has_town_profile(net_id) {
+        return ExchangeOutcome::Fail;
+    }
     // `:80935-80948` — f43 keep-one: the 100-draw loop is
     // `town_arrival_pets.rs::reroll_variation` (the shape owner); the
     // roller is the `VariantNPCProfile` `Main.rand.Next(6)`
     // (`Profiles.cs:214-217`) or the legacy constant-0 no-draw roll
-    // (`Profiles.cs:83-86`). Every town pet HAS a profile, so the
-    // `GetProfile` gate passes here.
+    // (`Profiles.cs:83-86`) for the profiles the gate admits without a
+    // variant count.
     let old = slot.variation_index;
     let index = match crate::town_arrival_pets::variant_count_for(net_id) {
         Some(count) => crate::town_arrival_pets::reroll_variation(old, count, &mut |n| {
@@ -165,9 +178,17 @@ pub(crate) fn reroll_variation_for_kind(
         return ExchangeOutcome::Fail; // `:80945-80948`
     };
     slot.variation_index = index;
-    // `:80949` — `GivenName = profile.GetNameForVariant(this)`: the
-    // genRand category draw (the genRand ALIAS — see the module note).
-    if let Some(category) = crate::town_arrival_pets::name_category_for(net_id, index) {
+    // `:80949` — `GivenName = profile.GetNameForVariant(this)`: the pets key
+    // on the NEW variation (`Profiles.cs:219-222`), every legacy/stacked/
+    // transformable profile re-draws the plain type category
+    // (`Profiles.cs:88-91`/`:144-147` → `getNewNPCName`). The draw rides the
+    // genRand ALIAS — see the module note.
+    let category = match crate::town_arrival_pets::variant_count_for(net_id) {
+        Some(_) => crate::town_arrival_pets::name_category_for(net_id, index),
+        None => crate::town_arrival_pets::name_category_for(net_id, 0)
+            .or_else(|| crate::town_arrival_pets::town_name_category(net_id).map(str::to_string)),
+    };
+    if let Some(category) = category {
         let size = crate::lang::category_size(&category);
         if size > 0 {
             let draw = name_rng.next_max(size as i32) as usize;

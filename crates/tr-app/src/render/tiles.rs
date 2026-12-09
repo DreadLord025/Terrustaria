@@ -1038,6 +1038,7 @@ pub(crate) fn draw_tiles(
             light,
             style,
             anim_time,
+            scratch.gfx_quality,
             area.first_tile_x,
             area.first_tile_y,
             area.last_tile_x,
@@ -3281,6 +3282,9 @@ pub(crate) fn draw_wall_layer(
         light,
         style,
         anim_time,
+        // The split-layer/capture callers have no live `Main.gfxQuality`; the
+        // scratch default (0.0) is the house convention (`DrawScratch`).
+        0.0,
         x0,
         y0,
         x1,
@@ -3334,7 +3338,9 @@ fn wall_anim_frame(wall: u16, ticks: i32, x: i32, y: i32) -> i32 {
 /// The wall pass with the frame's sight value (`Main.ShouldShowInvisibleBlocks
 /// AndWalls`, `Main.cs:58023-58030`). Split out only so the fused path can
 /// pass `draw_tiles`' live `show_invisible_blocks` without touching the
-/// layer-callback signatures (R-1).
+/// layer-callback signatures (R-1). `gfx_quality` is `Main.gfxQuality` for the
+/// outline thresholds (`WallDrawing.cs:62-73`); the fused path passes the live
+/// adaptive value, the split-layer/capture wrapper keeps the scratch default.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_wall_layer_with_sight(
     r: &mut SpriteRenderer,
@@ -3344,6 +3350,7 @@ pub(crate) fn draw_wall_layer_with_sight(
     light: &LightMap,
     style: &LightStyle,
     anim_time: f32,
+    gfx_quality: f32,
     x0: i32,
     y0: i32,
     x1: i32,
@@ -3425,12 +3432,21 @@ pub(crate) fn draw_wall_layer_with_sight(
                 disco,
                 flat,
             );
-            // `WallDrawing.cs:176-198`: the blend outlines on a bright cell.
-            let outline = style.shade(light.get(tx, ty), tx, ty, anim_time);
-            if outline[0] * 255.0 > 40.0
-                || outline[1] * 255.0 > 40.0
-                || outline[2] * 255.0 > 40.0
-            {
+            // `WallDrawing.cs:62-73,176-198`: the blend-outline gate uses the
+            // same White-lifted `color` the sprite was tinted with (`:95-103`),
+            // against the per-channel `num2/num3/num4` thresholds — not a flat
+            // 40 on the raw cell light (outlines must not vanish in a dim cell
+            // or on Glow/Echo walls).
+            let base = style.shade(light.get(tx, ty), tx, ty, anim_time);
+            let color = if wall_white { [1.0, 1.0, 1.0] } else { base };
+            // `num = (int)(120 * (1 - gfxQuality) + 40 * gfxQuality)`
+            // (`WallDrawing.cs:66`); the three channel cuts (`:71-73`).
+            let num = (120.0 * (1.0 - gfx_quality) + 40.0 * gfx_quality) as i32;
+            let num2 = (num as f32 * 0.4) as i32;
+            let num3 = (num as f32 * 0.35) as i32;
+            let num4 = (num as f32 * 0.3) as i32;
+            let chan = |c: f32| (c * 255.0) as i32;
+            if chan(color[0]) > num2 || chan(color[1]) > num3 || chan(color[2]) > num4 {
                 let here = wall_blend(tile.wall);
                 let other = |x: i32, y: i32| {
                     world.tile(x, y).filter(|t| t.wall > 0).map(|t| wall_blend(t.wall))
@@ -3439,11 +3455,7 @@ pub(crate) fn draw_wall_layer_with_sight(
                 let right = other(tx + 1, ty).is_some_and(|b| b != here);
                 let up = other(tx, ty - 1).is_some_and(|b| b != here);
                 let down = other(tx, ty + 1).is_some_and(|b| b != here);
-                let col = if wall_white {
-                    [1.0, 1.0, 1.0, 1.0]
-                } else {
-                    [outline[0], outline[1], outline[2], 1.0]
-                };
+                let col = [color[0], color[1], color[2], 1.0];
                 let mut edge = |sx: f32, sy: f32, w: f32, h: f32, dx: f32, dy: f32| {
                     if let Some(uv) = r.uv("Wall_Outline", sx, sy, w, h) {
                         r.push_sprite(
@@ -3468,8 +3480,12 @@ pub(crate) fn draw_wall_layer_with_sight(
                     edge(0.0, 14.0, 16.0, 2.0, 0.0, 14.0);
                 }
             }
-            // `WallDrawing.cs:150-154` / `:169-173`: GlowMask[361] glitter
-            // over the 347 wall.
+            // `WallDrawing.cs:150-155` / `:169-174`: GlowMask[361] glitter over
+            // the 347 wall. Non-flat cells use the per-corner
+            // `SetShimmerVertexColors_Sparkle(…, 0.7f, j, i, top: true)`; the
+            // flat arm uses the single `GetShimmerGlitterColor(top, j, i) *
+            // 0.7f`. Both carry alpha 0 (an additive term), encoded here as the
+            // premultiplied colour the shimmer liquid uses.
             if tile.wall == 347 {
                 if let Some(guv) = lookups.glow_uv(
                     "Glow_361",
@@ -3478,12 +3494,20 @@ pub(crate) fn draw_wall_layer_with_sight(
                     32,
                     32,
                 ) {
-                    r.push_sprite(
-                        [tx as f32 * TILE_PX - 8.0, ty as f32 * TILE_PX - 8.0],
-                        [32.0, 32.0],
-                        guv,
-                        [0.7, 0.7, 0.7, 1.0],
-                    );
+                    let tve = ((anim_time as f64 * 60.0) % 216000.0) as f32;
+                    let pos = [tx as f32 * TILE_PX - 8.0, ty as f32 * TILE_PX - 8.0];
+                    if flat {
+                        let col = premultiply_glitter([wall_shimmer_glitter(tx, ty, tve); 4])[0];
+                        r.push_sprite(pos, [32.0, 32.0], guv, col);
+                    } else {
+                        let corners = premultiply_glitter([
+                            wall_shimmer_glitter(tx, ty, tve),
+                            wall_shimmer_glitter(tx + 1, ty, tve),
+                            wall_shimmer_glitter(tx, ty + 1, tve),
+                            wall_shimmer_glitter(tx + 1, ty + 1, tve),
+                        ]);
+                        r.push_sprite_paint_corners(pos, [32.0, 32.0], guv, corners, 0.0, 0);
+                    }
                     stats.quads += 1;
                 }
             }
@@ -3518,8 +3542,16 @@ fn push_wall_lit(
         corners = [[1.0; 3]; 4];
     }
     if flat {
-        // `WallDrawing.cs:158-168`: one `Lighting.GetColor` tint.
-        corners = [light.get(tx, ty); 4];
+        // `WallDrawing.cs:157-168`: the flat arm draws `color`, which already
+        // carries the `:96-103` White override for a Glow coating and the Echo
+        // wall 318 — it must NOT fall back to the raw cell light, or those
+        // walls draw black in an unlit cell (F1/B2).
+        let lit = if fullbright {
+            [1.0; 3]
+        } else {
+            light.get(tx, ty)
+        };
+        corners = [lit; 4];
     }
     // J5-11: the C# draws ONE 32x32 wall sprite per cell with four corner
     // vertex colours (`WallDrawing.cs:139` `Lighting.GetCornerColors`, then
@@ -3548,6 +3580,35 @@ fn push_wall_lit(
     }
     r.push_sprite_paint_corners(pos, [32.0, 32.0], uv, colors, 0.0, paint);
     1
+}
+
+/// `LiquidRenderer.GetShimmerGlitterColor(top: true, x, y) * 0.7f`
+/// (`LiquidRenderer.cs:759-764`, consumed at `WallDrawing.cs:153`/`:172`): the
+/// HSL rainbow (`hslToRgb(hue, 1, 0.5)`) at the `top` opacity 0.5, alpha 0 (an
+/// additive term), times the wall's 0.7. The hue is
+/// `(float)(((double)(x + y/6f) + tve/30) / 6.0) % 1f`.
+fn wall_shimmer_glitter(x: i32, y: i32, tve: f32) -> [f32; 3] {
+    let hue = (((x as f32 + y as f32 / 6.0) as f64 + tve as f64 / 30.0) / 6.0) as f32 % 1.0;
+    let c = tr_core::tile_light::hsl_to_rgb(hue, 1.0, 0.5);
+    [c[0] * 0.5 * 0.7, c[1] * 0.5 * 0.7, c[2] * 0.5 * 0.7]
+}
+
+/// The renderer blends non-premultiplied, so the glow mask's alpha-0 additive
+/// term is encoded `rgb/max` with `alpha = max` — the `draw_shimmer`
+/// convention (`render/liquids.rs`). One shared alpha keeps the four corner
+/// contributions consistent.
+fn premultiply_glitter(corners: [[f32; 3]; 4]) -> [[f32; 4]; 4] {
+    let m = corners
+        .iter()
+        .flat_map(|c| c.iter().copied())
+        .fold(0.0f32, f32::max);
+    corners.map(|c| {
+        if m <= 0.0 {
+            [0.0; 4]
+        } else {
+            [c[0] / m, c[1] / m, c[2] / m, m]
+        }
+    })
 }
 
 /// The four wall vertex tints (`WallDrawing.cs:139`): each `corner4` sample

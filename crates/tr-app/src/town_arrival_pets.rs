@@ -318,8 +318,9 @@ pub(crate) fn has_town_profile(npc_type: i32) -> bool {
 /// (`NPC.cs:7311-7322`, `Profiles.cs:219-222`): the license pets key on the
 /// CURRENT variation, the town slimes on their fixed colour, the Princess on
 /// the plain category. The draw itself is
-/// `WorldGen.genRand.Next(category_count)` (`LanguageManager.cs:419`) — a
-/// DIFFERENT stream from the variation roll. Unknown types name `""`
+/// `WorldGen.genRand.Next(category_count)` (`LanguageManager.cs:419`) — the
+/// SAME active `Main.rand` as the variation roll (`WorldGen.cs:4445`), not a
+/// separate stream. Unknown types name `""`
 /// (`NPC.cs:7323`).
 pub(crate) fn name_category_for(npc_type: i32, variation: i32) -> Option<String> {
     let variants: &[&str] = match npc_type {

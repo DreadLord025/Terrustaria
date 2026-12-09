@@ -8212,7 +8212,11 @@ impl SectionRange {
                 liquid: 0,
                 liquid_kind: 0,
                 half_brick: f1 & 0x20 != 0,
-                slope: (f2 & 0x70) >> 4,
+                // `MessageBuffer.cs:1393-1421`: the shape code is applied only
+                // inside `if (tile4.active())` (the writer emits the bits
+                // unconditionally, `NetMessage.cs:607`), so an inactive cell
+                // decodes slope 0.
+                slope: if f1 & 0x01 != 0 { (f2 & 0x70) >> 4 } else { 0 },
                 actuator: f1 & 0x40 != 0,
                 inactive: f1 & 0x80 != 0,
                 paint: 0,

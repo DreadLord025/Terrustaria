@@ -223,6 +223,14 @@ pub struct ParticleRequest {
 /// by `position.Y += 8`, `velocity *= 0.1` and (when `small`)
 /// `scale -= 0.3`. The d54 seam owns the body + its `Main.rand`/`genRand`
 /// draws (module docs).
+///
+/// **The replay is mandatory and stream-ordered.** The C# runs those
+/// `count` bodies inline on every emitting frame, so a consumer that drops
+/// the plan (or shortens `count`) desyncs both streams — the plan is not
+/// optional decoration. `KillTile_MakeTileDust` is ported at
+/// `tr_core::worldgen_dust_tile::kill_tile_make_tile_dust`; replay it in
+/// `count` order, each with the same `(i, j, tile)` and the described
+/// post-spawn adjustments.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RubbleDustPlan {
     pub count: i32,

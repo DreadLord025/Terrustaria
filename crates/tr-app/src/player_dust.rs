@@ -341,8 +341,11 @@ fn mount_dash_adjust(app: &mut App, b: &DashDust, idx: usize, i: i32) {
         app.dust.slot_mut(idx).active = false;
         return;
     }
-    let px = b.x + rng.next_float() * b.width;
-    let py = b.y + rng.next_float() * b.height;
+    // `Entity.Hitbox` (`Entity.cs:175`) truncates the origin per axis
+    // (`new Rectangle((int)position.X, (int)position.Y, width, height)`);
+    // `NextVector2FromRectangle` (`Utils.cs:1258`) offsets from that origin.
+    let px = (b.x as i32 as f32) + rng.next_float() * b.width;
+    let py = (b.y as i32 as f32) + rng.next_float() * b.height;
     let d = app.dust.slot_mut(idx);
     d.position = Vec2::new(px, py);
     d.scale *= 0.75;
@@ -1384,9 +1387,10 @@ pub(crate) fn drain_wing_glide(app: &mut App, b: WingGlideDust) {
     // roll, one type-31 puff + the `Next(3)` second puff.
     if b.wings == 37 {
         let t = glide_draw_float(app);
-        // `Color.Lerp(Black, White, t)` — the XNA byte multiply rounds (`(byte)(v*t+0.5)`).
-        let c = (255.0 * t + 0.5) as u8;
-        let color = Color::new(c, c, c, 255);
+        // `:27276` — `Color.Lerp(Color.Black, Color.White, NextFloat())`: the
+        // same per-channel truncation as `lerp_color` (`Color.Lerp` does not
+        // round; `MonoGame Color.cs` truncates through the ctor's cast).
+        let color = lerp_color(Color::new(0, 0, 0, 255), Color::WHITE, t);
         let _ty = [31, 31, 31][glide_draw(app, 3) as usize]; // the SelectRandom roll
         glide_217(app, &b, 6, -30, 31, 24, b.height as i32, 100, 0.7);
         let _ = color; // the type-55 colour arm is dead (the type is always 31)

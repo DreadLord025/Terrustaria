@@ -23,9 +23,11 @@
 //!    `Next(-10, 6)` vy re-roll, `Dust.cs:215-219`).
 //! 2. the `ai[2] > 7` explosion burst (`:29939-29958`): 8 type-31 spawns
 //!    (site 29941), then 32 type-6 PAIRS (sites 29945/29948), then 2 gore
-//!    iterations — the ARGUMENT draws `Next(100)` ×2, `Next(61, 64)`,
-//!    `Next(-10, 11)` ×2 stay here in C# order (the `NewGore` bodies are
-//!    W4-d55's lane, the twins' split).
+//!    iterations of 7 draws each: the argument draws `Next(100)` ×2,
+//!    `Next(61, 64)`, the two `NewGore`-internal draws `Next(10, 31)` /
+//!    `Next(-20, 21)` (`Gore.cs:1327-1328`), then the caller's velocity
+//!    nudges `Next(-10, 11)` ×2 — all in C# order (the gore ENTITY spawn
+//!    stays W4-d55's lane).
 //! 3. the sounds (`:29961` Item14, `:30083` style 29/124) — the port's
 //!    AI arms carry no audio (the `LegacySoundPlayer` pitch jitter draws
 //!    ride the audio pass, `LegacySoundPlayer.cs:613-632`).
@@ -65,10 +67,11 @@
 //! * `life = -1; HitEffect(); active = false` (`:29966-29968`) rides
 //!   the port's hp-0 death convention (the sim's retain drops it; the
 //!   `HitEffect` gore is the same documented skip).
-//! * The gore bodies (`:29954`) are W4-d55's lane (their ARGUMENT draws
-//!   are consumed here); the audio arms stay the documented skips (the
-//!   RNG header); the `netOffset` add/subtract pairs are kept verbatim
-//!   around the spawns (zero in single-player).
+//! * The gore ENTITY spawn (`:29954`) is W4-d55's lane — only its RNG
+//!   intake is consumed here (5 argument/nudge draws plus the 2
+//!   `NewGore`-internal draws, 7 per gore); the audio arms stay the
+//!   documented skips (the RNG header); the `netOffset` add/subtract pairs
+//!   are kept verbatim around the spawns (zero in single-player).
 #![allow(dead_code)] // wiring deferred (code-only mode) — the kinds + dispatch claim are the follow-up
 
 use crate::npc::{is_wet, Npc};
@@ -309,14 +312,21 @@ fn ai_041_body(
                     d.velocity *= 2.0; // `:29949`
                     d.no_gravity = true; // `:29950`
                 }
-                // `:29952-29958` — the 2 gores: the ARGUMENT draws stay
-                // here in C# order (the NewGore bodies are d55's lane):
-                // per gore Next(100) ×2 (the offsets), Next(61, 64) (the
-                // type), Next(-10, 11) ×2 (the velocity nudges).
+                // `:29952-29958` — the 2 gores: every draw stays here in C#
+                // order (the gore ENTITY spawn is d55's lane). Per gore:
+                // Next(100) ×2 (the offsets), Next(61, 64) (the type), the
+                // two `NewGore`-internal writes Next(10, 31)/Next(-20, 21)
+                // (`Gore.cs:1327-1328`), then the Next(-10, 11) ×2 caller
+                // velocity nudges (`:29956-29957`) — 7 draws.
                 for _ in 0..2 {
                     let _ox = (160 * rng.next_max(100)) as f32 / 100.0;
                     let _oy = (160 * rng.next_max(100)) as f32 / 100.0;
                     let _gore_type = rng.next_range(61, 64);
+                    // `Gore.cs:1327-1328` — NewGore applies these to the
+                    // freshly spawned gore AFTER the argument draws; they
+                    // are stream-only here (no gore slot is taken).
+                    let _vy = rng.next_range(10, 31);
+                    let _vx = rng.next_range(-20, 21);
                     let _nvx = rng.next_range(-10, 11) as f32 * 0.05;
                     let _nvy = rng.next_range(-10, 11) as f32 * 0.05;
                 }

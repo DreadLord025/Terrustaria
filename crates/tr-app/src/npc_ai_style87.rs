@@ -221,8 +221,9 @@ pub struct Style87Outcome {
     /// The expert state-3 `ReflectProjectiles(Hitbox)` request
     /// (`:37605`, `NPC.cs:66395-66404`) — the projectile pass owns it.
     pub reflect_request: bool,
-    /// The state-7 damage/defense writes (`:37793`/`:37795`) — the
-    /// port's override fields are the caller's to apply.
+    /// The state-7 damage/defense writes (`:37793`/`:37795`) — the step
+    /// writes the NPC's override fields directly (the C# field writes);
+    /// the flag remains as the witness/compat mirror.
     pub despawn_stats: bool,
     /// The state-8 burst's item spawn requests, in draw order.
     pub stuff_cannon_items: Vec<StuffCannonItem>,
@@ -614,9 +615,14 @@ pub fn style87_step(npc: &mut Npc, ty: i32, env: &mut Style87Env<'_>) -> Style87
             npc.net_update = true;
         }
     } else if npc.ai[0] == 7.0 {
-        // `:37791-37803` — the despawn fade.
-        out.despawn_stats = true;
+        // `:37791-37803` — the despawn fade. The C# writes the three
+        // stats on the NPC itself (`:37793-37795`); the port's override
+        // seams are those fields' spelling, so the writes land here and
+        // cannot be dropped by a caller that ignores `despawn_stats`.
+        npc.damage_override = Some(0);
         npc.hp = npc.max_hp;
+        npc.defense_override = Some(9999);
+        out.despawn_stats = true;
         out.no_tile_collide = true;
         npc.alpha = npc.alpha.saturating_add(7);
         npc.vx *= 0.98;
