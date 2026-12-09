@@ -24062,9 +24062,11 @@ impl ProjectilePool {
         }
     }
 
-    /// S1-D-3 W-9 вЂ” the spawn-site `localAI[0]` payload setter: the
-    /// aimed sharknado bolt's enrage flag (`NPC.cs:49505`'s third
-    /// `NewProjectile` arg, `flag6 ? 1 : 0`; the `set_ai1` convention).
+    /// S1-D-3 W-9 - the spawn-site `localAI[0]` payload setter (the
+    /// `set_ai1` convention). NOTE: the aimed sharknado bolt's enrage
+    /// flag is NOT this slot: `NPC.cs:49505`'s third `NewProjectile`
+    /// arg lands in `projectile.ai[2]` (`set_ai2`); `localAI[0]` is the
+    /// bolt's age counter (`Projectile.cs:29541`).
     pub fn set_local_ai0(&mut self, slot: usize, value: f32) {
         if let Some(p) = self.slots.get_mut(slot) {
             p.local_ai[0] = value;

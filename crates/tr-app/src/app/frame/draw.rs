@@ -4693,6 +4693,9 @@ impl App {
                             },
                             m_h,
                             self.map_style,
+                            // `Main.mapEnabled` (`Main.cs:41056`): the map-style
+                            // icon row draws only while the map is enabled (B4).
+                            settings.map_enabled,
                             self.bestiary_open,
                             self.bestiary_selected,
                             &self.bestiary_ui,

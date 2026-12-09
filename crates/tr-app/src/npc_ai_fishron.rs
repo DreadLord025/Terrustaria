@@ -27,19 +27,24 @@
 //! and swaps the bubble volley for the sharknado bolt (the aimed
 //! sharknado carries the flag as its third spawn arg).
 //!
-//! **RNG by construction**: `AI_069`'s only `Main.rand` draws are the
-//! charge dust loops (`:49180`, `:49448`, `:49660`: per dust j,
+//! **RNG census**: `AI_069`'s `Main.rand` draws are the three charge
+//! dust loops (`:49180`, `:49448`, `:49660`: per dust j,
 //! `Main.rand.NextDouble()` THEN `Main.rand.Next(3, 8)`, 7 dust per
-//! charge tick) and the materialize ring's pool internals (`:49029`,
-//! zero explicit draws). W4-f4 arms them: [`fishron_dust_sites`] runs
-//! the four sites on the caller's `UpdateNPCs` stream through the live
-//! `DustPool` (the adapter calls it PRE-step — the sites read only the
-//! pre-step state/velocity/position, and the arm's one other draw, the
-//! trail bubble's scale `Main.rand.Next(80, 121)/100f` at `:49481`,
-//! lives in state 7, disjoint from the dust states -1/1/6/11, so the
-//! stream order is identical; the scale draw itself happens in the
-//! SPAWNED 371's own `AI()` (`:34889`) / the phase-2 trail spawn —
-//! carried on the request, drawn by the wiring).
+//! charge tick), the state-7 trail-bubble scale
+//! `Main.rand.Next(80, 121)/100f` (`:49481`), and the `Dust.NewDust`
+//! pool internals of every dust site (`:49029` and the three charge
+//! trails; the ring itself passes zero explicit draws). W4-f4 arms the
+//! four sites: the adapter calls [`fishron_dust_sites`] PRE-step on the
+//! caller's `UpdateNPCs` stream through the live `DustPool`, because
+//! the sites read only the pre-step state/velocity/position. The
+//! pre-step gate matches the `ai[0]`/`ai[2]` the C# state head sees,
+//! with ONE exception: the despawn arm (`:48854-48867`) rewrites those
+//! slots BEFORE the state switch, so the caller MUST skip the sites on
+//! that tick — otherwise the stale charge state emits extra dust and RNG
+//! draws the C# never makes. The state-7 scale draw is disjoint from
+//! the dust states -1/1/6/11; it is carried on the request and drawn by
+//! the wiring (the SPAWNED 371's own `AI()` also draws its init,
+//! `:34889`).
 //!
 //! Documented deviations (also in `docs/ANALYSIS.md`, S1-D-3 fishron):
 //! * the sounds (`SoundEngine` 29/4) and the `oldPos` trail wipe
@@ -189,9 +194,11 @@ pub enum FishronRequest {
         target: i32,
     },
     /// `Projectile.NewProjectile(..., 385)` — the Sharknado bolt.
-    /// Phase 1 (`:49279-49280`): two bolts at ±2/8 from the muzzle;
-    /// phase 2 (`:49505`): one still bolt at the centre with
-    /// `ai[0] = 1`, `ai[1] = target + 1`, `localAI[0] = enrage`.
+    /// Phase 1 (`:49279-49280`): two bolts at ±2/8 from the muzzle
+    /// with every ai slot zero; phase 2 (`:49505`): one still bolt at
+    /// the centre with `ai[0] = 1`, `ai[1] = target + 1`, and
+    /// `ai[2] = enrage` (the third `NewProjectile` float — NOT
+    /// `localAI[0]`).
     Sharknado {
         x: f32,
         y: f32,
@@ -199,6 +206,10 @@ pub enum FishronRequest {
         vy: f32,
         ai0: f32,
         ai1: f32,
+        /// The C#'s third spawn float (`:49505`'s `flag6 ? 1 : 0`),
+        /// which XNA stores in `projectile.ai[2]`; the bolt reads it
+        /// for the +12 enraged chase (`Projectile.cs:29565`). The
+        /// historical field name is kept; the drain writes `set_ai2`.
         local_ai0: f32,
     },
     /// `this.TargetClosest()` (`:48850`) — the wiring runs the S1-D-3p
@@ -443,9 +454,15 @@ fn fishron_charge_trail(
 /// state/velocity/position (the arm's dust blocks sit at each state's
 /// head, before any velocity write), and the arm's one other draw (the
 /// trail bubble's scale, state 7) is disjoint from the dust states
-/// -1/1/6/11 — so the pre-step placement keeps the C# stream order.
-/// `num11` is the sharknado-bolt tick constant 90 (`:48839`); the
-/// materialize ring fires at `ai[2] == num11 - 30` (60).
+/// -1/1/6/11. The caller MUST skip the sites on a despawn tick (the
+/// `:48854-48867` gate: `player.dead || dist > 5600`): that arm rewrites
+/// `ai[0]`/`ai[2]` before the state switch, so the C# charge-state heads
+/// never run, while a pre-step gate still sees the stale charge state —
+/// running them would add dust and RNG draws the C# does not make. The
+/// first-tick latch (`:48877-48887`) is likewise excluded by the caller
+/// (it rewrites `ai[0] = -1` before the switch). `num11` is the
+/// sharknado-bolt tick constant 90 (`:48839`); the materialize ring
+/// fires at `ai[2] == num11 - 30` (60).
 pub fn fishron_dust_sites(
     s: &FishronState,
     rng: &mut UnifiedRandom,
@@ -958,7 +975,7 @@ pub fn fishron_ai_step(s: &mut FishronState, env: &FishronEnv) -> FishronOut {
     } else if s.ai0 == 8.0 {
         // The aimed sharknado (`:49495-49515`): damp + lerp, ONE still
         // 385 at the centre at tick 60 carrying ai[0]=1,
-        // ai[1]=target+1, localAI[0]=enrage, 90 ticks.
+        // ai[1]=target+1, ai[2]=enrage, 90 ticks.
         s.vx *= 0.98;
         s.vy *= 0.98;
         s.vy = lerp(s.vy, 0.0, 0.02);

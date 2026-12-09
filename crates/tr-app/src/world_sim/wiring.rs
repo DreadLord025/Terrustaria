@@ -124,9 +124,22 @@ pub(crate) fn update_pressure_plates(
         (player_x + 1.0, player_y + 1.0),
         (player_x + width - 1.0, player_y + height - 1.0),
     );
-    // The player's box, deflated by one pixel on each side (`:65-66`).
-    let hit = (player_x + 1.0, player_y + 1.0, width - 2.0, height - 2.0);
-    let old_hit = (last_x + 1.0, last_y + 1.0, width - 2.0, height - 2.0);
+    // The player's box (`Player.Hitbox`, `:57-62`): the C# rectangle truncates
+    // the float position to int, then `Inflate(-1,-1)` grows the origin by one.
+    let hit = (
+        (player_x as i32) as f32 + 1.0,
+        (player_y as i32) as f32 + 1.0,
+        width - 2.0,
+        height - 2.0,
+    );
+    // `hitbox2` starts from the current `Hitbox` but overwrites X/Y with the
+    // int-truncated last position (`:59-62`).
+    let old_hit = (
+        (last_x as i32) as f32 + 1.0,
+        (last_y as i32) as f32 + 1.0,
+        width - 2.0,
+        height - 2.0,
+    );
     // The plate's own rect: the tile's top ten pixels
     // (`pressurePlateBounds`, `PressurePlateHelper.cs:11`/:70-71).
     let plate_rect = |x: i32, y: i32| (x as f32 * 16.0, y as f32 * 16.0 + 6.0, 16.0, 10.0);
@@ -229,13 +242,29 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
         // `BirthdayParty.PartyIsUp` at the `HitWireSingle` site
         // (`Wiring.cs:2304`): the statue style-9 arm reads the live party
         // state — mirror the app's `WorldEvents` book in before the step.
-        let party_up = crate::world_events::party_is_up(&app.world_events);
-        app.wiring.set_party_is_up(party_up);
+        // This is the PRE-step snapshot; a party-centre toggle on this same
+        // trip (`:2033`) is applied just below and the statue drain
+        // re-resolves from the post-toggle state.
+        let party_up_before_step = crate::world_events::party_is_up(&app.world_events);
+        app.wiring.set_party_is_up(party_up_before_step);
         app.wiring.update(&mut app.world);
-        // `Wiring.Teleport()` per registered pad pair (`Wiring.cs:3120-3178`):
-        // every living player/NPC standing in a pad's 48×48 box moves to the
-        // other pad. The `teleporting` re-entry flag and the MP section sync
-        // are single-player no-ops.
+        // `HitWireSingle`'s case 455 (`Wiring.cs:2032-2034`) runs inline in
+        // the wire flood, so a statue hit later in the same trip reads the
+        // toggled state. Apply this trip's toggles before the statue
+        // requests resolve: `ManualParty = !ManualParty` per request, and
+        // the up-state edge fires `CheckForAchievement` — THROW_A_PARTY (25)
+        // credits only when the party came up (`BirthdayParty.cs:145-172`,
+        // S1-E-18f).
+        for _ in 0..app.wiring.take_party_toggles() {
+            let was_up = crate::world_events::party_is_up(&app.world_events);
+            app.world_events.manual_party = !app.world_events.manual_party;
+            if !was_up && crate::world_events::party_is_up(&app.world_events) {
+                party_credits += 1;
+            }
+        }
+        // The party state the statues' C# sites see: this trip's toggles have
+        // applied, so the style-9 bunny pick re-resolves against it.
+        let party_up = crate::world_events::party_is_up(&app.world_events);
         // `HitWireSingle`'s statue case (105): the engine parses the style,
         // runs `CheckMech(30/600/300/900)` and emits the spawn request; the app
         // runs the `MechSpawn` caps against its entity lists and constructs the
@@ -250,10 +279,19 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
                     cap_ids,
                 } => {
                     // `Wiring.cs:2301-2313`: the bunny statue resolves 46 →
-                    // 540 while `BirthdayParty.PartyIsUp`. The engine picks
-                    // the id when the wire trips; the app's party mirror is
-                    // sampled above the step, so re-resolve at the drain.
-                    let npc_id = if party_up && npc_id == 46 { 540 } else { npc_id };
+                    // 540 while `BirthdayParty.PartyIsUp`. The engine picked
+                    // the id from its pre-step mirror; re-resolve both ways
+                    // from the post-toggle state so a party centre flipped
+                    // earlier in this same trip is seen here (`:2033`→`:2304`).
+                    let npc_id = if npc_id == 46 || npc_id == 540 {
+                        if party_up {
+                            540
+                        } else {
+                            46
+                        }
+                    } else {
+                        npc_id
+                    };
                     // `NPC.MechSpawn` (`NPC.cs:7420-7506`): the caps over the
                     // app's npc list — 3 within 200 px, 6 within 600 px, 10
                     // global, grouped by the C#'s type families. Every id in
@@ -487,18 +525,10 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
                 crate::chat::broadcast_death_text(&mut app.chat, &text, [255, 192, 203]);
             }
         }
-        // The party centre's toggles (`HitWireSingle`'s case 455 →
-        // `BirthdayParty.ToggleManualParty`, `BirthdayParty.cs:202-217`):
-        // `ManualParty = !ManualParty` per request, and the up-state edge
-        // fires `CheckForAchievement` — THROW_A_PARTY (25) credits only when
-        // the party came up (`:157-164`, `:167-173`, S1-E-18f).
-        for _ in 0..app.wiring.take_party_toggles() {
-            let was_up = crate::world_events::party_is_up(&app.world_events);
-            app.world_events.manual_party = !app.world_events.manual_party;
-            if !was_up && crate::world_events::party_is_up(&app.world_events) {
-                party_credits += 1;
-            }
-        }
+        // `Wiring.Teleport()` per registered pad pair (`Wiring.cs:3120-3178`):
+        // every living player/NPC standing in a pad's 48×48 box moves to the
+        // other pad. The `teleporting` re-entry flag and the MP section sync
+        // are single-player no-ops.
         for (from, to) in app.wiring.take_teleport_events() {
             // `Wiring.Teleport` (`Wiring.cs:3135-3174`): the pad box is the
             // 48×48 rectangle at `(x*16, y*16-48)`, and the C# walks BOTH
@@ -1298,14 +1328,25 @@ fn extractinator_roll(app: &mut App, i: i32, j: i32, kind: u16) {
     }
 }
 
-/// `WorldGen.BunnyCannonCanFire` (`WorldGen.cs:50700-50747`): at least one free
-/// NPC slot (of the first 100) survives the live type-281 projectiles, and the
-/// bunnies never reach 4. The port's npc list holds only live NPCs, so the
-/// free-slot count is `100 - live` bounded by the list.
+/// `WorldGen.BunnyCannonCanFire` (`WorldGen.cs:50703-50744`): at least one free
+/// NPC slot (of the first 100) survives the live type-281 projectiles and the
+/// live type-614 bunnies, and neither family reaches 4. The port's npc list
+/// holds only live NPCs, so the free-slot count is `100 - live` bounded by the
+/// list.
 fn bunny_cannon_can_fire(app: &App) -> bool {
     let live = app.npcs.len().min(100);
     let mut free = (100 - live) as i32;
     let mut bunnies = 0;
+    // `WorldGen.cs:50710-50725`: live type-614 NPCs (the For-the-Worthy bunny
+    // remap) count toward the 4 cap before the projectile scan.
+    for n in app.npcs.iter() {
+        if n.kind == NpcKind::ExplosiveBunny {
+            bunnies += 1;
+            if bunnies >= 4 {
+                return false;
+            }
+        }
+    }
     for p in app.projectiles.slots().iter().filter(|p| p.active) {
         if p.kind == crate::projectile::CANNON_BUNNY {
             bunnies += 1;

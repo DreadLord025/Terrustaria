@@ -6488,8 +6488,9 @@ mod statue_tests {
 
     #[test]
     fn dw_1_2_the_hornet_and_shark_statues_gate_on_their_body_tiles() {
-        // `Wiring.cs:2320-2332` (style 16, the 2×2 rect) and `:2388-2400` (style 50,
-        // the wide rect): a solid tile inside the rect blocks the spawn.
+        // `Wiring.cs:2320-2332` (style 16, the 3×2 rect: the inclusive
+        // `SolidTiles(x-1, x+1, y, y+1)`) and `:2388-2400` (style 50, the wide
+        // rect): a solid tile inside the rect blocks the spawn.
         for style in [16, 50] {
             let mut clear = world_with_statue(style, 0);
             let mut wiring = Wiring::new();
@@ -6630,7 +6631,7 @@ mod statue_tests {
         // world (`startX < 0`) and within 40 tiles of the floor (`endY >= maxTilesY -
         // 40` = 24 on a 64-tall world) both block the styles-64/71 gate.
         // The left edge needs a direct `HitWireSingle` — the flood's `[2, max-2]`
-        // bounds (`Wiring.cs:905-910`) never reach a body at column 1.
+        // bounds (`Wiring.cs:886-889`) never reach a body at column 1.
         let mut left = world_with_statue_xy(64, 0, 1, 20);
         let mut wiring = Wiring::new();
         wiring.hit_wire_single(&mut left, 1, 20);
@@ -6782,7 +6783,7 @@ mod actuation_tests {
 
     #[test]
     fn the_tree_trunk_anchor_refuses_can_kill_tile() {
-        // `IsATreeTrunk` above (`:70243-70250`): the tile under a trunk
+        // `IsATreeTrunk` above (`:62247`): the tile under a trunk
         // cannot kill, so it cannot actuate.
         let mut w = world();
         put_actuated(&mut w, 10, 21, 1);
@@ -7265,6 +7266,7 @@ mod dial_tests {
     }
 }
 
+#[cfg(test)]
 mod device_tests {
     //! The device arms of `HitWireSingle`/`HitSwitch` added in M7-WIRE-2
     //! (cannon 209, snowball 212, fireworks 216/335/338, explosives 141,

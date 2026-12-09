@@ -11137,7 +11137,9 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     // phase 1's pair `NPC.cs:49279-49280`, phase 2's aimed bolt
     // `:49505`): the ai0/ai1 payload rides `spawn_hostile_ai` (the
     // saucer deathray's shape); the enrage flag is the C#'s third
-    // spawn arg (`localAI[0]`, `:49505`'s `flag6 ? 1 : 0`).
+    // spawn arg — `projectile.ai[2]` (`:49505`'s `flag6 ? 1 : 0`),
+    // NOT `localAI[0]` (that slot is the bolt's age counter,
+    // `Projectile.cs:29541`).
     let mut bolts = Vec::new();
     for n in app.npcs.iter_mut() {
         if n.kind != NpcKind::DukeFishron {
@@ -11161,7 +11163,11 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             ai0,
             ai1,
         ) {
-            app.projectiles.set_local_ai0(slot, enrage);
+            // The C# `NewProjectile` stores the trailing `flag6 ? 1 : 0`
+            // in `projectile.ai[2]`; the aiStyle-65 arm reads it for the
+            // +12 enraged chase (`Projectile.cs:29565`). `localAI[0]`
+            // stays 0 (the bolt's age counter).
+            app.projectiles.set_ai2(slot, enrage);
         }
     }
     // `AI_032`'s limb-spawn init (`NPC.cs:27635-27661`): the head's first
