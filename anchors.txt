@@ -3489,7 +3489,7 @@ crates/tr-app/src/world_sim/npcs.rs|fn invasion_warning|I9-12 - the invasion war
 crates/tr-app/src/world_sim/clock.rs|fn should_normal_events_be_able_to_start|I9-17 - stopEvents gates the dusk and dawn rolls (Main.cs:65063,65238-65241,65416-65419)
 crates/tr-app/src/world_sim/clock.rs|fn i9_20_the_victory_season_flips_broadcast|I9-20 - the four Misc.*Victory* rows broadcast on force*ForToday flips (Main.cs:10901-10937)
 crates/tr-app/src/world_sim/npcs.rs|DD2Event.cs:203-205|I9-22 - update_dd2_event stops the invasion when no 548 crystal is active
-crates/tr-app/src/npc_ai_pillar.rs|let spawn_x = npc.x + (-w * 0.33)|I9-23 - the SolarGoop spawn drops the spurious w*0.5 term (NPC.cs:39376)
+crates/tr-app/src/npc_ai_pillar.rs|let spawn_x = npc.x + w * 0.5 + (-w * 0.33) + w * 0.66 * rx;|I9-23 - the SolarGoop spawn (NPC.cs:39376): Entity.Top.X is position.X + width/2 (Entity.cs:86-90), so the spawn keeps the w*0.5 term then Top + (-w*0.33, -20) + (w*0.66, 20)*RandomVector2 (X draw before Y)
 crates/tr-app/src/world_sim/npcs.rs|ViolentlySpawnNerdySlime|I9-25 - the first King Slime kill spawns the blue Nerdy Slime with velocity (NPC.cs:79411-79415,79516-79529)
 crates/tr-app/src/world_events.rs|fn clear_unbreakable_walls_with_paint_up_to|I9-28 - dualDungeons first clears repaint wall 350 by tier (NPC.cs:78794-78827, WorldGen.cs:31744-31771)
 crates/tr-app/src/world_events.rs|set_credits_roll_remaining_time|I9-29 - the first Moon Lord clear starts the 28800-tick credits roll (NPC.cs:78776-78779)
@@ -3538,7 +3538,7 @@ crates/tr-app/src/render/liquids.rs|tile.kind == 379 && tile.liquid > 0|J9-8/J9-
 crates/tr-app/src/render/liquids.rs|corners[0] = [0.0, 0.0, 0.0]|J9-10 - the half-brick top-vertex zero only (TileDrawing.cs:4121-4125); the invented above.liquid>0 opacity rule is gone
 crates/tr-app/src/render/liquids.rs|src_y = 4;|J9-11 - the non-partial behind rect is always (0,4,16,16); slope masks come from the UV function (TileDrawing.cs:4025-4026,4499-4504)
 crates/tr-app/src/render/tile_outlines.rs|tr_core::lighting::GLOBAL_BRIGHTNESS|J9-12 - the smart-cursor box/outline cell bytes multiply GlobalBrightness 1.2 before the *255 trunc (Lighting.cs:216-242)
-crates/tr-app/src/render/wires.rs|+ 5).clamp(0, world.height - 1)|J9-13 - the wire sensor walk uses GetScreenDrawArea's lastTileY +5 / lastTileX +2 (TileDrawing.cs:6554-6557)
+crates/tr-app/src/render/tile_pass.rs|let mut last_tile_y = ((scaled_position[1] + scaled_size[1] + pad) / 16.0) as i32 + 5;|J9-13 - GetScreenDrawArea's asymmetric +2/+5 far-edge pads with the four world-edge clamps (TileDrawing.cs:6554-6573); the wire sensor walk consumes the ScreenDrawArea
 crates/tr-app/src/app/frame/draw.rs|p.owner == local_owner|J9-16 - the Wire Kite placement ghost draws only for the owning player (Main.cs:31622-31625)
 crates/tr-app/src/assets.rs|l8-assets L8-2|l8-assets L8-2 - the bestiary portrait vec derives from BESTIARY_NPC_SHEET_IDS (no 563/441 drift, the index-293 NPC_599/484 mismatch gone)
 crates/tr-app/src/assets.rs|l8-assets L8-5|l8-assets L8-5 - the 13 Old One's Army / NPC_118 portrait strips ride STATIC_SHEET_NAMES so the cards pack
@@ -3626,8 +3626,8 @@ crates/tr-app/src/render/sky.rs|draw_change_overlay(r, camera, zoom, screen, fla
 crates/tr-app/src/render/sky.rs|camera.y - screen.y * 0.5 / zoom|J5 zoom-space residue - background view_top uses screen/bgZoom (main.cs:62032)
 crates/tr-app/src/app/capture_render.rs|cw.mushroom_influence|J5 capture - live cloud/mushroom/eclipse/zoom/time flash fields in the chunk passes
 crates/tr-app/src/render/screen_fx.rs|size[0] * 0.5, size[1] * 0.5|J6-3 - XNA origin is scaled with the sprite (sparkle/arcs/glint/lens)
-crates/tr-app/src/render/screen_fx.rs|[c[0] * op, c[1] * op, c[2] * op, c[3] * op]|J6-4 - ScreenDarkness frontColor*op scales every channel
-crates/tr-app/src/render/screen_fx.rs|let num = sheet.width as f32 * zoom;|J6-5 - obstruction sheet width + 10 px shift are world units
+crates/tr-app/src/render/screen_fx.rs|[f(c[0]), f(c[1]), f(c[2]), f(c[3])]|J6-4 - ScreenDarkness frontColor*op scales every channel (the per-byte f closure inside scale_color)
+crates/tr-app/src/render/screen_fx.rs|let num = sheet.width as i32;|J6-5 - obstruction sheet width + 10 px shift are world units (integer width; the zoom is undone by the transform inverse before the C# steps)
 crates/tr-app/src/render/screen_fx.rs|let union_1x1|J6-6 - Rectangle.Union of two 1x1 rects (bars are not 1 px short)
 crates/tr-app/src/app/filters.rs|let render_zoom =|J6-7 - UnscaledScreenSize divides by ForcedMinimumZoom * GameZoomTarget
 crates/tr-core/src/scene.rs|pub fn blood_moon_opacity|J6-8 - blood-moon remix depth formula + shimmerAlpha term
