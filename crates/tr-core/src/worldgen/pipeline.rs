@@ -2730,7 +2730,7 @@ fn step_evil(
         (l.surface_low, l.world_surface, l.rock_layer)
     };
     let dungeon_location = gv.spans().dungeon_x;
-    evil::corruption_and_crimson(
+    evil::corruption_and_crimson_with_desert(
         world,
         &mut streams.pass_rng(),
         world_surface_low,
@@ -2738,6 +2738,7 @@ fn step_evil(
         rock_layer,
         dungeon_location,
         opts.crimson,
+        gv.underground_desert,
     );
 }
 

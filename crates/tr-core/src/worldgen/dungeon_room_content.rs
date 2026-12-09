@@ -619,9 +619,9 @@ pub(crate) fn get_platform_style(s: &RoomStyle, r: &mut HallSeed) -> i32 {
 const WALL_GLASS: &[u16] = &[21, 88, 89, 90, 91, 92, 241, 93, 243, 242];
 
 /// `Main.tileDungeon` (`Main.cs:7992-7997`) — the six dungeon bricks.
-/// NOTE: `dungeon_features::DUNGEON_TILES` ([41,43,44,481,482,483]) is the
-/// spikes lane's brick+cracked union, NOT this set; the IsConsidered*
-/// family reads the C# statics verbatim here.
+/// `dungeon_features::DUNGEON_TILES` is the same six (the cracked bricks are
+/// `TileID.Sets.CrackedBricks`, a separate table); the IsConsidered* family
+/// reads the C# statics verbatim here.
 const MAIN_TILE_DUNGEON: &[u16] = &[41, 43, 44, 677, 678, 679];
 
 /// One dungeon's `DungeonGenVars` membership sets — the

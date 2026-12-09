@@ -217,10 +217,12 @@ pub fn place_spikes(
     if (drunk || no_surface) && gen_pos_y + 25 >= fp.bottom {
         return 0;
     }
-    let num2 = world.width as f64 / 4200.0;
-    // `(int)(42f * num2 * Math.Max(1.0, scalar * 0.25))` — the max is not
-    // `mul_add` (that would floor to 0.25 and lose the `Max`).
-    let mut num6 = (42.0 * num2 * (1.0f64).max(global_feature_scalar * 0.25)) as i32;
+    let num2 = world.width as f32 / 4200.0;
+    // `(int)((double)(42f * num2) * Math.Max(1.0, scalar * 0.25))` — the
+    // constant product is computed in f32 (`DungeonGlobalSpikes.cs:31`), then
+    // widened; the max is not `mul_add` (that would floor to 0.25 and lose the
+    // `Max`).
+    let mut num6 = ((42.0f32 * num2) as f64 * (1.0f64).max(global_feature_scalar * 0.25)) as i32;
     if good_world {
         num6 *= 3;
     }
@@ -447,9 +449,10 @@ fn spikes_ceiling(
 }
 
 
-/// `Main.tileDungeon` (`Main.cs:10580`'s set) — the dungeon bricks, plus the
-/// cracked variants (`TileID.Sets.CrackedBricks`).
-pub const DUNGEON_TILES: &[u16] = &[41, 43, 44, 481, 482, 483];
+/// `Main.tileDungeon` (`Main.cs:7992-7997`) — the six dungeon bricks, the
+/// cracked variants **excluded** (`TileID.Sets.CrackedBricks` is a different
+/// table, `TileID.cs:498`).
+pub const DUNGEON_TILES: &[u16] = &[41, 43, 44, 677, 678, 679];
 /// `Main.wallDungeon` (`Main.cs:10598-10604`): the three base dungeon walls
 /// and their six painted variants.
 pub const DUNGEON_WALLS: &[u16] = &[7, 8, 9, 94, 95, 96, 97, 98, 99];
@@ -530,6 +533,16 @@ fn kind_at(world: &World, x: i32, y: i32) -> u16 {
     world.tiles[world.index(x, y)].kind
 }
 
+/// `Main.tileSolid[kind]` inside the crawl window the feature passes run in:
+/// `MakeDungeon` opens with `WorldGen.SetCrackedBrickSolidity(solid: false)`
+/// (`DungeonCrawler.cs:350`) and does not restore it before the passes end, so
+/// 481-483 read non-solid. The static [`crate::tiledata::TILE_SOLID`] boot
+/// value is the post-smooth `true`, so the window is applied explicitly here
+/// (the same model as `dungeon_room_content::CrackedSolidity`).
+fn solid_kind(kind: u16) -> bool {
+    super::dungeon_room_content::CrackedSolidity(false).solid_kind(kind)
+}
+
 /// `WorldGen.SolidTile` (`WorldGen.cs:69957-69969`): active, solid,
 /// non-solid-top, not a half brick, no slope.
 fn solid(world: &World, x: i32, y: i32) -> bool {
@@ -539,29 +552,60 @@ fn solid(world: &World, x: i32, y: i32) -> bool {
     let t = &world.tiles[world.index(x, y)];
     t.active()
         && !t.inactive()
-        && crate::tiledata::TILE_SOLID.has(t.kind)
+        && solid_kind(t.kind)
         && !crate::tiledata::TILE_SOLID_TOP.has(t.kind)
         && !t.half_brick()
         && t.slope() == 0
 }
 
-/// `Collision.CanHit` reduced to the solid-tile line test the light pass needs
-/// (`Collision.cs:3050`'s `CanHitLine` march, 1x1 boxes).
+/// `Collision.CanHit(Point,16,16,Point,16,16)` (`Collision.cs:386-479`): the
+/// caller passes tile-centre offsets (`num * 16`, `:187`), so the boxes reduce
+/// to the tile coordinates. Step one tile at a time toward the target and fail
+/// only when **both** flanking tiles of the stepped cell are solid; the walk
+/// then continues while the current cell is not solid, and returns false once
+/// it reaches one.
 fn can_hit(world: &World, x1: i32, y1: i32, x2: i32, y2: i32) -> bool {
-    let dx = (x2 - x1).abs();
-    let dy = (y2 - y1).abs();
-    let steps = dx.max(dy);
-    if steps == 0 {
-        return true;
-    }
-    for i in 0..=steps {
-        let x = x1 + (x2 - x1) * i / steps;
-        let y = y1 + (y2 - y1) * i / steps;
-        if (x, y) != (x1, y1) && solid(world, x, y) {
+    let max_x = (world.width - 1).max(1);
+    let max_y = (world.height - 40).max(1);
+    let mut x1 = x1.clamp(1, max_x);
+    let mut y1 = y1.clamp(1, max_y);
+    let x2 = x2.clamp(1, max_x);
+    let y2 = y2.clamp(1, max_y);
+    loop {
+        if x1 == x2 && y1 == y2 {
+            return true;
+        }
+        let dx = (x1 - x2).abs();
+        let dy = (y1 - y2).abs();
+        if dx > dy {
+            x1 = if x1 >= x2 { x1 - 1 } else { x1 + 1 };
+            if !in_world(world, x1, y1 - 1, 0) || !in_world(world, x1, y1 + 1, 0) {
+                return false;
+            }
+            if solid(world, x1, y1 - 1) && solid(world, x1, y1 + 1) {
+                return false;
+            }
+        } else {
+            y1 = if y1 >= y2 { y1 - 1 } else { y1 + 1 };
+            if !in_world(world, x1 - 1, y1, 0) || !in_world(world, x1 + 1, y1, 0) {
+                return false;
+            }
+            if solid(world, x1 - 1, y1) && solid(world, x1 + 1, y1) {
+                return false;
+            }
+        }
+        if !in_world(world, x1, y1, 0) {
+            return false;
+        }
+        let t = &world.tiles[world.index(x1, y1)];
+        let passable = t.inactive()
+            || !t.active()
+            || !solid_kind(t.kind)
+            || crate::tiledata::TILE_SOLID_TOP.has(t.kind);
+        if !passable {
             return false;
         }
     }
-    true
 }
 
 /// `WorldGen.Place1x2Top` (`WorldGen.cs:46681-46704`): a lantern hanging under
@@ -573,7 +617,7 @@ fn place_1x2_top(world: &mut World, x: i32, y: i32, kind: u16, style: i32) {
     let t = &world.tiles[world.index(x, y - 1)];
     let above_ok = t.active()
         && !t.inactive()
-        && crate::tiledata::TILE_SOLID.has(t.kind)
+        && solid_kind(t.kind)
         && !crate::tiledata::TILE_SOLID_TOP.has(t.kind);
     if above_ok && !active(world, x, y + 1) {
         let frame_y = (style * 36) as i16;
@@ -604,7 +648,7 @@ fn place_chand(world: &mut World, x: i32, y: i32, kind: u16, style: i32) {
     let t = &world.tiles[world.index(x, y - 1)];
     let above = t.active()
         && !t.inactive()
-        && crate::tiledata::TILE_SOLID.has(t.kind)
+        && solid_kind(t.kind)
         && !crate::tiledata::TILE_SOLID_TOP.has(t.kind);
     if !above {
         ok = false;
@@ -718,8 +762,10 @@ pub fn place_lights(
     if fp.right <= fp.left || fp.bottom <= fp.top {
         return 0;
     }
-    let num2 = world.width as f64 / 4200.0;
-    let num5 = (28.0 * num2 * global_feature_scalar) as i32;
+    // `(int)((double)(28f * num) * scalar)` — the product is f32 in the C#
+    // (`DungeonGlobalLights.cs:31`), then widened to the f64 scalar.
+    let num2 = world.width as f32 / 4200.0;
+    let num5 = ((28.0f32 * num2) as f64 * global_feature_scalar) as i32;
     let num3 = 1000;
     let mut attempts = 0;
     let mut placed = 0usize;
@@ -776,7 +822,15 @@ pub fn place_lights(
                         }
                     }
                     if !blocked {
-                        place_chand(world, x, y2, CHANDELIER, styles.chandelier_style);
+                        // `DungeonGlobalLights.cs:84-87`: on a painted wall
+                        // (94..=105) the fallback item is 5744, whose
+                        // `DerivedPlacementDetails` is tile 34 / style 53
+                        // (`Item.cs:45029-45030`), not the colour's 27/28/29.
+                        let mut chandelier_style = styles.chandelier_style;
+                        if (94..=105).contains(&world.tiles[world.index(x, y2)].wall) {
+                            chandelier_style = 53;
+                        }
+                        place_chand(world, x, y2, CHANDELIER, chandelier_style);
                         if kind_at(world, x, y2) == CHANDELIER {
                             attempts = 0;
                             placed += 1;
@@ -1014,6 +1068,10 @@ fn can_generate_pressure_plate_at(world: &World, i: i32, j: i32) -> bool {
         return false;
     }
     let below = &world.tiles[world.index(i, j + 1)];
+    // `WorldGen.cs:11040-11043`: a boulder under the plate refuses it.
+    if crate::tiledata::SET_BOULDERS.has(below.kind) {
+        return false;
+    }
     if below.wall == UNBREAKABLE_WALL {
         return false;
     }
@@ -1028,9 +1086,15 @@ fn solid_allow_bottom_slope(world: &World, x: i32, y: i32) -> bool {
         return true;
     }
     let t = &world.tiles[world.index(x, y)];
+    // The trap pass's `Main.tileSolid[379] = false` window
+    // (`DungeonGlobalTraps.cs:32`) is folded in here: this helper is only read
+    // by `CanGeneratePressurePlateAt` inside that pass.
     t.active()
-        && (crate::tiledata::TILE_SOLID.has(t.kind) || crate::tiledata::TILE_SOLID_TOP.has(t.kind))
-        && (!t.top_slope() || crate::tiledata::SET_PLATFORMS.has(t.kind))
+        && t.kind != GEYSER_TRAP
+        && (solid_kind(t.kind) || crate::tiledata::TILE_SOLID_TOP.has(t.kind))
+        && (!t.top_slope()
+            || (crate::tiledata::SET_PLATFORMS.has(t.kind)
+                && crate::torch::platform_proper_top_frame(t.frame_x)))
         && !t.half_brick()
         && !t.inactive()
 }
@@ -1054,8 +1118,16 @@ pub fn place_dart_trap(world: &mut World, x2: i32, y2: i32, r: &mut HallSeed) ->
     if !trap_can_continue(world, x2, y2) {
         return false;
     }
-    // `TileID.Shimmer` proximity (`:8933`) is skipped: the port has no
-    // shimmer position in `World` yet.
+    // `WorldGen.cs:8933-8936`: refuse a roll point within 100 of
+    // `GenVars.shimmerPosition`. The Dungeon pass runs before the Shimmer pass
+    // (`WorldGen.cs:14757` vs `:15195`), so the position is still
+    // `Vector2D.Zero` (the `:7039` reset). The port has no early shimmer
+    // centre to thread into this pass, so the guard is the distance from the
+    // origin — the same centre the C# reads here.
+    let (dx, dy) = (x2 as f64, y2 as f64);
+    if (dx * dx + dy * dy).sqrt() < 100.0 {
+        return false;
+    }
     let mut num = y2;
     let mut near_underworld = false;
     while !solid_for_trap(world, x2, num) {
@@ -1088,9 +1160,10 @@ pub fn place_dart_trap(world: &mut World, x2: i32, y2: i32, r: &mut HallSeed) ->
     if !in_world(world, x2, num, 3) {
         return false;
     }
-    // The 3x3 box above the plate must be free (`:9026`).
+    // The 3x3 box over the plate must be free (`WorldGen.cs:9026`): rows
+    // `num`, `num-1`, `num-2` — the plate's own cell included.
     for dx in -1..=1 {
-        for dy in -3..=-1 {
+        for dy in -2..=0 {
             if nactive(world, x2 + dx, num + dy) {
         return false;
             }
@@ -1237,12 +1310,16 @@ pub fn place_traps(
     if fp.right <= fp.left || fp.bottom <= fp.top {
         return 0;
     }
-    let num = world.width as f64 / 4200.0;
-    let budget = (8.4 * num * global_feature_scalar) as i32;
+    // `(int)((double)(8.4f * num) * scalar)`: f32 product first, then the
+    // f64 `globalFeatureScalar` (`DungeonGlobalTraps.cs:31`).
+    let num = world.width as f32 / 4200.0;
+    let budget = ((8.4f32 * num) as f64 * global_feature_scalar) as i32;
     let mut attempts = 0;
     let mut placed = 0usize;
     let max_attempts = 1000;
-    let lo = (world_surface as i32).max(fp.top);
+    // `DungeonGlobalTraps.cs:38`: the lower bound is the surface only — no
+    // clamp to the dungeon top.
+    let lo = world_surface as i32;
     if lo >= fp.bottom {
         return 0;
     }
@@ -1283,7 +1360,7 @@ pub fn place_banner(world: &mut World, x: i32, y: i32, kind: u16, style: i32) {
     let above = &world.tiles[world.index(x, y - 1)];
     let hangs = above.active()
         && !above.inactive()
-        && crate::tiledata::TILE_SOLID.has(above.kind)
+        && solid_kind(above.kind)
         && !crate::tiledata::TILE_SOLID_TOP.has(above.kind);
     if !hangs || active(world, x, y) || active(world, x, y + 1) || active(world, x, y + 2) {
         return;
@@ -1319,8 +1396,10 @@ pub fn place_banners(
     if fp.right <= fp.left || fp.bottom <= fp.top {
         return 0;
     }
-    let num = (200.0
-        * (world.width as f64 / 4200.0)
+    // `(int)((double)(200f * ((float)maxTilesX / 4200f)) * Max(1.0,
+    // scalar * 0.75))` — the constant product is f32, then widened
+    // (`DungeonGlobalBanners.cs:27`).
+    let num = ((200.0f32 * (world.width as f32 / 4200.0)) as f64
         * (global_feature_scalar * 0.75).max(1.0)) as i32;
     let mut placed = 0usize;
     for _ in 0..num.max(0) {

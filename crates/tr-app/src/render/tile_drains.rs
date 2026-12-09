@@ -148,6 +148,15 @@ pub(crate) trait DrainCellLight {
         base: [f32; 3],
         can_do_dust: bool,
     ) -> [f32; 3];
+
+    /// `Main.mouseTextColor` (`Main.cs:1683`, oscillating 190..=255,
+    /// `:18216-18223`): the pulse that colours the 656/701 wind-grass glow
+    /// (`TileDrawing.cs:6068`). It rides this seam because the drains carry no
+    /// global state; the witness default is the brightest pulse (255), and
+    /// the pixel binder passes `App.mouse_text_color`.
+    fn mouse_text_color(&mut self) -> u8 {
+        255
+    }
 }
 
 /// A pass-through light seam for the witnesses (no vision changers, no
@@ -236,10 +245,11 @@ pub(crate) struct DrainSprite {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct DrainGlow {
     /// The `TextureAssets.GlowMask[mask]` sheet (`C# glowTexture`), or the
-    /// [`TILE_SHEET_GLOW`](crate::drawdata_cases_a::TILE_SHEET_GLOW)
-    /// (`u16::MAX`) sentinel for the tile's own sheet (the sunflower's `+74`
-    /// band). `DrainGlow` used to carry no sheet at all, so a glow that lives
-    /// on `GlowMask` (592's 294, 184's 127) could not be represented.
+    /// [`TILE_SHEET_GLOW`](crate::drawdata_cases_a::TILE_SHEET_GLOW) (`0`)
+    /// sentinel for the tile's own sheet (the sunflower's `+74` band, 637's
+    /// painted sheet). `DrainGlow` used to carry no sheet at all, so a glow
+    /// that lives on `GlowMask` (592's 294, 184's 127) could not be
+    /// represented.
     pub mask: u16,
     /// Source-rect Y offset added to the base rect (the sunflower's `num2`).
     pub src_y_add: i16,
@@ -365,6 +375,63 @@ fn base_light(light: &tr_core::lighting::LightMap, x: i32, y: i32) -> [f32; 3] {
     light.get(x, y)
 }
 
+/// The port's `GetTileDrawTexture(tile, x, y) == null` state: an unframed
+/// cell (`frame_x/frame_y = -1`, the state `WorldGen.PlaceTile` leaves before
+/// `SquareTileFrame`; see `tiles.rs::resolve_tile_frame`). The C# treats a
+/// null draw texture as "draw nothing" at every deferred body
+/// (`TileDrawing.cs:8371-8379`/`:8470-8477`/`:9001-9029`/`:9180-9184`/
+/// `:9497-9501`); vanilla never hits it because framing runs before the draw,
+/// and neither does the port once `resolve_tile_frame` sees a framed cell.
+/// The sheet/atlas half of the C# guard has no plan-time input and stays at
+/// the `resolve_tile_frame` binding; only this pre-atlas half is decidable
+/// here.
+fn has_draw_texture(tile: &tr_core::Tile) -> bool {
+    tile.frame_x >= 0 && tile.frame_y >= 0
+}
+
+/// `GetTileDrawData`'s glow record for the WindyGrass bucket
+/// (`TileDrawing.cs:6064-6079`): among the `SwaysInWindBasic` ids only
+/// 656/701 (`GlowMask[329]`, white scaled by `Main.mouseTextColor`) and 637
+/// (the tile's own sheet, `Color.Lerp(White, tileLight, 0.75f)`) set a glow;
+/// every other sway id leaves `glowTexture` null and `DrawGrass` skips the
+/// `DrawNatureGlowmask` call (`:8375-8378`). The glow reuses the sprite's
+/// transform, so the plan only carries the sheet + colour (`src_y_add = 0`:
+/// both rects are the cell rect, `:6067`/`:6077`).
+fn windy_grass_glow(kind: u16, base: [f32; 3], mouse_text_color: u8) -> Option<DrainGlow> {
+    let color = match kind {
+        // `new Color(255, 255, 255, 0) * (mouseTextColor / 255f)` (`:6068`):
+        // XNA scales the RGB bytes by the float (truncating) and leaves A = 0.
+        656 | 701 => {
+            let v = (255.0 * (mouse_text_color as f32 / 255.0)) as u8;
+            [v as f32 / 255.0, v as f32 / 255.0, v as f32 / 255.0, 0.0]
+        }
+        // `Color.Lerp(Color.White, color, 0.75f)` (`:6078`), where `color` is
+        // `GetTileDrawData`'s own `Lighting.GetColor(x, y)` (`:4539`), NOT the
+        // post-vision-changer `tileLight`. The lerp truncates on the byte
+        // write, like XNA.
+        637 => {
+            let lerp = |chan: f32| {
+                let b = (chan * 255.0).round() as u8;
+                (255.0 + (b as f32 - 255.0) * 0.75) as u8 as f32 / 255.0
+            };
+            [lerp(base[0]), lerp(base[1]), lerp(base[2]), 1.0]
+        }
+        _ => return None,
+    };
+    // 637 draws `GetTileDrawTexture` (the tile's own sheet) → the
+    // `TILE_SHEET_GLOW` sentinel; 656/701 draw `GlowMask[329]`.
+    let mask = if kind == 637 {
+        crate::drawdata_cases_a::TILE_SHEET_GLOW
+    } else {
+        329
+    };
+    Some(DrainGlow {
+        mask,
+        src_y_add: 0,
+        color,
+    })
+}
+
 // ---------------------------------------------------------------------------
 // DrawGrass — TileDrawing.cs:8326-8381 (bucket 1, WindyGrass)
 // ---------------------------------------------------------------------------
@@ -415,6 +482,19 @@ pub(crate) fn drain_grass(
         pos[1] += num3.abs(); // `position.Y += Math.Abs(num3) * 1f` (`:8370`).
         let w = dd.width as f32;
         let origin = [w * 0.5, (16 - half - dd.top) as f32]; // `:8374`.
+        // `GetTileDrawData`'s glow record (`:6064-6079`) — the 656/701/637
+        // wind-grass kinds; every other sway id leaves it None (`:8375`).
+        let glow = if matches!(kind, 637 | 656 | 701) {
+            windy_grass_glow(kind, base, seam.mouse_text_color())
+        } else {
+            None
+        };
+        // `GetTileDrawTexture(...) != null` (`:8371-8379`): an unframed cell
+        // draws neither the sprite nor its glow (the RNG roll + light chain
+        // above already ran).
+        if !has_draw_texture(tile) {
+            continue;
+        }
         out.push(DrainSprite {
             kind,
             x,
@@ -430,10 +510,10 @@ pub(crate) fn drain_grass(
             alpha: 1.0,
             flip: dd.flip,
             paint: tile.paint(),
-            // No glow-mask arm is ported for the WindyGrass bucket; 184 (the
-            // only drain kind with a `GlowMask[127]` record) rides the
-            // any-directional path below.
-            glow: None,
+            // The glowmask follow-up (`DrawNatureGlowmask`, `:8375-8378`);
+            // 184 is not a WindyGrass kind (it rides the any-directional
+            // bucket below).
+            glow,
         });
     }
 }
@@ -550,6 +630,11 @@ pub(crate) fn drain_any_directional_grass(
         } else {
             None
         };
+        // `GetTileDrawTexture(...) != null` (`:8469-8477`): an unframed cell
+        // draws neither the sprite nor its glow.
+        if !has_draw_texture(tile) {
+            continue;
+        }
         out.push(DrainSprite {
             kind,
             x,
@@ -650,6 +735,11 @@ pub(crate) fn rising_vine_strip(
         let (dd, half) = drain_draw_data(world, x, num7, tile.kind, tile.frame_x, tile.frame_y);
         // `num8 = num2 * (0 - num4) * windCycle + num5` (`:9179`).
         let rot = num2 as f32 * (0.0 - num4) * wind_cycle + num5;
+        // `GetTileDrawTexture(...) == null -> break` (`:9180-9184`): an
+        // unframed cell stops the strip (no draw, no anchor advance).
+        if !has_draw_texture(tile) {
+            break;
+        }
         let above = world.tile(x, num7 - 1);
         out.push(RisingVineSegment {
             kind: tile.kind,
@@ -807,6 +897,12 @@ pub(crate) fn multi_tile_grass_in_wind(
             } else {
                 None
             };
+            // `GetTileDrawTexture(...) != null` (`:9001-9029`): an unframed
+            // cell draws neither the sprite nor the sunflower glow (the RNG
+            // roll + light chain above already ran).
+            if !has_draw_texture(tile) {
+                continue;
+            }
             out.push(DrainSprite {
                 kind: tile.kind,
                 x: i,
@@ -944,6 +1040,14 @@ pub(crate) struct DrainJarItem {
     pub env_light: [f32; 3],
     pub size_limit: f32,
     pub rot: f32,
+    /// `item.scale` (`ItemSlot.cs:9580`'s `scale:` argument): the prefixed
+    /// instance scale (`Item.cs:582` — `Item.Prefix` multiplies `scale` by
+    /// the prefix's size multiplier), NOT the bare `ItemDef` scale.
+    pub scale: f32,
+    /// The C# `ItemSlot.DrawItemIcon` `context:` argument (40, `:9580`). No
+    /// port `DrawItemIcon` branch keys on it (C# special-cases only 13/31/37,
+    /// `ItemSlot.cs:2867-2888`), so it is carried for the exact argument set.
+    pub context: i32,
 }
 
 /// One flame quad of the multi-tile vine tail (`TileDrawing.cs:9595-9600`).
@@ -1183,6 +1287,13 @@ pub(crate) fn multi_tile_vines_in_wind(
             let origin = [vector[0] - vector3[0], vector[1] - vector3[1]]; // `:9496`.
             let vector5 = [vector[0], vector[1] + vector4_y]; // `:9502`.
             let num8 = wind_cycle * num2 * num7; // `:9504`.
+            // `GetTileDrawTexture(...) == null -> continue` (`:9497-9501`):
+            // an unframed cell skips the 660 pair, the tile draw, the 698
+            // lids/icon, the flame tail AND the shared-seed latch below — the
+            // dust roll + light chain above already ran (`:9485-9492`).
+            if !has_draw_texture(tile) {
+                continue;
+            }
             // The 660 fairy-jar bottom row (`:9505-9519`): THREE draws — an
             // `Extra_260` white copy BEFORE the tile draw (`:9510`), the tile
             // draw itself (`:9512`, always), then the `Extra_260` HSL glow
@@ -1406,6 +1517,12 @@ fn drain_dead_cells_jar(
             env_light: env,
             size_limit: num10,
             rot: num8,
+            // `scale: item.scale` (`:9580`) — the prefixed instance scale
+            // (`Item.cs:582`); the registry row alone misses the prefix's
+            // size multiplier.
+            scale: crate::prefix::prefixed_stats(it.kind, it.prefix as u16)
+                .map_or(1.0, |s| s.scale),
+            context: 40, // `:9580`'s `context:` argument.
         });
     }
     // The +46 row (`rectangle2`, `:9540`, `:9583`): tinted `color4`.
