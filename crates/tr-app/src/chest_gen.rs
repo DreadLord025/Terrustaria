@@ -1127,15 +1127,16 @@ fn stock_chest(
     // discarded by `:36118` (`num10 = GenVars.hellChestItem[...]`).
     let main_item = if chest_style == 4 { 0 } else { ev.main_item };
     // `:36115-36125` (flag8): `chestTileType == 21 && (chestStyle == 4 ||
-    // (num7 > maxTilesY - 205 && num10 == 0))` — the hell family. It
-    // OVERWRITES `num10` with the shuffled `hellChestItem` and sets
-    // `num9 = 4`, even over a caller-preset main. The old gate read
-    // `ev.hell` alone, which fired the hell extras on preset-main chests
-    // in the deepest band that the C# leaves out. F8: the `chestStyle == 4`
-    // disjunct also needs the `chestTileType == 21` gate — the noTraps
-    // gold→mahogany swap (`:36201-36207`) sets style 4 on a KIND-467 chest,
-    // which the C# hell arm never matches.
-    let flag8 = (chest_kind == 21 && chest_style == 4) || (ev.hell && main_item == 0);
+    // (num7 > maxTilesY - 205 && num10 == 0))` — the hell family. The
+    // `chestTileType == 21` gate covers BOTH disjuncts. It OVERWRITES
+    // `num10` with the shuffled `hellChestItem` and sets `num9 = 4`, even
+    // over a caller-preset main. The old gate read `ev.hell` alone, which
+    // fired the hell extras on preset-main (and kind-467) chests in the
+    // deepest band that the C# leaves out. F8: the `chestStyle == 4`
+    // disjunct also needs the gate — the noTraps gold→mahogany swap
+    // (`:36201-36207`) sets style 4 on a KIND-467 chest, which the C#
+    // hell arm never matches.
+    let flag8 = chest_kind == 21 && (chest_style == 4 || (ev.hell && main_item == 0));
     // `flag11` (`:36172-36175`): a MAIN-based flag — `chestTileType == 21
     // && num9 != 0 && (num10 == 848 || num10 == 857 || num10 == 934)`. The
     // pyramid's chamber walls are SandstoneBrick 34 (`Pyramid :27726`), so
