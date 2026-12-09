@@ -41,28 +41,16 @@
 //! Per tick, in the C#'s evaluation order, the ONLY `Main.rand` draws
 //! for these two types are the >2000 px teleport's 12 dusts
 //! (`:60137-60142`): each `Dust.NewDust(SpeedX: 1f - Main.rand.NextFloat()
-//! * 2f, SpeedY: 1f - Main.rand.NextFloat() * 2f, Position: ..., Width:
-//! base.width, Height: base.height, Type: num78)` evaluates its named
-//! arguments left-to-right — SpeedX's `NextFloat` THEN SpeedY's — and
-//! then runs `NewDust`'s own default block (`Dust.cs:170-190`): position
-//! X/Y (`Next(16)` each for the 20x20 rows), velocity X/Y
-//! (`Next(-20, 21)` each), the frame row (`Next(3)`) and the scale
-//! (`Next(-20, 21)`) — **6 draws**. `num78` is 234 for the 885 and 60 for
-//! the 889; type 60 falls in the `59..=65` tweak block and draws one more
-//! `Next(-10, 6)` (`Dust.cs:214-219`), so the 889 dust is **7 draws**.
-//! A teleport tick therefore consumes 12 × (2 floats + 6) = **96 draws**
-//! for the 885 and 12 × (2 floats + 7) = **108** for the 889 — 8/9
-//! successive draws per dust in C# order. The dust VISUALS are unported
-//! (no `Main.dust` layer), but every draw is CONSUMED so the pass's
-//! `UpdateProjectiles` stream stays aligned with the C# (slice A's
-//! precedent, ANALYSIS "AI_026 slice B"). The `NewDust` guards before the
-//! block (`gameMenu`/`gamePaused`/generating/server and the off-screen
-//! cull, `Dust.cs:77-101`) have no port equivalent in this camera-less
-//! arm; the rolls model the in-game, on-screen spawn that reaches the
-//! block. `ChildSafety.Disabled = true` in 1.4.5.8, so the dangerous-dust
-//! branch (`Dust.cs:194-213`) never draws. No head rand fires for these
-//! types (the pygmy `Next(2, 10)` `:58919` is not this slice); the
-//! near/far/spin paths draw nothing.
+//! * 2f, SpeedY: 1f - Main.rand.NextFloat() * 2f, ...)` evaluates its
+//! named arguments left-to-right — SpeedX's `NextFloat` THEN SpeedY's —
+//! so the teleport consumes exactly **24 `NextFloat` draws** in that
+//! order. The dust VISUALS are unported (no `Main.dust` layer), but the
+//! 24 explicit draws are CONSUMED so the pass's `UpdateProjectiles`
+//! stream stays aligned with the C# (slice A's precedent, ANALYSIS
+//! "AI_026 slice B"). The dusts' INTERNAL rolls (`Dust.cs:114-190`) are
+//! gated on the unported dust-pool occupancy and skip with the layer.
+//! No head rand fires for these types (the pygmy `Next(2, 10)`
+//! `:58919` is not this slice); the near/far/spin paths draw nothing.
 //!
 //! # Documented stand-ins
 //!
@@ -180,8 +168,7 @@ fn keep_alive(p: &mut Projectile, player: &mut Player) {
 /// The shared 885/889 arm (`Projectile.cs:60092-60253`) — the hover
 /// chase at the `(-30 * direction, -65)` offset (the `dx -= 30 * dir`
 /// at `:60101` puts the head BEHIND the owner), the >2000 px teleport
-/// with its 12 `NewDust` calls and their consumed `NextFloat` + internal
-/// draws, the ±accel steering with the
+/// with its 24 consumed `NextFloat` draws, the ±accel steering with the
 /// unconditional same-sign double boost, the far spin (frame 6,
 /// `rotation += 0.5` wrapped at 2π) and the near walk (the 40-tick
 /// `frameCounter` cycle, frames 0-5 at every 5th tick, the 885's
@@ -230,34 +217,15 @@ fn boss_head_spin_arm(
         dx *= dist;
         dy *= dist;
     }
-    // `:60130-60149` — the teleport: the C# sets `num78 = 234` (889: 60)
-    // and loops 12 `Dust.NewDust` calls. Each call evaluates SpeedX's
-    // `NextFloat` then SpeedY's (named arguments left-to-right), then
-    // `NewDust`'s own default-block rolls (`Dust.cs:170-190`: position
-    // X/Y, velocity X/Y, frame row, scale = 6 draws); dust type 60's
-    // `59..=65` tweak adds a velocity-Y `Next(-10, 6)` (`:214-219`, 7
-    // draws). The dust visuals are unported, but the draws are CONSUMED so
-    // the pass's `UpdateProjectiles` stream stays aligned with the C#
-    // (module doc). `netUpdate` (`:60145-60148`) is the single-player
-    // no-op.
+    // `:60130-60149` — the teleport: 12 dusts × (SpeedX NextFloat, then
+    // SpeedY NextFloat — the named arguments evaluate left-to-right),
+    // the center snap and the velocity zero. The dust visuals skip with
+    // the unported layer; the 24 explicit draws are CONSUMED (module
+    // doc). `netUpdate` (`:60145-60148`) is the single-player no-op.
     if teleport {
-        // `Dust.cs:153-162` — the `num2`/`num3` clamp of the 20x20 rows.
-        let dust_w = (p.w as i32).max(5);
-        let dust_h = (p.h as i32).max(5);
         for _ in 0..12 {
             let _speed_x = 1.0 - rng.next_float() * 2.0;
             let _speed_y = 1.0 - rng.next_float() * 2.0;
-            // `Dust.cs:170-175`, `:190` — the six default-block rolls.
-            let _pos_x = rng.next_max(dust_w - 4);
-            let _pos_y = rng.next_max(dust_h - 4);
-            let _dust_vx = rng.next_range(-20, 21);
-            let _dust_vy = rng.next_range(-20, 21);
-            let _frame_row = rng.next_max(3);
-            let _scale = rng.next_range(-20, 21);
-            // `Dust.cs:214-219` — type 60's `59..=65` velocity tweak.
-            if p.kind == SKELETRON_PRIME_PET {
-                let _tweak_vy = rng.next_range(-10, 6);
-            }
         }
         p.pos = owner.center - Vec2::new(p.w * 0.5, p.h * 0.5);
         p.vel = Vec2::ZERO;
