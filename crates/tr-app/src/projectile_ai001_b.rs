@@ -42,16 +42,20 @@
 //! by re-reading the cited C# blocks and hand arithmetic.
 //!
 //! Deliberate skips (recorded in ANALYSIS "aiStyle-1 per-type arms, slice B"):
-//! - The `Main.rand` draws that feed DUST only — the pool's aiStyle-1 arms
-//!   keep zero RNG for those (the precedent `ai_style1_rider`,
-//!   projectile.rs:5109-5127), with one exception: the 686 Betsy's two
-//!   dust-gate rolls (`Next(4)` / `Next(3)`, `:56519` / `:56525`) are
-//!   consumed every tick so the UpdateProjectiles stream stays aligned
-//!   (the dust-55 bodies themselves stay skipped). Every skipped draw is
-//!   cited at its point. S1-E-21h d76 THREADS `rng` for the ONE state-bearing
-//!   cue pick: the Phantasmal Bolt 462's `Next(2)` Item124/125 choice
-//!   (`:55272`), which selects the played cue (the golf-strike precedent).
-//!   Its `Next(5, 10)` dust-count draw stays skipped with the dust.
+//! - The `Main.rand` draws that feed DUST only — the dust BODIES stay
+//!   skipped (no pool is threaded through these arms; the precedent
+//!   `ai_style1_rider`, projectile.rs:5109-5127), but the explicit draws
+//!   that keep the UpdateProjectiles stream aligned ARE consumed: the 686
+//!   Betsy's two dust-gate rolls (`Next(4)` / `Next(3)`, `:56519` /
+//!   `:56525`), the 462 Phantasmal Bolt's `Next(5, 10)` count + each
+//!   `Dust.NewDust`'s six internal draws (`:55281-55289`), the 601 portal
+//!   window's 4× `NewDust` + `Utils.RandomVector2` (32 draws,
+//!   `:54076-54086`), the 622's `Next(3)` gate + body (`:56168-56176`) and
+//!   the 581's 2× `SelectRandom` + body (`:56316-56325`). The allocation's
+//!   pressure-band draw alone is not modelled. Every draw is cited at its
+//!   point. S1-E-21h d76 THREADS `rng` for the ONE state-bearing cue pick:
+//!   the Phantasmal Bolt 462's `Next(2)` Item124/125 choice (`:55272`),
+//!   which selects the played cue (the golf-strike precedent).
 //! - Dust, light (`Lighting.AddLight`/`PlotTileLine`) and `netUpdate` — no
 //!   such layers in the pool. SOUND now rides the `wants_sound` seam
 //!   (S1-E-21h d76): the 601 portal pair, the 259/438/462/389/980 latch
@@ -129,6 +133,22 @@ fn counts_flight(kind: u16) -> bool {
             | SCUTLIX_LASER
             | TRAP_VENOM_DART
     )
+}
+
+/// Consume the six `Main.rand` draws `Dust.NewDust`'s default block spends
+/// after a successful allocation (`Dust.cs:170-190`): the two `Next(1)` box
+/// offsets (width/height < 5 clamp to 5), the two `Next(-20, 21)` velocity
+/// rolls, the `Next(3)` frame-Y pick and the `Next(-20, 21)` scale roll. The
+/// pressure-band draw (`Dust.cs:114-152`) depends on the live pool slot the
+/// slice-B arms do not model; the audit counts only these six (B483-3/4/5).
+/// The dust bodies stay skipped — only the stream step is reproduced.
+fn consume_new_dust_draws(rng: &mut dyn DropRng) {
+    let _ = rng.next_max(1); // position.X (`num2 - 4`, `:170`)
+    let _ = rng.next_max(1); // position.Y (`num3 - 4`, `:171`)
+    let _ = rng.next_range(-20, 21); // velocity.X (`:172`)
+    let _ = rng.next_range(-20, 21); // velocity.Y (`:173`)
+    let _ = rng.next_max(3); // frame.Y (`:175`)
+    let _ = rng.next_range(-20, 21); // scale (`:190`)
 }
 
 /// The shared flight tail — a replication of
@@ -216,18 +236,29 @@ pub(crate) fn step(
     // ---- 1. The hook group above the counter ------------------------------
     // `:54066-54120` — the Cannon Explosive (601): the portal light
     // (`:54068-54071`, skipped), the alpha-1..15 dust window (`:54072-54086`
-    // — the 4× dust 264 with `Utils.RandomVector2(Main.rand, -1, 1)` draws,
-    // SKIPPED) + the Item114/115 portal cues (PORTED below, S1-E-21h d76),
+    // — the 4× dust 264 BODIES skipped, but each `Dust.NewDust` (6 draws) +
+    // `Utils.RandomVector2(Main.rand, -1, 1)` (2 draws) is consumed) + the
+    // Item114/115 portal cues (PORTED below, S1-E-21h d76),
     // the alpha fade 15, the 2-frame cycle at 4 ticks/frame
     // (`Main.projFrames[601] = 2`), the alpha-0 dust 263 (`:54109-54119`,
     // skipped).
     if p.kind == CANNON_EXPLOSIVE {
-        // `:54072-54095` — the alpha-1..15 window: the 4× dust 264 (with its
-        // `Utils.RandomVector2` draws) stays SKIPPED, but the portal cue
-        // plays — `ai[0] != 0` → Item114, else Item115 (`:54087-54094`,
+        // `:54072-54095` — the alpha-1..15 window: the 4× dust 264 bodies
+        // stay skipped but their `NewDust` + `Utils.RandomVector2` draws are
+        // consumed, and the portal cue plays — `ai[0] != 0` → Item114, else
+        // Item115 (`:54087-54094`,
         // S1-E-21h d76), at `base.position`, once per tick while the window
         // holds (the C# has no latch here — the alpha fade closes it).
         if p.alpha > 0 && p.alpha <= 15 {
+            // `:54076-54086` — the 4× dust 264 BODIES stay skipped, but each
+            // spends a `Dust.NewDust` (6 draws) + `Utils.RandomVector2`
+            // (2 `NextDouble`), i.e. 32 stream steps per tick while the
+            // window holds (B483-4).
+            for _ in 0..4 {
+                consume_new_dust_draws(rng);
+                let _ = rng.next_double();
+                let _ = rng.next_double();
+            }
             let style = if p.ai[0] != 0.0 { 114 } else { 115 };
             p.wants_sound = Some((2, style, p.pos.x, p.pos.y, 0.0, 1.0));
         }
@@ -354,9 +385,10 @@ pub(crate) fn step(
     }
     // `:55209-55330` — the ai[1] == 0 sound-latch else-if chain. The
     // slice-B members: 259 (`:55239-55243`, Item33), 438 (`:55254-55258`,
-    // Item12), 462 (`:55269-55290` — its `Main.rand.Next(2)` cue pick
-    // (Item124/125) is PORTED, S1-E-21h d76; the `Next(5, 10)` dust-count
-    // draw + the dust 229 loop stay SKIPPED with the dust), 389
+    // Item12), 462 (`:55269-55290`: its `Main.rand.Next(2)` cue pick
+    // Item124/125 is PORTED, S1-E-21h d76; the `Next(5, 10)` dust-count
+    // draw + each of the `num81` `Dust.NewDust`s' 6 internal draws are
+    // consumed every latch, the dust 229 bodies stay skipped — B483-3), 389
     // (`:55296-55300`, Item12), 980 (`:55326-55330`, Item17). Each kind
     // appears once in the chain, so a per-kind match is exact. The cues
     // queue at `base.position` (the pre-movement position).
@@ -373,10 +405,17 @@ pub(crate) fn step(
             PHANTASMAL_BOLT => {
                 p.ai[1] = 1.0;
                 // `:55272-55279` — the ONE Next(2) cue pick: 0 → Item124,
-                // else Item125. The draw rides UpdateProjectiles; the dust
-                // count (`Next(5, 10)`) and the 229 loop stay skipped.
+                // else Item125. The draw rides UpdateProjectiles.
                 let style = if rng.next_range(0, 2) == 0 { 124 } else { 125 };
                 p.wants_sound = Some((2, style, p.pos.x, p.pos.y, 0.0, 1.0));
+                // `:55281-55289` — the `Next(5, 10)` dust count and the
+                // `num81` × `Dust.NewDust` BODIES: the bodies stay skipped,
+                // but the count roll and each body's six internal draws are
+                // consumed so the stream stays aligned (B483-3).
+                let count = rng.next_range(5, 10);
+                for _ in 0..count {
+                    consume_new_dust_draws(rng);
+                }
             }
             MINI_RETINA_LASER => {
                 p.ai[1] = 1.0;
@@ -439,11 +478,17 @@ pub(crate) fn step(
             p.wants_sound = Some((2, 8, p.pos.x, p.pos.y, 0.0, 1.0));
         }
     }
-    // `:56165-56183` — the Blowup Smoke (622): the dust 229 roll
-    // (`Main.rand.Next(3)`, `:56168-56176`, SKIPPED), the ai[1] age and the
+    // `:56165-56183` — the Blowup Smoke (622): the dust 229 gate/body
+    // (`Main.rand.Next(3)` then a `NewDust`, `:56168-56176`; the body stays
+    // skipped, both draws are consumed — B483-5), the ai[1] age and the
     // `23 * MaxUpdates` kill (`MaxUpdates = 1 + extraUpdates`, the port's
     // `sub_steps` convention, projectile.rs:10963).
     if p.kind == BLOWUP_SMOKE_MOONLORD {
+        // `:56168` — the `Next(3)` gate is rolled every tick; the body's six
+        // internal draws follow only when the gate hits.
+        if rng.next_range(0, 3) != 0 {
+            consume_new_dust_draws(rng);
+        }
         p.ai[1] += 1.0;
         if p.ai[1] > (23 * (1 + p.extra_updates)) as f32 {
             p.active = false;
@@ -453,13 +498,21 @@ pub(crate) fn step(
     }
     // `:56309-56326` — the Vortex Dart (581): the localAI[0] sound latch
     // (Item17 at base.Center, `:56314`, S1-E-21h d76), the 2× dust
-    // `Utils.SelectRandom(Main.rand, 229, 161, 161)` rolls (`:56316-56325`,
-    // SKIPPED — dust-only). No other state: the kind flies the counting
-    // generic flight.
-    if p.kind == VORTEX_DART && p.local_ai[0] == 0.0 {
-        p.local_ai[0] = 1.0;
-        let (cx, cy) = (p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
-        p.wants_sound = Some((2, 17, cx, cy, 0.0, 1.0));
+    // `Utils.SelectRandom(Main.rand, 229, 161, 161)` + `Dust.NewDust`
+    // (`:56316-56325`; the bodies stay skipped, the draws are consumed —
+    // B483-5). No other state: the kind flies the counting generic flight.
+    if p.kind == VORTEX_DART {
+        if p.local_ai[0] == 0.0 {
+            p.local_ai[0] = 1.0;
+            let (cx, cy) = (p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
+            p.wants_sound = Some((2, 17, cx, cy, 0.0, 1.0));
+        }
+        // `:56316-56325` — two iterations: `SelectRandom` rolls `Next(3)`,
+        // then the `NewDust` body spends its six internal draws.
+        for _ in 0..2 {
+            let _ = rng.next_range(0, 3);
+            consume_new_dust_draws(rng);
+        }
     }
     // `:56504-56531` — Betsy's fireball (686): the localAI[0] one-shot
     // plays ONLY the `DD2_BetsyFireballShot` tracked cue (`:56509`,
