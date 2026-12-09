@@ -68,8 +68,9 @@ const UNDERWATER_ITEM: u16 = 939;
 /// by `flag20`'s desert-hive depth test (`:36041`).
 const DESERT_CHEST_SHALLOW: [u16; 4] = [4056, 4055, 4262, 4263];
 const DESERT_CHEST_DEEP: [u16; 3] = [4061, 4062, 4276];
-/// The `flag3` arm's depth test's divisor — `(High*3 + Low*4) / 7` with the
-/// no-hive `Low = 0`.
+/// The `flag3` arm's depth test's divisor — `(High*3 + Low*4) / 7`
+/// (`WorldGen.cs:36041`); the reset pair's `Low = 0` reduces it to
+/// `High*3/7`.
 const DESERT_DEPTH_DIVISOR: i32 = 7;
 
 /// `Pyramid`'s own chest (`WorldGen.cs:27853-27873`): the double-roll
@@ -205,13 +206,21 @@ impl DungeonCycle {
 /// alias keeps the stocking arms' spelling.
 use tr_core::worldgen::chest_stock::ChestCtx as Context;
 
-/// The `flag3` arm's `flag20` depth test with the no-hive `GenVars` values
-/// (`High = maxTilesY`, `Low = 0`, `GenVars.cs:142-148`): the vanilla's
-/// hive bounds ride the worldgen-only `GenVars` and are gone by the
-/// load-time sweep, so the port keeps the reset values — the deep table
-/// below three sevenths of the world height (ANALYSIS).
+/// The `flag3` arm's `flag20` depth test (`:36041`):
+/// `num7 > (GenVars.desertHiveHigh*3 + GenVars.desertHiveLow*4) / 7`. The
+/// bounds are the hive's Reset `(maxTilesY, 0)` pair narrowed by
+/// `UpdateDesertHiveBounds` (`:10991-10997`) and published on the world by
+/// the desert pass (B7/F4); only with no hive do they collapse to the old
+/// `maxTilesY*3/7`.
+fn deep_desert_chest_bounds(high: i32, low: i32, y: i32) -> bool {
+    y > (high * 3 + low * 4) / DESERT_DEPTH_DIVISOR
+}
+
+/// The no-hive (Reset `High = maxTilesY`, `Low = 0`) shape of the test —
+/// the row-content tests build bare worlds and pass the height directly.
+#[cfg(test)]
 fn deep_desert_chest(height: i32, y: i32) -> bool {
-    y > height * 3 / DESERT_DEPTH_DIVISOR
+    deep_desert_chest_bounds(height, 0, y)
 }
 
 /// The `flag3` arm's main pick (`:36043`): `Utils.SelectRandom` over the
@@ -385,6 +394,14 @@ fn stock_band(
     // `ctx.sky` wall-73 gate missed every classic island-house chest
     // (sunplate walls) and fired on non-sky chests near cloud walls.
     flag12: bool,
+    // The EFFECTIVE pre-band `flag2`/`flag3` (`:36064`/`:36023`) resolved in
+    // `stock_chest`: the tile probe requires `num10 == 0` there, so a preset
+    // main cannot light them, while the resolved style disjuncts can (B8/F2).
+    flag2: bool,
+    flag3: bool,
+    // `has_main` — every `num10 > 0` main (the preset sites, the family pick
+    // or the dungeon cycle): the band takes the special-slot arm and skips
+    // the weapon ELSE branch. (Named `preset_main` historically.)
     preset_main: bool,
     y: i32,
     lava_line: i32,
@@ -600,7 +617,7 @@ fn stock_band(
             // else the 1/3 Bomb 166 (10-19). B6: flag3 is the `(467, 10)`
             // style pair or the desert probe — wall 63 (`ctx.mahogany`) is
             // NOT desert (`WorldGen.cs:36023`).
-            if (chest_kind == 467 && chest_style == 10) || ctx.desert {
+            if flag3 {
                 if next(rng, 3) == 0 {
                     out.push(Row::stacked(4423, ranged(rng, 10, 20) as u32));
                 }
@@ -653,7 +670,7 @@ fn stock_band(
             // `:36782-36795`: the 1/2 torch row — flag2 picks the IceTorch
             // 974, else the Torch 8 (NO pick draw), Next(11)+10.
             if next(rng, 2) == 0 {
-                let torch = if ctx.ice { 974 } else { 8 };
+                let torch = if flag2 { 974 } else { 8 };
                 out.push(Row::stacked(torch, ranged(rng, 10, 21) as u32));
             }
             if next(rng, 2) == 0 {
@@ -761,7 +778,7 @@ fn stock_band(
             // DeerThing 5120, else the SuspiciousLookingEye 43 (NO pick
             // draw — the old copy's Next(2) was a phantom stream draw).
             if next(rng, 5) == 0 {
-                out.push(Row::plain(if ctx.ice { 5120 } else { 43 }));
+                out.push(Row::plain(if flag2 { 5120 } else { 43 }));
             }
             if next(rng, 3) == 0 {
                 out.push(Row::stacked(167, 1));
@@ -819,7 +836,7 @@ fn stock_band(
             if next(rng, 2) == 0 {
                 let pick = next(rng, 2);
                 let kind = if pick == 0 {
-                    if ctx.ice { 974 } else { 8 }
+                    if flag2 { 974 } else { 8 }
                 } else {
                     282
                 };
@@ -957,10 +974,10 @@ fn stock_band(
     }
     // `flag2` `:37394-37401` / `:37481-37488` — the Ice Machine at 1/7
     // and the Fish at 1/50.
-    if ctx.ice && next(rng, 7) == 0 {
+    if flag2 && next(rng, 7) == 0 {
         out.push(Row::plain(2198));
     }
-    if ctx.ice && next(rng, 50) == 0 {
+    if flag2 && next(rng, 50) == 0 {
         out.push(Row::plain(669));
     }
     // `flag12` `:37402-37405` / `:37489-37492` — the Sky Mill at 1/3.
@@ -1163,13 +1180,26 @@ fn stock_chest(
     // let a preset-main chest inside a dungeon/ice/desert probe roll the
     // weapon ladder AND overwrite its main with a family roll).
     let preset_main = main_item != 0;
+    // B8 + F2: the EFFECTIVE `flag3`/`flag2`, resolved where the C# resolves
+    // them — BEFORE the band (`:36023`/`:36064`). Their tile probes require
+    // `num10 == 0` at that point, so a caller-preset main (or the desert
+    // arm's own main) must not also light them; their style disjuncts
+    // (`467:10` for flag3; `21:11`/`467:24` for flag2) fire regardless of
+    // `num10` and are the resolved ice/desert chest styles the old bare
+    // `ctx.ice`/`ctx.desert` probes dropped. The desert-arm-first ordering
+    // mirrors the C#: desert sets `num10`, so the later ice tile probe fails
+    // when both probes match.
+    let flag3 = (chest_kind == 467 && chest_style == 10) || (main_item == 0 && ctx.desert);
+    let flag2 = (chest_kind == 21 && chest_style == 11)
+        || (chest_kind == 467 && chest_style == 24)
+        || (main_item == 0 && !ctx.desert && ctx.ice);
     // The family arms SET `num10` before the band in the C#. A7-20 + this
     // task: pick that main (and its prefix) before `stock_band`, and pass
     // `has_main` so the band takes the `num10 > 0` arm: no phantom weapon
-    // row, and the living-tree/flag5/flag12 extras fire (A7-5).
-    let family_main = main_item == 0
-        && !(ctx.dungeon && chest_style != 0)
-        && (ctx.desert || ctx.ice || flag8 || chest_style == 15);
+    // row, and the living-tree/flag5/flag12 extras fire (A7-5). The style-15
+    // 939 override (`:36197`) only fires on `num10 == 0`, like the C#.
+    let family_main = !(ctx.dungeon && chest_style != 0)
+        && (flag3 || flag2 || flag8 || (chest_style == 15 && main_item == 0));
     // The dungeon cycle's `num10` (`:36505`/`:36805`) is a `num10 > 0` main
     // too: folding it in keeps `stock_band` off the weapon ELSE branch.
     let has_main = preset_main || family_main || (ctx.dungeon && chest_style != 0);
@@ -1220,9 +1250,12 @@ fn stock_chest(
         // The desert/ice/hell family main (`:36043`/`:36075`/`:36118`), or
         // the style-15 web-chest 939 override (`:36197` — it only fires on
         // `num10 == 0`, i.e. after the desert/ice/hell arms all failed).
-        let mut row = if ctx.desert {
-            Row::plain(desert_chest_main(rng, deep_desert_chest(ev.height, y)))
-        } else if ctx.ice {
+        let mut row = if flag3 {
+            Row::plain(desert_chest_main(
+                rng,
+                deep_desert_chest_bounds(ctx.desert_hive_high, ctx.desert_hive_low, y),
+            ))
+        } else if flag2 {
             Row::plain(ice_chest_main(rng))
         } else if flag8 {
             Row::plain(next_hell_chest(hell_chest, hell_counter))
@@ -1250,14 +1283,16 @@ fn stock_chest(
             draw_living_tree_extras(rng, &mut extra_rows);
         }
     } else if band == Band::Deep {
-        // `:36810-36844`: flag2/flag3/flag4. The family probes stand in for
-        // the `num10 > 0` gate (A7-20).
-        if ctx.ice && next(rng, 5) == 0 {
+        // `:36805-36844`: flag2/flag3 sit inside the C#'s `num10 > 0` arm and
+        // their tile probes require `num10 == 0` at `:36064`/`:36023` (F2);
+        // the EFFECTIVE pre-band flags encode both, so a preset-main chest
+        // draws no phantom 3199/4346/4066 roll (the style disjuncts excepted).
+        if flag2 && next(rng, 5) == 0 {
             extra_rows.push(Row::plain(3199));
         }
         // B6: flag3 is the `(467, 10)` style pair or the desert probe, not
         // the wall-63 mahogany probe (`WorldGen.cs:36023`).
-        if (chest_kind == 467 && chest_style == 10) || ctx.desert {
+        if flag3 {
             if next(rng, 7) == 0 {
                 extra_rows.push(Row::plain(4346));
             }
@@ -1288,6 +1323,8 @@ fn stock_chest(
         chest_style,
         chest_kind,
         flag12,
+        flag2,
+        flag3,
         has_main,
         y,
         ev.lava_line,

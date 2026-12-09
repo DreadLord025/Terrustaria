@@ -121,6 +121,15 @@ pub struct World {
     pub world_surface: f64,
     /// `Main.rockLayer`: top of the underground rock layer.
     pub rock_layer: f64,
+    /// `GenVars.desertHiveHigh` (`WorldGen.cs:11147`): the underground desert
+    /// hive's tight top row — reset to `maxTilesY` and narrowed by
+    /// `UpdateDesertHiveBounds` (`:10991-10997`) as the hive carves. Published
+    /// on the world by the desert pass so the buried-chest `flag20` split
+    /// (`:36041`) can read it at gen-time stocking (B7/F4).
+    pub desert_hive_high: i32,
+    /// `GenVars.desertHiveLow` (`WorldGen.cs:11148`): the hive's tight bottom
+    /// row — reset to 0, narrowed with [`Self::desert_hive_high`].
+    pub desert_hive_low: i32,
     /// `Main.time`: world time in ticks (0..=54000).
     pub time: f64,
     /// `Main.dayTime`: whether the saved world is in daylight.
@@ -1188,6 +1197,10 @@ impl World {
             dungeon_y: 0,
             world_surface: height as f64 * 0.25,
             rock_layer: height as f64 * 0.45,
+            // `WorldGen.Reset` (`WorldGen.cs:11147-11148`): the desert-hive
+            // sentinels maxTilesY / 0 until a hive narrows them.
+            desert_hive_high: height,
+            desert_hive_low: 0,
             time: 0.0,
             day_time: true,
             moon_type: 0,
