@@ -1572,8 +1572,9 @@ pub(crate) const EXECUTED_PIPELINE: &[Step] = &[
     // M5-OCEAN phase-2 insertion.
     step!("ocean sand", "Ocean Sand", step_ocean_sand),
     // The vanilla Grass slot (`WorldGen.cs:12423`): the M5-SEED-2 micro-seed
-    // bodies the C# runs there (`DoDigExtraHoles` `:12427-12430`) — a classic
-    // world's step draws nothing.
+    // bodies the C# runs there (`DoDigExtraHoles` `:12427-12430`,
+    // `DoRoundLandMasses` `:12431-12434`) and the unconditional grass scatter
+    // (`:12435-12461`), which runs on every non-skyblock world.
     step!("micro grass", "Grass", step_micro_grass),
     step!("jungle", "Jungle", step_jungle),
     step!(
@@ -2220,17 +2221,18 @@ fn step_seed_finish(
     }
 }
 
-/// The vanilla Grass slot (`WorldGen.cs:12423`): the M5-SEED-2
-/// `DoDigExtraHoles` body the C# runs there (`:12427-12430`).
+/// The vanilla Grass slot (`WorldGen.cs:12423-12463`): the M5-SEED-2
+/// `DoDigExtraHoles` (`:12427-12430`) / `DoRoundLandMasses` (`:12431-12434`)
+/// bodies and the unconditional grass scatter (`:12435-12461`).
 fn step_micro_grass(
     world: &mut World,
-    _gv: &mut GenVars,
+    gv: &mut GenVars,
     streams: &mut Streams,
     opts: &GenOptions,
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
-    micro_grass::run(world, streams, opts);
+    micro_grass::run(world, gv, streams, opts);
 }
 
 fn step_terrain_height_map(
@@ -4515,13 +4517,29 @@ fn step_living_trees(
     world: &mut World,
     gv: &mut GenVars,
     streams: &mut Streams,
-    _opts: &GenOptions,
+    opts: &GenOptions,
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
+    // `WorldGen.cs:15478`: the pass body runs only under
+    // `!SecretSeed.Variations.noSurfaceNoLivingTrees`
+    // (`noSurface && !errorWorld && !extraLivingTrees`). The skyblock arm is
+    // already pruned by the pass table (`pass_disabled_by_special_seeds`).
+    let no_living = opts
+        .micro_flags
+        .contains(crate::seeds::MicroSeedFlags::NO_SURFACE)
+        && !opts
+            .micro_flags
+            .contains(crate::seeds::MicroSeedFlags::ERROR_WORLD)
+        && !opts
+            .micro_flags
+            .contains(crate::seeds::MicroSeedFlags::EXTRA_LIVING_TREES);
+    if no_living {
+        return;
+    }
     let map = gv.map();
     let mut rng = streams.pass_rng();
-    living_trees::plant_living_trees(
+    living_trees::plant_living_trees_ctx(
         world,
         &mut rng,
         &map.heights,
@@ -4529,6 +4547,9 @@ fn step_living_trees(
         map.right_beach_start,
         (map.desert_start, map.desert_end),
         streams.chest_stock.as_deref_mut(),
+        gv.num_m_caves,
+        &gv.m_cave_x,
+        gv.shimmer_position,
     );
 }
 
