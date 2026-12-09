@@ -1856,7 +1856,8 @@ mod tests {
 
     /// At 180 the spawner steers toward the target centre (the −1
     /// sentinel reads the inactive slot's (10, 21) centre), spawns the
-    /// 12 at position with damage 1000 / kb 10 / ai1 10, and kills.
+    /// 12 at position with damage 1000 / kb 10 (no ai override — the
+    /// `NewProjectile` overload's 6th arg is knockBack, `:53126`), and kills.
     #[test]
     fn the_spawner_steer_spawn_and_kill() {
         use crate::projectile::{FALLING_STAR_SPAWNER, NATURAL_FALLING_STAR};
@@ -1878,7 +1879,7 @@ mod tests {
         assert_eq!(s.kind, NATURAL_FALLING_STAR);
         assert_eq!(s.damage, 1000);
         assert_eq!(s.knock_back, 10.0);
-        assert_eq!(s.ai1, Some(10.0));
+        assert_eq!(s.ai1, None, "the ai1 override is 0 (the 6th arg is knockBack)");
         // The steer: centre X 1608 > the inactive target 10 → negative.
         assert!((s.vx - -(4.0 * 0.35)).abs() < 1e-4, ":53116-53123");
         assert_eq!(s.vy, 6.0);

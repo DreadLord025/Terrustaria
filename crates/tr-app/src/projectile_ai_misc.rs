@@ -6604,10 +6604,12 @@ mod w4_d16_155_tests {
         assert_eq!(p2.sprite_direction, 1);
     }
 
-    /// The 60-tick burst (`:51965-51982`): 30 dust тФЬ╨з 4 floats (the X
-    /// jitter, the angle pair, the ALWAYS-taken Y scale ╤В╨Р╨д the rotated
-    /// (0,╤В╨Ш╨в1) vector's Y is ╤В╨Ш╨в1 for every draw since the angle is тФЬ╨з0f).
-    /// The trail gate's Next(6) is the `||`'s LEFT operand ╤В╨Р╨д it rolls
+    /// The 60-tick burst (`:51965-51982`): 30 dust, each 3 unconditional
+    /// floats (the X jitter `:51975`, the zero-angle spin `:51976`, the speed
+    /// `:51976`) plus the Y scale `:51979` only when `velocity.Y < 0` — i.e.
+    /// when the speed draw is positive. The witness's direction draw is
+    /// negative, so the 4th float never fires: 30 x 3 = 90.
+    /// The trail gate's Next(6) is the `||`'s LEFT operand — it rolls
     /// EVERY rise tick (num5 = 1 only skips the body, never the roll).
     #[test]
     fn w4_d16_155_the_sixty_tick_burst_census() {
@@ -6619,7 +6621,7 @@ mod w4_d16_155_tests {
         ai_mystic_snake_coil(&mut p, &mut w, Some(Vec2::new(2000.0, 808.0)), true, 0, &mut rng);
         assert_eq!(p.local_ai[1], 60.0);
         assert_eq!(p.vel.y, -32.0, "╤В╨Ш╨в3тФмтХЦ0 + ╤В╨Ш╨в32тФмтХЦ1");
-        assert_eq!(rng.floats, 120, "30 тФЬ╨з 4");
+        assert_eq!(rng.floats, 30 * 3, "30 x 3 (the Y scale is conditional, `:51977`)");
         assert_eq!(rng.ranges, vec![(0, 6)], "the Next(6) is the ||'s left operand ╤В╨Р╨д always rolled");
     }
 
@@ -7199,8 +7201,10 @@ mod w4_d18_172_tests {
         p2.local_ai[1] = 90.0;
         ai_pellet_storm(&mut p2);
         assert_eq!(p2.local_ai[1], 91.0);
-        assert_eq!(p2.scale, 1.0);
-        assert_eq!(p2.alpha, 0, "opacity 1 ╤В╨Ц╨в alpha 0");
+        // `:45576-45577` — GetLerpValue is unclamped: tick 91 gives 91/90,
+        // so scale = Lerp(5, 1, 91/90) = 0.9556, not 1.0.
+        assert_eq!(p2.scale, 5.0 + (1.0 - 5.0) * (91.0 / 90.0));
+        assert_eq!(p2.alpha, 0, "opacity t^2 > 1 -> alpha clamps to 0");
     }
 
     /// The storm phase (`:45581-45591`): scale/opacity pin 1, the counter
@@ -7260,14 +7264,15 @@ mod w4_d18_172_tests {
         let pos = s0.bullet_position(0, Vec2::new(100.0, 100.0));
         assert!((pos.x - 100.0).abs() < 1e-3);
         assert!((pos.y - (100.0 - 250.0)).abs() < 1e-3);
-        // Storm 5's window is [50, 140]: at age 45 nothing is valid yet.
+        // Storm 5's window is [50, 140]: at age 45 the unclamped progress is
+        // -5/90 `:45620`, so IsValid rejects it (`:218-226`).
         let s5 = pellet_storm_info(5, 45.0);
-        assert_eq!(s5.progress_start, 0.0);
-        assert!(s5.is_valid(0), "progress 0 is the inclusive floor");
-        // Past the window every bullet clamps to 1 (still valid).
+        assert_eq!(s5.progress_start, -5.0 / 90.0);
+        assert!(!s5.is_valid(0), "progress below 0 is invalid");
+        // Past the window the progress is > 1 and every bullet is invalid.
         let s0_late = pellet_storm_info(0, 200.0);
-        assert_eq!(s0_late.progress_start, 1.0);
-        assert!(s0_late.is_valid(2));
+        assert_eq!(s0_late.progress_start, 200.0 / 90.0);
+        assert!(!s0_late.is_valid(2), "progress above 1 is invalid");
     }
 
     /// The dispatch wiring: one pool update runs the grow-in tick.

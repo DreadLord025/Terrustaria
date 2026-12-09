@@ -7245,8 +7245,10 @@ mod tests {
         assert!(active.iter().all(|d| d.dust_type == 135));
     }
 
-    /// The 9/503: 10/40 dust-58; the 12: 7 + 8 + 4 = 19 dust (+10 dust-57
-    /// when damage<100). The gore censuses ride the stream.
+    /// The 9/503: 10/40 dust-58; the 12: 7 + 8 + 4 = 19 dust. The gore
+    /// censuses ride the stream. The `:75736` damage<100 extra burst (10
+    /// dust-57 + 3 gores) is unreachable: the only type-12 spawn site is the
+    /// FallingStarSpawner, which passes damage 1000 (`:53126`).
     #[test]
     fn w4_g65_the_9_503_12_bursts() {
         let w = world();
@@ -7258,19 +7260,21 @@ mod tests {
             assert!(active.iter().all(|d| d.dust_type == 58));
         }
         let mut s = snap(12);
-        s.damage = 200; // suppress the extra burst
+        s.damage = 200;
         let mut dust = DustPool::new();
         drain(&[s], &mut dust, &mut UnifiedRandom::new(7), &ctx(), &w);
         let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
         assert_eq!(active.len(), 19);
         assert_eq!(active.iter().filter(|d| d.dust_type == 278).count(), 12);
+        // Even a < 100 damage snapshot takes no extra burst: `:75736` is
+        // dead in vanilla (the spawner's damage 1000, `:53126`).
         let mut s = snap(12);
-        s.damage = 50; // the extra burst fires
+        s.damage = 50;
         let mut dust = DustPool::new();
         drain(&[s], &mut dust, &mut UnifiedRandom::new(7), &ctx(), &w);
         let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
-        assert_eq!(active.len(), 29);
-        assert_eq!(active.iter().filter(|d| d.dust_type == 57).count(), 10);
+        assert_eq!(active.len(), 19);
+        assert_eq!(active.iter().filter(|d| d.dust_type == 57).count(), 0);
     }
 
     /// The 503 star's gore census draws `Next(16,18)` UNCONDITIONALLY: the

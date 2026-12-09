@@ -57316,7 +57316,10 @@ mod whip_tests {
             assert_eq!(data.ai_style, 165, "{kind}");
             assert_eq!(data.penetrate, -1, "{kind}");
             assert!(!data.tile_collide, "{kind}");
-            let extra = if kind == SWORD_WHIP || kind == SCYTHE_WHIP {
+            // `DefaultToWhip` sets extraUpdates = 1 (`Projectile.cs:10715`);
+            // the SwordWhip (847), ScytheWhip (849) and RainbowWhip (915)
+            // rows override it to 2 (`:8157`, `:8166`, `:8669`).
+            let extra = if matches!(kind, SWORD_WHIP | SCYTHE_WHIP | RAINBOW_WHIP) {
                 2
             } else {
                 1
@@ -59512,8 +59515,9 @@ mod widened_state_tests {
     /// The magic rows arrive in Phase 2 and carry their own state, so the
     /// sweep lives here rather than over `0..2048`. The rows whose C#
     /// `SetDefaults` overrides the reset (the shadow hand and the Dark Mage
-    /// marker, both `alpha = 255`) sit outside it since S1-D-4b-1.
-    const BASELINE_ROWS: [u16; 36] = [
+    /// marker, both `alpha = 255`; the 645 Lunar Flare's local-immunity pair,
+    /// `:6963-6964`) sit outside it.
+    const BASELINE_ROWS: [u16; 35] = [
         WOODEN_ARROW,
         FLAME_ARROW,
         WOODEN_ARROW_HOSTILE,
@@ -59534,7 +59538,10 @@ mod widened_state_tests {
         TRAP_SUPERDART,
         TRAP_SPIKY_BALL,
         TRAP_VENOM_DART,
-        POISON_DART,
+        // 645 is the Lunar Flare (the misnamed `POISON_DART` constant): its
+        // C# arm sets `usesLocalNPCImmunity = true` / `localNPCHitCooldown =
+        // -1` (`Projectile.cs:6963-6964`), so it sits outside this reset
+        // sweep (see the 645 row witness).
         TRAP_SPEAR,
         EXPLOSIVES_BLAST,
         LANDMINE_BLAST,
@@ -59596,27 +59603,27 @@ mod widened_state_tests {
     }
 
     /// The same reset on a data row.
-    fn assert_reset_row(row: ProjData) {
-        assert_eq!(row.alpha, 0, "`alpha = 0` (`:779`)");
+    fn assert_reset_row(kind: u16, row: ProjData) {
+        assert_eq!(row.alpha, 0, "kind {kind}: `alpha = 0` (`:779`)");
         assert!(
             (row.scale - 1.0).abs() < f32::EPSILON,
-            "`scale = 1f` (`:785`)"
+            "kind {kind}: `scale = 1f` (`:785`)"
         );
         assert!(
             !row.uses_local_immunity,
-            "`usesLocalNPCImmunity` off (`:714`)"
+            "kind {kind}: `usesLocalNPCImmunity` off (`:714`)"
         );
         assert_eq!(
             row.local_hit_cooldown, -2,
-            "`localNPCHitCooldown = -2` (`:464`)"
+            "kind {kind}: `localNPCHitCooldown = -2` (`:464`)"
         );
         assert!(
             !row.uses_id_static_immunity,
-            "`usesIDStaticNPCImmunity` off (`:715`)"
+            "kind {kind}: `usesIDStaticNPCImmunity` off (`:715`)"
         );
         assert_eq!(
             row.id_static_hit_cooldown, -1,
-            "`idStaticNPCHitCooldown = -1` (`:466`)"
+            "kind {kind}: `idStaticNPCHitCooldown = -1` (`:466`)"
         );
     }
 
@@ -59639,7 +59646,7 @@ mod widened_state_tests {
         // the guard that the widening is behaviour-neutral.
         for kind in BASELINE_ROWS {
             let row = proj_data(kind).unwrap_or_else(|| panic!("kind {kind} lost its row"));
-            assert_reset_row(row);
+            assert_reset_row(kind, row);
         }
         // `Projectile.cs:6502-6507` — the 601 CannonExplosive's own
         // `SetDefaults` writes `alpha = 255`, so it sits outside the reset
@@ -79374,8 +79381,8 @@ mod w4_g3_nebula_spirit_onyx_kill_tests_extra {
     }
 
     /// The Nebula Blaze (634) resizes to 50, opens penetration, bursts and
-    /// queues Item14. Census: 1 lead Next(5) + 40×(Next(5) + 8 floats + 2
-    /// doubles) + 20×3 floats.
+    /// queues Item14. Census: 1 lead Next(5) + 40×(Next(5) + 6 floats + 2
+    /// doubles) + 20×3 floats (`:72029-72048`).
     #[test]
     fn w4_g3_the_nebula_blaze_death_bursts_at_fifty() {
         let w = air();
@@ -79409,14 +79416,16 @@ mod w4_g3_nebula_spirit_onyx_kill_tests_extra {
             rng.ranges[2..].iter().all(|&(a, b)| (a, b) == (0, 5)),
             "Next(5) for 634"
         );
-        // Per loop step: 2 dusts × (RotatedByRandom 1 float + NextFloat 1)
-        // = 4 floats; the 20-tail is 2 floats (RotatedByRandom + velocity).
-        assert_eq!(rng.floats, 40 * 4 + 20 * 2, "the loop + tail floats");
+        // Per loop step: 2 dusts × (RotatedByRandom pair 2 + NextFloat 1)
+        // = 6 floats; the 20-tail is RotatedByRandom pair 2 + NextFloat 1
+        // = 3 floats (`:72030-72040`, `:72045-72048`). 40*6 + 20*3 = 300.
+        assert_eq!(rng.floats, 40 * 6 + 20 * 3, "the loop + tail floats");
         assert_eq!(rng.doubles, 40 * 2, "the radius NextDoubles");
     }
 
     /// The Onyx Black Bolt (661) resizes to 160 and opens penetration. Census:
-    /// 4×3 + 20×(2+1+2+1 doubles/floats mix) + 20×3 + 70×3 draws.
+    /// 4×(pair + radius double) + 20×(3 floats + 1 double per dust pair) +
+    /// the 20- and 70-tail pairs (no radius draws, `:72263`/`:72272`).
     #[test]
     fn w4_g3_the_onyx_bolt_death_bursts_at_160() {
         let w = air();
@@ -79440,8 +79449,10 @@ mod w4_g3_nebula_spirit_onyx_kill_tests_extra {
         );
         // floats: 4×2 + 20×(2+1+2) + 20×2 + 70×2 = 8 + 100 + 40 + 140 = 288.
         assert_eq!(rng.floats, 4 * 2 + 20 * 5 + 20 * 2 + 70 * 2, "the onyx floats");
-        // doubles: 4 + 20×2 + 20 + 70 = 134.
-        assert_eq!(rng.doubles, 4 + 20 * 2 + 20 + 70, "the onyx radius doubles");
+        // doubles: 4 (lead radii) + 20×2 (the loop's two radii) = 44. The
+        // 20- and 70-tails use `UnitX.RotatedByRandom` with no radius draw
+        // (`:72263`/`:72272`).
+        assert_eq!(rng.doubles, 4 + 20 * 2, "the onyx radius doubles");
         assert!(rng.ranges.is_empty(), "the onyx census rolls no ranges");
     }
 

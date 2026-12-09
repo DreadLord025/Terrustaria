@@ -137,7 +137,9 @@ mod tests {
         let mut rng = UnifiedRandom::new(93);
         bomb_bundle_gores(&p, &mut gore, &mut rng, &w);
         let mut twin = UnifiedRandom::new(93);
-        let signs = [(1.0, 1.0), (-1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)];
+        // `:77968-77970` — num39/num40 both run -1..1 step 2, so the four
+        // corners are (-,-), (-,+), (+,-), (+,+).
+        let signs = [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)];
         for pass in 1..=3 {
             let scale = pass as f32 / 3.0;
             for (i, (sx, sy)) in signs.iter().enumerate() {

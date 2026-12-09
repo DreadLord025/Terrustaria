@@ -518,13 +518,14 @@ mod tests {
         player.zones.snow = true; // the snow arm → style 9 (`Player.cs:40272`)
         let _ = gun_stream(&mut p, &mut w, &mut [], Some(&mut player), 0, &mut rng);
         assert_eq!(w.tile(tx, ty).unwrap().frame_y, 9 * 22, "the snow torch style");
-        // The armed 1042 tick: 6 × [3 Next(2) + Next(6)] + the Next(4)
-        // gate; the CensusRng returns min (0) so the gate TAKES → one
-        // more Next(6).
-        assert_eq!(rng.ranges.len(), 6 * 4 + 2);
-        assert_eq!(rng.ranges[3], (0, 6), "the first colour pick");
-        assert_eq!(rng.ranges[24], (0, 4), "the extra gate");
-        assert_eq!(rng.ranges[25], (0, 6), "the taken gate's colour");
+        // The 1042 body (`Projectile.cs:29238-29303`): 6 dust, each the six
+        // NewDust internals + 3 Next(2) alpha rolls + Next(6) colour = 10
+        // draws; then the Next(4) gate (the CensusRng's min 0 TAKES) and the
+        // seventh dust's internals + Next(6) = 7 more. 60 + 1 + 7 = 68.
+        assert_eq!(rng.ranges.len(), 6 * 10 + 1 + 7);
+        assert_eq!(rng.ranges[9], (0, 6), "the first colour pick (`:29265`)");
+        assert_eq!(rng.ranges[60], (0, 4), "the extra gate (`:29283`)");
+        assert_eq!(rng.ranges[67], (0, 6), "the taken gate's colour (`:29299`)");
     }
 
     /// W4-d6 residual 9 — the ShimmerGun's shimmer-source chain

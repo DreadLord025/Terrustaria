@@ -487,24 +487,26 @@ mod tests {
         assert_eq!(p.alpha, 0, "66 − 63 − 63 < 0 → 0 (:34481-34483)");
     }
 
-    /// The flag58 dust census (`:34505-34535`): 4 + 20 + 5 + 10
-    /// RotatedByRandom pairs (39 pairs = 78 doubles) + 24 radius doubles
-    /// (4 + 20) = 102 doubles, ZERO ints/floats.
+    /// The flag58 dust census (`:34505-34535`): each `Dust.NewDust` first
+    /// burns the six default-block internals (`Dust.cs:170-175`, `:190`),
+    /// then the call-site `RotatedByRandom` pair + radius double. 39 dusts
+    /// = 234 int draws; 39 pairs = 78 doubles + 24 radius doubles = 102.
     #[test]
     fn w4_d12_the_flag58_dust_census() {
         let p = explosion(SOLAR_WHIP_SWORD_EXPLOSION);
         let mut rng = CensusRng { draws: Vec::new(), floats: 0, doubles: 0 };
         explosion_tick1_draws(&p, &mut rng);
+        // 39 dusts x 6 internals (`Dust.cs:170-175`, `:190`) = 234 ints.
+        assert_eq!(rng.draws.len(), 234, "the NewDust internals (:34505-34535)");
         // 4 (loop1) + 20 (loop2 pairs) + 5 (loop3) + 10 (loop4) = 39 pairs
         // = 78 doubles; the radius draws: 4 (loop1) + 20 (loop2) = 24.
         assert_eq!(rng.doubles, 78 + 24, ":34505-34535");
         assert_eq!(rng.floats, 0);
-        assert!(rng.draws.is_empty());
     }
 
-    /// The flag59 dust census (`:34540-34627`): 20 pairs + 20 radius
-    /// doubles (loop1) + 15 pairs (loop2) + 6 ring doubles + 200 floats +
-    /// 200 Next(4) ints.
+    /// The flag59 dust census (`:34540-34627`): each `Dust.NewDust` burns
+    /// the six default-block internals (`Dust.cs:170-175`, `:190`); the
+    /// 200-particle ring adds the fadeIn float + the `Next(4)` gate.
     #[test]
     fn w4_d12_the_flag59_dust_census() {
         let p = explosion(STARDUST_GUARDIAN_EXPLOSION);
@@ -514,8 +516,13 @@ mod tests {
         // (30 doubles); the ring: 6 doubles. Total 96 doubles.
         assert_eq!(rng.doubles, 60 + 30 + 6, ":34540-34562");
         assert_eq!(rng.floats, 200, "the per-particle fadeIn (:34615)");
-        assert_eq!(rng.draws.len(), 200, "the per-particle Next(4) (:34616)");
-        assert!(rng.draws.iter().all(|&(a, b)| (a, b) == (0, 4)));
+        // 235 dusts x 6 internals = 1410 ints + the ring's 200 Next(4) = 1610.
+        assert_eq!(rng.draws.len(), 235 * 6 + 200, "the internals + the Next(4) (:34616)");
+        assert_eq!(
+            rng.draws.last(),
+            Some(&(0, 4)),
+            "the last ring particle's Next(4) gate (:34616)"
+        );
     }
 
     /// The flag60 family draws NOTHING (`:34629-34636`, the
@@ -545,8 +552,9 @@ mod tests {
     }
 
     /// The 608 Kill dust/gore census (`:72183-72224`): 4 + 60 + 10 + 10
-    /// RotatedByRandom pairs (84 pairs = 168 doubles) + 64 radius doubles
-    /// (4 + 60) + the 2 gores' draws.
+    /// dusts each burn the six `Dust.NewDust` internals (`Dust.cs:170-175`,
+    /// `:190`) before the call-site `RotatedByRandom` pair + radius double;
+    /// the 2 gores carry 7 int draws each.
     #[test]
     fn w4_d12_the_608_kill_census() {
         let p = explosion(SOLAR_COUNTER);
@@ -556,13 +564,16 @@ mod tests {
         // 84 pairs = 168 doubles; radius: 4 + 60 = 64. gore: 2 pairs = 4
         // doubles + 2 radius = 2. Total 168 + 64 + 4 + 2 = 238 doubles.
         assert_eq!(rng.doubles, 168 + 64 + 4 + 2, ":72183-72224");
-        // The gore int draws: 2 × [Next(100), Next(100), Next(61,64),
-        // Next(10,31), Next(-20,21), Next(-10,11), Next(-10,11)] = 14.
-        assert_eq!(rng.draws.len(), 14, "the 2 gores' 7 int draws each");
-        assert_eq!(rng.draws[0], (0, 100), ":72219 position X");
-        assert_eq!(rng.draws[2], (61, 64), "the gore type");
-        assert_eq!(rng.draws[3], (10, 31), "the NewGore Y kick (Gore.cs:1327)");
-        assert_eq!(rng.draws[4], (-20, 21), "the NewGore X kick (Gore.cs:1328)");
+        // 84 dusts x 6 internals = 504 ints + the 2 gores' 7 each = 518.
+        assert_eq!(rng.draws.len(), 504 + 14, "the internals + the 2 gores");
+        // The gores' int draws start after the 504 dust internals: 2 x
+        // [Next(100), Next(100), Next(61,64), Next(10,31), Next(-20,21),
+        // Next(-10,11), Next(-10,11)].
+        let g = &rng.draws[504..];
+        assert_eq!(g[0], (0, 100), ":72219 position X");
+        assert_eq!(g[2], (61, 64), "the gore type");
+        assert_eq!(g[3], (10, 31), "the NewGore Y kick (Gore.cs:1327)");
+        assert_eq!(g[4], (-20, 21), "the NewGore X kick (Gore.cs:1328)");
         assert_eq!(rng.floats, 0);
     }
 

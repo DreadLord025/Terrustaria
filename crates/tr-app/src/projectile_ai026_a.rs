@@ -1153,8 +1153,9 @@ mod tests {
     }
 
     /// The keep-alive blocks (`:58284-58294` etc.): a live flag pins
-    /// timeLeft = 2; death clears the flag (and the standing flag still
-    /// pins on the death tick — the C# reads before it clears).
+    /// timeLeft = 2; on the death tick the C# CLEARS the flag first
+    /// (`:58286-58289`) and only then reads it (`:58290`), so the death
+    /// tick no longer pins.
     #[test]
     fn the_keep_alive_flag_pins_and_death_clears() {
         let w = world();
@@ -1169,7 +1170,7 @@ mod tests {
         pet.time_left = 500;
         ai026_a_tick(&mut pet, &w, Some(&mut p), &mut rng);
         assert!(!p.eater, "death clears the flag");
-        assert_eq!(pet.time_left, 2, "the death tick still pins once");
+        assert_eq!(pet.time_left, 500, "the cleared flag does not pin (`:58286-58292`)");
         pet.time_left = 500;
         ai026_a_tick(&mut pet, &w, Some(&mut p), &mut rng);
         assert_eq!(pet.time_left, 500, "the cleared flag no longer pins");

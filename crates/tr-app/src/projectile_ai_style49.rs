@@ -346,7 +346,8 @@ mod tests {
         p.ai[0] = -2.0;
         bunny_step(&mut p, &mut rng);
         assert!(!p.active);
-        assert!(!p.friendly, "−2 flips hostile");
+        assert!(p.hostile, "−2 flips hostile (`:28247`)");
+        assert!(p.friendly, "the C# never clears friendly");
         let mut p = bunny();
         p.ai[0] = -3.0;
         bunny_step(&mut p, &mut rng);

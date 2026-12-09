@@ -150,7 +150,8 @@ mod tests {
         let mut rng = UnifiedRandom::new(99);
         cluster_bomb_gores(&p, &mut gore, &mut rng, &w);
         let mut twin = UnifiedRandom::new(99);
-        let signs = [(1.0, 1.0), (-1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)];
+        // `:78053-78055` — both loops run -1..1 step 2: (-,-), (-,+), (+,-), (+,+).
+        let signs = [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)];
         for (i, (sx, sy)) in signs.iter().enumerate() {
             let _ = twin.next_range(61, 64);
             let ky = twin.next_range(10, 31);

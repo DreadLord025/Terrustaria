@@ -1234,7 +1234,8 @@ mod tests {
     }
 
     /// 581 (`:56314`): the vortex dart's Item17 at base.Center; 686
-    /// (`:56540`): Betsy's Item20 at base.position gated on ai[1] != 2.
+    /// (`:56506-56510`): Betsy's tracked `DD2_BetsyFireballShot` one-shot
+    /// (no Item20 — that block is 1097's, `:56533-56543`).
     #[test]
     fn s1_e_21h_d76_the_vortex_dart_and_betsy_cues() {
         let w = air();
@@ -1242,15 +1243,21 @@ mod tests {
         step(&mut d, &w, None, &mut tr_core::unified_random::UnifiedRandom::new(0));
         let (cx, cy) = (1600.0 + d.w * 0.5, 800.0 + d.h * 0.5);
         assert_eq!(d.wants_sound, Some((2, 17, cx, cy, 0.0, 1.0)), "Item17 at Center");
-        // Betsy: ai[1] == 0 (≠ 2) → Item20.
+        // Betsy: the Item20 seam belongs to 1097, not 686; the 686 cues the
+        // tracked `DD2_BetsyFireballShot` one-shot instead (`:56509`).
         let mut b = shot(BETSY_FIREBALL);
         step(&mut b, &w, None, &mut tr_core::unified_random::UnifiedRandom::new(0));
-        assert_eq!(b.wants_sound, Some((2, 20, 1600.0, 800.0, 0.0, 1.0)));
-        // Betsy with ai[1] == 2: the cue is gated OFF, the latch still rides.
-        let mut c = shot(BETSY_FIREBALL);
-        c.ai[1] = 2.0;
-        step(&mut c, &w, None, &mut tr_core::unified_random::UnifiedRandom::new(0));
-        assert_eq!(c.local_ai[0], 1.0);
-        assert_eq!(c.wants_sound, None, "ai[1]==2 gates the Item20");
+        assert_eq!(b.wants_sound, None, "no Item20 on 686");
+        assert_eq!(
+            b.wants_tracked,
+            Some(crate::projectile::ProjTrackedCue::OneShot("DD2_BetsyFireballShot")),
+            ":56509 tracked cue"
+        );
+        // The latch is one-shot: a second tick queues nothing new.
+        b.wants_tracked = None;
+        step(&mut b, &w, None, &mut tr_core::unified_random::UnifiedRandom::new(0));
+        assert_eq!(b.local_ai[0], 1.0);
+        assert_eq!(b.wants_tracked, None, "the localAI[0] latch holds");
+        assert_eq!(b.wants_sound, None, "still no Item20");
     }
 }

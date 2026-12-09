@@ -864,8 +864,10 @@ mod tests {
     }
 
     /// 873 homing phase (140 ≥ timeLeft > 30): SmoothStep toward the
-    /// player aim ×30 at the lerped amount; an out-of-range index keeps
-    /// the velocity.
+    /// player aim ×30 at the lerped amount. The C# bound is the fixed
+    /// 256-slot `Main.player` array (`:45531`), so index 5 is IN range and
+    /// aims at the unpopulated dummy at (10, 21); index 256 is out of range
+    /// and keeps the velocity.
     #[test]
     fn the_prismatic_bolt_homes_on_the_indexed_player() {
         let mut p = shot(HALLOW_BOSS_RAINBOW_STREAK);
@@ -881,9 +883,24 @@ mod tests {
         let s = 3.0 * 0.05f32 * 0.05 - 2.0 * 0.05 * 0.05 * 0.05;
         assert!((p.vel.x - (10.0 + 20.0 * s)).abs() < 1e-4);
         assert!(p.vel.y.abs() < 1e-5);
-        // Out-of-range index (5 ≥ players.len()): value3 = velocity →
-        // SmoothStep(v, v) = v, unchanged.
+        // In-window index 5 with only one populated player aims at the
+        // inactive dummy (`Main.player[255]`): centre Zero + the stock
+        // 20×42 / 2 = (10, 21) (`:45531`, `npc_target::NO_TARGET`).
         p.ai[0] = 5.0;
+        let v = p.vel;
+        // `base.Center` at the homing step (before the tick's integration).
+        let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
+        empress_proj_tick(&mut p, 0, &players, &[], &mut rng);
+        let dummy = Vec2::new(crate::player::WIDTH * 0.5, crate::player::HEIGHT * 0.5);
+        let aim = safe_normalize(dummy - center) * 30.0;
+        let expect = Vec2::new(
+            smooth_step(v.x, aim.x, 0.05),
+            smooth_step(v.y, aim.y, 0.05),
+        );
+        assert!((p.vel - expect).length() < 1e-4, "the in-window dummy aim");
+        // Out-of-range index (256 ≥ 256 slots): value3 = velocity →
+        // SmoothStep(v, v) = v, unchanged (`Utils.IndexInRange`).
+        p.ai[0] = 256.0;
         let v = p.vel;
         empress_proj_tick(&mut p, 0, &players, &[], &mut rng);
         assert_eq!(p.vel, v);

@@ -531,12 +531,25 @@ mod tests {
         assert_eq!(n.buffs.buff_time_of(70), 180, "60 × 3");
     }
 
-    /// `:75527` — the Kill census: exactly five Next(1,10) scale draws.
+    /// `:75527` — the Kill census: five dusts, each the six `Dust.NewDust`
+    /// body draws (`Dust.cs:170-190`) then the arm's own `Next(1,10)` scale.
     #[test]
     fn w4_d7_s63_the_kill_census_draws_five_scales() {
-        let mut rng = ScriptRng::with_rolls(&[1, 2, 3, 4, 5]);
+        let mut rng = ScriptRng::with_rolls(&[0; 35]);
         spider_kill_draws(&mut rng);
-        assert_eq!(rng.draws, vec![(1, 10); 5]);
+        let mut want = Vec::new();
+        for _ in 0..5 {
+            want.extend_from_slice(&[
+                (0, 10),    // position X (`Dust.cs:170`)
+                (0, 6),     // position Y (`:171`)
+                (-20, 21),  // velocity X (`:172`)
+                (-20, 21),  // velocity Y (`:173`)
+                (0, 3),     // frame (`:175`)
+                (-20, 21),  // NewDust scale (`:190`)
+                (1, 10),    // the arm's scale (`:75527`)
+            ]);
+        }
+        assert_eq!(rng.draws, want);
     }
 
     /// `:77242-77251` — the hatch: Next(2,4) count, Next(5) bonus, then

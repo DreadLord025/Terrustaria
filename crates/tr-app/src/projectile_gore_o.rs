@@ -162,7 +162,8 @@ mod tests {
         let mut rng = UnifiedRandom::new(107);
         scarab_bomb_gores(&p, dig, &mut gore, &mut rng, &w);
         let mut twin = UnifiedRandom::new(107);
-        let signs = [(1.0, 1.0), (-1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)];
+        // `:78288-78290` — both loops run -1..1 step 2: (-,-), (-,+), (+,-), (+,+).
+        let signs = [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)];
         for (i, (sx, sy)) in signs.iter().enumerate() {
             let _ = twin.next_range(61, 64);
             let ky = twin.next_range(10, 31);

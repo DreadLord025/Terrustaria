@@ -237,9 +237,10 @@ mod tests {
         p
     }
 
-    /// `Projectile.cs:62889-62893` — the 860 loop: Next(3) count, then per
-    /// gore the kicks + Next(1,10) + Next(4); the velocity overwrite lands
-    /// after (the kicks' values are discarded, the draws are not).
+    /// `Projectile.cs:62889-62893` — the 860 loop: `for (num185 = 0;
+    /// num185 < 3 + Main.rand.Next(3); num185++)` — the bound re-rolls on
+    /// EVERY condition test, so the terminating draw is consumed too. Per
+    /// gore: the NewGore kicks + `Next(1,10)` + `Next(4)`.
     #[test]
     fn w4_g16_the_860_idle_loop_draws_the_count_then_two_per_gore() {
         let w = air();
@@ -248,12 +249,16 @@ mod tests {
         let mut rng = UnifiedRandom::new(7);
         ai026_860_idle_gores(&p, &mut gore, &mut rng, &w);
         let mut twin = UnifiedRandom::new(7);
-        let count = 3 + twin.next_max(3);
-        for _ in 0..count {
-            let _ = twin.next_range(10, 31);
-            let _ = twin.next_range(-20, 21);
+        let mut count = 0;
+        loop {
+            if count >= 3 + twin.next_max(3) {
+                break;
+            }
+            let _ = twin.next_range(10, 31); // the NewGore Y kick
+            let _ = twin.next_range(-20, 21); // the NewGore X kick
             let _ = twin.next_range(1, 10);
             let _ = twin.next_max(4);
+            count += 1;
         }
         assert_eq!(rng.peek(), twin.peek());
         let active = gore.slots()[..count as usize].iter().filter(|g| g.active).count();

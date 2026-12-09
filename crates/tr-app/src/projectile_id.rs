@@ -1207,13 +1207,17 @@ mod tests {
         for id in 0..PROJECTILE_COUNT {
             assert!(ids.contains(&id), "id {id} missing from the walk");
         }
-        // The 60 alias pair (`ProjectileID.cs`: both spellings carry it).
+        // Id 60 carries only the `short` spelling. `ProjectileID.cs:46` has
+        // `public const int FixedDamageForRockets = 60`, but the name cache
+        // filters on `FieldType == typeof(short)` (`Lang.cs:456-458`, `:516`),
+        // so the `int` alias drops out and `MythrilDrill` (`ProjectileID.cs:674`)
+        // is the only one left.
         let at_60: Vec<&str> = PROJECTILE_ID
             .iter()
             .filter(|&&(i, _)| i == 60)
             .map(|&(_, n)| n)
             .collect();
-        assert_eq!(at_60, vec!["FixedDamageForRockets", "MythrilDrill"]);
+        assert_eq!(at_60, vec!["MythrilDrill"]);
         // The sampled spellings (`Shuriken = 3`, `None = 0`,
         // `ProjectileID.cs:560`/`:554`).
         assert_eq!(projectile_const_name(3), "Shuriken");
