@@ -453,26 +453,29 @@ pub fn offsets_player_headgear_y(row: usize) -> f32 {
 /// team-dye puff gate (`:24270`) compares against `TeamDyeShaderIndex` = 9
 /// (the Party Hair Dye 1984 bind, `ContentSamples.cs:19`).
 pub(crate) fn hair_dye_shader_index(kind: u16) -> i32 {
+    // `DyeInitializer.LoadHairDyes` (`:144-148`): `LoadLegacyHairdyes` binds
+    // 1977..2863 first, then 3259 last, so the 1-based ids run
+    // 1977→1 … 1983→7, 1984→8, 1985→9, 1986→10, 2863→11, 3259→12.
     match kind {
-        3259 => 1,
-        1977 => 2,
-        1978 => 3,
-        1979 => 4,
-        1980 => 5,
-        1981 => 6,
-        1982 => 7,
-        1983 => 8,
-        1984 => 9,
-        1985 => 10,
-        1986 => 11,
-        2863 => 12,
+        1977 => 1,
+        1978 => 2,
+        1979 => 3,
+        1980 => 4,
+        1981 => 5,
+        1982 => 6,
+        1983 => 7,
+        1984 => 8,
+        1985 => 9,
+        1986 => 10,
+        2863 => 11,
+        3259 => 12,
         _ => -1,
     }
 }
 
 /// `ContentSamples.DyeShaderIDs.TeamDyeShaderIndex` (`ContentSamples.cs:19`):
-/// `GameShaders.Hair.GetShaderIdFromItemId(1984)` = 9 (the 9th hair bind).
-pub(crate) const TEAM_DYE_SHADER_INDEX: u8 = 9;
+/// `GameShaders.Hair.GetShaderIdFromItemId(1984)` = 8 (the 8th legacy bind).
+pub(crate) const TEAM_DYE_SHADER_INDEX: u8 = 8;
 
 /// `Player.cs:47371-47378`: the shooting styles' `itemRotation` —
 /// `atan2(aimY * direction, aimX * direction) - fullRotation`. `aim` is the
@@ -1628,6 +1631,11 @@ pub struct Player {
     /// any. The gravestone teammate-death check (`KillMe`'s 36 arm) reads it;
     /// the death path consumes it. `None` for a non-projectile death.
     pub death_source_projectile: Option<u16>,
+    /// `Player.KillMe`'s `hitDirection` (`Player.cs:38807`): the killing blow's
+    /// knockback sign, latched by `hurt_inner` when the hit zeroes the life
+    /// pool and read by `DropTombstone`'s launch (`:39127`). `0` for a
+    /// self/fall death (the C# passes `0` there, e.g. `:25370`), else `±1`.
+    pub death_hit_dir: i32,
     /// `Player.aggro` (`Player.cs:1446`, the int default 0): the stealth
     /// offset the shared NPC target scan subtracts (`NPC.cs:77688`) and
     /// the facing-inheritance gate reads (`:77749`). ResetEffects zeroes
@@ -5107,6 +5115,13 @@ impl Player {
         // applied the 500/200/400 clamps).
         self.max_hp = file.life_max;
         self.hp = file.life.clamp(0, file.life_max);
+        // `:55220-55224` / `:55226-55230`: the read lands on `statLifeMax` /
+        // `statManaMax` - the PERMANENT caps the crystal/fruit gates read -
+        // so the port's `life_max_base` / `mana_max_base` mirrors take the
+        // file values too (the effective `max_hp` / `mana_max` follow so the
+        // loaded state is usable before the first ResetEffects rebase).
+        self.life_max_base = file.life_max;
+        self.mana_max_base = file.mana_max;
         self.mana_max = file.mana_max;
         self.mana = file.mana.clamp(0, file.mana_max);
         // The unlock/seed block (`:55235-55266`).
@@ -5388,6 +5403,7 @@ impl Player {
             immune_alpha: 0,
             spore_sac: false,
             death_source_projectile: None,
+            death_hit_dir: 0,
             // The S1-D-3p stock values (`Player.cs:1446`/`:2994`/`:870`'s
             // field defaults): no stealth, no per-type calm, no tank pet.
             aggro: 0,
@@ -7517,6 +7533,7 @@ impl Player {
         // W4-f30 — the killing-blow source clears on the respawn (the next
         // death latches its own).
         self.death_source_projectile = None;
+        self.death_hit_dir = 0;
         self.fall_start = (self.y / TILE_PX) as i32;
         self.wet = false;
         self.lava_wet = false;
@@ -7810,6 +7827,21 @@ impl Player {
     ) -> bool {
         self.dead_time += 1;
         self.shield = -1;
+        // `Player.cs:16993-17001`: the dead tick keeps only the persistent
+        // buffs (Main.persistentBuff) and wipes every other slot - the frozen
+        // timers never survive the death screen or the revive.
+        for i in 0..crate::buffs::MAX_BUFFS {
+            let buff = self.buffs.buff_type[i];
+            if buff <= 0 || !crate::buffs::is_persistent_buff(buff) {
+                self.buffs.buff_time[i] = 0;
+                self.buffs.buff_type[i] = 0;
+            }
+        }
+        // `Player.cs:17011-17013`: `grappling[0..2] = -1` - the dead player
+        // drops every attached hook (the world-sim drain removes the
+        // projectiles).
+        self.grappling_active = false;
+        self.release_grappling_hooks = true;
         // `Player.cs:17016`: the dead tick zeroes the life pool.
         self.hp = 0;
         // `Player.cs:17017`: the dead tick drops the channel.
@@ -9770,6 +9802,18 @@ impl Player {
                 HurtSource::Projectile(kind) => Some(kind as u16),
                 _ => None,
             };
+            // `Player.KillMe`'s `hitDirection` (`:38807`) for `DropTombstone`'s
+            // launch (`:39127`): the same sign the hurt dust uses (`:38519`).
+            // A self/fall hit (`from_x` == the player centre, e.g. `:25370`)
+            // carries no direction — the C# passes `0`.
+            let cx = self.x + self.width * 0.5;
+            self.death_hit_dir = if from_x < cx {
+                1
+            } else if from_x > cx {
+                -1
+            } else {
+                0
+            };
         }
         // `Player.Hurt`'s immunity window (`Player.cs:38382-38385`):
         // `int num7 = (pvp ? 8 : ((num2 != 1.0) ? (this.longInvince ? 80 : 40)
@@ -9942,7 +9986,8 @@ impl Player {
     /// (`Player.cs:13040-13044`, set by the Extendo Grip 2215 `:15267-15270`,
     /// the Architect's Gizmo Pack 3061 `:15279-15285` and the Ancient
     /// Manipulator-family 5126 `:15286-15294`) and `ApplyEquipFunctional`'s
-    /// held Toolbox 1923 +1/+1 (`:14954-14958`). The chest range close reads
+    /// held Toolbox 1923 +1/+1 (`:14954-14958`; the grant reads the EQUIPPED
+    /// accessory slot, not the held item). The chest range close reads
     /// this through `craft::tile_reach`'s `TileReachLimit = 20` clamp
     /// (`TileReachCheckSettings.cs:24-33`), the same seam the crafting scan
     /// uses (`craft.rs:547-578`).
@@ -9950,7 +9995,7 @@ impl Player {
         let base = if self.far_placement_range { 18.0 } else { 5.0 };
         // `Player.cs:13040-13044` — the Extendo Grip (2215) / Architect's
         // Gizmo Pack (3061) / Ancient Manipulator family (5126) add +3/+2;
-        // the held Toolbox (1923) adds +1/+1 (`:14954-14958`) (F3-7).
+        // the equipped Toolbox (1923) adds +1/+1 (`:14954-14958`) (F3-7).
         let mut r = base;
         if self.equipped[..10]
             .iter()
@@ -9958,7 +10003,7 @@ impl Player {
         {
             r += 3.0;
         }
-        if self.held_item_kind == 1923 {
+        if self.equipped[3..10].contains(&1923) {
             r += 1.0;
         }
         r
@@ -9975,7 +10020,7 @@ impl Player {
         {
             r += 2.0;
         }
-        if self.held_item_kind == 1923 {
+        if self.equipped[3..10].contains(&1923) {
             r += 1.0;
         }
         r
@@ -10201,7 +10246,10 @@ impl Player {
     /// Item28 `-0.9f, 0.08f`). This method keeps the countdown alone — the
     /// zero-crossing cue is the caller's (it needs the audio + RNG borrows).
     pub fn update_snapping_stone(&mut self) {
+        // `:28387-28390`: the cooldown only ticks while it is cooling.
         if self.acc_snapping_stone_cooldown <= 0 {
+            return;
+        }
         self.acc_snapping_stone_cooldown -= 1;
         if self.acc_snapping_stone_cooldown == 0 {
             // `:28394-28408`: the recharge cue + particle burst (the first
@@ -10210,7 +10258,6 @@ impl Player {
             // method keeps the countdown alone (the audio/RNG borrows live
             // at the call site).
         }
-    }
     }
 
     /// `Player.UpdateAdvancedShadows` (`Player.cs:4328-4340`): the count
@@ -14223,6 +14270,13 @@ impl Player {
                 // uses (`release_grappling_hooks`), drained by the world-sim.
                 149 => {
                     self.webbed = true;
+                    // `:11866-11880`: the web pins the body - zero jump
+                    // height / move speed / dash and the knockback latch.
+                    self.jump_height = 0;
+                    self.move_speed = 0.0;
+                    self.dash = 0;
+                    self.dash_type = 0;
+                    self.no_knockback = true;
                     self.release_grappling_hooks = true;
                 }
                 // `:11843-11846` — buff 205 (Ballista Panic): the Ballista's
@@ -14588,10 +14642,12 @@ impl Player {
             self.do_eyebrella_rain_effect(world, allow_rain, rng);
             self.eyebrella_cloud = true;
         }
-        // `Player.cs:25634` — `UpdateSunScorch` right after `UpdateEquips`
-        // (W4-d70 DOC-SWEEP): the vampire seed's exposure probe + the
-        // sun-scorch counter the lens flare / HeatDistortion read.
-        self.update_sun_scorch(world, raining);
+        // `Player.cs:25634` — `UpdateSunScorch` right after `UpdateEquips`.
+        // The live sim runs the canonical `sun_scorch::update_sun_scorch`
+        // seam at the `UpdateEquips` tail (`world_sim/player.rs`) and the
+        // harness path runs it once in `Player::update` (the exposure + counter
+        // pair below); this `update_equips` copy is the duplicate that made
+        // the counter step twice per tick.
         // `UpdateEquips`' whip-accessory tail (`Player.cs:12970-12984`): the
         // Silver Bracer adds `tagEffectDuration += 2f` and `maxTagEffects++`
         // (`minionDamage += 0f` is a no-op), the Mobius Strip adds
@@ -15556,7 +15612,7 @@ impl Player {
         // velocity-only dash pass before the collision step. W4-f3: on a
         // pulley tick the ride calls it itself (`:26491`) — same slot, one
         // call per tick either way.
-        // F1-8 — `:26494` gate: a tongued player does not dash.
+        // `:26494` gate: a tongued player does not dash.
         if !grappling && !pulley_ride && !self.tongued {
             self.dash_movement(world, input, npcs);
         }
@@ -15568,15 +15624,16 @@ impl Player {
         // The five type-31 dust sites queue their snapshots here; the drain
         // replays them after the dash dust. The pulley ride bypasses them
         // (the `:26494` else-if).
-        if !grappling && !self.tongued && !pulley_ride {
+        if !grappling && !self.tongued {
         // W4-g66 gap-fill — `Player.cs:26758-26766`: the wall-cling trio
         // between `DashMovement` and `DoubleJumpVisuals` — the Rat mount
         // climbs, everything else wallslides, then the Magic Carpet glide.
         // The C# block is `grappling[0] == -1 && !tongued` (`:26494`); the
-        // f3 wall batch's tongue gate lands here (the keep-one input).
+        // f3 wall batch's tongue gate lands here (the keep-one input). On a
+        // pulley tick the ride's `else if` owns the arm instead.
         // The type-31 wall dust queues one snapshot; the drain replays it
         // on `UpdatePlayers` (`player_dust::drain_wall_dust`).
-        if !grappling && !self.tongued {
+        if !pulley_ride {
             // `:26753-26756` — the one canonical `jump == 0` cancel; it is
             // inside this `grappling[0] == -1 && !tongued` block, so a
             // tongued player keeps the performing-jump visual.
@@ -15955,8 +16012,9 @@ impl Player {
             }
             // `Player.cs:25225`: the transition's Dig-0 plays on BOTH edges;
             // the 20-dust burst (`:25226-25233`) rides the same edge gate and
-            // drains AFTER the Dig's case-0 draws (the transition drain).
-            self.pending_stoned_sound = Some((self.x.trunc(), self.y.trunc()));
+            // drains AFTER the Dig's case-0 draws (the transition drain owns
+            // the sound; the old separate `pending_stoned_sound` producer
+            // replayed the Dig a second time on the same edge).
             self.pending_stoned_transition = true;
         }
         self.last_stoned = stoned;
@@ -16790,11 +16848,11 @@ impl Player {
         }
 
         // `:36634-36644`: the Moon Lord legs override their own rows after the
-        // body chain — row 5 in the air, row 0 at rest, and row 7 whenever the
+        // body chain — row 1 in the air, row 0 at rest, and row 7 whenever the
         // body row's headgear offset is zero.
         if self.legs_armor == 140 {
             self.leg_frame_counter = 0.0;
-            self.leg_frame = if self.vy != 0.0 { 5 } else { 0 };
+            self.leg_frame = if self.vy != 0.0 { 1 } else { 0 };
             if offsets_player_headgear_y(self.body_frame as usize) == 0.0 {
                 self.leg_frame = 7;
             }
@@ -18043,13 +18101,17 @@ impl Player {
         let left_edge = input.left && !self.left_prev;
         if right_edge {
             if self.dash_time > 0 {
-                // `:21578`: the dash start zeroes the dash-age counter.
+                // `:21578`: the dash start zeroes the dash timer.
+                self.dash_time = 0;
+                // `:21579`: the dash start zeroes the dash-age counter.
                 self.time_since_last_dash_started = 0;
                 return Some((1, true));
             }
             self.dash_time = 15;
         } else if left_edge {
             if self.dash_time < 0 {
+                // `:21593`: the dash start zeroes the dash timer.
+                self.dash_time = 0;
                 // `:21593`: the dash start zeroes the dash-age counter.
                 self.time_since_last_dash_started = 0;
                 return Some((-1, true));
@@ -18065,7 +18127,7 @@ impl Player {
     fn solid_ahead(&self, world: &World, dir: i32) -> bool {
         let cx = self.x + self.width * 0.5;
         let cy = self.y + self.height * 0.5;
-        let tx = ((cx + dir as f32 * (self.width * 0.5 + 2.0)) / TILE_PX) as i32;
+        let tx = ((cx + (dir as f32 * self.width * 0.5 + 2.0)) / TILE_PX) as i32;
         let ty0 = ((cy - self.height * 0.5 + 2.0) / TILE_PX) as i32;
         let ty1 = (cy / TILE_PX) as i32;
         [ty0, ty1].into_iter().any(|ty| {
@@ -23389,25 +23451,6 @@ impl Player {
                         height: self.height,
                         bursts,
                     });
-            }
-            if refilled {
-                self.pending_mana_full_dust = Some(crate::player_dust2::ManaFullDust {
-                    x: self.x,
-                    y: self.y,
-                    width: self.width,
-                    height: self.height,
-                });
-                // W4-d79 — `Player.cs:19550-19560`: the local player's
-                // full-bar `PlaySound(25)` + the 5× dust-45 burst. The
-                // engine returns the flag4-gated trigger (the ManaV2
-                // animation gate already suppressed it mid-swing); the
-                // drain plays the unpositioned chime and rolls the dust
-                // draws on `UpdatePlayers` (the queue convention — the
-                // tick has no `Audio`/`DustPool` borrow). The C# reads
-                // `base.position`/`width`/`height` at THIS point in
-                // `Player.Update` (`:25995`), before the movement tail.
-                self.pending_mana_refill =
-                    Some((self.x, self.y, self.width as i32, self.height as i32));
             }
             }
         // `Player.Update`'s post-UpdateManaRegen tail (`Player.cs:
