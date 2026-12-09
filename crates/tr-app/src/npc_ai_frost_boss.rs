@@ -545,25 +545,29 @@ fn target_closest(npc: &mut Npc, world: &World, player: &Player, ai_style: i32) 
 /// IceQueen (345, aiStyle 60) here. Copies the AI-visible `Npc` fields into
 /// [`FrostBossState`], runs `TargetClosest` where the C# arm calls it
 /// (`:33393` the initial side pick, `:33403` phase 0 per tick, `:33518`
-/// phase 1, `:33622` phase 2, `:33670` the re-pick — all at night; the
+/// phase 1, `:33622` phase 2 — all at night — and `:33670` the re-pick,
+/// which is a sibling `if` and also runs by day when `ai[0] == -1`; the
 /// single session player makes every call resolve to the same box, so one
 /// pre-pass retarget covers them, `TargetClosest` draws no rand), runs the
 /// dispatch ([`frost_boss_ai_step`]) on the caller's `UpdateNPCs` stream,
 /// copies the state back, drains the shot requests into
-/// `wants_hostile_shot(_ai)` and integrates the raw velocity
-/// (`noTileCollide`/`noGravity` from SetDefaults, `:13381-13382` —
-/// `NPC.cs:90495-90498`).
+/// `wants_hostile_shot(_ai)` and runs the `noTileCollide` integration
+/// (`oldPosition`/`oldDirection` stamp, raw position add and the
+/// water-perishable strip — `NPC.cs:90495-90502`).
 ///
 /// The aiStyle-60 day flee draws no `EncourageDespawn` (unlike 57/61) and
 /// the arm has no dust — the stream is the shot/timer draws only.
 pub fn ice_queen_step(npc: &mut Npc, world: &World, player: &Player, rng: &mut UnifiedRandom) {
     let type_id = npc.kind.to_u16();
     let ai_style = npc.kind.ai_style() as i32;
-    // The five `TargetClosest()` sites all run at night (the day flee,
-    // `:33376-33388`, calls none). One pre-pass retarget covers them: the
-    // port has one session player, so every call resolves to the same box
-    // and `TargetClosest` draws no rand (the stream order is exact).
-    if !world.day_time {
+    // The re-pick (`:33667-33679`) is a SIBLING of the phase chain, so it
+    // also runs by day when `ai[0]` is already -1 and calls
+    // `TargetClosest()` (`:33670`). Every other `TargetClosest()` site
+    // (`:33393`, `:33403`, `:33518`, `:33622`) is night-only. One
+    // pre-pass retarget covers them: the port has one session player, so
+    // every call resolves to the same box and `TargetClosest` draws no
+    // rand (the stream order is exact).
+    if !world.day_time || npc.ai[0] == -1.0 {
         target_closest(npc, world, player, ai_style);
     }
     let (w, h) = npc.size();
@@ -615,9 +619,11 @@ pub fn ice_queen_step(npc: &mut Npc, world: &World, player: &Player, rng: &mut U
             });
         }
     }
-    // `NPC.cs:90495-90498` — the noTileCollide integration.
-    npc.x += npc.vx;
-    npc.y += npc.vy;
+    // `NPC.cs:90495-90502` — the noTileCollide integration: the
+    // `oldPosition`/`oldDirection` stamp consumed by the caller's
+    // `switch_tiles` pass, the raw position add, and the
+    // `Collision.WetCollision` water-perishable buff strip.
+    npc.integrate_no_tile_collide(world);
 }
 
 #[cfg(test)]

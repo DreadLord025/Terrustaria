@@ -123,12 +123,14 @@ pub(crate) fn snowing(
                 + (env.scaled_size.y as f64 * 0.1) as i32;
         }
         num4 += env.scaled_position.x as i32;
-        // `:13084-13087` — the open-air tile gate.
+        // `:13084-13087` — the open-air tile gate: `!tile.nactive()`.
+        // `nactive` is `active && !inactive` (`Tile.cs:240-247`), so an
+        // actuated (framed-off) tile is open air here, not a blocker.
         let num6 = num4 / 16;
         let num7 = num5 / 16;
         let open = world
             .tile(num6, num7)
-            .is_some_and(|t| !t.active() && t.wall == 0);
+            .is_some_and(|t| !(t.active() && !t.inactive()) && t.wall == 0);
         if world.in_bounds(num6, num7) && open {
             // `:13088-13108` — the spawn + the post chain.
             let idx = dust.new_dust(

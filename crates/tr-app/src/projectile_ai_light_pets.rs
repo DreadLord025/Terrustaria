@@ -113,10 +113,17 @@ pub(crate) fn light_pet_step(p: &mut Projectile, player: Option<&Player>, rng: &
     }
     // `:24440-24499` — the follow block / the dead-owner kill.
     if pl.dead {
-        // `:24498` — `this.Kill()`.
+        // `:24498` — `this.Kill()`. `Update` does not stop at the kill: it
+        // still runs the free-move `UpdatePosition` step (`:17015` →
+        // `:20445`) and the `AutomaticallyChangesDirection` write
+        // (`:17016-17026`) before its `if (!this.active) return;`
+        // (`:17027`). This branch is the arm's tail, so it owns the last
+        // `position += velocity` (tileCollide=false, dry); the direction
+        // write is the shared post-AI pass.
         p.kill_time_left = p.time_left;
         p.active = false;
         p.time_left = 0;
+        p.pos += p.vel;
         return;
     }
     // `:24442-24446` — num83 = 3f (fairies 6f).

@@ -767,6 +767,13 @@ fn kill_tile_cascading(
     // is app-side (the wiring pool lives there); the record carries it.
     if kind == 419 {
         kill.poke_gates.push((x, y + 1));
+    } else if td::SET_TRUNCATES_WALLS.has(kind) {
+        // `:63913-63916` — `else if (TileID.Sets.TruncatesWalls[tile.type])
+        // SquareWallFrame(i, j);` on Glass 54 / Confetti 328 / SnowFallBlock
+        // 459 / WaterBlock 748. `SquareWallFrame` (`:80198-80209`) is nine
+        // `Framing.WallFrame` calls, i.e. the radius-1 wall pass with the
+        // centre reset roll (`resetFrame: true` default).
+        let _ = crate::framing::reframe_walls_area(world, x, y, 1, true);
     }
     square_tile_frame(world, x, y, no_item, destroy_object, &mut kill, rng, chest_holds_items);
 
@@ -953,15 +960,16 @@ fn mannequin_drop_event(
         .tile(anchor_x, y)
         .map(|t| i32::from(t.frame_y) / 18)
         .unwrap_or(-1);
-    if !(0..=2).contains(&part) {
-        return None;
-    }
     // `:63599-63602` — the C# clears the armour flag off the anchor cell
     // (`Main.tile[num2, j].frameX = num3` where `num3` is the <100 remainder)
-    // so a surviving half cannot hand out the same stored piece again when it
-    // is broken later.
+    // for every `frameX >= 100` read, BEFORE the part test, so a corrupted
+    // part (`num6` outside 0..2) still loses the stored-piece flag and cannot
+    // hand the same piece out again when the half is broken later.
     if let Some(t) = world.tile_mut(anchor_x, y) {
         t.frame_x = (frame_x % 100) as i16;
+    }
+    if !(0..=2).contains(&part) {
+        return None;
     }
     Some(MannequinDropEvent { x, y, slot, part })
 }
@@ -1407,7 +1415,9 @@ fn square_tile_frame(
             }
             // `:84975-84976` — `CheckBamboo`.
             571 => {
-                check_bamboo(world, cx, cy, no_item, destroy_object, kill, rng);
+                check_bamboo(
+                    world, cx, cy, no_item, destroy_object, kill, rng, chest_holds_items,
+                );
                 continue;
             }
             // `:85214-85227` — `CheckSeaOat` (the water/floor gate).
@@ -2570,12 +2580,18 @@ fn check_bamboo(
     destroy_object: &mut bool,
     kill: &mut TileKill,
     rng: &mut UnifiedRandom,
+    chest_holds_items: &dyn Fn(i32, i32) -> bool,
 ) {
     let Some(below) = world.tile(x, y + 1).copied() else {
         return;
     };
     if !below.active() || (below.kind != 60 && below.kind != 571) {
         kill_tree_cell(world, x, y, no_item, destroy_object, kill, rng);
+        // `:58457-58462` — `KillTile(x, y)` already ends in its own
+        // `SquareTileFrame` (`:63919`); vanilla then runs an explicit second
+        // `WorldGen.SquareTileFrame(x, y)` before returning. The extra pass
+        // (and the centre variant-reset roll it consumes) was missing.
+        square_tile_frame(world, x, y, no_item, destroy_object, kill, rng, chest_holds_items);
         return;
     }
     let Some(above) = world.tile(x, y - 1).copied() else {

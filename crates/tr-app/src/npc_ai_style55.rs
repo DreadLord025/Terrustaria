@@ -55,7 +55,7 @@
 //! cloned stream and compare the full state (`UnifiedRandom: PartialEq`).
 
 use crate::npc::Npc;
-use crate::npc_target::{target_closest, TargetCandidate};
+use crate::npc_target::{target_closest, TargetCandidate, NO_TARGET};
 use tr_core::unified_random::UnifiedRandom;
 use tr_core::World;
 
@@ -122,16 +122,18 @@ pub fn ai_055_step(
 }
 
 /// The target slot's candidate. The C# indexes `Main.player[this.target]`
-/// (255 slots always exist); the port's slice holds the session player, so
-/// an unset/stale slot falls back to slot 0 — the same fallback
-/// `SetTargetTrackingValues` applies (`NPC.cs:77731-77734`).
+/// — a fixed 255-slot array that always resolves (`NPC.cs:77731-77734`
+/// clamps a stale/sentinel `<0`/`>=255` target to slot 0). The port's slice
+/// holds the session players, so a slot the slice does not cover (including
+/// an empty slice) falls back to the C# inactive-stock dummy ([`NO_TARGET`]),
+/// the same fallback `SetTargetTrackingValues` uses, instead of indexing.
 fn target_of<'a>(npc: &Npc, players: &'a [TargetCandidate]) -> &'a TargetCandidate {
-    let i = if npc.target >= 0 && (npc.target as usize) < players.len() {
+    let i = if npc.target >= 0 && npc.target < 255 {
         npc.target as usize
     } else {
         0
     };
-    &players[i]
+    players.get(i).unwrap_or(&NO_TARGET)
 }
 
 /// `Entity.Center` (`Entity.cs:50-55`): `position + (float)size / 2f`.

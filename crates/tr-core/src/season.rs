@@ -102,19 +102,64 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
     (y + (m <= 2) as i64, m as u32, d as u32)
 }
 
-/// The runtime wall-clock date (`DateTime.Now`, local time in the C#). The
-/// port reads UTC (`SystemTime`) — the date boundary is the same calendar day
-/// for the season windows (a few hours' offset never crosses a month edge
-/// mid-window). This is the ONLY wall-clock read; every decision above takes
-/// the pinned `(month, day)` so tests never touch it. Returns `(month, day)`;
-/// an unreadable clock falls back to the Unix epoch (1970-01-01, no season).
+/// The runtime wall-clock date — the C# `DateTime.Now` reads (`Main.cs:13120`,
+/// `:13143`), which are LOCAL time. On Windows this asks the OS for the local
+/// calendar date (`GetLocalTime`), so the day the gates compare is the same
+/// local day the C# compares. Other targets have no local-timezone API in
+/// `std` and this crate carries no date dependency, so they fall back to the
+/// UTC stand-in (ANALYSIS "World metadata stand-ins"): there a non-zero offset
+/// moves each DAY-bounded edge (`day >= 15 && month == 12`; Oct 10-Nov 1) by
+/// up to one calendar day — e.g. a UTC+10 host at local 2026-12-15 00:30 reads
+/// 2026-12-14 and has not started Christmas. This is the ONLY wall-clock read;
+/// every decision above takes the pinned `(month, day)` so tests never touch
+/// it. Returns `(month, day)`; an unreadable clock falls back to the Unix
+/// epoch (1970-01-01, no season).
 pub fn now_month_day() -> (u32, u32) {
+    #[cfg(windows)]
+    {
+        if let Some(month_day) = local_month_day() {
+            return month_day;
+        }
+    }
+    utc_month_day()
+}
+
+/// The UTC calendar date from `SystemTime` (Hinnant `civil_from_days`): the
+/// portable fallback for [`now_month_day`] and the conversion the tests pin.
+fn utc_month_day() -> (u32, u32) {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
     let (_, month, day) = civil_from_days(secs / 86_400);
     (month, day)
+}
+
+/// The LOCAL calendar date via Win32 `GetLocalTime` — the `DateTime.Now` the C#
+/// season checks read (`Main.cs:13120`, `:13143`). `None` only if the OS left
+/// the month zeroed, which the call's contract rules out (it has no failure
+/// path); the caller then falls back to UTC.
+#[cfg(windows)]
+fn local_month_day() -> Option<(u32, u32)> {
+    /// `SYSTEMTIME` (`minwinbase.h`): eight consecutive `WORD`s — year, month,
+    /// day-of-week, day, hour, minute, second, millisecond.
+    type SystemTime = [u16; 8];
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        /// `void GetLocalTime(LPSYSTEMTIME lpSystemTime);` — `system` ABI.
+        unsafe fn GetLocalTime(lp_system_time: *mut SystemTime);
+    }
+
+    let mut st: SystemTime = [0; 8];
+    // SAFETY: `st` is a live, mutable buffer of eight `u16`s — the exact
+    // `SYSTEMTIME` layout `GetLocalTime` writes — and the call keeps no
+    // pointer, so the borrow ends when it returns.
+    unsafe { GetLocalTime(&mut st) };
+    if st[1] == 0 {
+        return None;
+    }
+    Some((u32::from(st[1]), u32::from(st[3])))
 }
 
 #[cfg(test)]

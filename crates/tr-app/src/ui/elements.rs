@@ -187,14 +187,18 @@ impl GroupOptionButtonState {
     }
 
     /// The selected rim's inset rect (`GroupOptionButton.cs:236`):
-    /// `X/Y + InnerHighlightRim`, `Width/Height - InnerHighlightRim * 2`.
+    /// `(int)X/Y + InnerHighlightRim`, `(int)Width/Height - InnerHighlightRim * 2`.
+    /// The C# casts every `CalculatedStyle` component to `int` before the int
+    /// rim (a `int` field, `:32`) is added, so the inset truncates the dims
+    /// toward zero rather than keeping the fractional parts.
     pub fn highlight_rect(&self, dims: [f32; 4]) -> [f32; 4] {
-        let rim = self.inner_highlight_rim;
+        // `(int)dimensions.Width` etc. — C# `(int)` truncates toward zero.
+        let rim = self.inner_highlight_rim.trunc();
         [
-            dims[0] + rim,
-            dims[1] + rim,
-            dims[2] - rim * 2.0,
-            dims[3] - rim * 2.0,
+            dims[0].trunc() + rim,
+            dims[1].trunc() + rim,
+            dims[2].trunc() - rim * 2.0,
+            dims[3].trunc() - rim * 2.0,
         ]
     }
 

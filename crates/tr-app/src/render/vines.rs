@@ -257,20 +257,20 @@ pub(crate) fn draw_vines(
                 continue; // `IsVisible` (`:9121`) — the walk still advances.
             }
             // `Lighting.GetColor(x, i)` (`:9081`) — the strip applies NO
-            // `GetFinalLight` actuation ghost; fullbright → White
-            // (`:9084-9087`).
-            let l = if seg.fullbright {
-                [1.0; 3]
-            } else {
-                light.get(seg.x, seg.y)
-            };
-            let tint = style.shade(l, seg.x, seg.y, anim_time);
+            // `GetFinalLight` actuation ghost. `style.shade` is that colour
+            // (engine transform + `GlobalBrightness`); fullbright overrides
+            // the DRAW tint to White (`:9084-9087`), while the 638 glow below
+            // keeps the un-overridden colour (`GetTileDrawData` calls its own
+            // `Lighting.GetColor`, `:4539`, before the override).
+            let lit = style.shade(light.get(seg.x, seg.y), seg.x, seg.y, anim_time);
+            let tint = if seg.fullbright { [1.0; 3] } else { lit };
             let w = seg.dd.width as f32;
             let h = (seg.dd.height - seg.half as u16) as f32;
             // `origin = (tileWidth / 2, halfBrickHeight - tileTop)`
-            // (`:9124`); XNA places the origin AT `position`, so the
-            // unrotated top-left is `anchor - origin`.
-            let origin = [w * 0.5, (seg.half - seg.dd.top) as f32];
+            // (`:9124`); `tileWidth / 2` is INTEGER division, and XNA places
+            // the origin AT `position`, so the unrotated top-left is
+            // `anchor - origin`.
+            let origin = [(seg.dd.width / 2) as f32, (seg.half - seg.dd.top) as f32];
             let pos = [seg.anchor[0] - origin[0], seg.anchor[1] - origin[1]];
             let fx = seg.dd.frame_x_override.unwrap_or(seg.frame_x) + seg.dd.add_fr_x;
             let fy = seg.dd.frame_y_override.unwrap_or(seg.frame_y) + seg.dd.add_fr_y;
@@ -293,10 +293,18 @@ pub(crate) fn draw_vines(
                 if let Some(glow) =
                     lookups.glow_uv("Glow_327", fx as i32, fy as i32, w as u32, h as u32)
                 {
+                    // `glowColor = Color.Lerp(Color.White, color, 0.75f)`
+                    // (`:6080-6084`): XNA's per-channel BYTE lerp, truncating
+                    // on the write. `color` is the shaded cell colour, NOT the
+                    // fullbright White the sprite draw uses.
+                    let lerp_white = |v: f32| {
+                        let c = (v.clamp(0.0, 1.0) * 255.0) as u8;
+                        ((255.0f32 + (c as f32 - 255.0) * 0.75) as u8) as f32 / 255.0
+                    };
                     let gc = [
-                        1.0 + (tint[0] - 1.0) * 0.75,
-                        1.0 + (tint[1] - 1.0) * 0.75,
-                        1.0 + (tint[2] - 1.0) * 0.75,
+                        lerp_white(lit[0]),
+                        lerp_white(lit[1]),
+                        lerp_white(lit[2]),
                         1.0,
                     ];
                     r.push_sprite_origin_rot(
@@ -578,9 +586,13 @@ pub(crate) fn draw_reverse_vines(
             let w = seg.dd.width as f32;
             let h = (seg.dd.height - seg.half as u16) as f32;
             // `origin = (tileWidth / 2, halfBrickHeight - tileTop +
-            // tileHeight)` (`:9188`) — the rising strip pivots at the
-            // sprite's BOTTOM-centre (+ tileHeight), not the top.
-            let origin = [w * 0.5, (seg.half - seg.dd.top) as f32 + h];
+            // tileHeight)` (`:9188`) — `tileWidth / 2` is INTEGER division,
+            // and the pivot adds the FULL `tileHeight` (not the source
+            // `tileHeight - halfBrickHeight` the rect uses).
+            let origin = [
+                (seg.dd.width / 2) as f32,
+                (seg.half - seg.dd.top) as f32 + seg.dd.height as f32,
+            ];
             let pos = [seg.anchor[0] - origin[0], seg.anchor[1] - origin[1]];
             r.push_sprite_origin_rot_paint(
                 pos,

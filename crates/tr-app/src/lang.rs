@@ -1081,23 +1081,33 @@ pub fn random_from_category(category: &str, index: usize) -> String {
         .value_with(&|name| m.substitution(name))
 }
 
-/// `Language.FindAll(Lang.CreateDialogFilter(prefix))` over a key PREFIX that
-/// is not a whole JSON category (`Lang.cs:422-425`'s `key.StartsWith(prefix)`).
-/// The grouped-key table only carries the top-level categories, so the
-/// sub-category prefixes (`DyeTraderSpecialText.HasPlant`,
+/// `Language.FindAll(Lang.CreateDialogFilter(prefix, checkConditions))` over a
+/// key PREFIX that is not a whole JSON category (`Lang.cs:422-425`'s
+/// `key.StartsWith(prefix)`). The grouped-key table only carries the top-level
+/// categories, so the sub-category prefixes (`DyeTraderSpecialText.HasPlant`,
 /// `AnglerSpecialText.BloodMoonFishing`) resolve through the flat text table
 /// instead. The C# `FindAll` walks `_localizedTexts` in insertion (= JSON
 /// file) order (`LanguageManager.cs:392-411`); `LanguageManager::find_all`
 /// already preserves that order via `text_order`, so no sort here.
 ///
+/// `check_conditions` is the C# filter's optional parameter: its default
+/// `true` also requires `text.ConditionsMet` (`Lang.cs:424`), so a conditional
+/// row whose `{?Name}` gate fails never joins the pool. Only
+/// `RandomWorldName_Composition.` passes `false` (`UIWorldCreation.cs:1006`);
+/// the composition `{Adjective}`/`{Location}`/`{Noun}` placeholders are
+/// formatting substitutions, not dialog conditions.
+///
 /// A10-5/LOC-1: the old `keys.sort()` reordered the pool and made every
 /// `RandomWorldName_*` pick index a different row than vanilla.
-pub fn dialog_prefix_keys(prefix: &str) -> Vec<String> {
+pub fn dialog_prefix_keys(prefix: &str, check_conditions: bool) -> Vec<String> {
     let m = manager().lock().unwrap();
-    m.find_all(|k, _| k.starts_with(prefix))
-        .into_iter()
-        .map(|t| t.key().to_string())
-        .collect()
+    m.find_all(|k, t| {
+        k.starts_with(prefix)
+            && (!check_conditions || t.conditions_met(&|name| m.substitution(name)))
+    })
+    .into_iter()
+    .map(|t| t.key().to_string())
+    .collect()
 }
 
 /// The matching-row count of `Lang.CreateDialogFilter(prefix)`

@@ -323,13 +323,15 @@ pub(crate) fn cast_light_open_stop_scale(
 }
 
 /// `DelegateMethods.SpreadLightOpen_StopForSolids`
-/// (`DelegateMethods.cs:801-816`): the radius-gated spread. NOTE the C#
-/// quirks kept verbatim — there is NO bounds check, and the condition at
+/// (`DelegateMethods.cs:801-816`): the radius-gated spread. The condition at
 /// `:808` is `tile == null || tile.active() || tile.inActive() ||
-/// tileSolidTop || !tileSolid`: it lights a NULL tile or a SOLID/actuated/
-/// solid-top/non-solid tile (the `active()` term is POSITIVE, unlike the
-/// `!active()` open-test the other casts use). Returns false past the
-/// radius or on an inactive plain-open tile.
+/// tileSolidTop || !tileSolid`: it lights a SOLID/actuated/solid-top/non-solid
+/// tile (the `active()` term is POSITIVE, unlike the `!active()` open-test the
+/// other casts use). The C# has no bounds check — `Main.tile` is a raw
+/// `Tile[,]` (`Main.cs:1613`), so an off-array coord throws
+/// `IndexOutOfRangeException` rather than reading a null tile; the port
+/// rejects it instead (the same stand-in as the other casts). Returns false
+/// past the radius, out of bounds, or on an inactive plain-open tile.
 pub(crate) fn spread_light_open_stop(
     world: &tr_core::World,
     x: i32,
@@ -340,15 +342,19 @@ pub(crate) fn spread_light_open_stop(
     if Vec2::new(x as f32, y as f32).distance(env.origin) > env.range {
         return false; // `:803-806`
     }
-    let lit = match world.tile(x, y) {
-        None => true, // `tile == null`
-        Some(t) => {
-            t.active()
-                || t.inactive()
-                || tr_core::tiledata::TILE_SOLID_TOP.has(t.kind)
-                || !tr_core::tiledata::TILE_SOLID.has(t.kind)
-        }
+    if x < 0 || x >= world.width || y < 0 || y >= world.height {
+        // `:808` has no bounds check; `Main.tile[x, y]` (`Main.cs:1613`)
+        // throws off the edge — the port refuses instead. (The port has no
+        // in-bounds null tiles, so the C# `tile == null` term is vacuous.)
+        return false;
+    }
+    let Some(t) = world.tile(x, y) else {
+        return false; // unreachable in bounds
     };
+    let lit = t.active()
+        || t.inactive()
+        || tr_core::tiledata::TILE_SOLID_TOP.has(t.kind)
+        || !tr_core::tiledata::TILE_SOLID.has(t.kind);
     if lit {
         out.push((x, y, env.rgb)); // `:812`
         return true;
