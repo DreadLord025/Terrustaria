@@ -329,11 +329,12 @@ pub fn update_map_lighting_with_scene(
 }
 
 /// `WorldMap.UpdateType` (`WorldMap.cs:65-93`): the queued tile re-derives
-/// its type from the current world state, keeping its light. The
-/// `Main.sectionManager.TileLoaded(x, y)` gate (`:80`) passes in the port —
-/// the whole world is loaded single-player (the section manager is the MP
-/// section tracker).
-pub fn update_type(world: &World, map: &mut [MapTile], x: i32, y: i32) -> bool {
+/// its type from the current world state, keeping its light. `tile_loaded`
+/// is the C#'s `Main.sectionManager.TileLoaded(x, y)` gate (`:81-84`); the
+/// caller supplies the section grid's answer (the app's
+/// `map_sections::MapSections`), so an unloaded section consumes the queued
+/// flag without re-deriving, exactly like the C#.
+pub fn update_type(world: &World, map: &mut [MapTile], x: i32, y: i32, tile_loaded: bool) -> bool {
     if !world.in_bounds(x, y) {
         return false;
     }
@@ -350,11 +351,14 @@ pub fn update_type(world: &World, map: &mut [MapTile], x: i32, y: i32) -> bool {
     if map_tile.light == 0 {
         return false; // :76-79
     }
-    // `:81-83`: `backgroundOverride = IsBackground(mapTile.Type) ? Type : 0`.
+    if !tile_loaded {
+        return false; // :81-84
+    }
+    // `:85`: `backgroundOverride = IsBackground(mapTile.Type) ? Type : 0`.
     let bg = if is_background(map_tile.ty) { map_tile.ty } else { 0 };
     let new = create_map_tile(world, map, x, y, map_tile.light, bg);
     if new.equals_all(&map_tile) {
-        return false; // :84-87
+        return false; // :86-89
     }
     map[idx] = new;
     true
