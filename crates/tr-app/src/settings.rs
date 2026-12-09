@@ -1755,25 +1755,47 @@ mod tests {
                 "the writer persists the key: {json}"
             );
         }
-        // Garbage coerces to false, exactly like the port's other fifteen
-        // boolean arms (`boolean` in `parse`): the whole value token — quotes
-        // included — must equal "true". Vanilla's `Preferences.Get` would
-        // instead keep the field default, its `try`/`catch` swallowing the
-        // `Convert.ChangeType` failure
-        // (`Terraria/IO/Preferences.cs:176-190`); that coercion is port-wide
-        // and pre-existing, so this key follows its siblings rather than
-        // standing alone — Phase 2 owns the boolean-arm semantics.
-        for bad in ["\"maybe\"", "7", "null", "\"True\"", "TRUE!"] {
-            let text = format!("{{\n \"CraftFromNearbyChests\": {bad}\n}}");
+        // `Preferences.Get` (`Terraria/IO/Preferences.cs:165-199`): a JSON
+        // `true`/`false` is itself, a number is `!= 0` (`Convert.ToBoolean`),
+        // and a token `Convert.ChangeType` rejects (`null`, `"maybe"`) keeps
+        // `currentValue` — the `catch` arm returns the `ref` default. The
+        // field defaults true (`Player.cs:406`), so a dirty file leaves it on.
+        // (The wave6 c1124 port replaced the old port-wide "anything but
+        // `true` is false" coercion with this `pref_bool` arm.)
+        for (token, expected) in [
+            ("true", true),
+            ("false", false),
+            ("\"True\"", true),
+            ("\"true\"", true),
+            ("\"False\"", false),
+            ("\"false\"", false),
+            ("1", true),
+            ("0", false),
+            // `Convert.ToBoolean("1")` throws; the quoted token keeps the field.
+            ("\"1\"", true),
+            ("\"maybe\"", true),
+            ("7", true),
+            ("null", true),
+            ("TRUE!", true),
+        ] {
+            let text = format!("{{\n \"CraftFromNearbyChests\": {token}\n}}");
             let s = Settings::parse(&text);
-            assert!(!s.craft_from_nearby_chests, "{bad} coerces to false");
+            assert_eq!(
+                s.craft_from_nearby_chests, expected,
+                "{token} follows Preferences.Get<bool>"
+            );
         }
-        // The comparison is case-insensitive; only the bare literal counts.
-        for good in ["true", "True", "TRUE"] {
-            let text = format!("{{\n \"CraftFromNearbyChests\": {good}\n}}");
-            let s = Settings::parse(&text);
-            assert!(s.craft_from_nearby_chests, "{good} is truthy");
-        }
+        // A rejected token keeps the value an earlier line set, not a constant:
+        // `configuration.Get(name, ref Player.Settings.CraftFromNearbyChests)`
+        // passes the field itself as the default (`Main.cs:4550`).
+        let s = Settings::parse(
+            "{\n \"CraftFromNearbyChests\": false,\n \
+             \"CraftFromNearbyChests\": \"maybe\"\n}",
+        );
+        assert!(
+            !s.craft_from_nearby_chests,
+            "the failed convert keeps the earlier false"
+        );
         // A key absent from the file leaves the default alone.
         assert!(
             Settings::parse("{}").craft_from_nearby_chests,
@@ -1784,18 +1806,25 @@ mod tests {
     #[test]
     fn parallax_scroll_reads_the_vanilla_key() {
         // `Main.SaveSettings` writes "BackgroundParallax" (`Main.cs:4134`) and
-        // `LoadSettings` reads it back (`:4407`), so a vanilla config.json
-        // round-trips. The `.min(100)` only clamps 101..=255 (values the u8
-        // can still parse); anything >= 256 fails the parse and falls back to
-        // the default untouched.
+        // `LoadSettings` reads it back with `configuration.Get(..., ref
+        // Main.bgScroll)` (`:4407`) after seeding it from the legacy float
+        // (`:4405-4406`). That `Get` does not clamp: the slider only writes
+        // 0..=100 (`:51642`), but a hand-edited 101..=255 survives as stored.
+        // (The wave6 c1124 pass removed the port's old non-C# `.min(100)`.)
         let s = Settings::parse("{\n \"BackgroundParallax\": 50\n}");
         assert_eq!(s.parallax_scroll, 50);
         let s = Settings::parse("{\n \"BackgroundParallax\": 200\n}");
-        assert_eq!(s.parallax_scroll, 100, "101..=255 clamp to the slider max");
+        assert_eq!(s.parallax_scroll, 200, "no C# clamp on the persisted int");
+        // The port stores the value in a u8, so a 256+ token fails the parse
+        // and keeps the default 60 (the C# int field would keep 500).
         let s = Settings::parse("{\n \"BackgroundParallax\": 500\n}");
         assert_eq!(s.parallax_scroll, 60, "u8 parse fails, the default stays");
         let s = Settings::parse("{\n \"BackgroundParallax\": 90\n}");
         assert_eq!(s.parallax_scroll, 90);
+        // The pre-1.3 float still seeds the same field when the key is absent:
+        // `Main.bgScroll = (int)((1f - caveParallax) * 500f)` (`:4406`).
+        let s = Settings::parse("{\n \"Parallax\": 0.5\n}");
+        assert_eq!(s.parallax_scroll, 250, "legacy float seeds bgScroll");
     }
 
     #[test]
@@ -1852,14 +1881,21 @@ mod tests {
         assert_eq!(s.portrait_preference, 3);
         assert!(!s.boss_bar_text);
         assert!(!s.flashy_effects_interface);
-        // The portrait byte clamps to the four enum values
-        // (`DialoguePortraitDrawOption`, `Main.cs:186-189`).
+        // `configuration.Get("PortraitPreference", ref
+        // Main.DialoguePortraitPreference)` (`Main.cs:4551`) reads the int
+        // unchecked; the draw's switch `_` arm renders values above 3 as
+        // Detailed (`IngameOptions.cs:808-814`), so 4..=255 must be kept.
+        // (The wave6 c1124 pass removed the port's old non-C# `.min(3)`.)
         let s = Settings::parse("{\n \"PortraitPreference\": 9\n}");
-        assert_eq!(s.portrait_preference, 3);
+        assert_eq!(s.portrait_preference, 9);
+        // `PlayerResourceSetsManager.Configuration_OnLoad` defaults a missing
+        // key to "New" (`:28`); `SetActive` resolves an unknown name to the
+        // first registered set (`:59-63`) — "New" is inserted first (`:42`) —
+        // and `SetActiveFrame` stores that resolved key (`:67-71`).
         let s = Settings::parse("{\n \"PlayerResourcesSet\": \"Nope\"\n}");
         assert_eq!(
-            s.resource_sets, "Nope",
-            "the raw key is kept; the label normalizes on use"
+            s.resource_sets, "New",
+            "an unknown set resolves to the first registered set"
         );
     }
 
@@ -1974,17 +2010,22 @@ mod tests {
 
     #[test]
     fn tr_zoom_clamp_stays_in_vanilla_range_s1_b_5() {
-        // S1-B-5 / Main.cs:16801-16815: GameZoomTarget clamps to 1.0..2.0 and
-        // TR_ZOOM must not widen it.
+        // S1-B-5 / Main.cs:16801-16815: the view-zoom keys clamp
+        // GameZoomTarget to 1.0..2.0, and the draw matrix clamps it again
+        // (`:61999`). The persisted value itself is **not** clamped on load:
+        // `Main.GameZoomTarget = configuration.Get("Zoom", 1f)` (`:4483`)
+        // assigns the plain static float, so a hand-edited 9.0/0.1 is stored
+        // raw and only clamped at those use sites. (The wave6 c1124 pass
+        // removed the port's old non-C# `.clamp(1.0, 2.0)` on the read.)
         assert_eq!(0.25f32.clamp(1.0, 2.0), 1.0);
         assert_eq!(8.0f32.clamp(1.0, 2.0), 2.0);
         assert_eq!(1.0f32.clamp(1.0, 2.0), 1.0);
         assert_eq!(2.0f32.clamp(1.0, 2.0), 2.0);
         assert_eq!(1.5f32.clamp(1.0, 2.0), 1.5);
         let s = Settings::parse("{\n  \"Zoom\": 9.0\n}\n");
-        assert_eq!(s.zoom, 2.0, "persisted zoom must clamp to vanilla range");
+        assert_eq!(s.zoom, 9.0, "LoadSettings stores the persisted zoom raw");
         let s = Settings::parse("{\n  \"Zoom\": 0.1\n}\n");
-        assert_eq!(s.zoom, 1.0, "persisted zoom must clamp to vanilla range");
+        assert_eq!(s.zoom, 0.1, "LoadSettings stores the persisted zoom raw");
     }
 
     #[test]
@@ -2267,17 +2308,23 @@ mod tests {
 
     #[test]
     fn renamed_keys_keep_the_port_clamps_and_coercions() {
-        // Boundary/dirty data on the renamed arms — the semantics are the
-        // port's own (documented, not a vanilla `Get`), and they must survive
-        // the rename unchanged for both spellings.
+        // Boundary/dirty data on the renamed arms. The wave6 c1124 pass removed
+        // the port's own clamps that the C# does not have (B4): `GraphicsQuality`
+        // (`Main.cs:4371`), `InvasionBarMode` (`:4332`) and `PortraitPreference`
+        // (`:4551`) all go through `Preferences.Get(name, ref field)` unchanged.
+        // The booleans now follow `Preferences.Get<bool>`
+        // (`Terraria/IO/Preferences.cs:165-199`), not the old port-wide
+        // "anything but `true` is false" coercion. Both spellings must agree.
+        // (The test's historical name predates those removals.)
         for key in ["GraphicsQuality", "Quality"] {
             assert_eq!(
                 Settings::parse(&format!("{{\n \"{key}\": 9\n}}")).quality,
-                3
+                9,
+                "{key}: Main.qaStyle reads the stored int unchecked"
             );
             assert_eq!(
                 Settings::parse(&format!("{{\n \"{key}\": 255\n}}")).quality,
-                3
+                255
             );
             assert_eq!(
                 Settings::parse(&format!("{{\n \"{key}\": \"x\"\n}}")).quality,
@@ -2288,7 +2335,8 @@ mod tests {
         for key in ["InvasionBarMode", "InvasionProgressMode"] {
             assert_eq!(
                 Settings::parse(&format!("{{\n \"{key}\": 3\n}}")).event_progress,
-                2
+                3,
+                "{key}: Main.invasionProgressMode reads the stored int unchecked"
             );
             assert_eq!(
                 Settings::parse(&format!("{{\n \"{key}\": \"x\"\n}}")).event_progress,
@@ -2296,6 +2344,11 @@ mod tests {
                 "the default (On) survives"
             );
         }
+        assert_eq!(
+            Settings::parse("{\n \"PortraitPreference\": 9\n}").portrait_preference,
+            9,
+            "Main.DialoguePortraitPreference reads the stored int unchecked"
+        );
         for key in ["VolumeMusic", "MusicVolume"] {
             // Garbage falls back to the previous/default value, as before.
             assert_eq!(
@@ -2307,12 +2360,30 @@ mod tests {
                 0.0
             );
         }
-        // The boolean arms coerce any non-"true" token to false (the port-wide,
-        // pre-existing semantics this phase deliberately does not change).
-        for bad in ["\"True\"", "1", "null", "TRUE!"] {
-            let text = format!("{{\n \"GoreVisualsAllowed\": {bad}\n}}");
-            assert!(!Settings::parse(&text).blood, "{bad} coerces to false");
+        // `Preferences.Get<bool>`: `"True"`/`"False"` convert case-insensitively,
+        // a number is `!= 0`, and a token `Convert.ChangeType` rejects keeps
+        // the current field value (the `catch` arm returns the `ref` default).
+        for (key, token, expected) in [
+            ("GoreVisualsAllowed", "\"True\"", true),
+            ("BloodAndGore", "\"true\"", true),
+            ("GoreVisualsAllowed", "\"False\"", false),
+            ("BloodAndGore", "1", true),
+            ("GoreVisualsAllowed", "0", false),
+            ("BloodAndGore", "null", true),
+            ("GoreVisualsAllowed", "TRUE!", true),
+        ] {
+            let text = format!("{{\n \"{key}\": {token}\n}}");
+            assert_eq!(
+                Settings::parse(&text).blood,
+                expected,
+                "{key}={token} follows Preferences.Get<bool>"
+            );
         }
+        // The rejected token keeps the value an earlier line set — `Get(name,
+        // ref currentValue)` passes the field itself as the default.
+        let text = "{\n \"GoreVisualsAllowed\": false,\n \
+                    \"GoreVisualsAllowed\": \"TRUE!\"\n}";
+        assert!(!Settings::parse(text).blood, "the failed convert keeps false");
         // A key absent from the file keeps the default.
         assert!(Settings::parse("{}").blood);
         assert!(Settings::parse("{}").pickup_text);
