@@ -44,15 +44,19 @@
 //! Deliberate skips (recorded in ANALYSIS "aiStyle-1 per-type arms, slice B"):
 //! - The `Main.rand` draws that feed DUST only — the pool's aiStyle-1 arms
 //!   keep zero RNG for those (the precedent `ai_style1_rider`,
-//!   projectile.rs:5109-5127). Every skipped draw is cited at its point.
-//!   S1-E-21h d76 THREADS `rng` for the ONE state-bearing cue pick: the
-//!   Phantasmal Bolt 462's `Next(2)` Item124/125 choice (`:55272`), which
-//!   selects the played cue (the golf-strike precedent). Its `Next(5, 10)`
-//!   dust-count draw stays skipped with the dust.
+//!   projectile.rs:5109-5127), with one exception: the 686 Betsy's two
+//!   dust-gate rolls (`Next(4)` / `Next(3)`, `:56519` / `:56525`) are
+//!   consumed every tick so the UpdateProjectiles stream stays aligned
+//!   (the dust-55 bodies themselves stay skipped). Every skipped draw is
+//!   cited at its point. S1-E-21h d76 THREADS `rng` for the ONE state-bearing
+//!   cue pick: the Phantasmal Bolt 462's `Next(2)` Item124/125 choice
+//!   (`:55272`), which selects the played cue (the golf-strike precedent).
+//!   Its `Next(5, 10)` dust-count draw stays skipped with the dust.
 //! - Dust, light (`Lighting.AddLight`/`PlotTileLine`) and `netUpdate` — no
 //!   such layers in the pool. SOUND now rides the `wants_sound` seam
 //!   (S1-E-21h d76): the 601 portal pair, the 259/438/462/389/980 latch
-//!   chain, the 270 skull, the 581 vortex dart and the 686 Betsy Item20.
+//!   chain, the 270 skull and the 581 vortex dart (686's
+//!   `DD2_BetsyFireballShot` rides `wants_tracked`, W4-d80).
 //! - The Harpy-charm tail (`:57769-57793`, `AI_001_Features`) is NOT called
 //!   from this module: the ported feature exists
 //!   (`projectile_harpy_charm::charm_tail`, slice A calls it), but [`step`]
@@ -457,19 +461,18 @@ pub(crate) fn step(
         let (cx, cy) = (p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
         p.wants_sound = Some((2, 17, cx, cy, 0.0, 1.0));
     }
-    // `:56504-56555` — Betsy's fireball (686): the localAI[0] one-shot —
-    // when `ai[1] != 2f` the Item20 cue plays (`:56540`, S1-E-21h d76) and
-    // the `DD2_BetsyFireballShot` tracked one-shot rides `wants_tracked`
-    // (`:56541`, W4-d80), then the alpha fade 25 from ai[0] >= 2 (BEFORE
-    // this tick's gravity — the counter already rode above), the two dust
-    // rolls (`Main.rand.Next(4)` / `Next(3)` + the oldPos[9] gate,
-    // `:56519-56531`, SKIPPED).
+    // `:56504-56531` — Betsy's fireball (686): the localAI[0] one-shot
+    // plays ONLY the `DD2_BetsyFireballShot` tracked cue (`:56509`,
+    // W4-d80). The `if (ai[1] != 2f) { Item20 ... }` block belongs to
+    // type 1097 (`:56538-56541`), not 686 — do not emit Item20 here.
+    // Then the alpha fade 25 from ai[0] >= 2 (BEFORE this tick's gravity —
+    // the counter already rode above) and the two dust-gate rolls
+    // (`Main.rand.Next(4)` / `Next(3)` + the oldPos[9] gate,
+    // `:56519-56531`): the dust-55 bodies stay skipped, but both gate
+    // draws are consumed every tick so the UpdateProjectiles stream matches.
     if p.kind == BETSY_FIREBALL {
         if p.local_ai[0] == 0.0 {
             p.local_ai[0] = 1.0;
-            if p.ai[1] != 2.0 {
-                p.wants_sound = Some((2, 20, p.pos.x, p.pos.y, 0.0, 1.0)); // :56540
-            }
             p.wants_tracked = Some(crate::projectile::ProjTrackedCue::OneShot("DD2_BetsyFireballShot"));
         }
         if p.ai[0] >= 2.0 {
@@ -478,6 +481,10 @@ pub(crate) fn step(
                 p.alpha = 0;
             }
         }
+        // `:56519` / `:56525` — both gates roll unconditionally each tick
+        // (`Next(3)` precedes the `oldPos[9] != Vector2.Zero` test).
+        let _ = rng.next_range(0, 4);
+        let _ = rng.next_range(0, 3);
     }
     // `:56657-56698` — the skull pair (270/837); the slice-B member is
     // 270: the forced alpha = 0 (`:56659-56662`), the fade/clamp (a no-op

@@ -79,7 +79,7 @@
 
 use crate::npc::Npc;
 use crate::npc_ai_style37::rotated_by;
-use crate::npc_target::{target_closest, TargetCandidate};
+use crate::npc_target::{target_closest, TargetCandidate, NO_TARGET};
 use glam::Vec2;
 use tr_core::gore::GorePool;
 use tr_core::tiledata::TILE_SOLID;
@@ -192,12 +192,17 @@ fn next_vector2_circular(rng: &mut UnifiedRandom, half_w: f32, half_h: f32) -> V
 
 /// The target slot's candidate — the style16 `target_of` fallback.
 fn target_of<'a>(npc: &Npc, players: &'a [TargetCandidate]) -> &'a TargetCandidate {
+    // `Main.player[this.target]` (`NPC.cs:43775`) indexes the fixed 256-slot
+    // C# array, so the read can never miss; the port's slot-indexed slice may
+    // be shorter (or empty in a test / front-end tick), so a stale slot
+    // falls back to 0 and a missing slot to the inactive C# dummy
+    // (`npc_target::NO_TARGET`) instead of panicking.
     let i = if npc.target >= 0 && (npc.target as usize) < players.len() {
         npc.target as usize
     } else {
         0
     };
-    &players[i]
+    players.get(i).unwrap_or(&NO_TARGET)
 }
 
 /// The HitEffect type-686 arm (`NPC.cs:81752-81781`) — the `life <= 0`

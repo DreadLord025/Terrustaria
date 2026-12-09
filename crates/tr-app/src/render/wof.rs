@@ -323,11 +323,17 @@ fn draw_wof_body(
     };
     // `:38402` — num = Height() / 3 (the 140-px row).
     let row_h = (body.h as i32 / 3) as f32;
-    // `:38403-38405` — the band top; the bottom is the SCREEN bottom
-    // (`screenPosition.Y + screenHeight` — the port's view rect).
+    // `:38403-38405` — the band top; the bottom is `screenPosition.Y +
+    // screenHeight` (`:38405`). Both use the UNZOOMED screen extent: the C#
+    // `Camera.UnscaledSize` is `(Main.screenWidth, Main.screenHeight)`
+    // (`Camera.cs:10`) and `screenPosition` is `Center - UnscaledSize/2`
+    // (`PlayerFocusedScreenPosition`, `:62568-62569`), so the world bottom is
+    // `camera.y + screen.y * 0.5` — the zoom matrix only scales the drawn
+    // range, it does not move `screenPosition`. Same for the row alignment's
+    // screen top (`:38406`).
     let top = ctx.world.wof_draw_top as f32;
-    let view_bottom = camera.y + screen.y * 0.5 / zoom;
-    let view_top = camera.y - screen.y * 0.5 / zoom;
+    let view_bottom = camera.y + screen.y * 0.5;
+    let view_top = camera.y - screen.y * 0.5;
     // `:38406-38415` — the row alignment (the pure helper below).
     let Some(mut top) = body_row_start(top, view_top, row_h) else {
         return 0; // num4 > 12: the body is off-screen below
@@ -392,9 +398,9 @@ fn body_row_start(top: f32, view_top: f32, row_h: f32) -> Option<f32> {
 }
 
 /// `Main.wofDrawFrameIndex`'s tick (`Main.cs:38427-38430`): advance unless
-/// paused, wrap at 18. The caller runs it once per frame BEFORE the pass
-/// (the C# increments inside the body draw; the port's counter lives in
-/// `DrawScratch` and feeds the key, so it advances ahead of the draw).
+/// paused, wrap at 18. `DrawScratch` runs it once per frame AFTER the pass
+/// (R-32), so the body reads the PRE-increment index exactly like the C#
+/// (which computes `num7` then `++`); the counter also feeds the key.
 pub(crate) fn tick_wof_frame_index(index: &mut i32, game_paused: bool) {
     if !game_paused {
         *index += 1;

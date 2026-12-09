@@ -46,9 +46,19 @@ pub struct ChestCtx {
     /// probe (`WorldGen.cs:35774`) reads wall **187 or 216** (the hardened
     /// sand and the sandstone shells), not 216 alone.
     pub desert: bool,
+    /// `GenVars.desertHiveHigh`/`desertHiveLow` (`WorldGen.cs:11147-11148`,
+    /// narrowed by `UpdateDesertHiveBounds` `:10991-10997`) — the `flag20`
+    /// hive-depth split (`:36041`). Read off the world the desert pass
+    /// published them on (B7/F4).
+    pub desert_hive_high: i32,
+    pub desert_hive_low: i32,
     /// The mahogany probe (wall 63 — the C#'s 467-style-10 wall family).
     pub mahogany: bool,
-    /// `flag2` — the ice family (the ice tile probes `:36064-36088`).
+    /// `flag2`'s tile-probe half — the ice floor tiles `:36064-36088` inside
+    /// the C# depth window. The two RESOLVED style disjuncts of the same gate
+    /// (`21:11` / `467:24`, which fire regardless of `num10`) are applied at
+    /// the stocking site (`chest_gen::stock_chest`, B8) because they key on
+    /// the site's chest style, not the world.
     pub ice: bool,
     /// The granite probe (walls 164/401).
     pub granite: bool,
@@ -147,6 +157,8 @@ pub fn context_at(world: &World, x: i32, y: i32) -> ChestCtx {
         pyramid: wall_near(187) || wall_near(34),
         // `:35774` (`IsUndergroundDesert`): wall 187 OR 216, not 216 alone.
         desert: wall_near(187) || wall_near(216),
+        desert_hive_high: world.desert_hive_high,
+        desert_hive_low: world.desert_hive_low,
         mahogany: wall_near(63),
         // `:36064` (flag2): the exact anchor floor tile, inside the C#'s
         // depth window (`num7 >= worldSurface + 25 && num7 <= maxTilesY - 205`).

@@ -356,7 +356,7 @@ pub fn ai_style59(
         // `:33294-33297` — the rotation gate re-floors the POST-push
         // length; +1.57f is the C# literal, NOT π/2.
         if (num885 * num885 + num886 * num886).sqrt().max(1.0) > 20.0 {
-            npc.rotation = num886.atan2(num885) + 1.57;
+            npc.rotation = (num886 as f64).atan2(num885 as f64) as f32 + 1.57;
         }
     } else if npc.ai[2] == 1.0 {
         // `:33299-33324` — the rise above the carrier.
@@ -365,7 +365,7 @@ pub fn ai_style59(
         // `:33304-33305` — num891 computed then overwritten at the
         // transition; the rotation has NO gate here (unlike the hover).
         let _num891 = (num889 * num889 + num890 * num890).sqrt().max(1.0);
-        npc.rotation = num890.atan2(num889) + 1.57;
+        npc.rotation = (num890 as f64).atan2(num889 as f64) as f32 + 1.57;
         npc.vx *= 0.95;
         npc.vy -= 0.3;
         if npc.vy < -14.0 {
@@ -399,7 +399,7 @@ pub fn ai_style59(
         let mut num893 = carrier.center_x - (200 * num879) as f32 - cx;
         let mut num894 = carrier.top_y + 230.0 - cy;
         let _num895 = (num893 * num893 + num894 * num894).sqrt().max(1.0);
-        npc.rotation = num894.atan2(num893) + 1.57;
+        npc.rotation = (num894 as f64).atan2(num893 as f64) as f32 + 1.57;
         npc.vy *= 0.95;
         npc.vx += 0.3 * (-num879) as f32;
         if npc.vx < -14.0 {

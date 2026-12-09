@@ -84,21 +84,33 @@ use tr_core::World;
 
 use crate::projectile::Projectile;
 
-/// `Color.Lerp(a, b, t)` (XNA): the per-channel byte lerp
-/// `(byte)(a + (b - a) * t)` — the 384/386 CornflowerBlue→White blend.
+/// `Color.Lerp(a, b, t)` (XNA/FNA): `amount = MathHelper.Clamp(t, 0, 1)`, then
+/// the per-channel `(int)(a + (b - a) * amount)` — the 384/386
+/// CornflowerBlue→White blend. The clamp matters for type 1024 (`:74824`),
+/// whose `num596 / 10f` reaches 1.1/1.2; every other caller passes `t <= 1`.
 fn lerp_color(a: Color, b: Color, t: f32) -> Color {
+    let t = t.clamp(0.0, 1.0);
     let l = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t) as u8;
     Color::new(l(a.r, b.r), l(a.g, b.g), l(a.b, b.b), l(a.a, b.a))
 }
 
 /// `Vector2.Normalize` with a zero guard for the walking arms. The C# sites it
-/// covers (507/508, 385, 417, 661) call XNA's `Normalize` unguarded, which
+/// covers (507/508, 385, 417) call XNA's `Normalize` unguarded, which
 /// divides by the length and yields `NaN` for an exactly-zero vector — NOT
 /// zero. The port's `normalize_or_zero` maps that single case to `(0, 0)`, a
 /// deliberate divergence: the C# NaN would instead cull the dust on the
 /// rectangle cast.
 fn safe_normalize(v: Vec2) -> Vec2 {
     v.normalize_or_zero()
+}
+
+/// `base.position.X += base.width / 2` — the inline resize idiom's **integer**
+/// half widths (`Projectile.cs:73822-73827`, `:73869-73881`, `:74994-74999`).
+/// Distinct from `Entity.Center` (`Entity.cs:50-60`), which adds `width / 2f`;
+/// arms that read `base.Center` keep the float form. The two differ by 0.5 px
+/// on an odd width, so only the int-division arms use this helper.
+fn resize_center(s: &DeathSnapshot) -> Vec2 {
+    Vec2::new(s.pos.x + (s.w / 2) as f32, s.pos.y + (s.h / 2) as f32)
 }
 
 /// `Utils.ToRotationVector2(angle)` (`Utils.cs:1665-1668`): `(cos, sin)` in
@@ -2776,7 +2788,7 @@ fn death_bursts(
         // the spawn internals).
         424..=426 => {
             let size = (128.0 * s.scale) as i32;
-            let center = Vec2::new(s.pos.x + s.w as f32 * 0.5, s.pos.y + s.h as f32 * 0.5);
+            let center = resize_center(s);
             let pos = center - Vec2::splat((size / 2) as f32);
             for _ in 0..8 {
                 dust.new_dust(rng, ctx, world, pos, size, size, 31, 0.0, 0.0, 100, Color::default(), 1.5);
@@ -3098,7 +3110,7 @@ fn death_bursts(
         // the kicks, the ±1.5 nudges are body writes); the 31-resize +
         // LavaBoulderExplosion (PlaceLiquid, no draws) stay unported.
         1053 => {
-            let center = Vec2::new(s.pos.x + s.w as f32 * 0.5, s.pos.y + s.h as f32 * 0.5);
+            let center = resize_center(s);
             let pos = center - Vec2::splat(32.0);
             for _ in 0..25 {
                 let idx = dust.new_dust(rng, ctx, world, pos, 64, 64, 31, 0.0, 0.0, 100, Color::default(), 2.0);
@@ -3371,7 +3383,7 @@ fn death_bursts(
         // scale 1.5 vel×3 Y−− (GRAVITY); 4 corner gores. The 144-resize +
         // Damage AFTER stay unported.
         162 => {
-            let center = Vec2::new(s.pos.x + s.w as f32 * 0.5, s.pos.y + s.h as f32 * 0.5);
+            let center = resize_center(s);
             let pos = center - Vec2::splat(32.0);
             for _ in 0..20 {
                 let idx = dust.new_dust(rng, ctx, world, pos, 64, 64, 31, 0.0, 0.0, 100, Color::default(), 1.5);
@@ -3603,7 +3615,7 @@ fn death_bursts(
         // vel = DirectionTo(own pos).SafeNormalize(Zero)×NextFloat×8. The
         // ParticleOrchestrator + Damage are unported state.
         1023 => {
-            let center = Vec2::new(s.pos.x + s.w as f32 * 0.5, s.pos.y + s.h as f32 * 0.5);
+            let center = resize_center(s);
             let pos = center - Vec2::splat(96.0);
             for _ in 0..8 {
                 let _ = next_vector2_circular(rng, 192.0, 192.0);
@@ -3625,7 +3637,7 @@ fn death_bursts(
         // 2×4 corner gores Next(61,64) + kicks. The 128-resize + Damage
         // AFTER stay unported.
         312 => {
-            let center = Vec2::new(s.pos.x + s.w as f32 * 0.5, s.pos.y + s.h as f32 * 0.5);
+            let center = resize_center(s);
             let pos = center - Vec2::splat(11.0);
             for _ in 0..30 {
                 let idx = dust.new_dust(rng, ctx, world, pos, 22, 22, 31, 0.0, 0.0, 100, Color::default(), 1.5);
@@ -3674,8 +3686,12 @@ fn death_bursts(
                 let _ = rng.next_range(2, 7);
             }
             let _ = rng.next_range(1, 4); // the tracked-sound count
-            let center = Vec2::new(s.pos.x + s.w as f32 * 0.5, s.pos.y + s.h as f32 * 0.5);
-            let pos = center - Vec2::splat(32.0);
+            // `:74994-75000`: the inline 192×scale resize runs through integer
+            // halves, then `Resize(64, 64)` re-centres on `Entity.Center`
+            // (float), leaving the `192*scale / 2` fractional remainder.
+            let w192 = (192.0 * s.scale) as i32;
+            let mid_frac = w192 as f32 * 0.5 - (w192 / 2) as f32;
+            let pos = resize_center(s) + Vec2::splat(mid_frac) - Vec2::splat(32.0);
             for _ in 0..6 {
                 dust.new_dust(rng, ctx, world, pos, 64, 64, 31, 0.0, 0.0, 100, Color::default(), 1.5);
             }
@@ -4425,7 +4441,7 @@ fn death_bursts(
         // vel×5, then scale 1.5 vel×3 GRAVITY); 4 corner gores Next(61,64)
         // + kicks. The 80-resize + Damage AFTER stay unported.
         681 => {
-            let center = Vec2::new(s.pos.x + s.w as f32 * 0.5, s.pos.y + s.h as f32 * 0.5);
+            let center = resize_center(s);
             let pos = center - Vec2::splat(11.0);
             for _ in 0..10 {
                 let idx = dust.new_dust(rng, ctx, world, pos, 22, 22, 31, 0.0, 0.0, 100, Color::default(), 1.5);
@@ -4882,8 +4898,12 @@ fn cursed_flame_death(
     world: &World,
 ) {
     let size = if s.kind == 1049 { 112 } else { 64 };
-    let center = Vec2::new(s.pos.x + s.w as f32 * 0.5, s.pos.y + s.h as f32 * 0.5);
-    let pos = center - Vec2::splat(size as f32 * 0.5);
+    // `:73869-73882`: `position += width / 2` (INTEGER), then the inline
+    // 192×scale resize (also integer halves), then `Resize(size)` re-centres on
+    // `Entity.Center` (float), leaving the `192*scale / 2` halfway remainder.
+    let w192 = (192.0 * s.scale) as i32;
+    let mid_frac = w192 as f32 * 0.5 - (w192 / 2) as f32;
+    let pos = resize_center(s) + Vec2::splat(mid_frac) - Vec2::splat((size / 2) as f32);
     for _ in 0..6 {
         dust.new_dust(rng, ctx, world, pos, size, size, 31, 0.0, 0.0, 100, Color::default(), 1.5);
     }

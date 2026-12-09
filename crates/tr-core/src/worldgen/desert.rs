@@ -1042,6 +1042,12 @@ pub(crate) fn full_desert(
                 // the same min/max the per-cell walk accumulates.
                 gv.desert_hive_high = gv.desert_hive_high.min(top);
                 gv.desert_hive_low = gv.desert_hive_low.max(bottom);
+                // Publish the same pair on the world (`UpdateDesertHiveBounds`,
+                // `WorldGen.cs:10991-10998`): the buried-chest `flag20` split
+                // (`:36041`) reads it at gen-time stocking, after the desert
+                // pass has returned (B7/F4 — the reset values only are wrong).
+                world.desert_hive_high = gv.desert_hive_high;
+                world.desert_hive_low = gv.desert_hive_low;
             }
             // `AddTileVariance` (`:44` via `DesertHive.Place`).
             add_tile_variance(world, &desc, rng, rock_layer);

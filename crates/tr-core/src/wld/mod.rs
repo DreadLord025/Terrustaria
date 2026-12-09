@@ -548,8 +548,12 @@ fn convert_old_tile_entities(world: &mut World) {
         let flag = world.tiles[world.index(x, y)].frame_x >= 54;
         let row = world.index(x, y + 1);
         let right = world.index(x + 1, y + 1);
-        let f0 = world.tiles[row].frame_x;
-        let f1 = world.tiles[right].frame_x;
+        // `WorldFile.cs:1128-1132`: `frameX4` is a `short` promoted to `int`
+        // for the `%`/`- 100`, and `frameX5` is already an `int`, so neither
+        // derivation can overflow; do the maths in `i32`, not `i16`
+        // (`num-overflow-explicit`).
+        let f0 = i32::from(world.tiles[row].frame_x);
+        let f1 = i32::from(world.tiles[right].frame_x);
         let has_item = f0 >= 5000;
         let item_type = (f0 % 5000) - 100;
         let prefix = f1 - if f1 >= 25000 { 25000 } else { 10000 };
@@ -778,12 +782,13 @@ fn skip_sections(r: &Reader, table: &SectionTable<'_>) -> Result<()> {
 /// corrupt.
 pub fn save(path: &Path, world: &World, data: &SectionData) -> Result<()> {
     // `FileMetadata.IncrementAndWrite` (`IO/FileMetadata.cs:29-33`): the
-    // previous file's revision + 1; a first save starts at 1. `Write` (not
-    // `FromCurrentSettings`) also keeps the favourite bit (D1-11).
+    // previous file's revision + 1; a first save starts at 1. The C# `uint++`
+    // is unchecked, so `u32::MAX` wraps to 0 (`num-overflow-explicit`). `Write`
+    // (not `FromCurrentSettings`) also keeps the favourite bit (D1-11).
     let previous = std::fs::read(path)
         .ok()
         .and_then(|d| SectionTable::open(&d).ok().map(|t| t.metadata));
-    let revision = previous.map_or(1, |m| m.revision + 1);
+    let revision = previous.map_or(1, |m| m.revision.wrapping_add(1));
     let favorite = previous.is_some_and(|m| m.favorite);
     let buf = to_bytes_with_metadata(world, data, revision, favorite)?;
     if let Some(dir) = path.parent() {

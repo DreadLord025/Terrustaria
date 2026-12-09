@@ -60,9 +60,12 @@ pub(crate) struct LensTracker {
 }
 
 impl LensTracker {
-    /// `Set(proj)` (`:11-15`).
-    pub fn set(&mut self, spawner: u8, index: usize, p: &Projectile) {
-        self.key = pack_key(spawner, index, p.generation);
+    /// `Set(proj)` (`:11-15`): copies `proj.key` — the projectile's own
+    /// packed spawner (`owner` in the port, `net::projectile_key`'s
+    /// layout), slot and generation — rather than unconditionally using the
+    /// local client id, so a remote-spawned lens keeps its own spawner.
+    pub fn set(&mut self, index: usize, p: &Projectile) {
+        self.key = pack_key(p.owner, index, p.generation);
         self.kind = p.kind as i16;
     }
 
@@ -71,16 +74,26 @@ impl LensTracker {
         *self = Self::default();
     }
 
-    /// `Key.TryGetActive(734, out proj)` (`ProjectileKey.cs:100-108`):
-    /// the index/generation must still address an ACTIVE 734. Returns the
-    /// slot index.
+    /// `Key.TryGetActive(734, out proj)` (`ProjectileKey.cs:91-108`) — the
+    /// lookup resolves `keyToIndex[Spawner, Index]` and then compares the
+    /// FULL key (`Projectile.TryLookup`, `Projectile.cs:632-641`, the
+    /// `proj.key == key` test at `:635`) before the active/type check.
+    /// The port resolves the slot directly and compares all three packed
+    /// parts: `owner` is the key's spawner (`net::projectile_key` packs
+    /// `(owner, slot, generation)`), so a stale key for a slot now owned by
+    /// another player fails the spawner byte too. Returns the slot index.
     pub fn try_get_active(&self, pool: &crate::projectile::ProjectilePool) -> Option<usize> {
         if *self == Self::default() {
             return None;
         }
-        let (_, index, generation) = unpack_key(self.key);
+        let (spawner, index, generation) = unpack_key(self.key);
         let p = pool.slots().get(index)?;
-        (p.active && p.generation == generation && p.kind == VOID_LENS).then_some(index)
+        (p.active
+            && p.owner == spawner
+            && p.generation == generation
+            && p.kind == VOID_LENS
+            && crate::net::projectile_key(p.owner, index, p.generation) == self.key)
+            .then_some(index)
     }
 }
 
@@ -202,7 +215,7 @@ pub(crate) fn try_interacting(app: &mut App, index: usize) -> u8 {
                 p.chest = -5; // `:37721`
                 p.chest_x = tx; // `:37728-37729`
                 p.chest_y = ty;
-                p.void_lens_chest.set(app.local_id as u8, index, &proj); // `:37727`
+                p.void_lens_chest.set(index, &proj); // `:37727`
             }
             // W4-g56 — `ItemSlot.SetGlowForChest(currentContainer)` (`Main.cs:
             // 37722-37726`): the lens open clears the vault glow arrays (the
