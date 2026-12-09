@@ -6,10 +6,14 @@
 //!
 //! C# advances the separate `Main.*CageFrame[]` / `*CageFrameCounter[]`
 //! entity arrays (NOT `Main.tileFrame[]`) once per client update, gated on
-//! `Main.critterCage` (`:13513-13516`). The draw side reads them through
-//! [`crate::drawdata_furniture::cage_draw_data`]'s `frame_of` lookup. This
-//! module owns that state; it is the S1-F-9b deferred animator half that
-//! `drawdata_anim.rs`'s module docs flag as "CritterCages still deferred".
+//! `Main.critterCage` (`:13513-13516`). The DRAWN tables — and the G6 cache
+//! key — live in [`crate::drawdata_cages::CritterCageAnimator`]: that is the
+//! animator the tile draw's `cage_draw_data` lookup
+//! (`TileDrawing.cs:5672-5907`) and `frame/draw.rs` read. This module's copy
+//! is ticked on a CLONE of the global stream in lockstep with it, solely to
+//! feed the tile-light `Main.jellyfishCageMode` row
+//! (`frame/draw.rs`'s `cage_mode`); it is the S1-F-9b deferred animator half
+//! that `drawdata_anim.rs`'s module docs flag as "CritterCages still deferred".
 //!
 //! Determinism: every machine draws from the caller's [`UnifiedRandom`] —
 //! the port's exact `Main.rand` Knuth subtractive stream — in C# source
@@ -247,7 +251,10 @@ impl CritterCageAnimator {
     /// `idx` is the `Get*AnimalCageFrame` probe result (0..cageFrames for
     /// validly-framed tiles); an out-of-range probe reads 0 (the C# would
     /// throw — it cannot happen for placed tiles, whose anchor fold keeps
-    /// `x - fx/18 >= 0`).
+    /// `x - fx/18 >= 0`). The 2-D tables (`Main.scorpionCageFrame[2,…]`,
+    /// slug `[3,…]`, butterfly `[9,…]`, dragonfly `[7,…]`, jellyfish
+    /// `[3,…]`) guard their row the same way: a mismatched row would throw
+    /// `IndexOutOfRange` in C#, so the port reads 0 instead of panicking.
     pub fn frame_of(&self, table: CageAnim, row: i32, idx: i32) -> i32 {
         if idx < 0 || idx >= CAGE_FRAMES {
             return 0;
@@ -267,7 +274,7 @@ impl CritterCageAnimator {
             CageAnim::BlueBird => self.blue_bird.frame[i],
             CageAnim::RedBird => self.red_bird.frame[i],
             CageAnim::Macaw => self.macaw.frame[i],
-            CageAnim::Scorpion => self.scorpion[r][i],
+            CageAnim::Scorpion => self.scorpion.get(r).map_or(0, |t| t[i]),
             CageAnim::Penguin => self.penguin.frame[i],
             CageAnim::Seahorse => self.seahorse.frame[i],
             CageAnim::Pufferfish => self.pufferfish.frame[i],
@@ -277,7 +284,7 @@ impl CritterCageAnimator {
             CageAnim::Grasshopper => self.grasshopper.frame[i],
             CageAnim::Mouse => self.mouse.frame[i],
             CageAnim::Worm => self.worm.frame[i],
-            CageAnim::Slug => self.slug[r][i],
+            CageAnim::Slug => self.slug.get(r).map_or(0, |t| t[i]),
             CageAnim::Maggot => self.maggot.frame[i],
             CageAnim::Rat => self.rat.frame[i],
             CageAnim::Ladybug => self.ladybug.frame[i],
@@ -285,9 +292,9 @@ impl CritterCageAnimator {
             CageAnim::FishBowl => self.fish_bowl.frame[i],
             CageAnim::LavaFishBowl => self.lava_fish_bowl.frame[i],
             CageAnim::FairyJar => self.fairy_jar.frame[i],
-            CageAnim::Butterfly => self.butterfly[r][i],
-            CageAnim::Dragonfly => self.dragonfly[r][i],
-            CageAnim::Jellyfish => self.jellyfish[r][i],
+            CageAnim::Butterfly => self.butterfly.get(r).map_or(0, |t| t[i]),
+            CageAnim::Dragonfly => self.dragonfly.get(r).map_or(0, |t| t[i]),
+            CageAnim::Jellyfish => self.jellyfish.get(r).map_or(0, |t| t[i]),
         }
     }
 
