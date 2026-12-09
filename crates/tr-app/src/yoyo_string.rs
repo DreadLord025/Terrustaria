@@ -410,17 +410,20 @@ mod tests {
     /// dim (`:28038`/`:28043`/`:28045`).
     #[test]
     fn the_segment_colour_applies_alpha_light_and_the_half_dim() {
-        // White string: the colour stays white, only the alpha chain bites
-        // (255 * 0.4 = 102, halved to 0.2).
+        // White string: the 0.4 alpha (`:28038`) is DISCARDED by
+        // `Lighting.GetColor(x, y, color)` (`Lighting.cs:198-204`), whose
+        // `new Color(Vector3)` sets A = 255; only the final 0.5 half-dim
+        // (`:28045`) bites, so A = 0.5, not 0.2.
         let plain = segment_color(0, [0.0; 3], [0.0; 3], [1.0, 1.0, 1.0]);
-        assert_eq!(plain, [0.5, 0.5, 0.5, 0.2], "the 0.4 then the half dim");
+        assert_eq!(plain, [0.5, 0.5, 0.5, 0.5], "GetColor resets A to 255, then ×0.5");
         let lit = segment_color(13, [0.0; 3], [0.0; 3], [0.5, 0.5, 0.5]);
         // 13's switch colour is 20/255 (post-floor, D4-#6), then the 0.5
-        // light and the half dim.
-        assert_eq!(lit, [20.0 / 255.0 * 0.25, 20.0 / 255.0 * 0.25, 20.0 / 255.0 * 0.25, 0.2]);
-        // The rainbow ignores the light; its RGB is the raw ring (no floor),
-        // so a red rainbow reads 255/0/0 and the half dim takes it to 0.5.
+        // light, then the half dim; GetColor also resets A to 255 → 0.5.
+        assert_eq!(lit, [20.0 / 255.0 * 0.25, 20.0 / 255.0 * 0.25, 20.0 / 255.0 * 0.25, 0.5]);
+        // The rainbow ignores the light; its RGB is the raw ring (no floor).
+        // The 29 branch rebuilds the colour with A = 0 (`:35515`) and skips
+        // `GetColor` (`:28041`), so the half dim leaves A at 0.
         let rb = segment_color(29, [0.0; 3], [1.0, 0.0, 0.0], [0.1, 0.1, 0.1]);
-        assert_eq!(rb, [255.0 / 255.0 * 0.5, 0.0, 0.0, 0.2]);
+        assert_eq!(rb, [255.0 / 255.0 * 0.5, 0.0, 0.0, 0.0]);
     }
 }

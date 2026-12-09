@@ -524,7 +524,9 @@ mod tests {
     }
 
     /// `Main.cs:65548-65555`: the check runs every 7200 ticks and then resets
-    /// the counter — the port's old ad-hoc gates ran every two seconds.
+    /// the counter — `check_ran` is the per-call gate flag the C# body's
+    /// `checkForSpawns == 0` arm sets (`state.check_for_spawns` itself is the
+    /// live countdown, so it is 0 on every tick between checks too).
     #[test]
     fn the_arrival_check_runs_every_seven_thousand_two_hundred_ticks() {
         let world = World::new("t".into(), 50, 50);
@@ -533,10 +535,8 @@ mod tests {
         let mut state = ArrivalState::new();
         let mut checks = 0;
         for _ in 0..7200 {
-            if update_time_spawn_town_npcs(&mut state, &ctx(&world, &inv), &npcs, &|_| false)
-                .is_none()
-                && state.check_for_spawns == 0
-            {
+            update_time_spawn_town_npcs(&mut state, &ctx(&world, &inv), &npcs, &|_| false);
+            if state.check_ran {
                 checks += 1;
             }
         }

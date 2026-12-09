@@ -409,8 +409,10 @@ mod tests {
         let (px, py) = app.player.as_ref().unwrap().center();
         let idx = spawn_lens(&mut app, px + 20.0, py);
         aim(&mut app, Vec2::new(px + 20.0, py));
-        app.place_down = true;
-        app.place_prev_down = false;
+        // The toggle reads the pre-tick right-press edge latch (`drop_right_edge`,
+        // the F1 fix — `place_prev_down` is overwritten by the sim tick before
+        // the draw-time interaction sees it).
+        app.drop_right_edge = true;
         let before = app.audio.played_count();
         let mode = try_interacting(&mut app, idx);
         assert_eq!(mode, 0, "the mouse path answers 0 (:37736-37744)");
@@ -426,7 +428,7 @@ mod tests {
         assert_eq!(app.audio.played_count(), before + 1, "Item130 (:37733)");
         assert!(!app.ui_right_press, "the press is consumed");
         // The re-click closes (:37713-37717), Item130 again.
-        app.place_prev_down = false;
+        app.drop_right_edge = true;
         let before = app.audio.played_count();
         try_interacting(&mut app, idx);
         assert_eq!(app.player.as_ref().unwrap().chest, -1);
@@ -445,8 +447,7 @@ mod tests {
         let (px, py) = app.player.as_ref().unwrap().center();
         let idx = spawn_lens(&mut app, px + 20.0, py);
         aim(&mut app, Vec2::new(px + 20.0, py));
-        app.place_down = true;
-        app.place_prev_down = false;
+        app.drop_right_edge = true;
         app.player.as_mut().unwrap().lock_net_slot(3); // bank4 slot 3 locked
         let before = app.audio.played_count();
         let mode = try_interacting(&mut app, idx);
@@ -460,7 +461,7 @@ mod tests {
         // The slot-5 echo clears the lock; the next press opens.
         app.player.as_mut().unwrap().clear_void_bag_lock_on_echo(3);
         assert_eq!(app.player.as_ref().unwrap().disable_void_bag, -1);
-        app.place_prev_down = false;
+        app.drop_right_edge = true;
         try_interacting(&mut app, idx);
         assert_eq!(app.player.as_ref().unwrap().chest, -5, "the cleared lock opens");
     }
@@ -504,8 +505,7 @@ mod tests {
         let (px, py) = app.player.as_ref().unwrap().center();
         let idx = spawn_lens(&mut app, px + 20.0, py);
         aim(&mut app, Vec2::new(px + 20.0, py));
-        app.place_down = true;
-        app.place_prev_down = false;
+        app.drop_right_edge = true;
         try_interacting(&mut app, idx);
         assert_eq!(app.player.as_ref().unwrap().chest, -5);
         // In range: stays open, no cue.
@@ -524,7 +524,7 @@ mod tests {
         // (:31064-31071). The lens stays alive.
         let idx2 = spawn_lens(&mut app, px + 20.0, py);
         aim(&mut app, Vec2::new(px + 20.0, py));
-        app.place_prev_down = false;
+        app.drop_right_edge = true;
         try_interacting(&mut app, idx2);
         assert_eq!(app.player.as_ref().unwrap().chest, -5);
         app.player.as_mut().unwrap().x += 400.0;

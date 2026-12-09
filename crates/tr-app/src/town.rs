@@ -1059,13 +1059,16 @@ mod tests {
     #[test]
     fn the_household_status_follows_the_room_book() {
         // `GetHouseholdStatus` (`TownRoomManager.cs:130-142`) across the full
-        // lifecycle: 0 → 2 (SetRoom) → 0 (KickOut) → 2 (SetRoom again) →
+        // lifecycle: 0 → 2 (SetRoom) → 0 (KickOut NPC) → 2 (SetRoom again) →
         // 0 (Clear), with `homeless` overriding every state (`:133-135`).
+        // The NPC overload `KickOut(NPC)` (`:72-76`) clears `_hasRoom`; the
+        // int overload (`:78-84`) drops only the pair and leaves the fast
+        // table stale-true, so the status must use the NPC path here.
         let mut rooms = TownRooms::new();
         assert_eq!(rooms.household_status(false, GUIDE_ID), 0);
         rooms.set_room(GUIDE_ID, 65, 105);
         assert_eq!(rooms.household_status(false, GUIDE_ID), 2);
-        rooms.kick_out(GUIDE_ID);
+        rooms.kick_out_npc(GUIDE_ID);
         assert_eq!(rooms.household_status(false, GUIDE_ID), 0);
         rooms.set_room(GUIDE_ID, 80, 120);
         assert_eq!(rooms.household_status(false, GUIDE_ID), 2);
@@ -1165,10 +1168,13 @@ mod tests {
 
     #[test]
     fn kick_out_clears_the_pair_and_the_fast_table() {
+        // `KickOut(NPC)` (`TownRoomManager.cs:72-76`) calls the int overload
+        // and then clears `_hasRoom[n.type]` — the int overload alone
+        // (`:78-84`) drops only the pair. The name matches the NPC path.
         let mut state = TownRooms::new();
         state.set_room(17, 65, 105);
         state.set_room(228, 80, 120);
-        state.kick_out(17);
+        state.kick_out_npc(17);
         assert_eq!(state.rooms(), &[(228, 80, 120)]);
         assert!(!state.has_room_quick(17));
         assert!(state.has_room_quick(228));

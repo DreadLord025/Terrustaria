@@ -452,7 +452,10 @@ mod tests {
         let mut gore = GorePool::new();
         let mut rng = UnifiedRandom::new(5);
         let out = larva_gores(20, 30, &mut gore, &mut rng, &w, &[], false);
-        assert_eq!(out, None, "no players → no Queen Bee claim");
+        // `WorldGen.cs:53239-53253`: no live player leaves `num14 = -1f`,
+        // which still passes `num14 < 4800f`, and `plr` keeps its initial 0 —
+        // vanilla claims slot 0 anyway.
+        assert_eq!(out, Some(0), "no live player → num14 = -1 and plr = 0");
         let types: Vec<i32> = gore.slots()[..3].iter().map(|g| g.gore_type).collect();
         assert_eq!(types, vec![300, 301, 302]);
         assert_eq!(gore.slot(0).position, Vec2::new(344.0, 480.0));
