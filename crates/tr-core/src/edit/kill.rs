@@ -88,7 +88,8 @@ impl ObjectDrop {
     /// except the arms below), 16x16 for the door drops (`DropDoorItem`,
     /// `WorldGen.cs:69414`) and the `CheckOnTable1x1` single-cell kill's
     /// per-cell drop (`KillTile_DropItems`, `:63955` — the on-table 1x1 group
-    /// 13/33/49/50/78/174/372/646/707), and
+    /// 13/33/49/50/78/174/372/646/707), 16x32 for the 1x2 390 (`:43461`) and
+    /// the hanging lamp 453 (`:37860`), and
     /// 48x32 for the two wide echo arms (`case 705` the oasis echo
     /// `:49454`, `case 391-394` the worm cages `:49481`).
     ///
@@ -103,6 +104,9 @@ impl ObjectDrop {
             // `DropDoorItem` (:69414) + the on-table 1x1 per-cell drop
             // (:63955): 16x16 → centre +8.
             10 | 11 | 13 | 33 | 49 | 50 | 78 | 174 | 372 | 646 | 707 => (8.0, 8.0),
+            // The 16x32 rects: the Check1x2 390 (:43461) and the hanging lamp
+            // 453 (:37860) → centre +8 x, +16 y.
+            390 | 453 => (8.0, 16.0),
             // The 48x32 rects (:49454/:49481): centre +24 x, +16 y.
             391..=394 | 705 => (24.0, 16.0),
             // `TEFoodPlatter.DropItem` (`TEFoodPlatter.cs` `DropItem`): the
@@ -364,6 +368,35 @@ thread_local! {
     static RING_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
+/// RAII reset for the re-entrancy caps. A `Drop` restores the previous depth
+/// even while a panic unwinds, so a panicking cascade cannot leave the
+/// thread's cap permanently elevated (B9).
+struct DepthGuard(&'static std::thread::LocalKey<std::cell::Cell<u32>>, u32);
+
+impl Drop for DepthGuard {
+    fn drop(&mut self) {
+        self.0.with(|d| d.set(self.1));
+    }
+}
+
+/// Enter one nesting level of a capped recursion. Returns `None` when the cap
+/// is reached (the caller must then skip the nested walk); otherwise the
+/// returned guard decrements the counter on drop, panic included.
+fn enter_depth(
+    key: &'static std::thread::LocalKey<std::cell::Cell<u32>>,
+    cap: u32,
+) -> Option<DepthGuard> {
+    key.with(|d| {
+        let depth = d.get();
+        if depth >= cap {
+            None
+        } else {
+            d.set(depth + 1);
+            Some(DepthGuard(key, depth))
+        }
+    })
+}
+
 /// `SquareTileFrame`'s `TileFrame` visit order (`WorldGen.cs:80185-80196`):
 /// row-major over the 3x3 neighbourhood, self last of its row.
 const SQUARE_FRAME_ORDER: [(i32, i32); 9] = [
@@ -600,12 +633,14 @@ fn kill_tile_cascading(
             ..Default::default()
         });
     }
-    // `:63695-63698` — the 470 display doll / 475 hat rack survive a direct
-    // break while they hold an item: `CheckTileBreakability2_ShouldTileSurvive`
-    // (`:62519-62526` → `TEDisplayDoll.IsBreakable` `:879-892` /
-    // `TEHatRack.IsBreakable` `:414-424`) is `!ContainsItems`, and `fail` is
-    // false for a real pick break.
-    if te_holds_contents(world, &head, x, y, kind) {
+    // `:63695-63698` / `:63852` — a stocked chest (21/467), a stocked dresser
+    // (88), a display doll (470) or a hat rack (475) survive a DIRECT break:
+    // `CheckTileBreakability2_ShouldTileSurvive` (`:62487-62528`) refuses a
+    // stocked container (Chest.DestroyChest false) and the two TEs
+    // (`TEDisplayDoll.IsBreakable` `:879-892` / `TEHatRack.IsBreakable`
+    // `:414-424`). The app's pick path runs its own gate; this core gate keeps
+    // a direct `KillTile` from destroying the stocked cell.
+    if should_tile_survive(world, &head, x, y, kind, chest_holds_items) {
         return Some(TileKill {
             kind,
             survived: true,
@@ -885,10 +920,38 @@ fn te_item_break(world: &mut World, head: &Tile, x: i32, y: i32) -> Option<Objec
     })
 }
 
-/// `CheckTileBreakability2_ShouldTileSurvive`'s 470/475 arm
-/// (`WorldGen.cs:62519-62526`): a display doll or hat rack that holds any
-/// real item refuses the direct break (`IsBreakable` = `!ContainsItems`).
-fn te_holds_contents(world: &World, head: &Tile, x: i32, y: i32, kind: u16) -> bool {
+/// `CheckTileBreakability2_ShouldTileSurvive` (`WorldGen.cs:62487-62528`): a
+/// direct break of a stocked basic chest (21/467), a stocked dresser (88), a
+/// display doll (470) or a hat rack (475) refuses — the cell keeps standing.
+/// The C# `Main.netMode == 1` early-return false has no core counterpart (the
+/// core runs the single-player stream; the app's client pick path gates
+/// separately).
+fn should_tile_survive(
+    world: &World,
+    head: &Tile,
+    x: i32,
+    y: i32,
+    kind: u16,
+    chest_holds_items: &dyn Fn(i32, i32) -> bool,
+) -> bool {
+    // `:62498-62510` — `TileID.Sets.BasicChest`: the 2x2 anchor is
+    // (`frameX / 18` reduced mod 2, `frameY / 18` up).
+    if td::SET_BASIC_CHEST.has(kind) {
+        let ax = x - i32::from(head.frame_x) / 18 % 2;
+        let ay = y - i32::from(head.frame_y) / 18;
+        if chest_holds_items(ax, ay) || world.stocked_chests.contains(&(ax, ay)) {
+            return true;
+        }
+    }
+    // `:62511-62518` — the 3-wide dresser (88): `frameX / 18 % 3`.
+    if kind == 88 {
+        let ax = x - i32::from(head.frame_x) / 18 % 3;
+        let ay = y - i32::from(head.frame_y) / 18;
+        if chest_holds_items(ax, ay) || world.stocked_chests.contains(&(ax, ay)) {
+            return true;
+        }
+    }
+    // `:62519-62526` — 470/475: `!IsBreakable` = holds any real item.
     if kind != 470 && kind != 475 {
         return false;
     }
@@ -903,10 +966,7 @@ fn te_holds_contents(world: &World, head: &Tile, x: i32, y: i32, kind: u16) -> b
     }
     match &entity.data {
         TeData::DisplayDoll {
-            equip,
-            dye,
-            misc,
-            ..
+            equip, dye, misc, ..
         } => equip
             .iter()
             .chain(dye.iter())
@@ -1603,35 +1663,31 @@ fn square_tile_frame(
         // through `kill_tile_cascading`, so the cap only guards the
         // pathological nests.
         if let Some(((rx0, ry0), (rx1, ry1))) = plan.ring {
-            RING_DEPTH.with(|d| {
-                let depth = d.get();
-                if depth < 8 {
-                    d.set(depth + 1);
-                    let (mid_y, mid_x) = ((ry0 + ry1) / 2, (rx0 + rx1) / 2);
-                    for (mx, my) in [
-                        (rx0, ry0),
-                        (rx1, ry0),
-                        (rx0, ry1),
-                        (rx1, ry1),
-                        (mid_x, ry0),
-                        (mid_x, ry1),
-                        (rx0, mid_y),
-                        (rx1, mid_y),
-                    ] {
-                        square_tile_frame(
-                            world,
-                            mx,
-                            my,
-                            no_item,
-                            destroy_object,
-                            kill,
-                            rng,
-                            chest_holds_items,
-                        );
-                    }
-                    d.set(depth);
+            // The guard restores the depth on drop (panic included — B9).
+            if let Some(_depth) = enter_depth(&RING_DEPTH, 8) {
+                let (mid_y, mid_x) = ((ry0 + ry1) / 2, (rx0 + rx1) / 2);
+                for (mx, my) in [
+                    (rx0, ry0),
+                    (rx1, ry0),
+                    (rx0, ry1),
+                    (rx1, ry1),
+                    (mid_x, ry0),
+                    (mid_x, ry1),
+                    (rx0, mid_y),
+                    (rx1, mid_y),
+                ] {
+                    square_tile_frame(
+                        world,
+                        mx,
+                        my,
+                        no_item,
+                        destroy_object,
+                        kill,
+                        rng,
+                        chest_holds_items,
+                    );
                 }
-            });
+            }
         }
     }
 }
@@ -2245,15 +2301,13 @@ fn tree_ring(
     kill: &mut TileKill,
     rng: &mut UnifiedRandom,
 ) {
-    let depth = TREE_DEPTH.with(|d| d.get());
-    if depth >= 64 {
+    // The guard restores the depth on drop (panic included — B9).
+    let Some(_depth) = enter_depth(&TREE_DEPTH, 64) else {
         return;
-    }
-    TREE_DEPTH.with(|d| d.set(depth + 1));
+    };
     for (mx, my) in [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)] {
         square_tile_frame(world, mx, my, no_item, destroy_object, kill, rng, &|_, _| false);
     }
-    TREE_DEPTH.with(|d| d.set(depth));
 }
 
 /// Kills a tree cell the way the C#'s `CheckTree` does — `WorldGen.KillTile(i, j)`
@@ -3577,9 +3631,10 @@ fn check_piggy(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
         herb_event: None,
         pile_event: None,
         pigronata_event: None,
-        ring: None,
+        // `Check2x1`'s tail (`WorldGen.cs:47364-47365`) re-frames both cells;
+        // the 2x1 bbox perimeter covers the same neighbourhood.
+        ring: Some(region_ring(&region)),
         bulb_summon: None,
-        // floats until a later break (`WorldGen.cs`'s Check2x1 tail).
         // `:47232-47236` - the type-29 arm drops the bank (item 87, the
         // `ObjectDrop` above carries no item - the loot seam) and plays
         // Shatter 13 at the checked cell. B3-15: only the `cues` sink below
@@ -3646,7 +3701,8 @@ fn check_bowl(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
         herb_event: None,
         pile_event: None,
         pigronata_event: None,
-        ring: None,
+        // `Check2x1`'s tail (`WorldGen.cs:47364-47365`) re-frames both cells.
+        ring: Some(region_ring(&region)),
         bulb_summon: None,
         // `:47255` — `SoundEngine.PlaySound(13, i*16, y*16)`: the Shatter at
         // the trigger cell (the same tail shape as the piggy's `:47235`).
@@ -3875,7 +3931,10 @@ fn check_bookcase(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
         herb_event: None,
         pile_event: None,
         pigronata_event: None,
-        ring: Some(region_ring(&region)),
+        // `Check3x4`'s tail (`WorldGen.cs:50161-50167`) frames the 5x5 box
+        // around the origin (num ±1..+3) — a fixed 5 rows, not the 6 that
+        // `region_ring` derives from the 3x4 body.
+        ring: Some(((ox - 1, oy - 1), (ox + 3, oy + 3))),
         bulb_summon: None,
         sound: None,
         cues: Vec::new(),
@@ -3906,8 +3965,8 @@ fn check_1x2_top(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
     let region = vec![(x, oy), (x, oy + 1)];
     let top = world.tile(x, oy);
     let bot = world.tile(x, oy + 1);
-    if !top.is_some_and(|c| c.active() && c.kind == kind && c.frame_y == top_frame)
-        || !bot.is_some_and(|c| c.active() && c.kind == kind && c.frame_y == top_frame + 18)
+    if !top.is_some_and(|c| c.kind == kind && c.frame_y == top_frame)
+        || !bot.is_some_and(|c| c.kind == kind && c.frame_y == top_frame + 18)
     {
         broken = true;
     }
@@ -4311,11 +4370,12 @@ fn check_3x3_bottom(world: &mut World, x: i32, y: i32, kind: u16) -> Option<Chec
         herb_event: None,
         pile_event: None,
         pigronata_event: None,
-        ring: None,
+        ring: Some(region_ring(&region)),
         bulb_summon: None,
         sound: None,
         cues: Vec::new(),
-        // floats until a later break (`WorldGen.cs`'s Check3x3 has no tail).
+        // The C# tail frames the 5x5 (`WorldGen.cs:53269-53275`, origin ±1..+3)
+        // — `region_ring` over the 3x3 body is exactly that box.
     })
 }
 
@@ -4823,7 +4883,10 @@ fn check_3x2(world: &mut World, x: i32, y: i32, kind: u16) -> Option<CheckPlan> 
         herb_event: None,
         pile_event,
         pigronata_event: None,
-        ring: Some(region_ring(&region)),
+        // `Check3x2`'s tail (`WorldGen.cs:49842-49848`) frames a fixed 5x5 box
+        // around the origin (`num4 ±1..+3`, `num ±1..+3`) even for the 1-row
+        // style-25 table; `region_ring` would shrink it to the body height.
+        ring: Some(((ox - 1, oy - 1), (ox + 3, oy + 3))),
         bulb_summon: None,
         sound: None,
         cues: Vec::new(),
@@ -5250,11 +5313,11 @@ fn check_bench(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
         herb_event: None,
         pile_event: None,
         pigronata_event: None,
-        ring: None,
+        // `Check2x1`'s tail (`WorldGen.cs:47364-47365`) re-frames both cells.
+        ring: Some(region_ring(&region)),
         bulb_summon: None,
         sound: None,
         cues: Vec::new(),
-        // floats until a later break (`WorldGen.cs`'s check_bench).
     })
 }
 
@@ -5322,7 +5385,8 @@ fn check_2x1_generic(world: &mut World, x: i32, y: i32, kind: u16) -> Option<Che
         herb_event: None,
         pile_event: None,
         pigronata_event: None,
-        ring: None,
+        // `Check2x1`'s tail (`WorldGen.cs:47364-47365`) re-frames both cells.
+        ring: Some(region_ring(&region)),
         bulb_summon: None,
         sound: (kind == 29).then_some((13, 1)),
         cues: Vec::new(),
@@ -5453,7 +5517,9 @@ fn check_1x2(
         216 => Some(970 + style_row),
         338 => Some(2738),
         390 => Some(3253),
-        493 => Some(4083 + num4.clamp(0, 5)),
+        // `:43463-43490` — only style columns 0..=5 carry a drop; `num8`
+        // stays 0 (no item) for anything else.
+        493 => (0..=5).contains(&num4).then_some(4083 + num4),
         20 => None,
         _ => None,
     };
@@ -5542,7 +5608,10 @@ fn check_music_box(world: &mut World, x: i32, y: i32, kind: u16) -> Option<Check
         herb_event: None,
         pile_event: None,
         pigronata_event: None,
-        ring: Some(region_ring(&region)),
+        // `CheckMB`'s tail (`WorldGen.cs:51269-51275`) frames the 4x4 box
+        // around the origin (`num ±1..+2`); the region carries the extra
+        // support row, so `region_ring` would add one row too many.
+        ring: Some(((ox - 1, oy - 1), (ox + 2, oy + 2))),
         bulb_summon: None,
         sound: None,
         cues: Vec::new(),
