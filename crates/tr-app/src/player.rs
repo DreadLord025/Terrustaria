@@ -7719,7 +7719,7 @@ impl Player {
     }
 
     /// `Player.NearAnyNPCsThatBlockRespawn` (`Player.cs:38987-39018`): a live
-    /// NPC inside the centred `Main.MaxWorldViewSize` (1920x1080) rect inflated
+    /// NPC inside the centred `Main.MaxWorldViewSize` (1920x1200) rect inflated
     /// by 320 px blocks the respawn skip — an invasion NPC while its invasion
     /// runs (`NPC.GetNPCInvasionGroup(type) == Main.invasionType`), or a
     /// `NPCID.Sets.DangerThatPreventsOtherDangers` member (the port has none
@@ -7732,7 +7732,7 @@ impl Player {
         // `Utils.CenteredRectangle(Center, Main.MaxWorldViewSize)` then
         // `Inflate(320, 320)` (`:38992-38998`).
         const VIEW_W: f32 = 1920.0;
-        const VIEW_H: f32 = 1080.0;
+        const VIEW_H: f32 = 1200.0;
         const INFLATE: f32 = 320.0;
         let (cx, cy) = self.center();
         let half_w = VIEW_W * 0.5 + INFLATE;
@@ -15751,14 +15751,9 @@ impl Player {
             || self.mount.kind() == 61;
         self.sticky_movement(world, sticky_cart, sticky_half, rng);
 
-        // W4-f42 — `Player.cs:26767`: `DoubleJumpVisuals()` runs after
-        // `CarpetMovement` (no port carpet) and BEFORE the wings/mount
-        // sandStorm clear — the port's clear rides `flight_section`'s head
-        // (`:26768-26771`, the next statement here), so the call sits ahead
-        // of it: the visual sets the flag, a wing/mount tick clears it
-        // again, exactly the C# order. The wet/webbed/grapple bypass keeps
-        // the flight section (and its clear) out — the flag stands.
-        self.double_jump_visuals();
+        // `Player.cs:26767`: the ONE `DoubleJumpVisuals()` call lives in the
+        // movement gate above (after `CarpetMovement`); the second call here
+        // emitted the sandstorm trail twice per tick.
         // The flight section (`Player.cs:26744-27360`): the wings and the
         // rocket boots REPLACE the gravity integration on the ticks they run.
         // The plain gravity below applies only in the fallback. The wet ticks
@@ -15806,11 +15801,9 @@ impl Player {
             self.wing_frame = 0;
         }
         // W4-f42 — `Player.DoubleJumpVisuals`' sandstorm dust/gore arm
-        // (`Player.cs:21905-21926`, called at `:26767` AFTER
-        // `VerticalMovement`'s gravity and BEFORE the `:28175` position
-        // integration): the 3-dust + every-3rd-tick gore snapshot uses the
-        // post-gravity velocity and the pre-integration position.
-        self.sandstorm_double_jump_visuals();
+        // (`Player.cs:21905-21926`) is queued by `double_jump_visuals` above
+        // (the C# has ONE arm); the old dedicated second snapshot replayed
+        // the 3 dusts + gore draw twice per ascending tick.
         // `Player.cs:27404-27425`: the hover dampening runs AFTER the whole
         // chain AND the fall-cap block — every path reaches it (the flying
         // tick, the glide, the plain fall), gated on CanUseWingAbilities.
@@ -23344,7 +23337,10 @@ impl Player {
         self.refresh_wet_state();
         let dots = self.derive_dot_inputs(self.buffs.expert_mode);
 
-        self.check_drowning(world, rng);
+        // `Player.cs:25977/25995` → `:27655`: `CheckDrowning` runs AFTER
+        // `UpdateLifeRegen`/`UpdateManaRegen`; the call sits below the regen
+        // block (the breath-zero `-2` hp and `lifeRegenTime = 0` reset then
+        // land after the regen pass).
 
         // `Player.Update` → `UpdateLifeRegen` / `UpdateManaRegen`
         // (`Player.cs:25977,25995`). The aura/item/grapple inputs stay at their
@@ -23522,6 +23518,8 @@ impl Player {
         if self.mana > self.mana_max {
             self.mana = self.mana_max;
         }
+        // `Player.cs:27655`: `CheckDrowning` after both regen passes.
+        self.check_drowning(world, rng);
 
         // The lava hit and the water extinguish both trail `UpdateLifeRegen` in
         // the original frame (`Player.cs:27630-27761` > `:25977`): a DoT kill
@@ -23593,14 +23591,11 @@ impl Player {
         if self.lava_time > self.lava_max {
             self.lava_time = self.lava_max;
         }
-        // Water extinguishes only OnFire (24) and OnFire3 (323) — Frostburn,
-        // CursedInferno and Burning are immune to it — and only while not
-        // standing in lava (`Player.cs:27750-27761`). Deviation (Assumption-2
-        // fallback): the C# `WetCollision` flag covers honey too; the port
-        // conditions on the water-only `wet` flag, distinct from honey
-        // (docs/ANALYSIS.md, Phase 4). The C# loop does not rescan after
-        // `DelBuff` compaction.
-        if self.wet && !self.lava_wet {
+        // Water/honey/shimmer extinguish OnFire (24) and OnFire3 (323) — the
+        // C# gates on `Collision.WetCollision` (ANY liquid, `:27719`/`:27728`)
+        // and only excludes lava; Frostburn, CursedInferno and Burning stay
+        // immune. The port folds the wet flags into the union.
+        if (self.wet || self.honey_wet || self.shimmer_wet) && !self.lava_wet {
             for i in 0..MAX_BUFFS {
                 let t = self.buffs.buff_type[i];
                 if t == 24 || t == 323 {
@@ -23943,12 +23938,8 @@ impl Player {
             // local velocity the slope/belt tail integrates.
             vel[1] = self.vy;
             pos = [self.x, self.y];
-            // `Player.cs:28225-28232`: the outer slope + belt pass, skipped
-            // while shimmering/tongued (N4).
-            if !self.tongued && !self.shimmering {
-                self.sloping_collision(world, &mut pos, &mut vel, body_w, body_h, fall2, down);
-                self.conveyor_belt_step(world, &mut pos, body_w, body_h);
-            }
+            // The outer slope/belt pass runs after the contact calls below
+            // (`Player.cs:28222-28232`), not inside the wet branch.
         } else {
             // `Player.DryCollision` (`Player.cs:23500-23591`): any move longer
             // than `min(16, width-0.5, height-0.5)` is split into ≤ that-size
@@ -24093,19 +24084,21 @@ impl Player {
                 pos[1] += vel[1];
                 vel[0] = saved_vx;
             }
-            // `Player.cs:28222-28232`: the outer `SlopingCollision` +
-            // `StepConveyorBelt` run after either DryCollision arm; skipped
-            // while shimmering/tongued (N4).
-            if !self.tongued && !self.shimmering {
-                self.sloping_collision(world, &mut pos, &mut vel, body_w, body_h, fall2, down);
-                self.conveyor_belt_step(world, &mut pos, body_w, body_h);
-            }
+            // The outer slope/belt pass runs after the contact calls below
+            // (`Player.cs:28222-28232`), not inside the dry branch.
         }
-        // `Player.cs:28222-28224` — the outer contact / bounce / detonator
-        // pass after both collision arms (F1-18/F1-23).
+        // `Player.cs:28222-28224`: the outer contact / bounce / detonator
+        // pass after both collision arms (F1-18/F1-23), BEFORE the slope/belt.
         self.update_touching_tiles_at(world, pos, vel, body_w, body_h);
         self.try_bouncing_blocks_at(world, &mut pos, &mut vel, falling);
         self.try_landing_on_detonator_at(world, pos, vel, body_w, body_h);
+        // `Player.cs:28225-28232`: the outer `SlopingCollision` +
+        // `StepConveyorBelt` run after the contact pass; skipped while
+        // shimmering/tongued (N4).
+        if !self.tongued && !self.shimmering {
+            self.sloping_collision(world, &mut pos, &mut vel, body_w, body_h, fall2, down);
+            self.conveyor_belt_step(world, &mut pos, body_w, body_h);
+        }
         // `Player.cs:28242-28252`: the slide direction — the pre-movement
         // velocity's sign when the collision changed the X axis.
         if pre_move_vx != vel[0] {
