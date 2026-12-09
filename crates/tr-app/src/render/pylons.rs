@@ -14,9 +14,9 @@
 //! The special points are collected by the `Draw` classification switch
 //! (`TileDrawing.cs:695-712`): pylon 597 at `frameX % 54 == 0 && frameY == 0`,
 //! trophy 617 at `frameX % 54 == 0 && frameY % 72 == 0`, void lens 491 at
-//! `frameX == 18 && frameY == 18`. The port scans the view rect row-major (the
-//! collection order) instead of carrying a registry — the same documented
-//! approximation the inline grass sway uses (`tiles.rs`).
+//! `frameX == 18 && frameY == 18`. The port collects each family in row-major
+//! view-rect order (the `_specialPositions` fill order) and then draws them
+//! lens → pylon → trophy, the `PostDrawTiles` order (`TileDrawing.cs:423-425`).
 //!
 //! Deliberate deviations (ANALYSIS "The pylon/trophy/void-lens passes"):
 //! * the sprites ride the always-rebuilt world-effect range (screen space,
@@ -27,8 +27,11 @@
 //!   `VoidLensHelper.SpawnVoidLensDust`) are WIRED (W4-f6): the pylon gates
 //!   draw the private `TileDrawing._rand` stand-in (`App.tile_draw_rand`,
 //!   world-seeded — the `mine_crack_rng` determinism convention), the spawn
-//!   + the void lens draw the bare `Main.rand` (`NamedRngs::global()`);
-//!   both gate on `!game_paused`,
+//!   + the void lens draw the bare `Main.rand` (`NamedRngs::global()`). The
+//!   void-lens `Update` is gated on `!Main.gamePaused` (`TileDrawing.cs:8717`);
+//!   the pylon dust is gated on `_isActiveAndNotPaused` =
+//!   `!WorldUpdateStepper.DrawnThisUpdate` (`FocusHelper.cs:27`,
+//!   `TileDrawing.cs:469,8670`),
 //! * `Main.tileFrameCounter[597]/[491]` (`Main.cs:19284-19287`/`:19227-19230`,
 //!   `AnimateTiles`' wrap-at-64/40 counters) are stood in by
 //!   `game_update_count % 64` / `% 40` — the animator is unported
@@ -600,20 +603,24 @@ fn pylon_dust_box(
 }
 
 /// The pass hook: scan the view rect (the `draw_tiles`/`draw_wires` shape),
-/// collect the three families in the C# order — void lenses, pylons,
-/// trophies (`PostDrawTiles`, `TileDrawing.cs:423-425`) — and push them into
-/// the always-rebuilt world-effect range (screen space, like the leaf gores)
-/// so the G6-cached world range is untouched. Returns the quad count.
+/// collect the three families in row-major order per family (the
+/// `_specialsCount[6]/[8]/[9]` fill order) and draw them in the C# order —
+/// void lenses, pylons, trophies (`PostDrawTiles`, `TileDrawing.cs:423-425`) —
+/// pushing into the always-rebuilt world-effect range (screen space, like the
+/// leaf gores) so the G6-cached world range is untouched. Returns the quad count.
 ///
 /// W4-f6 wiring: the dust rolls now fire — the pylon crystal's
 /// `_rand.Next(4)`/`Next(10)` gates (`TileDrawing.cs:8669-8673`, site 390)
 /// on the PRIVATE `tile_rand` stream, the void lens's `SpawnVoidLensDust`
 /// (`VoidLensHelper.cs:40-75`, sites 48/63) on the bare `Main.rand`
-/// (`global_rand`). Both gate on `!game_paused` (the `_isActiveAndNotPaused`
-/// / `Main.gamePaused` reads). `dust`/`ctx` are the pool + spawn context.
-/// `area` is the smart-interact highlight state — the pylon/void-lens
-/// selection glow reads `selection_mode` off it (`TileDrawing.cs:8687-8695`
-/// / `:8721-8729`), the W4-g86 `selection_mode = 0` follow-up.
+/// (`global_rand`). The void-lens `Update` gates on `!game_paused`
+/// (`TileDrawing.cs:8717`); the pylon dust gates on `emit_effects`, the
+/// `_isActiveAndNotPaused` = `!WorldUpdateStepper.DrawnThisUpdate` flag
+/// (`FocusHelper.cs:27`, `TileDrawing.cs:469,8670`). `dust`/`ctx` are the
+/// pool + spawn context. `area` is the smart-interact highlight state — the
+/// pylon/void-lens selection glow reads `selection_mode` off it
+/// (`TileDrawing.cs:8687-8695` / `:8721-8729`), the W4-g86
+/// `selection_mode = 0` follow-up.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_pylons_trophies_void(
     r: &mut SpriteRenderer,
@@ -626,6 +633,7 @@ pub(crate) fn draw_pylons_trophies_void(
     anim_time: f32,
     env: &SpecialEnv,
     game_paused: bool,
+    emit_effects: bool,
     entity_lights: &mut crate::entity_lights::EntityLights,
     tile_rand: &mut tr_core::UnifiedRandom,
     global_rand: &mut tr_core::UnifiedRandom,
@@ -673,89 +681,104 @@ pub(crate) fn draw_pylons_trophies_void(
     let y0 = ly0.clamp(0, world.height - 1);
     let y1 = (ly1 - 1).clamp(0, world.height - 1);
 
-    let mut sprites = Vec::new();
+    // The C# fills `_specialPositions[6]/[8]/[9]` during the tile scan, then
+    // `PostDrawTiles` draws the families in order: all void lenses, all pylons,
+    // all trophies (`TileDrawing.cs:423-425`). Collect each family in the same
+    // row-major scan order first, so the family-major draw order matches while
+    // the dust side effects also run per family (the C# order).
+    let mut lens_cells = Vec::new();
+    let mut pylon_cells = Vec::new();
+    let mut trophy_cells = Vec::new();
     for ty in y0..=y1 {
         for tx in x0..=x1 {
             let Some(tile) = world.tile(tx, ty) else {
                 continue;
             };
             match special_kind(tile) {
-                // `selection_mode` off the smart-interact highlight area
-                // (`TileDrawing.cs:8721-8729`, the W4-g86 follow-up).
-                Some(491) => {
-                    // `TileDrawing.cs:8717-8720`: `Update` (the light half +
-                    // `SpawnVoidLensDust`) runs only when `!Main.gamePaused`;
-                    // the source lands in the current list and the engine
-                    // reads it one frame late, exactly like the item/NPC feeds.
-                    if !game_paused {
-                        let (lx, ly, rgb) = void_lens_light(tx, ty);
-                        entity_lights.add(lx, ly, rgb);
-                        // W4-f6 wiring — `VoidLensHelper.Update` →
-                        // `SpawnVoidLensDust` (`VoidLensHelper.cs:34-38`,
-                        // sites 48/63) on the bare `Main.rand`. The position
-                        // is `p.ToWorldCoordinates()` with `Y -= 2`
-                        // (`:26-32`), the same anchor `void_lens_light` uses.
-                        let center = to_world(tx, ty, 8.0, 8.0 - 2.0);
-                        crate::world_dust::void_lens_dust(
-                            Vec2::new(center[0], center[1]),
-                            global_rand,
-                            dust,
-                            ctx,
-                            world,
-                        );
-                    }
-                    sprites.extend(void_lens_sprites(
-                        |lx, ly| light.get(lx, ly),
-                        style,
-                        anim_time,
-                        env,
-                        &sizes,
-                        tx,
-                        ty,
-                        crate::render::tile_outlines::selection_mode(area, tx, ty),
-                    ));
-                }
-                Some(597) => {
-                    // W4-f6 wiring — the pylon crystal's dust gate
-                    // (`TileDrawing.cs:8669-8673`, site 390): `_rand.Next(4)`
-                    // draws EVERY visible pylon, then `(active && flag) &&
-                    // _rand.Next(10)` (the second draws only when the first
-                    // passed AND active). The box is the centered crystal
-                    // rect at the bobbing anchor.
-                    let pylon_dust = pylon_dust_box(world, env, &sizes, tx, ty);
-                    if let Some((style_id, top_left, w, h)) = pylon_dust {
-                        let flag = tile_rand.next_max(4) == 0; // `:8669`
-                        if !game_paused && flag && tile_rand.next_max(10) == 0 {
-                            crate::world_dust::pylon_spawn_dust(
-                                style_id, top_left, w, h, global_rand, dust, ctx, world,
-                            );
-                        }
-                    }
-                    sprites.extend(pylon_sprites(
-                        world,
-                        |lx, ly| light.get(lx, ly),
-                        style,
-                        anim_time,
-                        env,
-                        &sizes,
-                        tx,
-                        ty,
-                        crate::render::tile_outlines::selection_mode(area, tx, ty),
-                    ));
-                }
-                Some(617) => sprites.extend(trophy_sprites(
-                    world,
-                    |lx, ly| light.get(lx, ly),
-                    style,
-                    anim_time,
-                    env,
-                    &sizes,
-                    tx,
-                    ty,
-                )),
+                Some(491) => lens_cells.push((tx, ty)),
+                Some(597) => pylon_cells.push((tx, ty)),
+                Some(617) => trophy_cells.push((tx, ty)),
                 _ => {}
             }
         }
+    }
+
+    let mut sprites = Vec::new();
+    // `DrawVoidLenses` (`TileDrawing.cs:8708-8736`).
+    for (tx, ty) in lens_cells {
+        // `TileDrawing.cs:8717-8720`: `Update` (the light half +
+        // `SpawnVoidLensDust`) runs only when `!Main.gamePaused`;
+        // the source lands in the current list and the engine
+        // reads it one frame late, exactly like the item/NPC feeds.
+        if !game_paused {
+            let (lx, ly, rgb) = void_lens_light(tx, ty);
+            entity_lights.add(lx, ly, rgb);
+            // W4-f6 wiring — `VoidLensHelper.Update` →
+            // `SpawnVoidLensDust` (`VoidLensHelper.cs:34-38`,
+            // sites 48/63) on the bare `Main.rand`. The position
+            // is `p.ToWorldCoordinates()` with `Y -= 2`
+            // (`:26-32`), the same anchor `void_lens_light` uses.
+            let center = to_world(tx, ty, 8.0, 8.0 - 2.0);
+            crate::world_dust::void_lens_dust(
+                Vec2::new(center[0], center[1]),
+                global_rand,
+                dust,
+                ctx,
+                world,
+            );
+        }
+        sprites.extend(void_lens_sprites(
+            |lx, ly| light.get(lx, ly),
+            style,
+            anim_time,
+            env,
+            &sizes,
+            tx,
+            ty,
+            crate::render::tile_outlines::selection_mode(area, tx, ty),
+        ));
+    }
+    // `DrawTeleportationPylons` (`TileDrawing.cs:8639-8706`).
+    for (tx, ty) in pylon_cells {
+        // W4-f6 wiring — the pylon crystal's dust gate
+        // (`TileDrawing.cs:8669-8673`, site 390): `_rand.Next(4)`
+        // draws EVERY visible pylon, then `(_isActiveAndNotPaused &
+        // flag) && _rand.Next(10)` (the second draws only when the
+        // world updated this frame AND the first draw passed). The box
+        // is the centered crystal rect at the bobbing anchor.
+        let pylon_dust = pylon_dust_box(world, env, &sizes, tx, ty);
+        if let Some((style_id, top_left, w, h)) = pylon_dust {
+            let flag = tile_rand.next_max(4) == 0; // `:8669`
+            if emit_effects && flag && tile_rand.next_max(10) == 0 {
+                crate::world_dust::pylon_spawn_dust(
+                    style_id, top_left, w, h, global_rand, dust, ctx, world,
+                );
+            }
+        }
+        sprites.extend(pylon_sprites(
+            world,
+            |lx, ly| light.get(lx, ly),
+            style,
+            anim_time,
+            env,
+            &sizes,
+            tx,
+            ty,
+            crate::render::tile_outlines::selection_mode(area, tx, ty),
+        ));
+    }
+    // `DrawMasterTrophies` (`TileDrawing.cs:8597-8637`).
+    for (tx, ty) in trophy_cells {
+        sprites.extend(trophy_sprites(
+            world,
+            |lx, ly| light.get(lx, ly),
+            style,
+            anim_time,
+            env,
+            &sizes,
+            tx,
+            ty,
+        ));
     }
     let mut quads = 0u32;
     for s in sprites {

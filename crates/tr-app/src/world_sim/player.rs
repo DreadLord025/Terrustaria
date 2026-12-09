@@ -541,9 +541,11 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
     }
     // W4-a5 — the B-key (`Main.cBuff`) buff hotkey: `TriggersSet.CopyInto`
     // (`GameInput/TriggersSet.cs:801-804`) calls `Player.QuickBuff()` on
-    // the QuickBuff trigger (`Player.cs:5766-5846`). The port keeps the
-    // press-edge latch like `quick_mana_prev` above (the two-frame seam);
-    // the C# zeroes only the MOVEMENT controls under the open map
+    // *every* tick the QuickBuff trigger is held (`if (this.QuickBuff)
+    // p.QuickBuff();`) — it is not an edge latch. `QuickBuff` itself is
+    // idempotent while every usable buff is up (the `CountBuffs`/per-item
+    // gates inside `Player.cs:5766-5846`), and re-arms when a buff lapses.
+    // The C# zeroes only the MOVEMENT controls under the open map
     // (`:24794-24807`), so this key stays live there too — but the
     // `WritingText` list clear gates it like the mana edge.
     let buff_key = !text_input
@@ -551,9 +553,7 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             .keys
             .iter()
             .any(|k| crate::input_map::is_bound(&binds, crate::input_map::Action::QuickBuff, *k));
-    let buff_edge = buff_key && !app.quick_buff_prev;
-    app.quick_buff_prev = buff_key;
-    if buff_edge {
+    if buff_key {
         crate::potions::quick_buff(app);
     }
     let (sw, sh) = app.screen_size();
@@ -613,13 +613,20 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
     // so the drink runs before the main player borrow below. The player
     // is taken out for the call (the fn reads the banks and writes the
     // App's audio/combat-text/rng halves).
-    let heal_key = app
-        .keys
-        .iter()
-        .any(|k| crate::input_map::is_bound(&binds, crate::input_map::Action::QuickHeal, *k));
+    //
+    // The map-fullscreen block (`:24794-24807`) zeroes only the movement
+    // controls and does NOT clear `controlQuickHeal`, so the heal still
+    // fires while the map is open. A text field clears the whole pressed
+    // list (`PlayerInput.cs:1495-1497` / `:24768`), so the edge is gated on
+    // text input, not on `map_open`.
+    let heal_key = !text_input
+        && app
+            .keys
+            .iter()
+            .any(|k| crate::input_map::is_bound(&binds, crate::input_map::Action::QuickHeal, *k));
     let heal_edge = heal_key && !app.quick_heal_prev;
     app.quick_heal_prev = heal_key;
-    if heal_edge && !map_open {
+    if heal_edge {
         // The canonical S1-P-i37 drink (`potions::quick_heal`) — it reads
         // the player through `app.player` (the banks, the gates) and owns
         // the whole `:5501-5547` chain incl. the cursed gate + the pStone
@@ -674,10 +681,15 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
         // then the afk auto-kite arm (`:17421-17428`, W4-d16 residual 8 —
         // the 3600-tick gate + the holdStyle-0 use-button force).
         // `controlTorch` = the LeftShift auto-select key (`Main.cTorch`).
-        let control_torch = app
-            .keys
-            .iter()
-            .any(|k| crate::input_map::is_bound(&binds, crate::input_map::Action::Torch, *k));
+        // `TriggersSet.CopyInto` (`:24768`) is skipped while a text field
+        // owns the keyboard, and the map-fullscreen block zeroes
+        // `controlTorch` (`:24803`), so the flag is false under either gate.
+        let control_torch = !text_input
+            && !map_open
+            && app
+                .keys
+                .iter()
+                .any(|k| crate::input_map::is_bound(&binds, crate::input_map::Action::Torch, *k));
         // `Player.controlTorch` lands on the player for the afk gate
         // (`Player.cs:25497` — W4-d15 final phase); the C# sets it in
         // `TriggersSet.CopyInto` ahead of `Player.Update`.
@@ -851,42 +863,11 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 .filter(|sl| sl.count > 0)
                 .map(|sl| sl.kind),
         );
-        // W4-f40 (canonical placement, research/114 §1d — c39's duplicate
-        // before-grapple write retired onto this one): `Player.RecalculateLuck`'s
-        // lantern-night term (`Player.cs:29146-29149`, `if (LanternNight.
-        // LanternsUp) luck += 0.3f`). The C# reads the static live inside
-        // `UpdateLuck`; the port snapshots `LanternsUp` once per tick beside
-        // the auras/zones (the flag only flips at the dusk/dawn boundaries
-        // and `UpdateTime`, never mid-player-step), so `update_luck`'s
-        // `recalculate_luck` below reads the same value the C# would. The
-        // +0.3 add itself already lives in `luck.rs::recalculate_luck` (the
-        // M4-EVENT-4 neutral-default input this wires).
         // W4-d70 DOC-SWEEP: the sun-scorch exposure gates
-        // (`Player.cs:28681-28685`) — `ZoneGraveyard` and the Moon Lord's
-        // sky dim (`SceneMetrics.cs:299-310`, the closest core 398).
-        p.zone_graveyard = app.scene_metrics.zone_graveyard;
-        p.moon_lord_sky_intensity = {
-            let core = app.scene_metrics.closest_npc_position[398];
-            if core == [0.0, 0.0] {
-                None
-            } else {
-                let dx = app.scene_metrics.center[0] - core[0];
-                let dy = app.scene_metrics.center[1] - core[1];
-                let dist = (dx * dx + dy * dy).sqrt();
-                // `Utils.SmoothStep` is a clamped inverse lerp (`Utils.cs:126`).
-                Some(1.0 - ((dist - 3000.0) / (6000.0 - 3000.0)).clamp(0.0, 1.0))
-            }
-        };
-        // W4-f40: `Player.RecalculateLuck`'s lantern-night term
-        // (`Player.cs:29146-29149`, `if (LanternNight.LanternsUp) luck +=
-        // 0.3f`). The C# reads the static live inside `UpdateLuck`; the port
-        // snapshots `LanternsUp` once per tick beside the auras/zones (the
-        // flag only flips at the dusk/dawn boundaries and `UpdateTime`, never
-        // mid-player-step), so `update_luck`'s `recalculate_luck` below reads
-        // the same value the C# would. The +0.3 add itself already lives in
-        // `luck.rs::recalculate_luck` (the M4-EVENT-4 neutral-default input
-        // this wires).
-        p.luck_state.lantern_night = crate::world_events::lanterns_up(&app.world_events);
+        // (`Player.cs:28681-28685`) read `ZoneGraveyard` and the Moon Lord's
+        // sky dim (`SceneMetrics.cs:299-310`, the closest core 398) live off
+        // `scene_metrics`; the old per-tick `Player` mirrors had no reader
+        // and were removed.
         // The held torch's style (`inventory[selectedItem].createTile == 4`,
         // `Player.cs:17917-17920`).
         p.held_torch_style = app
@@ -1007,6 +988,54 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                     &app.projectiles,
                     app.local_id as i32,
                 );
+                // `Player.Update`'s pre-dead-branch per-tick block
+                // (`Player.cs:24550-24570`) runs on the dead tick too — the
+                // C# has it before the `UpdateDead` early return at
+                // `:24749-24754`. Ported members: the void-vault refresh, the
+                // chat-overhead timer, the snapping-stone/harpy-charm/ammo-
+                // cycler/snake-band/sentry-backpack cooldowns. `Update_TimerCrit`
+                // and the snowball-launcher cooldown have no port yet.
+                {
+                    let holds_vault = app
+                        .inventory
+                        .iter()
+                        .chain(app.equip.coins.iter())
+                        .chain(app.equip.ammo.iter())
+                        .any(|sl| sl.count > 0 && sl.kind == 4131);
+                    p.void_vault_enabled = holds_vault;
+                }
+                if p.chat_overhead.time_left > 0 {
+                    p.chat_overhead.time_left -= 1;
+                }
+                let was_cooling = p.acc_snapping_stone_cooldown > 0;
+                p.update_snapping_stone();
+                if was_cooling && p.acc_snapping_stone_cooldown == 0 {
+                    let recharge_rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+                    if let Some(cue) =
+                        crate::snapping_stone::snapping_stone_recharge(p, recharge_rng)
+                    {
+                        let sound_rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+                        crate::snapping_stone::play_striking_sound(
+                            &mut app.audio,
+                            cue,
+                            sound_rng,
+                        );
+                    }
+                }
+                p.ammo_cycling.tick();
+                if p.acc_sentry_backpack_grab_cooldown > 0 {
+                    p.acc_sentry_backpack_grab_cooldown -= 1;
+                }
+                p.update_snake_band();
+                crate::projectile_harpy_charm::update_harpy_charm(
+                    p,
+                    &mut app.projectiles,
+                    &app.world,
+                    &app.npcs,
+                    app.local_id as u8,
+                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                    &app.audio,
+                );
                 respawn_now = p.update_dead_seeded(
                     input.jump,
                     boss_near,
@@ -1084,8 +1113,9 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 app.player.as_mut().expect("the dead player").revive();
                 app.respawn_skip_available = false;
                 app.respawn_skip_frames = 0;
-                app.npcs.clear();
-                app.npc_timer = 4.0;
+                // `Player.Spawn` (`Player.cs:37534-37710`) never touches
+                // `Main.npc` or the spawn timer: a revive must not wipe the
+                // live NPC list.
             }
             // S1-B-4: the camera moved to the draw path
             // (`DoDraw_UpdateCameraPosition`, `Main.cs:62590-62649`) — the
@@ -1136,15 +1166,12 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             && !p.tongued
             && p.can_use_item_past_no_items(&app.world, false)
         {
-            // `Player.QuickGrapple` (`Player.cs:6334-6337`): a mount not in the
-            // CanUseHooks set dismounts before the hook fires — the set is
-            // {54, 57-60} (`mount::can_use_hooks`).
-            if p.mount.is_active() && !crate::mount::can_use_hooks(p.mount.kind()) {
-                p.try_dismount(&app.world);
-            }
             // `QuickGrapple` (`Player.cs:6296-6478`) in the source's order:
-            // the item pick (`:6320`), the fire-time gate (`:6399`), the
-            // blacklist rebuild (`:6407`), the UseSound (`:6408`), the
+            // the item pick (`:6320-6323` — a null item returns BEFORE any
+            // dismount), then `:6325-6333`'s noItems gate, then the
+            // CanUseHooks dismount (`:6334-6337`), the fire-time gate
+            // (`:6399`), the DismountsOnItemUse early dismount (`:6403-6406`),
+            // the blacklist rebuild (`:6407`), the UseSound (`:6408`), the
             // oldest-hook recycle (`:6416-6419`, `num7` of the ORIGINAL shoot),
             // THEN the Dual (`:6420-6428`) / Lunar (`:6430-6458`) kind cycles,
             // and only then the spawn (`:6460-6478`).
@@ -1161,8 +1188,14 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             );
             if item_hook.is_none() && hook_type.is_none() {
                 // `:6320-6323` — no hook item: `QuickGrapple` returns before
-                // the budgets, the sound and the spawn.
+                // the dismount, the budgets, the sound and the spawn.
             } else {
+            // `Player.QuickGrapple` (`Player.cs:6334-6337`): a mount not in the
+            // CanUseHooks set dismounts before the hook fires — the set is
+            // {54, 57-60} (`mount::can_use_hooks`).
+            if p.mount.is_active() && !crate::mount::can_use_hooks(p.mount.kind()) {
+                p.try_dismount(&app.world);
+            }
             let mut kind = item_hook
                 .map(|(_, shoot)| shoot)
                 .or_else(|| hook_type.map(|h| h as u16))
@@ -1176,6 +1209,12 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             // runs. The port wraps the fire tail in the gate's inverse instead
             // of returning out of the whole player tick.
             if crate::grapple::fire_allowed(flight, attached, original_shoot) {
+            // `:6403-6406` — a DismountsOnItemUse mount early-dismounts once
+            // the in-flight budget passed, before the blacklist rebuild and
+            // the UseSound.
+            if p.mount.is_active() && p.mount.dismount_on_item_use() {
+                p.try_early_dismount(&app.world);
+            }
             // `:6407` — rebuild the owner's refused-tile set before the fire.
             app.projectiles.rebuild_hook_blacklist(&app.world, owner);
             // S1-E-21f — `QuickGrapple`'s fire sound (`Player.cs:6408`):
@@ -1544,9 +1583,13 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             // item, `frame.rs:483`). The danger gate rides the M2-DEATH-2
             // stand-in (no `DangerThatPreventsOtherDangers` members yet).
             let item_in_use = app.swing > 0.0 && app.inventory[app.selected].count > 0;
-            // `Player.miscCounter++` (`Player.cs:31827`): the sandstorm leg
-            // pose's 4-tick turn cadence reads it.
-            p.misc_counter = p.misc_counter.wrapping_add(1);
+            // `Player.miscCounter++` (`Player.UpdateMiscCounter`,
+            // `Player.cs:29295-29302`): the sandstorm leg pose's 4-tick turn
+            // cadence reads it; the counter wraps at 300.
+            p.misc_counter += 1;
+            if p.misc_counter >= 300 {
+                p.misc_counter = 0;
+            }
             // W4-f6 wiring — the mount visual-effect inputs: the
             // `timeForVisualEffects` tick counter (the Pixie tail's even-tick
             // gate, `Mount.cs:5147`), `WindForVisuals` + the wind-exposure
@@ -1849,17 +1892,15 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             // W4-c36 — `Player.cs:25567-25572` (`UpdateBuffs`' tail, the
             // myPlayer arm): with neither OnFire (24) nor Poisoned (20)
             // running, the trap-debuff source clears — a trap death only
-            // counts while its debuff lingers. The `hp > 0` gate keeps the
-            // flag for the death seam: the port latches `dead` in the LATER
-            // npcs pass (`on_player_death` reads the flag), so a lethal
-            // trap hit this tick must survive the clear (the C# `KillMe`
-            // runs synchronously inside the hit, before any clear).
+            // counts while its debuff lingers. The C# has no `hp` term; the
+            // port's death latch runs later, but the clear is unconditional
+            // (fidelity over the old timing workaround).
             let burning_or_poisoned = p
                 .buffs
                 .active_types()
                 .iter()
                 .any(|&b| b == 20 || b == 24);
-            if !burning_or_poisoned && p.hp > 0 {
+            if !burning_or_poisoned {
                 p.trap_debuff_source = false;
             }
             // F5-7 — the old post-move `update_pet_persistence` duplicate is
@@ -2977,6 +3018,83 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                     _ => {}
                 }
             }
+            // C# `Player.Update` order: the petrify transition
+            // (`Player.cs:25219-25234`) and `UpdateManaRegen` (`:25995`) run
+            // BEFORE the movement block (`DashMovement` `:26757`).
+            // W4-e10 — the petrification transition (`Player.cs:25219-25234`):
+            // the case-0 Dig play at the top-left (the `Next(3)` variation +
+            // the `Next(-10, 11)` pitch after the gate), then 20 type-1
+            // dust — each `NewDust`'s six internals, then the `Next(2)`
+            // noGravity roll. All on `UpdatePlayers`.
+            if p.take_stoned_transition() {
+                app.audio.play_no_space_sound(
+                    p.x,
+                    p.y,
+                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                );
+                let (pos, w, h) = (glam::Vec2::new(p.x, p.y), crate::player::WIDTH as i32, p.height as i32);
+                for _ in 0..20 {
+                    let idx = app.dust.new_dust(
+                        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                        &spawn_ctx,
+                        &app.world,
+                        pos,
+                        w,
+                        h,
+                        1,
+                        0.0,
+                        0.0,
+                        0,
+                        tr_core::particles::Color::default(),
+                        1.0,
+                    );
+                    let no_gravity = app
+                        .rngs
+                        .stream(crate::app::RngKey::UpdatePlayers)
+                        .next_range(0, 2)
+                        == 0;
+                    if no_gravity && idx != tr_core::particles::DUST_SENTINEL {
+                        app.dust.slot_mut(idx).no_gravity = true;
+                    }
+                }
+            }
+            // W4-e10 — the full-bar mana trigger (`Player.cs:19550-19559`,
+            // `UpdateManaRegen` at `:25995`): the unpositioned case-25 chime
+            // (no draws), then 5 type-45 dust over the player's box — alpha
+            // 255, `default` colour, the scale `Next(20, 26) * 0.1` draw
+            // BEFORE each `NewDust`'s internals, noLight + noGravity,
+            // velocity halved. All on `UpdatePlayers` (`Main.cs:17754`).
+            if p.take_mana_full() {
+                app.audio.play_max_mana_sound();
+                let (pos, w, h) = (glam::Vec2::new(p.x, p.y), crate::player::WIDTH as i32, p.height as i32);
+                for _ in 0..5 {
+                    let scale = app
+                        .rngs
+                        .stream(crate::app::RngKey::UpdatePlayers)
+                        .next_range(20, 26) as f32
+                        * 0.1;
+                    let idx = app.dust.new_dust(
+                        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                        &spawn_ctx,
+                        &app.world,
+                        pos,
+                        w,
+                        h,
+                        45,
+                        0.0,
+                        0.0,
+                        255,
+                        tr_core::particles::Color::default(),
+                        scale,
+                    );
+                    if idx != tr_core::particles::DUST_SENTINEL {
+                        let d = app.dust.slot_mut(idx);
+                        d.no_light = true;
+                        d.no_gravity = true;
+                        d.velocity *= 0.5;
+                    }
+                }
+            }
             // W4-g17 wiring — the dash==1 launch tail (`Player.cs:
             // 21419-21434`, `player_gore_b::dash_launch_gores`): the
             // POST-launch snapshot, the same stream.
@@ -3027,18 +3145,74 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             if let Some(burst) = p.take_double_jump_dust() {
                 crate::player_dust::drain_double_jump_dust(app, burst);
             }
-            // W4-f3 seal (KEEP-E1 drain order, e1 3245d624) — the wing-glide dust
-            // (`Player.cs:27040-27337`) drains HERE, right after DoubleJumpVisuals
-            // (`:26767`): the glide arm runs inside `WingMovement` (`:26818` →
-            // `:27034`), BEFORE `CheckDrowning` (`:27655`) and the splash
-            // (`:27783`). The old f3 order drained it after the floor dust, a
-            // cross-lane RNG-order deviation. The wings-4 wingFrame machine +
-            // Item13 cadence stay g66's cited seams (the wing lane's).
+            // W4-g66 — `WingAirVisuals` (`Player.cs:26817`, `:30750-31013`):
+            // the flag19 flying tick's per-wing rolls, snapshotted BEFORE
+            // `WingMovement` shaped the velocity. C# order: WingAirVisuals
+            // (`:26817`) → WingMovement/glide (`:26818`/`:27034`) → WingFrame
+            // (`:26820`).
+            if let Some(burst) = p.take_wing_air_dust() {
+                crate::player_wing_dust::drain_wing_air(app, burst);
+            }
+            // W4-f3 — the wing-glide dust (`Player.cs:27040-27337`): the glide
+            // arm runs inside `WingMovement` (`:26818` → `:27034`), after
+            // WingAirVisuals and before WingFrame, and before `CheckDrowning`
+            // (`:27655`) and the splash (`:27783`). The wings-4 wingFrame
+            // machine + Item13 cadence stay g66's cited seams (the wing lane's).
             if let Some(burst) = p.take_wing_glide_dust() {
                 crate::player_dust::drain_wing_glide(app, burst);
             }
-            // S1-E-21f — the drowning gasp (`Player.cs:23257`): case 23 is
-            // Volume/Pan only — no draws, no stream.
+            // W4-e10 — the `WingFrame` rocket cue (`Player.cs:27154`/
+            // `:29478`/`:30172`): wave A's façade, generated inside
+            // `WingMovement` (`:26818`) before `WingFrame`'s draws (`:26820`).
+            if let Some((idx, sx, sy)) = p.take_wing_rocket_sound() {
+                app.audio.play_use_sound(
+                    idx,
+                    sx,
+                    sy,
+                    0.0,
+                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                );
+            }
+            // W4-g66 — `WingFrame`'s dust arms (`Player.cs:26820`,
+            // `:29468-30527`): the jetpack-4/Bat-30/Rainbow-45/Spooky-39
+            // rolls + the Nebula-29 rest roll; the frame machines ran in
+            // the tick (`wing_frame_visuals`).
+            if let Some(burst) = p.take_wing_frame_dust() {
+                crate::player_wing_dust::drain_wing_frame(app, burst);
+            }
+            // S1-E-21f — the wing flap's Item-32 play (`Player.cs:26850`):
+            // after `WingFrame` (`:26820`) and before the rocket trigger
+            // (`:26867`).
+            if let Some((idx, sx, sy)) = p.take_flap_sound() {
+                app.audio.play_use_sound(
+                    idx,
+                    sx,
+                    sy,
+                    0.0,
+                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                );
+            }
+            // W4-e10 — the rocket-boot trigger cue (`Player.cs:26889`/
+            // `:26894`): wave A's façade, gated by `rocketSoundDelay`; it
+            // follows WingFrame/flap and precedes `RocketBootVisuals` (`:26918`).
+            if let Some((idx, sx, sy)) = p.take_rocket_sound() {
+                app.audio.play_use_sound(
+                    idx,
+                    sx,
+                    sy,
+                    0.0,
+                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                );
+            }
+            // W4-g66 — `RocketBootVisuals` (`Player.cs:26918`, `:29330-29458`):
+            // the thrust tick's flame pair, snapshotted before the thrust
+            // velocity writes.
+            if let Some(burst) = p.take_rocket_flame_dust() {
+                crate::player_boot_dust::drain_rocket_flames(app, burst);
+            }
+            // S1-E-21f — the drowning gasp (`Player.cs:23257`, via
+            // `CheckDrowning` `:27655`): case 23 is Volume/Pan only — no draws,
+            // no stream.
             if p.take_drown_sound() {
                 app.audio.play_drown_sound();
             }
@@ -3056,73 +3230,10 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             if let Some(burst) = p.take_splash_dust() {
                 crate::player_dust::drain_splash_dust(app, burst);
             }
-            // W4-g66 — `WingAirVisuals` (`Player.cs:26817`, `:30750-31013`):
-            // the flag19 flying tick's per-wing rolls, snapshotted BEFORE
-            // `WingMovement` shaped the velocity.
-            if let Some(burst) = p.take_wing_air_dust() {
-                crate::player_wing_dust::drain_wing_air(app, burst);
-            }
-            // W4-g66 — `WingFrame`'s dust arms (`Player.cs:26820`,
-            // `:29468-30527`): the jetpack-4/Bat-30/Rainbow-45/Spooky-39
-            // rolls + the Nebula-29 rest roll; the frame machines ran in
-            // the tick (`wing_frame_visuals`).
-            if let Some(burst) = p.take_wing_frame_dust() {
-                crate::player_wing_dust::drain_wing_frame(app, burst);
-            }
-            // W4-g66 gap-fill — the boot/jetpack Item13/Item24 cue
-            // (`Player.cs:26884-26896`, `:29478`, `:30172`, `:27154`): the
-            // case-2 pitch draw rides `UpdatePlayers`, the same queued-sound
-            // convention as the flap Item32 below (the `pending_flap_sound`
-            // precedent — the play queues at the C# moment, the pitch draw
-            // lands at the drain; on a tick where a cue AND a dust arm both
-            // roll, the pitch-vs-dust interleave rides the queue order, the
-            // documented seam deviation). Placed before the boot flames:
-            // the boot cue (`:26884`) precedes `RocketBootVisuals` (`:26918`).
-            if let Some((idx, sx, sy)) = p.take_rocket_sound() {
-                app.audio.play_use_sound(
-                    idx,
-                    sx,
-                    sy,
-                    0.0,
-                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                );
-            }
-            // W4-g66 — `RocketBootVisuals` (`Player.cs:26918`, `:29330-29458`):
-            // the thrust tick's flame pair, snapshotted before the thrust
-            // velocity writes.
-            if let Some(burst) = p.take_rocket_flame_dust() {
-                crate::player_boot_dust::drain_rocket_flames(app, burst);
-            }
-            // W4-g66 — the wing-glide dust (`Player.cs:27040-27315`): the
-            // jump-held falling arm's per-wing rolls; the frame machines ran
-            // in the tick (`wing_glide_frames`). F8-2/F8-3/F8-4: f3's
-            // `player_dust::drain_wing_glide` above is the single consumer
-            // (the g66 copy here was dead — the f3 call had already taken the
-            // snapshot). The wings-4 Item13 cadence stays in the tick.
-            // W4-g66 — `FloorVisuals` → `MakeFloorDust` (`Player.cs:28271`,
-            // `:23790-24043`): the landing burst / running puffs after the
-            // movement block, before `PlayerFrame`'s draws (`:28286`). The
-            // landing Item177 cue drains separately above; F8-2 keeps f3's
-            // drain (integer half) as the single floor consumer.
-            if let Some(burst) = p.take_floor_dust() {
-                crate::player_dust::drain_floor_dust(app, burst);
-            }
-            // W4-g66 — `PlayerFrame`'s walking-effect rolls
-            // (`Player.cs:35996-36136`): inside `PlayerFrame` (`:28286`),
-            // after the floor dust, in source order.
-            if let Some(burst) = p.take_walk_effect_dust() {
-                crate::player_boot_dust::drain_walk_effects(app, burst);
-            }
-            // W4-g66 — `PlayerFrame`'s Rudolph flight trail
-            // (`Player.cs:36164-36198`): the mount animator runs after the
-            // walking block, same `UpdatePlayers` stream.
-            if let Some(burst) = p.take_rudolph_trail() {
-                crate::player_wing_dust::drain_rudolph_trail(app, burst);
-            }
-            // S1-E-21f — the liquid entry/exit splash: case 19's playing
+            // S1-E-21f — the liquid entry/exit splash sound: case 19's playing
             // guard refuses BEFORE the one pitch draw
             // (`LegacySoundPlayer.cs:872-888`); the style picks the slot and
-            // the shimmer ×0.75 cut. Same stream, after the gate.
+            // the shimmer ×0.75 cut. Same stream, immediately after the dust.
             if let Some((style, sx, sy)) = p.take_splash_sound() {
                 app.audio.play_splash_sound(
                     style,
@@ -3131,91 +3242,16 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                     app.rngs.stream(crate::app::RngKey::UpdatePlayers),
                 );
             }
-            // W4-f3 — the floor dust (`Player.cs:23790-24043`, `MakeFloorDust`):
-            // the `FloorVisuals` call (`:28271`) queues the floor-tile snapshot;
-            // F8-2 moved the single consumer up to the g66 slot (before the
-            // `PlayerFrame` walking effects), and it now runs f3's drain (the
-            // integer-half form). The shimmer orchestrator + Item177 cue are
-            // cited seams; the landing cue drains separately above.
-            // W4-e10 — the petrification transition (`Player.cs:25225-
-            // 25232`, between the drown check and `UpdateManaRegen`): the
-            // case-0 Dig play at the top-left (the `Next(3)` variation +
-            // the `Next(-10, 11)` pitch after the gate), then 20 type-1
-            // dust — each `NewDust`'s six internals, then the `Next(2)`
-            // noGravity roll. All on `UpdatePlayers`.
-            if p.take_stoned_transition() {
-                app.audio.play_no_space_sound(
-                    p.x,
-                    p.y,
-                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                );
-                let (pos, w, h) = (glam::Vec2::new(p.x, p.y), crate::player::WIDTH as i32, p.height as i32);
-                for _ in 0..20 {
-                    let idx = app.dust.new_dust(
-                        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                        &spawn_ctx,
-                        &app.world,
-                        pos,
-                        w,
-                        h,
-                        1,
-                        0.0,
-                        0.0,
-                        0,
-                        tr_core::particles::Color::default(),
-                        1.0,
-                    );
-                    let no_gravity = app
-                        .rngs
-                        .stream(crate::app::RngKey::UpdatePlayers)
-                        .next_range(0, 2)
-                        == 0;
-                    if no_gravity && idx != tr_core::particles::DUST_SENTINEL {
-                        app.dust.slot_mut(idx).no_gravity = true;
-                    }
-                }
-            }
-            // W4-e10 — the full-bar mana trigger (`Player.cs:19550-19559`,
-            // `UpdateManaRegen` at `:25995` — after the drown check, before
-            // the wing/splash blocks): the unpositioned case-25 chime (no
-            // draws), then 5 type-45 dust over the player's box — alpha
-            // 255, `default` colour, the scale `Next(20, 26) * 0.1` draw
-            // BEFORE each `NewDust`'s internals, noLight + noGravity,
-            // velocity halved. All on `UpdatePlayers` (`Main.cs:17754`).
-            if p.take_mana_full() {
-                app.audio.play_max_mana_sound();
-                let (pos, w, h) = (glam::Vec2::new(p.x, p.y), crate::player::WIDTH as i32, p.height as i32);
-                for _ in 0..5 {
-                    let scale = app
-                        .rngs
-                        .stream(crate::app::RngKey::UpdatePlayers)
-                        .next_range(20, 26) as f32
-                        * 0.1;
-                    let idx = app.dust.new_dust(
-                        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                        &spawn_ctx,
-                        &app.world,
-                        pos,
-                        w,
-                        h,
-                        45,
-                        0.0,
-                        0.0,
-                        255,
-                        tr_core::particles::Color::default(),
-                        scale,
-                    );
-                    if idx != tr_core::particles::DUST_SENTINEL {
-                        let d = app.dust.slot_mut(idx);
-                        d.no_light = true;
-                        d.no_gravity = true;
-                        d.velocity *= 0.5;
-                    }
-                }
+            // W4-g66 — `FloorVisuals` → `MakeFloorDust` (`Player.cs:28271`,
+            // `:23790-24043`): the landing burst / running puffs after the
+            // splash block, before `PlayerFrame`'s draws (`:28286`). The
+            // landing Item177 cue drains separately above; F8-2 keeps f3's
+            // drain (integer half) as the single floor consumer.
+            if let Some(burst) = p.take_floor_dust() {
+                crate::player_dust::drain_floor_dust(app, burst);
             }
             // W4-e10 — the hive/honey landing cue (`Player.cs:23830`,
-            // `MakeFloorDust` via `FloorVisuals` `:28271` — after
-            // `UpdateManaRegen` `:25995` in the C# Update): the
+            // `MakeFloorDust` via `FloorVisuals` `:28271`): the
             // `SoundID.Item177` style façade at `((int)Center.X,
             // (int)Bottom.Y)` — the case-2 default pitch draw
             // (`Next(-6, 7) * 0.01`) on `UpdatePlayers` after the gate.
@@ -3226,41 +3262,6 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                     sy,
                     0.0,
                     1.0,
-                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                );
-            }
-            // S1-E-21f — the wing flap's Item-32 play (`Player.cs:26850`):
-            // wave A's façade, the same stream contract as the Fart.
-            if let Some((idx, sx, sy)) = p.take_flap_sound() {
-                app.audio.play_use_sound(
-                    idx,
-                    sx,
-                    sy,
-                    0.0,
-                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                );
-            }
-            // W4-e10 — the `WingFrame` rocket cue (`Player.cs:27154`/
-            // `:29478`/`:30172`): wave A's façade. It drains BEFORE the boot
-            // trigger cue — the C# `WingFrame` (`:26820`) runs ahead of the
-            // rocket trigger (`:26867`) in `Player.Update`.
-            if let Some((idx, sx, sy)) = p.take_wing_rocket_sound() {
-                app.audio.play_use_sound(
-                    idx,
-                    sx,
-                    sy,
-                    0.0,
-                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                );
-            }
-            // W4-e10 — the rocket-boot trigger cue (`Player.cs:26889`/
-            // `:26894`): wave A's façade, gated by `rocketSoundDelay`.
-            if let Some((idx, sx, sy)) = p.take_rocket_sound() {
-                app.audio.play_use_sound(
-                    idx,
-                    sx,
-                    sy,
-                    0.0,
                     app.rngs.stream(crate::app::RngKey::UpdatePlayers),
                 );
             }
@@ -3416,6 +3417,18 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                             - item_crit;
                 }
         }
+            // W4-g66 — `PlayerFrame`'s walking-effect rolls
+            // (`Player.cs:35996-36136`): after `ItemCheck` (`:28285`) and
+            // inside `PlayerFrame` (`:28286`), in source order.
+            if let Some(burst) = p.take_walk_effect_dust() {
+                crate::player_boot_dust::drain_walk_effects(app, burst);
+            }
+            // W4-g66 — `PlayerFrame`'s Rudolph flight trail
+            // (`Player.cs:36164-36198`): the mount animator runs after the
+            // walking block, same `UpdatePlayers` stream.
+            if let Some(burst) = p.take_rudolph_trail() {
+                crate::player_wing_dust::drain_rudolph_trail(app, burst);
+            }
         });
         player_step.drop_backlog();
         app.player_step = player_step;
@@ -3468,19 +3481,9 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
         // research push, hook removal and camera ease only ran while the
         // completed Bee set + Bee Gun swung. It is the unconditional
         // `UpdateArmorSets` tail (`Player.cs:25686-25704`).
-        // W4-a6 — `Player.cs:25695-25698` (`Main.myPlayer` block): BOTH
-        // combat books used fires progression event 40 (TRAINING_DAY,
-        // `AchievementInitializer.cs:414-415`) every tick the pair stands —
-        // the notify is idempotent once completed (the g90 lane-7 hook,
-        // research/138 §2; the 4382/5336 uses raise the world flags).
-        // `Player.cs:25695-25698` (`Main.myPlayer` block): BOTH combat books
-        // used fires progression event 40 (TRAINING_DAY,
-        // `AchievementInitializer.cs:414-415`) every tick the pair stands —
-        // the notify is idempotent once completed (W4-g90 lane 7; the
-        // 4382/5336 uses raise the world flags).
-        if app.world.combat_book_was_used && app.world.combat_book_volume_two_was_used {
-            progression_events.push(40);
-        }
+        // TRAINING_DAY (40, `:25695-25698`) is notified once at the
+        // borrow-free myPlayer tail below (the duplicate push here made it
+        // fire twice per tick).
         if run_pixels > 0.0 {
             // `Player.cs:28233-28236` -> `AchievementsHelper.HandleRunning`
             // (`AchievementsHelper.cs:420-423`): grounded, unmounted running

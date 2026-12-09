@@ -42,6 +42,11 @@ pub enum PylonType {
     Victory,
     Underworld,
     Shimmer,
+    /// `(TeleportPylonType)style` for a style outside 0..=10 (`TETeleportationPylon.cs:175-178`).
+    /// The C# cast is unchecked, so such a pylon stays in the network list and
+    /// the accept switch's `default` treats it as always-accepting
+    /// (`TeleportPylonsSystem.cs:299-300`); `item_id` falls to 4876.
+    Unknown,
 }
 
 impl PylonType {
@@ -72,6 +77,16 @@ impl PylonType {
         u8::try_from(style).ok().and_then(Self::from_id)
     }
 
+    /// The network scan's `(TeleportPylonType)style` (`TETeleportationPylon.cs:171-178`):
+    /// an unchecked cast, so an out-of-range style survives as [`Self::Unknown`]
+    /// instead of being dropped from the pylon list (`TeleportPylonsSystem.cs:299`).
+    pub fn from_tile_style_raw(style: i32) -> Self {
+        u8::try_from(style)
+            .ok()
+            .and_then(Self::from_id)
+            .unwrap_or(Self::Unknown)
+    }
+
     /// The inverse of [`Self::from_tile_style`] — the `SpriteFrame` column the
     /// map layer draws (`TeleportPylonsMapLayer.cs:73-79`'s `TypeOfPylon`).
     pub fn style(self) -> u8 {
@@ -92,6 +107,8 @@ impl PylonType {
             PylonType::Victory => 4951,
             PylonType::Underworld => 5652,
             PylonType::Shimmer => 5653,
+            // `GetPylonItemTypeFromTileStyle`'s `_ => 4876` (`TETeleportationPylon.cs:129`).
+            PylonType::Unknown => 4876,
         }
     }
 }
@@ -131,11 +148,13 @@ pub fn does_position_have_enough_npcs(
     }
     let (zw, zh) = crate::scene::ZONE_SCAN_SIZE;
     let (cx, cy) = (center.0 as i32, center.1 as i32);
-    let (x0, x1) = (cx - zw / 2, cx + zw / 2);
-    let (y0, y1) = (cy - zh / 2, cy + zh / 2);
+    // `Utils.CenteredRectangle(Point, Point)` (`Utils.cs:952-955`) is
+    // `Rectangle(c.X - size.X / 2, c.Y - size.Y / 2, size.X, size.Y)` and XNA
+    // `Rectangle.Contains` is right/bottom-exclusive: `x >= X && x < X + Width`.
+    let (x0, y0) = (cx - zw / 2, cy - zh / 2);
     let mut count = needed;
     for &((hx, hy), (ncx, ncy)) in homes {
-        if hx < x0 || hx > x1 || hy < y0 || hy > y1 {
+        if hx < x0 || hx >= x0 + zw || hy < y0 || hy >= y0 + zh {
             continue;
         }
         let dx = hx as f32 - ncx;
@@ -199,16 +218,26 @@ pub fn does_pylon_accept_teleportation(
         // maxTilesY - 200`, `Main.cs:2790`).
         PylonType::Underworld => y >= world.height - 200,
         PylonType::Shimmer => metrics.enough_tiles_for_shimmer(),
+        // `TeleportPylonsSystem.cs:299-300`: the unchecked-cast styles fall to
+        // `default: return true`.
+        PylonType::Unknown => true,
     }
 }
 
-/// `IsPlayerNearAPylon` (`:191-193`): the tile 597 in the pylon interaction
-/// range — the port checks the 3×4 pylon body around the player's tile.
+/// `IsPlayerNearAPylon` (`:207-210`): `IsTileTypeInInteractionRange(597,
+/// TileReachCheckSettings.Pylons)` (`Player.cs:35701-35721`). `Pylons` sets
+/// `OverrideXReach = OverrideYReach = 60` (`TileReachCheckSettings.cs:86-90`),
+/// so the scan is the player tile ±60 on both axes, clamped to the world.
 pub fn is_player_near_a_pylon(world: &World, player_tile: (i32, i32)) -> bool {
+    let reach = 60;
     let (px, py) = player_tile;
-    for dy in -4..=4i32 {
-        for dx in -5..=5i32 {
-            if let Some(t) = world.tile(px + dx, py + dy) {
+    let lx = (px - reach).clamp(0, world.width - 1);
+    let hx = (px + reach).clamp(0, world.width - 1);
+    let ly = (py - reach).clamp(0, world.height - 1);
+    let hy = (py + reach).clamp(0, world.height - 1);
+    for x in lx..=hx {
+        for y in ly..=hy {
+            if let Some(t) = world.tile(x, y) {
                 if t.active() && t.kind == 597 {
                     return true;
                 }
@@ -288,12 +317,12 @@ where
         if stage < 1 {
             stage = 1;
         }
-        if does_position_have_enough_npcs(
-            homes,
-            (p.x, p.y),
-            npcs_needed(p.pylon_type),
-            world,
-        ) {
+        if does_position_have_enough_npcs(homes, (p.x, p.y), npcs_needed(p.pylon_type), world) {
+            // `TeleportPylonsSystem.cs:161-164`: the NPC gate passing raises
+            // the failure stage to 2 *before* the biome test.
+            if stage < 2 {
+                stage = 2;
+            }
             let m = scan((p.x, p.y));
             if does_pylon_accept_teleportation(&m, p.pylon_type, p.x as i32, p.y as i32, world) {
                 return TeleportOutcome::Teleported;
@@ -303,12 +332,18 @@ where
     TeleportOutcome::NoUsablePylon(stage)
 }
 
-/// `InTileEntityInteractionRange` + `TileReachCheckSettings.Pylons`
-/// (`Player.cs:32015-32025`, `TileReachCheckSettings.cs:86-90`): the 60-tile
-/// override range over the 3×4 pylon body.
+/// `InTileEntityInteractionRange(x, y, 3, 4, TileReachCheckSettings.Pylons)`
+/// (`Player.cs:32015-32022`): the 3×4 pylon body rect is inflated by -1 px,
+/// the player's centre is clamped to its nearest point, floored to a tile, and
+/// that tile is tested against the 60-tile reach (`TileReachCheckSettings.cs:86-90`).
+/// In tile space the body spans `x..=x+2` × `y..=y+3`.
 pub fn pylon_in_interaction_range(player_tile: (i32, i32), pylon: (i32, i32)) -> bool {
     let reach = 60;
-    (player_tile.0 - pylon.0).abs() <= reach && (player_tile.1 - pylon.1).abs() <= reach
+    let nearest = (
+        player_tile.0.clamp(pylon.0, pylon.0 + 2),
+        player_tile.1.clamp(pylon.1, pylon.1 + 3),
+    );
+    (player_tile.0 - nearest.0).abs() <= reach && (player_tile.1 - nearest.1).abs() <= reach
 }
 
 /// The network scan (`UpdatePylonsListAndBroadcastChanges`, `:62-84`): the
@@ -325,10 +360,10 @@ pub fn scan_pylons(world: &World) -> Vec<PylonInfo> {
         if !t.active() || t.kind != 597 {
             continue;
         }
-        // `GetPylonStyleFromTile` (`:113-115`): `frameX / 54`.
-        let Some(pylon_type) = PylonType::from_tile_style(t.frame_x as i32 / 54) else {
-            continue;
-        };
+        // `GetPylonStyleFromTile` (`:110-113`): `frameX / 54`, then the
+        // unchecked `(TeleportPylonType)style` cast (`TETeleportationPylon.cs:175-178`).
+        // Out-of-range styles survive as `Unknown` (the C# keeps them in the list).
+        let pylon_type = PylonType::from_tile_style_raw(t.frame_x as i32 / 54);
         out.push(PylonInfo {
             x: e.x,
             y: e.y,

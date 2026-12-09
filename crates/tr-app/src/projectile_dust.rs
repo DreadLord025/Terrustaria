@@ -367,7 +367,7 @@ pub(crate) fn style2_tail_54(p: &Projectile, world: &World, d: &mut ProjDust) {
 /// burst: the 150-152 Nettle Burst's 8 dust-7 (×0.025 velocity, alpha 200,
 /// scale 1.3, noGravity, ×0.5), the 493/494's 8 dust-`Next(68,71)` (same
 /// shape), or the Vilethorn's 3 dust-18 + 1 dust-14. The caller gates on the
-/// crossing; the 493/494 rows are unported (the arm keeps the shape).
+/// crossing; the 493/494 arm is implemented below (`Next(68,71)` per dust).
 pub(crate) fn style4_fade_burst(p: &Projectile, world: &World, d: &mut ProjDust) {
     let nettle = matches!(p.kind, 150 | 151 | 152);
     if nettle {
@@ -2394,13 +2394,15 @@ pub(crate) fn style117_guardian_explosion_624(p: &Projectile, world: &World, d: 
         dust.no_gravity = true;
         dust.velocity *= 3.0;
     }
-    // `:34557-34571` — the six draws + the max.
-    let a1 = d.rng.next_double() * (std::f64::consts::PI * 2.0);
-    let a2 = d.rng.next_double() * (std::f64::consts::PI * 2.0);
-    let a3 = d.rng.next_double() * (std::f64::consts::PI * 2.0);
-    let r1 = 7.0 + d.rng.next_double() * 7.0;
-    let r2 = 7.0 + d.rng.next_double() * 7.0;
-    let r3 = 7.0 + d.rng.next_double() * 7.0;
+    // `:34557-34562` — the six draws + the max, in FLOAT like the C#:
+    // `(float)NextDouble() * ((float)Math.PI * 2f)` and
+    // `7f + (float)NextDouble() * 7f`, then widened for `RotatedBy`.
+    let a1 = (d.rng.next_double() as f32 * (std::f32::consts::PI * 2.0)) as f64;
+    let a2 = (d.rng.next_double() as f32 * (std::f32::consts::PI * 2.0)) as f64;
+    let a3 = (d.rng.next_double() as f32 * (std::f32::consts::PI * 2.0)) as f64;
+    let r1 = (7.0f32 + (d.rng.next_double() as f32) * 7.0f32) as f64;
+    let r2 = (7.0f32 + (d.rng.next_double() as f32) * 7.0f32) as f64;
+    let r3 = (7.0f32 + (d.rng.next_double() as f32) * 7.0f32) as f64;
     let rmax = r1.max(r2).max(r3);
     for i in 0..200 {
         let radius = if i > 150 {
