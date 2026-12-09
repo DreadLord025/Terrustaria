@@ -47,17 +47,20 @@
 //!   `:2669-2679` stocks 109 with `useTime 30 / useAnimation 30 /
 //!   useStyle 4`; UseSound Item4 / Item29).
 //! * `HealEffect(20)` (`:4522-4529`) spawns the HealLife combat text
-//!   through the shared `potions::spawn_heal_text` (UpdatePlayers).
-//!   `ManaEffect(20)` (`:4531-4538`) queues through
-//!   `Player::queue_mana_effect` — the HealMana text drains in
-//!   `world_sim/player.rs`'s player tick (the cuffs/potion precedent).
+//!   through the shared `potions::spawn_heal_text` (UpdatePlayers), and
+//!   `ManaEffect(20)` (`:4531-4538`) spawns the HealMana text inline through
+//!   `life_fruit::spawn_mana_text` on the same use tick — the C# calls both
+//!   `CombatText.NewText`s inside `ItemCheck` (`:45316`/`:45284`), so neither
+//!   is deferred through the `queue_mana_effect` drain.
 //! * The consume is the generic consumable tail (`:43280-43326`) via
 //!   the shared `life_fruit::consume_one` (the drink seam's TurnToAir
 //!   fold).
 
 use crate::app::App;
 use crate::item::ItemSlot;
-use crate::life_fruit::{consume_one, permanent_upgrade_item_check, ticks_of, use_time_secs};
+use crate::life_fruit::{
+    consume_one, permanent_upgrade_item_check, spawn_mana_text, ticks_of, use_time_secs,
+};
 
 /// `ItemID.LifeCrystal` 29 (`ItemID.cs:1741`, `Player.cs:45308`).
 pub(crate) const LIFE_CRYSTAL: u16 = 29;
@@ -131,12 +134,12 @@ fn try_use_mana_crystal(app: &mut App, held: ItemSlot) -> bool {
         p.mana_max_base += 20; // `:45279` statManaMax += 20
         p.mana_max += 20; // `:45280` statManaMax2 += 20
         p.mana += 20; // `:45281` statMana += 20
-        // `:45282-45285`: ManaEffect(20) — the local-player HealMana
-        // text queue (the MP SendData 43 broadcast `:4534-4537` has no
-        // port); the drain spawns it in world_sim/player.rs's tick.
-        p.queue_mana_effect(20);
         (p.life_max_base, p.mana_max_base)
     };
+    // `:45282-45285`: ManaEffect(20) — the local-player HealMana text spawned
+    // INLINE on this use tick (the C# `ManaEffect` calls `CombatText.NewText`
+    // itself, `:4533`; the MP SendData 43 broadcast `:4534-4537` has no port).
+    spawn_mana_text(app, 20);
     // `:45286`: HandleSpecialEvent(this, 1) → STAR_POWER + TOPPED_OFF at
     // the full 500/200 caps (`AchievementsHelper.cs:290-296`).
     app.achievements

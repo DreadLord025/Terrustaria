@@ -134,6 +134,43 @@ pub(crate) fn consume_one(app: &mut App) {
     }
 }
 
+/// `Player.ManaEffect` (`Player.cs:4531-4538`) spawned INLINE on the use
+/// tick — the HealMana twin of `potions::spawn_heal_text`. The C# calls
+/// `CombatText.NewText` from the method itself (`:4533`), and the crystal
+/// arm calls it inside `ItemCheck` (`:45284`), so the text must not wait
+/// for the `queue_mana_effect` drain (that queue stays for the `&mut
+/// Player` callers with no `App` handle). The two position-jitter draws
+/// ride the `UpdatePlayers` stream, as at the other ItemCheck spawns.
+pub(crate) fn spawn_mana_text(app: &mut App, amount: i32) {
+    let Some(p) = app.player.as_ref() else {
+        return;
+    };
+    let (x, y, width, height) = (p.x, p.y, p.width, p.height);
+    let text = amount.to_string();
+    let size = match app.lookups.combat_text_font.as_ref() {
+        Some(f) => [crate::ui::text::font_width(f, &text, 1.0), f.line_spacing],
+        None => [text.chars().count() as f32 * 8.0, 10.0],
+    };
+    let location = crate::combat_text::Rect {
+        x,
+        y,
+        width,
+        height,
+    };
+    let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+    crate::combat_text::spawn_amount(
+        &mut app.combat_texts,
+        location,
+        crate::combat_text::HEAL_MANA,
+        amount,
+        false,
+        false,
+        size,
+        1.0,
+        rng,
+    );
+}
+
 /// The Life Fruit `ItemCheck` machine — called once per tick from
 /// `update_editing` at the permanent-item seam (after the recall cluster,
 /// `Player.cs:43595-43597` order). `press_edge` is the caller's true
