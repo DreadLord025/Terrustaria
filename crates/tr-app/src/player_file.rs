@@ -1073,7 +1073,6 @@ fn read_player_fields(
     let mut used_galaxy_pearl = false;
     // `ateArtisanBread` (`:55245`, gate 256 inside the 229 block) — W4-g90
     // models it; below 256 the ctor default false stands (`:56077`).
-    let mut ate_artisan_bread = false;
     if version >= 229 {
         tail.unlocked_biome_torches = r.boolean().ok_or(PlayerFileError::Truncated("bt1"))?;
         // `:55242` reads into the UsingBiomeTorches SETTER
@@ -1087,7 +1086,6 @@ fn read_player_fields(
         tail.builder_acc_status[11] = i32::from(!tail.using_biome_torches);
         if version >= 256 {
             tail.ate_artisan_bread = r.boolean().ok_or(PlayerFileError::Truncated("bread"))?;
-            ate_artisan_bread = tail.ate_artisan_bread;
         }
         if version >= 324 {
             r.boolean().ok_or(PlayerFileError::Truncated("extra324"))?; // `:55247-55250` тАФ the dead slot, read-dropped
@@ -1284,7 +1282,6 @@ fn read_player_fields(
             life_max,
             mana,
             mana_max,
-            ate_artisan_bread,
             [
                 used_aegis_crystal,
                 used_arcane_crystal,
@@ -1296,9 +1293,6 @@ fn read_player_fields(
             inventory,
             inv_favorites,
             used_aegis_fruit,
-            used_gummy_worm,
-            used_ambrosia,
-            used_aegis_crystal,
             is_favorite,
             revision,
             tail,
@@ -1361,7 +1355,6 @@ fn read_player_fields(
             life_max,
             mana,
             mana_max,
-            ate_artisan_bread,
             [
                 used_aegis_crystal,
                 used_arcane_crystal,
@@ -1373,9 +1366,6 @@ fn read_player_fields(
             inventory,
             inv_favorites,
             used_aegis_fruit,
-            used_gummy_worm,
-            used_ambrosia,
-            used_aegis_crystal,
             is_favorite,
             revision,
             tail,
@@ -1499,7 +1489,12 @@ fn read_player_fields(
                     tail.powers.spawn_rate =
                         r.f32().ok_or(PlayerFileError::Truncated("powerSlider"))?;
                 }
-                _ => break, // `CreativePowerManager.cs:203-206`
+                // A registered power that is not `IPersistentPerPlayerContent`
+                // has no payload; the C# keeps looping (`:202-209`). Ids 0..=14
+                // are the 15 registrations of `Initialize` (`:90-105`); only an
+                // unregistered id breaks (`:202-205`).
+                0..=14 => {}
+                _ => break, // unknown id (`CreativePowerManager.cs:202-205`)
             }
         }
     }
@@ -1576,6 +1571,13 @@ fn read_player_fields(
         // id+prefix while the stack rides (`air_checked_triple`, the
         // verify-sweep audit тАФ `Item.cs:49923-49933`).
         let n = r.i32().ok_or(PlayerFileError::Truncated("refundCount"))?;
+        // `:55748` allocates `new Item[count]` from the file int; a negative
+        // count throws in the C# and fails the load (the `.bak` promotion
+        // path). `0..n` would read nothing and keep walking from a misaligned
+        // cursor, silently accepting a corrupt file (B7).
+        if n < 0 {
+            return Err(PlayerFileError::Truncated("refundCount"));
+        }
         for _ in 0..n {
             let id = r.i32().ok_or(PlayerFileError::Truncated("refundItem"))?;
             let stack = r.i32().ok_or(PlayerFileError::Truncated("refundItem"))?;
@@ -1586,7 +1588,9 @@ fn read_player_fields(
     if version >= 310 {
         // oneTimeDialoguesSeen (`:55755-55762`): count + strings. W4-f44
         // ph3: the strings ride; `.Add` on the HashSet dedupes, so the port
-        // keeps first occurrences only.
+        // keeps first occurrences only. The write order is
+        // `List<string>(HashSet)` enumeration (unspecified; insertion order in
+        // practice), so multi-entry byte parity is empirical (B10).
         let n = r.i32().ok_or(PlayerFileError::Truncated("dialogueCount"))?;
         for _ in 0..n {
             let key = r.cs_string_lossy().ok_or(PlayerFileError::Truncated("dialogue"))?;
@@ -1606,7 +1610,6 @@ fn read_player_fields(
         life_max,
         mana,
         mana_max,
-        ate_artisan_bread,
         [
             used_aegis_crystal,
             used_arcane_crystal,
@@ -1618,9 +1621,6 @@ fn read_player_fields(
         inventory,
         inv_favorites,
         used_aegis_fruit,
-        used_gummy_worm,
-        used_ambrosia,
-        used_aegis_crystal,
         is_favorite,
         revision,
         tail,
@@ -1747,15 +1747,11 @@ fn finish_player_file(
     life_max: i32,
     mana: i32,
     mana_max: i32,
-    ate_artisan_bread: bool,
     unlocks: [bool; 5],
     colors: [[u8; 3]; 7],
     inventory: [(i32, i32, u8); 58],
     inv_favorites: u64,
     used_aegis_fruit: bool,
-    used_gummy_worm: bool,
-    used_ambrosia: bool,
-    used_aegis_crystal: bool,
     is_favorite: bool,
     revision: u32,
     tail: PlayerTail,
@@ -2034,6 +2030,7 @@ fn read_legacy_port_subset(
 /// The created character's inventory: the vanilla ctor's starter items are
 /// the copper shortsword/axe/pickaxe in slots 0-2 (`Player.cs:54356-54360`).
 /// The writer serializes whatever the caller passes.
+#[derive(Clone)]
 pub struct PlayerFileWrite {
     pub name: String,
     pub difficulty: u8,
@@ -2199,7 +2196,8 @@ pub struct PlayerFileWrite {
     /// pending crafts. A fresh queue is empty тЖТ count 0, no payloads.
     pub refunds: Vec<(i32, i32, u8)>,
     /// `Player.oneTimeDialoguesSeen` (`:54927-54932`): count + the strings.
-    /// A fresh HashSet is empty тЖТ count 0. The write dedupes like the set.
+    /// A fresh HashSet is empty тЖТ count 0. The write dedupes like the set;
+    /// the C# order is `new List<string>(HashSet)`'s enumeration order.
     pub dialogues: Vec<String>,
 }
 
@@ -2519,17 +2517,25 @@ pub fn serialize_plaintext(file: &PlayerFileWrite) -> Vec<u8> {
     // BitsByte over mouseItem / CreativeMenu.GetItemByIndex(0) / guideItem /
     // reforgeItem IsAir, then an Item.Serialize triple per set bit. W4-f44
     // ph3: the caller's slots ride; a fresh save is all-air тЖТ 0, no payloads.
+    // The bits come from `!IsAir` (`Player.cs:54939-54942`); `IsAir` is
+    // `type <= 0 || stack <= 0` (`Item.cs:385-395`), so a slot aired by an
+    // out-of-band id (or a zero stack) writes neither its bit nor a payload,
+    // exactly like the C# (B6).
     let mut temp_bits = 0u8;
     for (i, slot) in file.temp_slots.iter().enumerate() {
-        if slot.is_some() {
-            temp_bits |= 1 << i;
+        if let Some((id, stack, _)) = *slot {
+            if id > 0 && stack > 0 {
+                temp_bits |= 1 << i;
+            }
         }
     }
     w.u8(temp_bits);
     for slot in file.temp_slots.iter().flatten() {
-        w.i32(slot.0);
-        w.i32(slot.1);
-        w.u8(slot.2);
+        if slot.0 > 0 && slot.1 > 0 {
+            w.i32(slot.0);
+            w.i32(slot.1);
+            w.u8(slot.2);
+        }
     }
     // `:54913` CreativePowerManager.SaveToPlayer
     // (`CreativePowerManager.cs:183-195`): for each registered power that is
@@ -2589,7 +2595,9 @@ pub fn serialize_plaintext(file: &PlayerFileWrite) -> Vec<u8> {
     }
     // `:54927-54932` oneTimeDialoguesSeen (`Player.cs:3209`): a HashSet тЖТ
     // count + the strings. W4-f44 ph3: the caller's strings ride, deduped
-    // first-occurrence like the set; a fresh HashSet is empty тЖТ count 0.
+    // first-occurrence; the C# order is `new List<string>(HashSet)`'s
+    // enumeration, so multi-entry byte parity is empirical (B10). A fresh
+    // HashSet is empty тЖТ count 0.
     let mut seen: Vec<&str> = Vec::new();
     for key in &file.dialogues {
         if !seen.contains(&key.as_str()) {
@@ -2636,8 +2644,24 @@ pub fn set_favorite_marker(path: &Path, favorite: bool) -> std::io::Result<()> {
 }
 
 pub fn write_player_file(path: &Path, file: &PlayerFileWrite) -> Result<(), PlayerFileError> {
+    // `Player.cs:54909`: `Serialize` always writes a fresh
+    // `DateTime.UtcNow.ToBinary()`. The codec keeps a caller stamp so the
+    // C#-written golden fixture reproduces byte-for-byte; a disk save of a
+    // character that carries no stamp (the in-world re-save passes 0) gets
+    // the wall clock here, exactly like the C# (F2).
+    let stamped;
+    let file = if file.last_saved_binary == 0 {
+        stamped = {
+            let mut f = file.clone();
+            f.last_saved_binary = utc_now_binary();
+            f
+        };
+        &stamped
+    } else {
+        file
+    };
     // `Player.SavePlayer` (`Player.cs:54740-54744`) streams through
-    // `FileUtilities.WriteAllBytes` after the path's directory exists тАФ the
+    // `FileUtilities.WriteAllBytes` after the path's directory exists — the
     // Players dir may not exist yet on a first run.
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;

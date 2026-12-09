@@ -2607,6 +2607,7 @@ pub(crate) fn statue_style_to_item(style: i32) -> u16 {
         298 => 734,
         299 => 735,
         300 => 736,
-        _ => 4436,
+        // C# default arm: `438 + style - 2` (`WorldGen.cs:37986`).
+        _ => (438 + style - 2).max(0) as u16,
     }
 }

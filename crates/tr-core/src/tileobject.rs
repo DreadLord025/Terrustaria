@@ -4137,8 +4137,10 @@ mod tests {
         assert_eq!(obj.random, 0);
         assert!(place(&mut w, &obj));
         // The 8 cells: columns frameX 0/18, rows frameY 0/18/36/54 — the
-        // legacy PlaceSunflower layout (`WorldGen.cs:53658-53668`) through the
-        // generic Place math (`TileObject.cs:56-110`).
+        // generic `TileObject.Place` math (`TileObject.cs:94-110`), NOT
+        // `WorldGen.PlaceSunflower` (`WorldGen.cs:53636-53686`): that worldgen
+        // arm shares one `Next(3)` across the top two rows and rerolls a fresh
+        // `Next(3)` per bottom-row cell, giving a different frameX layout.
         for (dx, dy) in [(0i32, 0i32), (1, 0), (0, 1), (1, 1), (0, 2), (1, 2), (0, 3), (1, 3)] {
             let t = w.tile(10 + dx, 16 + dy).unwrap();
             assert!(t.active() && t.kind == 27, "cell ({},{})", 10 + dx, 16 + dy);
