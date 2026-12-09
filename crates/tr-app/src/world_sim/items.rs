@@ -997,6 +997,9 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
             // `:639-679`): the fallen-star daytime burn / the 4143 expiry /
             // the 3822 DD2 despawn, AFTER MoveInWorld and BEFORE the visual
             // effects. A fired burn airs the drop out (`TurnToAirAndSync`).
+            // The whole method early-returns for a drop reserved for another
+            // peer (`:641-644`), so the reservation gate shares the
+            // lava/combine policy (`reserved_elsewhere`).
             if !was_grabbed {
                 // `WorldItem.cs:418-421` — `if (base.lavaWet) this.CheckLavaDeath()`
                 // runs AFTER MoveInWorld (the full-box `lava_wet` latch set by
@@ -1020,7 +1023,11 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                         continue;
                     }
                 }
-                let burned = {
+                let burned = if reserved_elsewhere {
+                    // `WorldItem.cs:641-644` — reserved for another player:
+                    // the burns are skipped (the drop stays for its owner).
+                    false
+                } else {
                     let mut s = crate::item_dust::DustSink {
                         rng: app.rngs.stream(crate::app::RngKey::UpdateItems),
                         dust: &mut app.dust,
@@ -1485,6 +1492,61 @@ fn overflow_protection_offset(kind: u16) -> i32 {
     }
 }
 
+/// `Item.PickupReplacementTime` (`Item.cs:49978`) — the `IsAPickup` arm of
+/// `PickAnItemSlotToSpawnItemOn` only reuses a pickup slot once its
+/// `timeSinceItemSpawned` exceeds this (`Item.cs:49788`).
+const PICKUP_REPLACEMENT_TIME: i32 = 1200;
+
+/// The C# `Main.item` fixed-array length (`Item.cs:49779`/`:49814`); slot
+/// `400` is the emergency overflow slot (`Item.cs:49662`'s `return 400`).
+const MAX_WORLD_DROPS: usize = 400;
+
+/// The port's stand-in for `Item.PickAnItemSlotToSpawnItemOn`
+/// (`Item.cs:49774-49835`) over the compacted drop `Vec`. The C# has three
+/// reuse arms; the empty-slot arm (`:49782-49786`) and emergency stacking
+/// (`:49804-49807`) have no `Vec` analogue (every entry is an active drop and
+/// stacking is a no-op here), so the choice reduces to:
+/// 1. the oldest active `ItemID.Sets.IsAPickup` drop older than
+///    `PICKUP_REPLACEMENT_TIME` (`:49787-49791`), else
+/// 2. the drop with the greatest `timeSinceItemSpawned` (`:49813-49825`).
+/// The C# returns slot `400` if even that fallback finds nothing (all ages
+/// are 0); with a full `Vec` of age-0 drops the port reuses slot 0.
+fn pick_drop_slot_to_replace(items: &[ItemDrop]) -> usize {
+    let mut replace = None;
+    let mut pickup_age = PICKUP_REPLACEMENT_TIME;
+    for (i, d) in items.iter().enumerate() {
+        if crate::item::is_a_pickup(d.kind) && d.age_ticks > pickup_age {
+            pickup_age = d.age_ticks;
+            replace = Some(i);
+        }
+    }
+    if let Some(i) = replace {
+        return i;
+    }
+    let mut oldest_age = 0;
+    let mut slot = 0;
+    for (i, d) in items.iter().enumerate() {
+        if d.age_ticks > oldest_age {
+            oldest_age = d.age_ticks;
+            slot = i;
+        }
+    }
+    slot
+}
+
+/// Push a new world drop into the 400-slot pool. At capacity the reused slot
+/// follows [`pick_drop_slot_to_replace`] — replacing IN PLACE (the C# writes
+/// `Main.item[num]` too), so every other drop keeps its `Vec` index, which is
+/// also the port's item id (`net_reserved` / `ItemOwner` keys).
+fn push_world_drop(items: &mut Vec<ItemDrop>, drop: ItemDrop) {
+    if items.len() < MAX_WORLD_DROPS {
+        items.push(drop);
+        return;
+    }
+    let slot = pick_drop_slot_to_replace(items);
+    items[slot] = drop;
+}
+
 /// The shared spawn body. `x_bias` is the +1 px the tile-cell entry applies
 /// (the C# rect overload's left edge); the CENTRE entry passes 0 so the box
 /// lands exactly on `centre - SIZE/2` (W4-g78).
@@ -1496,11 +1558,37 @@ fn spawn_item_drop_at(
     pos: Vec2,
     x_bias: f32,
 ) {
+    // `Item.cs:49660-49663` — `if (stack <= 0) return 400;` runs BEFORE the
+    // seasonal remap/`Prefix`/scatter, so a zero or negative stack spawns
+    // nothing and draws nothing. (`spawn_player_drop` already mirrors this.)
+    if count == 0 {
+        return;
+    }
     // `Item.NewItem`'s `prefix: -1` on the tile/pot loot calls
     // (`WorldGen.cs:54248+`): the natural roll. Non-prefixable kinds draw
     // nothing (`Prefix(-1)`'s `CanHavePrefixes` gate). `Item.Prefix` runs
     // BEFORE the velocity scatter (`Item.cs:49730` vs `:49749-49750`).
     let prefix = crate::prefix::roll_prefix(kind, -1, rng);
+    spawn_item_drop_at_with_prefix(items, rng, kind, count, pos, x_bias, prefix);
+}
+
+/// The shared spawn body after the prefix is decided — the `Prefix` roll is
+/// either the natural `-1` draw ([`spawn_item_drop_at`]) or a carried value
+/// (the `Item.Prefix(prefix)` no-roll arm, `Item.cs:511-514`). Everything
+/// after the prefix — the velocity pair and `timeSinceItemSpawned` — is
+/// identical.
+fn spawn_item_drop_at_with_prefix(
+    items: &mut Vec<ItemDrop>,
+    rng: &mut UnifiedRandom,
+    kind: u16,
+    count: u32,
+    pos: Vec2,
+    x_bias: f32,
+    prefix: u16,
+) {
+    if count == 0 {
+        return;
+    }
     // `Item.cs:49749-49750`: the default scatter is TWO integer `Main.rand`
     // draws on the 0.1 lattice (X ∈ [-3.0, 3.0], Y ∈ [-4.0, -1.6]) — the same
     // model the heart scatter uses (`npcs.rs:14005-14009`). The old 3-float
@@ -1509,7 +1597,7 @@ fn spawn_item_drop_at(
     let vel_y = rng.next_range(-40, -15) as f32 * 0.1;
     let mut drop = ItemDrop::new(
         kind,
-        count.max(1),
+        count,
         prefix,
         pos.x + x_bias,
         pos.y,
@@ -1521,10 +1609,32 @@ fn spawn_item_drop_at(
     // The `:49737` `wet` seed needs the world (not available in this spawn
     // seam); the first update's `wet_probe` re-derives it.
     drop.age_ticks = overflow_protection_offset(kind);
-    items.push(drop);
-    if items.len() > 300 {
-        items.remove(0);
-    }
+    push_world_drop(items, drop);
+}
+
+/// The carried-prefix CENTRE variant — `Item.RequestNewItem` with an explicit
+/// prefix (`Item.cs:49730`): `Prefix(nonzero)` returns before any roll
+/// (`Item.cs:511-514`), so only the velocity pair is drawn. The
+/// closed-inventory cursor return (`Player.GetOrDropItem`,
+/// `Player.cs:7193-7199`) uses this with `base.Center`, `item2.prefix` and
+/// `ReserveForLocalPlayer` — no scratch prefix is rolled.
+fn spawn_item_drop_centre_prefix(
+    items: &mut Vec<ItemDrop>,
+    rng: &mut UnifiedRandom,
+    kind: u16,
+    count: u32,
+    centre: Vec2,
+    prefix: u16,
+) {
+    spawn_item_drop_at_with_prefix(
+        items,
+        rng,
+        kind,
+        count,
+        centre - Vec2::splat(crate::item::SIZE * 0.5),
+        0.0,
+        prefix,
+    );
 }
 
 /// The CENTRE-position variant — W4-g78's FIX-ONCE for the object-drop
@@ -1631,12 +1741,13 @@ pub(crate) fn drop_item_check(app: &mut App, right_click_drop: bool) {
     // `:5141-5146` — a closed inventory returns the cursor stack first
     // (`GetOrDropItem(Main.mouseItem, ReturnItemFromSlot)`,
     // `Player.cs:7193-7200`): the inventory takes what fits; the overflow
-    // spawns at `base.Center` under `ReserveForLocalPlayer` — no velocity
-    // argument, so `Item.NewItem`'s scatter draws run (the port's pinned
-    // [`spawn_item_drop_px`] triplet+prefix order). SP arms no reservation
-    // (`WorldItem.cs:300`'s `netMode != 0` gate), so the overflow keeps the
-    // port's `PICKUP_DELAY` stand-in like every other loot spawn. The fill
-    // plays the `IsACoin ? 38 : 7` chime (`GetItem_FillIntoOccupiedSlot`
+    // spawns at `base.Center` under `ReserveForLocalPlayer` with the item's
+    // OWN prefix (`item2.prefix`) — `Item.Prefix(nonzero)` returns before any
+    // roll (`Item.cs:511-514`), and no `velocity` argument means only
+    // `Item.NewItem`'s velocity pair is drawn (`:49749-49750`). SP arms no
+    // reservation (`WorldItem.cs:300`'s `netMode != 0` gate), so the overflow
+    // keeps the port's `PICKUP_DELAY` stand-in like every other loot spawn.
+    // The fill plays the `IsACoin ? 38 : 7` chime (`GetItem_FillIntoOccupiedSlot`
     // `Player.cs:39491` — `ReturnItemFromSlot` is NOT NoSound,
     // `GetItemSettings.cs:59`), once per pickup event (the port's
     // merged-fill convention), on the `UpdatePlayers` stream.
@@ -1651,12 +1762,13 @@ pub(crate) fn drop_item_check(app: &mut App, right_click_drop: bool) {
         }
         if pending > 0 {
             let (cx, cy) = app.player.as_ref().unwrap().center();
-            spawn_item_drop_px(
+            spawn_item_drop_centre_prefix(
                 &mut app.items,
                 app.rngs.stream(crate::app::RngKey::UpdatePlayers),
                 it.kind,
                 pending,
-                Vec2::new(cx - crate::item::SIZE * 0.5, cy - crate::item::SIZE * 0.5),
+                Vec2::new(cx, cy),
+                it.prefix,
             );
         }
         app.mouse_item = crate::item::EMPTY_SLOT;
@@ -1868,10 +1980,7 @@ fn spawn_player_drop(
     if grab_delay_player != 255 {
         drop.apply_enemy_grab_delay();
     }
-    items.push(drop);
-    if items.len() > 300 {
-        items.remove(0);
-    }
+    push_world_drop(items, drop);
 }
 
 /// W4-d11 DOC-SWEEP — the Nebula set's magic on-hit pickup drop
@@ -1901,10 +2010,7 @@ pub(crate) fn spawn_nebula_pickup(
         velocity.y,
         0.0,
     );
-    items.push(drop);
-    if items.len() > 300 {
-        items.remove(0);
-    }
+    push_world_drop(items, drop);
 }
 
 /// `Item.NewItem`'s heart/star seasonal remap (`Item.cs:49668-49714`),
