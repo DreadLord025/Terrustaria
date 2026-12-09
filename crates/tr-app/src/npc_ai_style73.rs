@@ -17,7 +17,7 @@
 //!
 //! WIRED by W4-c11: the roster carries `NpcKind::MartianTurret` (387,
 //! the wire id 214) and `update_rng`'s aiStyle axis claims style 73
-//! (`npc.rs::ai_073_martian_turret` — the session candidate, netMode 0,
+//! (`npc.rs::axis_style73` — the session candidate, netMode 0,
 //! classic difficulty, the one-tick `just_hit` flag; the shot queues on
 //! `wants_hostile_shot` and the sim's drain spawns the 435 row). The
 //! machine still keys on the vanilla `npc_type` (the module's seam).
@@ -75,7 +75,7 @@
 //! retire, keep-one - research/356 §3) draws the internals in C# order
 //! on the caller's `UpdateNPCs` stream through the live pool. The pure
 //! `style73_step` itself still takes the ring count-only (the plan seam);
-//! the adapter (`npc.rs::ai_073_martian_turret`) drains the plan into the
+//! the adapter (`npc.rs::axis_style73`) drains the plan into the
 //! ring AFTER the arm returns and BEFORE the gravity tail — on fade
 //! ticks the arm makes no other draws (the early `return` precedes the
 //! shot cycle), so the stream order is the C#'s own (research/356 §3).
@@ -92,10 +92,11 @@
 //! +1 more at `ai[0] >= 20` +1 more at `ai[0] >= 40` (so 3/tick at the
 //! shot trigger), flipping the two-frame strip every 10; otherwise the
 //! flat 15-tick flip. The materialize block pins `frameCounter = 0` /
-//! `frame.Y = 0` every fading tick, so the strip only runs once the
-//! turret is solid. [`turret_find_frame`] ports it as a pure pair
-//! function (`Npc::frame_counter` is private to `npc.rs` — the
-//! BlazingWheel precedent); `Main.npcFrameCount[387] = 2`
+//! `frame.Y = 0` every fading tick, so the row only flips once the
+//! turret is solid. The live path advances the counter in the shared
+//! `Npc::find_frame` case 387 (the `NPC.cs:90511` tail, called after the
+//! arm); [`turret_find_frame`] is this module's pure twin of that arm
+//! (the tests drive it). `Main.npcFrameCount[387] = 2`
 //! (`Main.cs:67122`, the 380-389 row `12, 9, 9, 9, 1, 9, 11, 2, 2, 9`,
 //! index 387 = the 8th entry).
 //!
@@ -163,9 +164,10 @@ pub const MARTIAN_TURRET_FRAME_COUNT: u32 = 2;
 pub struct Style73Outcome {
     /// The `Lighting.AddLight((int)Center.X / 16,
     /// (int)(Center.Y - 10) / 16, …)` contribution (`:35167` fading /
-    /// `:35175` solid): `(tileX, tileY, [r, g, b])` for the caller's
-    /// `EntityLights` feed. `None` on non-387 ticks (no other kind
-    /// rides the style).
+    /// `:35175` solid): `(tileX, tileY, [r, g, b])`. The live adapter
+    /// DISCARDS it — the draw-side [`turret_light`] is the single feed
+    /// (the ForceBubble precedent), so this is the AI-time parity record
+    /// only. `None` on non-387 ticks (no other kind rides the style).
     pub light: Option<(i32, i32, [f32; 3])>,
     /// The materialize dust ring plan (`:35133-35166`) — the geometry
     /// seam the adapter drains into [`turret_materialize_ring`] (the
@@ -222,8 +224,9 @@ pub struct TurretMaterializeDust {
 
 /// `NPC.FindFrame` case 387 (`NPC.cs:71663-71696`) — one tick, as a
 /// pure pair function over `(frame_row, frameCounter)` (the
-/// `blazing_wheel_frame` precedent: `Npc::frame_counter` is private to
-/// `npc.rs`; the wiring step copies them to/from `Npc`). `num` is the
+/// `blazing_wheel_frame` precedent). The LIVE path runs the shared
+/// `Npc::find_frame` case 387 (the `NPC.cs:90511` tail); this pair is
+/// the module's twin of that arm (the tests drive it). `num` is the
 /// sheet row height (`TextureAssets.Npc[387].Height() / 2`,
 /// `NPC.cs:66694`); the port's row index is `frame.Y / num`.
 pub fn turret_find_frame(frame_row: u32, frame_counter: f32, ai0: f32) -> (u32, f32) {
@@ -333,13 +336,15 @@ pub fn turret_materialize_ring<R: DustRng>(
 
 /// The arm's `Lighting.AddLight` source for the draw-side feed
 /// (`app/frame/draw.rs`, the ForceBubble precedent — the sim's outcome
-/// light is discarded, the feed recomputes from state): while
-/// `ai[1] < 120` the fade light scales by `ai[1] / 60` (`:35167`, the
-/// post-increment value the arm reads), else the constant
-/// (0.1, 0.5, 0.7) (`:35175`). Both sit at `((int)Center.X / 16,
-/// (int)(Center.Y - 10) / 16)` — the C# truncates each quotient. RNG-free.
+/// light is discarded, the feed recomputes from state): the fade light
+/// scales by `ai[1] / 60` (`:35167`) while the POST-increment `ai[1]` is
+/// `<= 120` — the arm's fade gate reads the pre-increment value `< 120`
+/// and then increments, so the tick where the fade reaches 120 emits at
+/// factor 2.0 — else the constant (0.1, 0.5, 0.7) (`:35175`). Both sit
+/// at `((int)Center.X / 16, (int)(Center.Y - 10) / 16)` — the C#
+/// truncates each quotient. RNG-free.
 pub fn turret_light(ai1: f32, center: (f32, f32)) -> (i32, i32, [f32; 3]) {
-    let rgb = if ai1 < 120.0 {
+    let rgb = if ai1 <= 120.0 {
         let f = ai1 / 60.0;
         [0.1 * f, 0.5 * f, 0.7 * f]
     } else {
@@ -412,9 +417,13 @@ pub fn style73_step(
             }
             // `:35128-35130` — invulnerable ghost, frame pinned.
             npc.dont_take_damage = true;
-            // frameCounter = 0 / frame.Y = 0: `Npc::frame` is the row
-            // (the counter is private — the wiring step pins it too,
-            // the FindFrame pair function's input is 0 on fade ticks).
+            // `:35129-35130` — frameCounter = 0 / frame.Y = 0 every fading
+            // tick. `Npc::frame_counter` is public, so the arm writes it;
+            // the axis tail then runs the shared `Npc::find_frame` case 387
+            // on the SAME tick (the C# order, `NPC.cs:90511`), which
+            // advances the counter 0 → 1..3 without a flip (the charged
+            // arm still needs 10).
+            npc.frame_counter = 0.0;
             npc.frame = 0;
             // `:35131-35166` — the dust ring (the plan seam; the adapter
             // drains it into the live-pool draw).
@@ -474,11 +483,13 @@ pub fn style73_step(
         ax *= rng.next_range(70, 131) as f32 * 0.01;
         ay *= rng.next_range(70, 131) as f32 * 0.01;
         // `:35203-35207` — Vector2.Normalize() then the NaN fallback.
-        // XNA's Normalize divides by Length() (sqrt(x²+y²)); a zero
-        // vector yields NaN and takes the -UnitY branch.
-        let len = (ax * ax + ay * ay).sqrt();
-        ax /= len;
-        ay /= len;
+        // XNA's Normalize is `1f / (float)Math.Sqrt(x²+y²)` and then a
+        // MULTIPLY per component (the reciprocal-first form, not a
+        // division — `npc.rs`'s brain witness pins that difference); a
+        // zero vector yields NaN (0 × ∞) and takes the -UnitY branch.
+        let inv = 1.0f32 / ((ax * ax + ay * ay) as f64).sqrt() as f32;
+        ax *= inv;
+        ay *= inv;
         if ax.is_nan() || ay.is_nan() {
             ax = 0.0;
             ay = -1.0;
