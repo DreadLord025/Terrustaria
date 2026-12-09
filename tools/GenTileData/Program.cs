@@ -377,6 +377,10 @@ var stone = mainBools["tileStone"];
 // ---------------------------------------------------------------- tile light
 // `TileLightScanner.ApplyTileLight` lights tiles per type. Most cases just assign a
 // constant R/G/B triple at the top level of the case; take the first such triple.
+// Grouped labels (`case 17: case 133: case 302:`) share one arm, so the ids are
+// accumulated until the first arm statement. Arms that set only some components
+// (`case 237: R = 0.1f; G = 0.1f;`) commit the unset components as 0 when the arm
+// breaks; arms with conditionally assigned components are still approximated away.
 // Frame-dependent / conditional branches (torches, campfires...) are approximated in
 // `crates/tr-core/src/lighting.rs` instead.
 var scannerSrc = File.ReadAllLines(Path.Combine(decompiled, "Terraria", "Graphics",
@@ -407,6 +411,9 @@ int caseDepth = -1;
 int ldepth = 0;
 float cr = 0, cg = 0, cb = 0;
 bool hr = false, hg = false, hb = false;
+bool caseArmSeen = false;      // a statement (not a label) opened the current arm
+bool nestedComponent = false;  // R/G/B assigned below the arm's top level
+bool nonFlatComponent = false; // R/G/B assigned from an expression, not a constant
 int litCases = 0;
 
 for (int i = atl; i <= atlEnd; i++)
@@ -423,8 +430,22 @@ for (int i = atl; i <= atlEnd; i++)
         {
             var ids = Regex.Matches(trimmed[5..trimmed.IndexOf(':')], @"\d+")
                 .Select(x => int.Parse(x.Value)).ToList();
-            caseIds = ids;
-            caseDepth = ldepth;
+            // Consecutive labels at the same depth with no arm statement between
+            // them belong to one arm (`case A: case B: ...`), so keep the whole
+            // id list instead of overwriting it with the last label.
+            if (caseIds != null && caseDepth == ldepth && !caseArmSeen)
+            {
+                caseIds.AddRange(ids);
+            }
+            else
+            {
+                caseIds = ids;
+                caseDepth = ldepth;
+                caseArmSeen = false;
+                nestedComponent = false;
+                nonFlatComponent = false;
+                cr = cg = cb = 0;
+            }
             hr = hg = hb = false;
         }
     }
@@ -437,13 +458,16 @@ for (int i = atl; i <= atlEnd; i++)
             {
                 caseIds = null;
                 caseDepth = -1;
+                caseArmSeen = false;
+                nestedComponent = false;
+                nonFlatComponent = false;
             }
         }
     }
-    else if (caseIds != null && ldepth == caseDepth && caseIds.Count > 0)
+    else if (caseIds != null && ldepth >= caseDepth && caseIds.Count > 0)
     {
         var m = Regex.Match(trimmed, @"^([RGB]) = ([\d.]+)f;$");
-        if (m.Success)
+        if (m.Success && ldepth == caseDepth)
         {
             var v = float.Parse(m.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture);
             switch (m.Groups[1].Value)
@@ -453,6 +477,41 @@ for (int i = atl; i <= atlEnd; i++)
                 default: cb = v; hb = true; break;
             }
             if (hr && hg && hb)
+            {
+                foreach (var id in caseIds)
+                {
+                    if (emissive[id, 0] == 0f && emissive[id, 1] == 0f && emissive[id, 2] == 0f)
+                    {
+                        emissive[id, 0] = cr;
+                        emissive[id, 1] = cg;
+                        emissive[id, 2] = cb;
+                        litCases++;
+                    }
+                }
+                hr = hg = hb = false;
+            }
+        }
+        else if (m.Success)
+        {
+            // A component assigned inside an `if`/block is not a flat arm value.
+            // Keep those arms approximated away rather than emitting a partial
+            // triple that the C# may not always produce.
+            nestedComponent = true;
+        }
+        else if (ldepth == caseDepth && Regex.IsMatch(trimmed, @"^[RGB]\s*[*+/-]?="))
+        {
+            // An expression (`R = 0.4f * Main.demonTorch + ...`) is likewise not
+            // a constant arm value; do not commit its other components as a
+            // partial triple.
+            nonFlatComponent = true;
+        }
+
+        if (ldepth == caseDepth)
+        {
+            caseArmSeen = true;
+            // A partial arm (`R = ..; G = ..;`) ends at its `break;`: the
+            // unset components are 0, as R/G/B are re-zeroed per call in C#.
+            if (trimmed == "break;" && !nestedComponent && !nonFlatComponent && (hr || hg || hb))
             {
                 foreach (var id in caseIds)
                 {
@@ -658,9 +717,8 @@ sbLight.AppendLine("/// Types with frame-dependent light are handled procedurall
 sbLight.AppendLine("pub static EMISSIVE: [[f32; 3]; TILE_COUNT] = [");
 for (int i = 0; i < TileCount; i++)
 {
-    var inv = System.Globalization.CultureInfo.InvariantCulture;
     sbLight.AppendLine(
-        $"    [{emissive[i, 0].ToString("0.0#####", inv)}, {emissive[i, 1].ToString("0.0#####", inv)}, {emissive[i, 2].ToString("0.0#####", inv)}],");
+        $"    [{Fmt(emissive[i, 0])}, {Fmt(emissive[i, 1])}, {Fmt(emissive[i, 2])}],");
 }
 sbLight.AppendLine("];");
 
@@ -1061,6 +1119,18 @@ static string LastSegment(string qualified)
 {
     var dot = qualified.LastIndexOf('.');
     return dot >= 0 ? qualified[(dot + 1)..] : qualified;
+}
+
+// Shortest round-trippable fixed form for the emitted table. The previous
+// `0.0#####` pattern rounded the one ULP-different literal (`0.96000004f`)
+// back to `0.96`; "R" keeps the exact f32 value while still printing the same
+// text (`0.6`, `1.026`, `0.0`) for every other constant.
+static string Fmt(float v)
+{
+    if (v == 0f) return "0.0";
+    var s = v.ToString("R", System.Globalization.CultureInfo.InvariantCulture);
+    if (!s.Contains('.') && !s.Contains('E') && !s.Contains('e')) s += ".0";
+    return s;
 }
 
 static string ToRustName(string name) =>
