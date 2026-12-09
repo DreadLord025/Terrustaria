@@ -7839,9 +7839,41 @@ mod tests {
         // -359`) — the terrain snow band carries no wall 71.
         let snow_bricks = a.tiles.iter().filter(|t| t.kind == 161 && t.wall == 71 && t.active()).count();
         assert!(snow_bricks > 100, "the Snow band paints ({snow_bricks})");
-        // The classic control world has no snake output.
-        let classic = super::super::generate(&base);
-        assert_eq!(classic.tiles.iter().filter(|t| t.wall == 350).count(), 0);
+        // The classic control world has no snake output. Do NOT run a full
+        // classic `generate` here: at this sub-vanilla 2400x800 seed-42 size
+        // the faithful Shimmer pass (`WorldGen.cs:15195-15245`) spins on its
+        // uncapped classic `while (!ShimmerMakeBiome)` retry (`:15221-15240`).
+        // Wave6 c0494's desert-overlap evil retry (`evil.rs`,
+        // `WorldGen.cs:14342-14353`) now places the corruption band across the
+        // shimmer candidate columns (dungeon side Right -> `Next(200,
+        // 0.11*2400)` = 200..264): a probe over the pass's own candidate band
+        // y 359..=409 found 0 of 3200 candidates with a 105-radius veto square
+        // free of crimstone/ebonstone (`:34881-34888`), so every `Next(105,
+        // 125)` draw rejects and the loop never advances. That is the C#'s own
+        // uncapped behaviour on a world this small, not a port regression. The
+        // wall-350 claim belongs to the snake slot, which runs before Shimmer
+        // and is the only worldgen writer of wall 350
+        // (`dither_snake.rs::paint_tile`), so drive the classic runner just
+        // past that slot (the gate-closed snake step is folded into one
+        // cursor advance) and pin the empty band there.
+        let snake_idx = EXECUTED_PIPELINE
+            .iter()
+            .position(|s| s.vanilla == "Dual Dungeons Dither Snake")
+            .expect("the snake slot is registered");
+        let mut classic_runner = GenerationRunner::new(&base);
+        while classic_runner.steps_done() <= snake_idx {
+            assert_eq!(classic_runner.advance(None, None), GenStep::Running);
+        }
+        assert_eq!(
+            classic_runner
+                .world()
+                .tiles
+                .iter()
+                .filter(|t| t.wall == 350)
+                .count(),
+            0,
+            "the classic control carries no snake tiles"
+        );
         // The runner path replays the same world (the resumable twin of
         // `run` — the gate and the skip loop must agree between the two).
         let mut runner = GenerationRunner::new(&dual_opts);
