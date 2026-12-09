@@ -3751,8 +3751,11 @@ mod tests {
             w.tiles.iter().any(|t| t.wall == 78),
             "the hollow interior carries the living-wood wall"
         );
+        // `AddBuriedChest(..., style: 10)` -> `PlaceChestDirect`'s two-column
+        // grid: the top-left cell is `36 * 10 = 360` (`WorldGen.cs:57863`),
+        // not the old 18-per-style 180.
         assert!(
-            w.tiles.iter().any(|t| t.active() && t.kind == 21 && t.frame_x == 180),
+            w.tiles.iter().any(|t| t.active() && t.kind == 21 && t.frame_x == 360),
             "the style-10 jungle chest"
         );
         assert_eq!(protected.len(), 1, "the 60x60 rect is registered");
@@ -4152,7 +4155,9 @@ mod tests {
             w.tiles[i].kind = 1;
             w.tiles[i].flags |= FLAG_ACTIVE;
         }
-        for (dx, dy, fx, fy) in [(0, 0, 18, 0), (1, 0, 36, 0), (0, 1, 18, 18), (1, 1, 36, 18)] {
+        // The style-1 gold chest on the two-column `36 * style` grid
+        // (`PlaceChestDirect`, `WorldGen.cs:57863`): left 36, right 54.
+        for (dx, dy, fx, fy) in [(0, 0, 36, 0), (1, 0, 54, 0), (0, 1, 36, 18), (1, 1, 54, 18)] {
             let i = w.index(450 + dx, 500 + dy);
             w.tiles[i].kind = 21;
             w.tiles[i].frame_x = fx;
@@ -4183,7 +4188,7 @@ mod tests {
         let i = w.index(450, 500);
         w.tiles[i].frame_x = 0;
         assert!(!dead_mans_good_spot(&w, 450, 500));
-        w.tiles[i].frame_x = 18;
+        w.tiles[i].frame_x = 36; // restore style 1 (`frameX / 36 == 1`)
         // A red wire 10 cells away vetoes (`countWires(x, y, 20)`).
         w.wires.set(460, 500, crate::wiring::WireColor::Red, true);
         assert!(!dead_mans_good_spot(&w, 450, 500));

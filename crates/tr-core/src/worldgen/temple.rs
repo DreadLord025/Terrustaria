@@ -1179,9 +1179,10 @@ pub(crate) fn place_temple_door(world: &mut World, x: i32, y: i32, style: i32, r
     false
 }
 
-/// `WorldGen.PlaceDoor` (`WorldGen.cs:31773-31806`): the three-row door from
-/// its TOP row; the anchor is the solid tile two rows above and the solid
-/// floor two rows below (`:31790`), each row's `frameX` rolling the swing.
+/// `WorldGen.PlaceDoor` (`WorldGen.cs:31773-31806`): the three-row door
+/// around its MIDDLE row (`y-1`/`y`/`y+1`); the anchor is the solid tile two
+/// rows above and the solid floor two rows below (`:31790`), each row's
+/// `frameX` rolling the swing.
 fn place_door(world: &mut World, x: i32, y: i32, style: i32, rng: &mut super::Rng) -> bool {
     let num = style / 36;
     let num2 = style % 36;
@@ -1197,7 +1198,11 @@ fn place_door(world: &mut World, x: i32, y: i32, style: i32, rng: &mut super::Rn
     if !anchored {
         return false;
     }
-    for row in 0..3 {
+    // `WorldGen.PlaceDoor` (`WorldGen.cs:31784-31805`): `j` is the MIDDLE
+    // row — the three writes are `j-1`, `j`, `j+1` (frameY base, +18, +36).
+    // Writing `j..j+2` here put the door one row low, so the follow-up
+    // `SquareTileFrame` killed it (the "door never appears" gate).
+    for row in -1..=1 {
         if !in_world(world, x, y + row, 0) {
             return false;
         }
@@ -1205,7 +1210,7 @@ fn place_door(world: &mut World, x: i32, y: i32, style: i32, rng: &mut super::Rn
         let t = &mut world.tiles[i];
         t.kind = 10;
         t.flags |= FLAG_ACTIVE;
-        t.frame_y = (num4 + row * 18) as i16;
+        t.frame_y = (num4 + (row + 1) * 18) as i16;
         t.frame_x = (num3 + rng.range(0, 3) * 18) as i16;
     }
     true

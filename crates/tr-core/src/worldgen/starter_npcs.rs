@@ -602,9 +602,12 @@ mod tests {
         for n in &w.gen_npcs[1..] {
             assert_eq!(n.home_y, 99, "the floor anchor sits above the grass row");
         }
-        // Ten name draws consumed (five NPCs × the profile pair).
+        // Eleven name draws consumed: the four legacy/variant-0 profiles
+        // spend the pair (first + kept, 8 words), and the white bunny 656 is
+        // a `VariantNPCProfile` — its second word is `Next(6)` for the
+        // variation and the third is the kept name (`Profiles.cs:214-222`).
         let mut replay = Rng::from_seed(7);
-        for _ in 0..10 {
+        for _ in 0..11 {
             let _ = replay.next_u32();
         }
         assert_eq!(rng.next_u32(), replay.next_u32());

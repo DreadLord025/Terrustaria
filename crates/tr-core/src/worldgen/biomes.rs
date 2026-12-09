@@ -2498,7 +2498,12 @@ mod tests {
                 st,
                 59,
                 ws_surf,
-                &TileRunnerOpts { flags, ..TileRunnerOpts::default() },
+                &TileRunnerOpts {
+                    rock_layer: rock,
+                    water_line: water,
+                    lava_line: lava,
+                    flags, ..TileRunnerOpts::default()
+                },
             );
         }
         let pick = |wb: &World, rep: &mut Rng| -> (i32, i32) {
@@ -2532,7 +2537,12 @@ mod tests {
                     st,
                     kind,
                     ws_surf,
-                    &TileRunnerOpts { flags, ..TileRunnerOpts::default() },
+                    &TileRunnerOpts {
+                        rock_layer: rock,
+                        water_line: water,
+                        lava_line: lava,
+                        flags, ..TileRunnerOpts::default()
+                    },
                 );
             }
         }
@@ -2549,7 +2559,12 @@ mod tests {
                 st,
                 1,
                 ws_surf,
-                &TileRunnerOpts { flags, ..TileRunnerOpts::default() },
+                &TileRunnerOpts {
+                    rock_layer: rock,
+                    water_line: water,
+                    lava_line: lava,
+                    flags, ..TileRunnerOpts::default()
+                },
             );
             if rep.range(0, 4) == 0 {
                 // `:254`'s named-argument order — the gem draw first.
@@ -2567,7 +2582,12 @@ mod tests {
                     gst,
                     gk,
                     ws_surf,
-                    &TileRunnerOpts { flags, ..TileRunnerOpts::default() },
+                    &TileRunnerOpts {
+                        rock_layer: rock,
+                        water_line: water,
+                        lava_line: lava,
+                        flags, ..TileRunnerOpts::default()
+                    },
                 );
             }
         }

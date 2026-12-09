@@ -4055,8 +4055,10 @@ mod tests {
     }
     /// W4-c33 witness PORTED onto d103's signature (research/120 section 5): a
     /// water-filled basin over a sand floor takes style-17 chests (frame
-    /// base column 18x17 = 306) from both the treasure anchors and the
-    /// scatter; the deterministic replay (a == b) pins the draw order.
+    /// base column 36x17 = 612, right sibling 630 — the two-column chest
+    /// grid of `PlaceChestDirect`, `WorldGen.cs:57863-57878`) from both the
+    /// treasure anchors and the scatter; the deterministic replay (a == b)
+    /// pins the draw order.
     #[test]
     fn the_water_chests_pass_stocks_the_basin() {
         let basin = || {
@@ -4108,9 +4110,10 @@ mod tests {
         assert!(!chests.is_empty(), "the basin takes water chests");
         for c in chests {
             // The 2x2 chest has TWO top-row cells: the left at the style
-            // base (18*17 = 306) and its right sibling at +18 (324).
+            // base (36*17 = 612) and its right sibling at +18 (630) —
+            // `PlaceChestDirect` writes `36 * style` / `18 + 36 * style`.
             assert!(
-                c.frame_x == 306 || c.frame_x == 324,
+                c.frame_x == 612 || c.frame_x == 630,
                 "the style-17 frame columns ({})",
                 c.frame_x
             );

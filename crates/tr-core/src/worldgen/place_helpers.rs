@@ -1459,16 +1459,21 @@ mod tests {
             assert!(t.active() && t.kind == 79);
             assert_eq!((t.frame_x, t.frame_y), (fx, fy));
         }
-        // The sink (172): 38-px stride, and an actuated-inactive floor
-        // still passes (the Tile overload has no inActive term).
+        // The sink (172): `CanPlaceSink` reads `nactive()` on the floor
+        // (`WorldGen.cs:51903-51907` — active AND NOT actuated-inactive), so
+        // an actuated-inactive floor refuses the whole placement.
         let mut w2 = floor_world();
         for col in [20, 21] {
             let i = w2.index(col, 20);
             w2.tiles[i].flags |= crate::tile::FLAG_INACTIVE;
         }
         place_2x2(&mut w2, 21, 19, 172, 1);
-        assert!(w2.tile(20, 18).unwrap().active());
-        assert_eq!(w2.tile(20, 19).unwrap().frame_y, 56); // 38 * 1 + 18
+        assert!(!w2.tile(20, 18).unwrap().active(), "nactive floor refuses");
+        // A plain floor passes; the sink writes the 38-px style stride.
+        let mut w2b = floor_world();
+        place_2x2(&mut w2b, 21, 19, 172, 1);
+        assert!(w2b.tile(20, 18).unwrap().active());
+        assert_eq!(w2b.tile(20, 19).unwrap().frame_y, 56); // 38 * 1 + 18
         // The campfire (98) refuses a body cell carrying liquid.
         let mut w3 = floor_world();
         let i = w3.index(29, 18);
@@ -1559,7 +1564,10 @@ mod tests {
     }
 
     /// `Place3x4`/`Place5x4` lay the tall bodies bottom-anchored at y with
-    /// the 54-px style stride; the 5x4 frame columns centre on the stride.
+    /// the 54-px style stride. `Place5x4` writes `x-2, x-1, x, x+1` and then
+    /// `x+1` AGAIN with `num + 36` (`WorldGen.cs:52014-52017`): `x+2` is
+    /// scanned by the body loop but NEVER written, and `x+1` ends on
+    /// `num + 36`.
     #[test]
     fn place_3x4_and_5x4_tall_bodies() {
         let mut w = floor_world();
@@ -1574,7 +1582,10 @@ mod tests {
         place_5x4(&mut w2, 20, 19, 244, 1);
         assert!(w2.tile(18, 16).unwrap().active());
         assert_eq!(w2.tile(18, 16).unwrap().frame_x, 18); // 54 - 36
-        assert_eq!(w2.tile(22, 19).unwrap().frame_x, 90); // 54 + 36
+        // x+1's second write wins: `num + 36` = 90.
+        assert_eq!(w2.tile(21, 19).unwrap().frame_x, 90); // 54 + 36
+        // x+2 is never written (the C# only scans it for emptiness).
+        assert!(!w2.tile(22, 19).unwrap().active(), "x+2 unwritten");
         // Style 0 keeps the negative sheet offset verbatim.
         let mut w3 = floor_world();
         place_5x4(&mut w3, 30, 19, 244, 0);

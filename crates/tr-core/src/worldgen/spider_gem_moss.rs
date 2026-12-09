@@ -2762,12 +2762,23 @@ mod tests {
     fn the_for_the_worthy_neon_moss_blob_covers_more_stone() {
         let (mut classic, mut worthy) = {
             let mut c = flat_world(2000, 600, 60);
-            carve_pocket(&mut c, 900, 200, 220, 140);
+            // A row of SHORT one-tall tunnels BELOW the rock line (330),
+            // separated by solid 4-tile dividers. `SpreadGrass(repeat: true)`
+            // floods each tunnel's ceiling/floor but cannot cross the
+            // dividers, so the painted count is proportional to how many
+            // tunnels the ellipse walk touches — the for-the-worthy radius
+            // and step budget reach strictly more. (One long corridor or one
+            // deep pocket saturates identically for both blobs.)
+            let mut gx = 600;
+            while gx + 4 < 1400 {
+                carve_pocket(&mut c, gx, 400, 4, 1);
+                gx += 8;
+            }
             (c.clone(), c)
         };
         worthy.seeds = crate::seeds::SeedFlags::from(crate::seeds::SeedFlags::FOR_THE_WORTHY);
-        neon_moss_biome(&mut classic, &mut Rng(0x4E0A), 1000, 260, 520, NEON_MOSS[0]);
-        neon_moss_biome(&mut worthy, &mut Rng(0x4E0A), 1000, 260, 520, NEON_MOSS[0]);
+        neon_moss_biome(&mut classic, &mut Rng(0x4E0A), 1000, 400, 520, NEON_MOSS[0]);
+        neon_moss_biome(&mut worthy, &mut Rng(0x4E0A), 1000, 400, 520, NEON_MOSS[0]);
         let painted =
             |w: &World| w.tiles.iter().filter(|t| t.kind == NEON_MOSS[0]).count();
         let (base, big) = (painted(&classic), painted(&worthy));
@@ -2876,10 +2887,12 @@ mod tests {
         // remaining height); anchor the blob well ABOVE it.
         let rock = w.rock_layer as i32;
         // The pocket ENDS at the rock line: the blob's top-edge clamp pushes
-        // every painted row to `>= rock`, so a pocket that extended past the
-        // line would leave only air to paint (nothing qualifies). Stone below
-        // the line is where the clamp sends the blob.
-        carve_pocket(&mut w, 900, rock - 80, 220, 80);
+        // every painted row to `>= rock`. The pocket spans the full width so
+        // `SpreadGrass(repeat: true)`'s flood cannot climb the pocket's side
+        // walls above the line (a narrow pocket exposes those walls too and
+        // the flood climbs them — the C# has the same side effect).
+        let width = w.width;
+        carve_pocket(&mut w, 0, rock - 80, width, 80);
         neon_moss_biome(&mut w, &mut Rng(0x4E0A), 1000, rock - 60, 520, NEON_MOSS[0]);
         let painted_above = (0..rock).any(|y| {
             (0..w.width).any(|x| {
@@ -3119,8 +3132,9 @@ mod tests {
     /// `item` (whose `num7` is `item.y + 1`). The old `(item.x, item.y)`
     /// wrote into the solid floor (`item.y + 1`) and `place_chest` returned
     /// false every time, so the web chest never appeared. After the fix the
-    /// style-15 chest (frameX 270 at its top-left) gets its floor directly
-    /// under the right column `(cx + 1, cy + 2)`.
+    /// style-15 chest (frameX 540 at its top-left — the two-column
+    /// `36 * style` grid of `PlaceChestDirect`, `WorldGen.cs:57863`) gets its
+    /// floor directly under the right column `(cx + 1, cy + 2)`.
     #[test]
     fn w5_chest_order_the_web_chest_lands_on_the_floor() {
         let (px, py, size) = pocket();
@@ -3129,12 +3143,13 @@ mod tests {
             let mut w = flat_world(600, 300, 40);
             carve_pocket(&mut w, px, py, size, size);
             spread_spider(&mut w, &mut Rng(seed), px + 10, py + 10, 180.0, None);
-            // The style-15 web chest's top-left cell: frameX 270, frameY 0.
+            // The style-15 web chest's top-left cell: frameX 36*15 = 540,
+            // frameY 0 (`PlaceChestDirect`, `WorldGen.cs:57863-57865`).
             let top = w
                 .tiles
                 .iter()
                 .enumerate()
-                .find(|(_, t)| t.active() && t.kind == 21 && t.frame_x == 270 && t.frame_y == 0);
+                .find(|(_, t)| t.active() && t.kind == 21 && t.frame_x == 540 && t.frame_y == 0);
             let Some((idx, _)) = top else { continue };
             let cx = (idx % w.width as usize) as i32;
             let cy = (idx / w.width as usize) as i32;

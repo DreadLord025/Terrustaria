@@ -421,7 +421,9 @@ mod tests {
         assert!(layers.rock_low < 800.0, "bands 3/6/8/9");
         assert!(layers.surface_low > 20.0, "band 11");
         assert_eq!(layers.world_surface, raw_max + 25.0);
-        assert_eq!(layers.hell_top, 630);
+        // `Main.UnderworldLayer => Main.maxTilesY - 200` (Main.cs:2790):
+        // 800 - 200 = 600 (the old -170 pin was stale).
+        assert_eq!(layers.hell_top, 600);
     }
 
     /// M5-SEED-2 `surfaceIsInSpace` (`TerrainPass.cs:187-191`): the fill gains

@@ -2371,15 +2371,19 @@ mod tests {
     /// vine stands in its place).
     #[test]
     fn vines_grow_without_erasing_the_background_wall() {
-        let mut w = World::new("t".into(), 60, 60);
-        // A jungle-grass overhang at (20, 20); rows 21..30 are the free
+        // `GrowMoreVines` (`WorldGen.cs:45586-45591`) bails via
+        // `InWorld(x, y, 30)`, so the anchor must sit at least 30 tiles off
+        // every edge — a 60x60 world with the anchor at (20,20) can never
+        // plant and only tests the early return.
+        let mut w = World::new("t".into(), 200, 200);
+        // A jungle-grass overhang at (100, 100); rows 101..110 are the free
         // mini-cave pocket carrying the natural dirt wall + its autotile
         // frame + a paint coat + a puddle — every field the old write erased.
-        let gi = w.index(20, 20);
+        let gi = w.index(100, 100);
         w.tiles[gi].kind = TILE_JUNGLE_GRASS;
         w.tiles[gi].flags |= FLAG_ACTIVE;
-        for y in 21..30 {
-            let i = w.index(20, y);
+        for y in 101..110 {
+            let i = w.index(100, y);
             w.tiles[i].wall = WALL_DIRT;
             w.tiles[i].set_wall_frame(5, 2);
             w.tiles[i].set_paint(7);
@@ -2392,27 +2396,27 @@ mod tests {
             let mut w2 = w.clone();
             let mut rng = Rng(seed);
             pass_vines(&mut w2, &mut rng);
-            let grew = (21..30).any(|y| {
-                w2.tile(20, y)
+            let grew = (101..110).any(|y| {
+                w2.tile(100, y)
                     .is_some_and(|t| t.active() && t.kind == TILE_JUNGLE_VINES)
             });
             if !grew {
                 continue;
             }
             planted = true;
-            for y in 21..30 {
-                let t = w2.tile(20, y).unwrap();
+            for y in 101..110 {
+                let t = w2.tile(100, y).unwrap();
                 if t.active() && t.kind == TILE_JUNGLE_VINES {
-                    assert_eq!(t.wall, WALL_DIRT, "vine cell (20,{y}) keeps the wall");
+                    assert_eq!(t.wall, WALL_DIRT, "vine cell (100,{y}) keeps the wall");
                     assert_eq!(
                         (t.wall_col(), t.wall_row()),
                         (5, 2),
-                        "vine cell (20,{y}) keeps the wall autotile frame"
+                        "vine cell (100,{y}) keeps the wall autotile frame"
                     );
                     // The C# write is active/type/ClearSlope only — the paint
                     // and the liquid ride the cell untouched (`:20246-20251`).
-                    assert_eq!(t.paint(), 7, "vine cell (20,{y}) keeps the paint");
-                    assert_eq!(t.liquid, 40, "vine cell (20,{y}) keeps the liquid");
+                    assert_eq!(t.paint(), 7, "vine cell (100,{y}) keeps the paint");
+                    assert_eq!(t.liquid, 40, "vine cell (100,{y}) keeps the liquid");
                     assert_eq!(t.slope(), 0, "ClearSlope ran");
                     assert!(!t.half_brick(), "ClearSlope ran");
                 } else {
@@ -2422,7 +2426,7 @@ mod tests {
                 }
             }
             // The grass anchor itself is never rewritten.
-            let g = w2.tile(20, 20).unwrap();
+            let g = w2.tile(100, 100).unwrap();
             assert!(g.active() && g.kind == TILE_JUNGLE_GRASS);
             break;
         }
@@ -2433,12 +2437,15 @@ mod tests {
     /// and `ClearSlope` clears a slope/half-brick the free cell may carry.
     #[test]
     fn forest_vines_keep_the_wall_and_clear_the_slope() {
-        let mut w = World::new("t".into(), 60, 60);
-        let gi = w.index(20, 20);
+        // `InWorld(x, y, 30)` (`WorldGen.cs:45588`) plus the surface loop's
+        // `0..world_surface` bound (height/4): a 200-tall world puts the
+        // surface at row 50, so the (100, 40) anchor is inside both gates.
+        let mut w = World::new("t".into(), 200, 200);
+        let gi = w.index(100, 40);
         w.tiles[gi].kind = 2; // grass
         w.tiles[gi].flags |= FLAG_ACTIVE;
-        for y in 21..28 {
-            let i = w.index(20, y);
+        for y in 41..48 {
+            let i = w.index(100, y);
             w.tiles[i].wall = WALL_DIRT;
             w.tiles[i].set_wall_frame(3, 1);
             // A leftover slope + half-brick on the free cell: ClearSlope
@@ -2451,15 +2458,15 @@ mod tests {
             let mut w2 = w.clone();
             let mut rng = Rng(seed);
             pass_vines(&mut w2, &mut rng);
-            let grew = (21..28)
-                .any(|y| w2.tile(20, y).is_some_and(|t| t.active() && t.kind == TILE_VINES));
+            let grew = (41..48)
+                .any(|y| w2.tile(100, y).is_some_and(|t| t.active() && t.kind == TILE_VINES));
             if !grew {
                 continue;
             }
             planted = true;
-            for y in 21..28 {
-                let t = w2.tile(20, y).unwrap();
-                assert_eq!(t.wall, WALL_DIRT, "cell (20,{y}) keeps the wall");
+            for y in 41..48 {
+                let t = w2.tile(100, y).unwrap();
+                assert_eq!(t.wall, WALL_DIRT, "cell (100,{y}) keeps the wall");
                 assert_eq!((t.wall_col(), t.wall_row()), (3, 1));
                 if t.active() && t.kind == TILE_VINES {
                     assert_eq!(t.slope(), 0);

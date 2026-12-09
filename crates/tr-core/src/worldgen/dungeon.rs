@@ -3003,11 +3003,12 @@ fn walk_entrance_hall(
         current.0 + (entrance.0 - current.0) * t,
         current.1 + (entrance.1 - current.1) * t,
     );
-    // `LegacyEntranceDungeonHall.cs:113-119`: the precalculated arm overrides
-    // the step count with `ceil(|End - Start|)`, so the first segment walks
-    // the whole straight line and a zero-length segment walks none (`:133`).
-    let (dx, dy) = (end.0 - current.0, end.1 - current.1);
-    let steps = (dx * dx + dy * dy).sqrt().ceil() as i32;
+    // `DungeonCrawler.cs:520-553` + `LegacyEntranceDungeonHall.cs:104-106`:
+    // the wrapper's clamped budget IS the `OverrideSteps` the hall walks —
+    // NOT the straight-line length. On a zero-length segment the hall still
+    // takes `num` clamped (>= 1) steps along the `SafeNormalize(UnitX)`
+    // fallback direction (`:92`), so the degenerate entrance still carves.
+    let steps = num;
     // `:532` — the segment's fresh hall seed.
     let seed = gen_rand.next_i32();
     let mut hall = HallSeed::from_i32(seed);

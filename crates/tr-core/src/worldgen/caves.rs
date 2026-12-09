@@ -1805,8 +1805,14 @@ mod worldgen_caves {
                 drunk_ok && ck(calt) == 0 && ck(204) == 0
             })
             .expect("a seed places both drunk tiers/flavours and a clean classic control");
+        // Stand the fixture where the real pipeline does: `Reset` publishes
+        // the rolled `SavedOreTiers` (WorldFile.cs:1388-1391), and only the
+        // per-blob `GenVars.X` re-rolls may change afterwards.
+        let mut replay = Rng(seed);
+        let reset = roll_tiers(&mut replay, SeedFlags::from(SeedFlags::DRUNK));
         let mut drunk_world = flat_world(w, h, surface);
         drunk_world.seeds = SeedFlags::from(SeedFlags::DRUNK);
+        drunk_world.ore_tiers = reset;
         let mut rng = Rng(seed);
         ores_and_shinies(&mut drunk_world, &mut rng, &layers, w, h, false);
         let copper = drunk_world.ore_tiers.copper as u16;
@@ -1823,9 +1829,8 @@ mod worldgen_caves {
         assert!(kinds(&drunk_world, 204) > 0, "the drunk crimtane half-band");
         assert!(kinds(&drunk_world, 22) > 0, "the drunk demonite half-band");
         // The saved tiers keep the Reset roll (the C# re-rolls GenVars.X,
-        // not SavedOreTiers.X — WorldFile.cs:1388-1391).
-        let mut replay = Rng(seed);
-        let reset = roll_tiers(&mut replay, SeedFlags::from(SeedFlags::DRUNK));
+        // not SavedOreTiers.X — WorldFile.cs:1388-1391): the pass must not
+        // have written `ore_tiers` back.
         assert_eq!(drunk_world.ore_tiers.copper, reset.copper);
         assert_eq!(drunk_world.ore_tiers.iron, reset.iron);
         // The classic control: no alternate copper, no split flavours on the

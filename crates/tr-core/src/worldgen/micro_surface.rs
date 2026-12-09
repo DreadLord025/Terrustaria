@@ -843,7 +843,12 @@ mod tests {
             count(&desert, 53),
             count(&classic, 53)
         );
-        assert!(sandstone(&desert) >= sandstone(&classic));
+        // `DoSurfaceIsDesertFinish` CLEARS the surface dirt/sandstone walls
+        // under the sand (`WorldGen.cs:2329-2331`, `:2585`) — it does not add
+        // wall 187, so the old `desert >= classic` pin inverted the C#. The
+        // natural desert biome (both worlds) keeps its underground sandstone.
+        assert!(sandstone(&classic) > 0, "the classic desert keeps its 187 walls");
+        assert!(sandstone(&desert) > 0, "the seeded world keeps underground 187");
     }
 
     /// `pooEverywhere` places the poop blocks (666).
