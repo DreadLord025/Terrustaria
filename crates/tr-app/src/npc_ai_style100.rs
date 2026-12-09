@@ -116,8 +116,9 @@ pub struct Style100Env<'a> {
 #[derive(Default, Debug, PartialEq)]
 pub struct Style100Outcome {
     /// The dissolve expiry (`:40007-40008`): the `HitEffect(0, 9999.0)`
-    /// already ran INSIDE the step (the 24-dust ring); the caller owes
-    /// only the `active = false` deactivation.
+    /// already ran INSIDE the step (the 24-dust ring) on the tick that
+    /// crossed `ai[1] >= 5`, and a re-entry does not run it again; the
+    /// caller owes only the `active = false` deactivation.
     pub died: bool,
 }
 
@@ -202,8 +203,18 @@ pub fn style100_step(
         npc.net_update = true;
         return out;
     }
-    // `:40000-40011` — the 5-tick dissolve.
+    // `:40000-40011` — the 5-tick dissolve. The C# deactivates in the
+    // same statement as the tick-5 `HitEffect` (`:40007-40008`), so the
+    // ring runs exactly once; the port's caller owns the deactivation,
+    // so a re-entry (a late drain) is guarded against repeating it.
     if npc.ai[0] == -1.0 {
+        if npc.ai[1] >= 5.0 {
+            // The C# never reaches the arm again (`active = false`).
+            // Keep the death latch live without re-running `HitEffect`
+            // or spending its `NextDouble`/`NextFloat` draws again.
+            out.died = true;
+            return out;
+        }
         npc.vx = 0.0;
         npc.vy = 0.0;
         npc.x = npc.old_x;

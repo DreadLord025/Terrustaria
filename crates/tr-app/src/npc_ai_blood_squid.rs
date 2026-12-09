@@ -5,9 +5,12 @@
 //!
 //! * `:50254-50292` — the head block: the daytime rise (-0.3 vy) +
 //!   `EncourageDespawn(60)`, the alpha-255 first-tick launch (spriteDir =
-//!   direction, vy = -6, the 35-dust burst — bodies skipped, the 70
-//!   `NextFloat` draws stay on the stream), the -15 alpha fade and the
-//!   2-dust per-tick trail while alpha != 0 (4 more draws).
+//!   direction, vy = -6, the 35-dust burst), the -15 alpha fade and the
+//!   2-dust per-tick trail while alpha != 0. The burst's 35 `NewDustDirect`
+//!   roll 6 stock draws + 2 `NextFloat` each (70 total) and the fading trail
+//!   4 more; this duplicate consumes NONE of them (it takes no RNG), so a
+//!   caller must replay them on the shared stream — `npc.rs::update_hover`
+//!   does exactly that.
 //! * `:50323-50327` — the parameter pair: num 6, num2 0.1.
 //! * `:50446`/`:50447` — flag4 true / flag5 false: the drift block runs
 //!   EVERY tick (`:50450`'s `(num7 > 100) | flag4`), the ±0.023 ai[0]
@@ -17,18 +20,20 @@
 //! * `:50547-50578` — the plain approach (flag5 false: no double-add).
 //! * `:50643-50646` — the aim rotation (atan2 - 1.57).
 //! * `:50656-50694` — the tile bounce at 0.7 with the small-velocity
-//!   clamps + the per-tick 5-dust trail (the `NewDust` internals draw;
-//!   bodies skipped, gates kept — `Dust.NewDust` rolls its position
-//!   jitter unconditionally).
+//!   clamps + the per-tick 5-dust trail (also not reproduced: the kill
+//!   carries its own `NewDust` jitter draw, so this duplicate stays
+//!   draw-neutral).
 //! * `:50714-50725` — the wet rise: vy>0 ×0.95, -0.3, floor -2.
 //!
-//! Deviations (recorded): the dust BODIES skip (no dust layer in the NPC
-//! step); the `NewDustDirect`/`NewDust` position/velocity draws are the
-//! dust system's internals — the port's NPC machines consume zero draws
-//! for them (the `npc_ai_style9` precedent, its module header pins the
-//! same skip). `Lighting.AddLight` is not on the 619 path. The
-//! `netOffset` add/subtract pairs are no-ops in the single-player port
-//! (`net_offset` is zero on the host).
+//! Deviations (recorded): this standalone copy does NOT reproduce the dust
+//! at all — neither the bodies nor their `NewDustDirect` position/velocity
+//! draws nor the 70+4 `NextFloat` scale/fadeIn draws. It takes no RNG and
+//! consumes ZERO `Main.rand` draws, so wiring it without replaying that
+//! draw sequence would desync the shared stream (the `npc_ai_style9`
+//! precedent, whose module header pins the same skip). The live
+//! `npc.rs::update_hover` owns the burst/trail draws. `Lighting.AddLight`
+//! is not on the 619 path. The `netOffset` add/subtract pairs are no-ops
+//! in the single-player port (`net_offset` is zero on the host).
 
 use crate::npc::Npc;
 use crate::npc_ai::{snap8, HoverTarget};
@@ -38,7 +43,7 @@ use tr_core::World;
 /// `day_time` is `Main.dayTime`; the target is the family's
 /// `GetTargetData` snapshot (the caller ran `TargetClosest` —
 /// `:50250-50253` — before the arm).
-pub fn blood_squid_step(npc: &mut Npc, world: &World, target: HoverTarget, day_time: bool) {
+pub fn blood_squid_step(npc: &mut Npc, _world: &World, target: HoverTarget, day_time: bool) {
     debug_assert_eq!(npc.kind, crate::npc::NpcKind::BloodSquid);
     let (w, h) = npc.size();
     // `:50254-50260` — the daytime rise + the despawn encouragement.
@@ -46,8 +51,9 @@ pub fn blood_squid_step(npc: &mut Npc, world: &World, target: HoverTarget, day_t
         npc.vy -= 0.3;
         npc.encourage_despawn(60);
     }
-    // `:50262-50274` — the alpha-255 launch tick. The 35-dust burst's
-    // bodies skip (the module header's draw-skip note).
+    // `:50262-50274` — the alpha-255 launch tick. The 35-dust burst (and
+    // its 70 `NextFloat` draws) is not reproduced here — see the header's
+    // draw-skip note.
     if npc.alpha == 255 {
         npc.sprite_dir = npc.facing;
         npc.vy = -6.0;
@@ -55,7 +61,7 @@ pub fn blood_squid_step(npc: &mut Npc, world: &World, target: HoverTarget, day_t
     // `:50275-50279` — the fade (the u8 saturating form of `alpha -= 15;
     // if (alpha < 0) alpha = 0`).
     npc.alpha = npc.alpha.saturating_sub(15);
-    // `:50280-50290` — the 2-dust trail while fading: body skipped.
+    // `:50280-50290` — the 2-dust trail while fading: not reproduced.
     // `:50323-50327` — num 6, num2 0.1.
     let (num, num2) = (6.0f32, 0.1f32);
     // `:50418-50428` — the 8-px grid aim (the family's snap).
@@ -114,17 +120,14 @@ pub fn blood_squid_step(npc: &mut Npc, world: &World, target: HoverTarget, day_t
     }
     // `:50643-50646` — the aim rotation.
     npc.rotation = num5.atan2(num4) - 1.57;
-    // `:50656-50688` — the tile bounce (num14 = 0.7, `:50658`). The
-    // collideX/collideY latches ride the port's per-axis probe (the
-    // `hover_step` bounce precedent).
-    let old_vx = npc.vx;
-    let old_vy = npc.vy;
-    let nx = npc.x + npc.vx;
-    if !crate::player::collides_rect(world, nx, npc.y, w, h) {
-        npc.x = nx;
-    } else {
+    // `:50656-50688` — the tile bounce (num14 = 0.7, `:50658`). AI_005 does
+    // NOT integrate movement (the C# runs `UpdateCollision` AFTER `AI()`,
+    // `:90490-90498`), so the bounce reads the PREVIOUS tick's
+    // `collideX`/`collideY` latches and `oldVelocity` (`:92538` capture) —
+    // the same shape `hover_step` uses. `netOffset` adds are no-ops.
+    if npc.collide_x {
         npc.net_update = true;
-        npc.vx = old_vx * -0.7;
+        npc.vx = npc.old_vx * -0.7;
         if npc.facing == -1 && npc.vx > 0.0 && npc.vx < 2.0 {
             npc.vx = 2.0;
         }
@@ -132,12 +135,9 @@ pub fn blood_squid_step(npc: &mut Npc, world: &World, target: HoverTarget, day_t
             npc.vx = -2.0;
         }
     }
-    let ny = npc.y + npc.vy;
-    if !crate::player::collides_rect(world, npc.x, ny, w, h) {
-        npc.y = ny;
-    } else {
+    if npc.collide_y {
         npc.net_update = true;
-        npc.vy = old_vy * -0.7;
+        npc.vy = npc.old_vy * -0.7;
         if npc.vy > 0.0 && npc.vy < 1.5 {
             npc.vy = 2.0;
         }
@@ -145,8 +145,9 @@ pub fn blood_squid_step(npc: &mut Npc, world: &World, target: HoverTarget, day_t
             npc.vy = -2.0;
         }
     }
-    // `:50690-50694` — the per-tick 5-dust trail: body skipped.
-    // `:50714-50725` — the wet rise.
+    // `:50690-50694` — the per-tick 5-dust trail: not reproduced (no body,
+    // no draws — see the header's draw-skip note).
+    // `:50714-50725` — the wet rise (the C# runs it BEFORE `UpdateCollision`).
     if npc.wet {
         if npc.vy > 0.0 {
             npc.vy *= 0.95;

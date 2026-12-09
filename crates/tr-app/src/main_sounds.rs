@@ -364,22 +364,50 @@ pub fn clothes_colour_row_cue(row: i32) -> Option<u32> {
     }
 }
 
-/// The menuMode 17 hair-style screen's row cues (`Main.cs:49221-49266`):
-/// the forward cycle row (`selectedMenu == 0`) plays 12 (`:49245`), the
-/// back cycle row (`selectedMenu2 == 0`, the secondary/gamepad cursor)
-/// plays 12 (`:49254`), the Back row (`selectedMenu == 2` | flag5) plays
-/// 11 (`:49265`). The cycle itself is [`hair_cycle_legacy`]. `row` is the
-/// primary `selectedMenu`; `back_cycle` is the `selectedMenu2 == 0` read.
+/// The menuMode 17 hair-style screen's *cycle* cue (`Main.cs:49243-49260`):
+/// the forward cycle row (`selectedMenu == 0`) plays 12 (`:49245`) and the
+/// back cycle row (`selectedMenu2 == 0`, the secondary/gamepad cursor) plays
+/// 12 (`:49254`). Those two arms are one `if`/`else if` pair, so at most one
+/// fires. The cycle itself is [`hair_cycle_legacy`]; the Back `if` that sits
+/// below them is independent and lives in [`hair_style_screen_back_cue`].
+/// `row` is the primary `selectedMenu`; `back_cycle` is the
+/// `selectedMenu2 == 0` read.
 pub fn hair_style_screen_cue(row: i32, back_cycle: bool) -> Option<u32> {
     if row == 0 {
         Some(12) // `:49245` — forward cycle
     } else if back_cycle {
         Some(12) // `:49254` — back cycle (selectedMenu2 == 0)
-    } else if row == 2 {
+    } else {
+        None
+    }
+}
+
+/// The menuMode 17 hair-style screen's Back cue (`Main.cs:49261-49266`): the
+/// `if ((selectedMenu == 2) | flag5)` stands below the cycle `if`/`else if`,
+/// so it is independent — `selectedMenu == 2 && selectedMenu2 == 0` plays 12
+/// (see [`hair_style_screen_cue`]) **and** 11 in the same frame, and `flag5`
+/// (the Back shortcut) plays 11 on any row. Returns 11 for the Back row
+/// (`selectedMenu == 2`) or on the `flag5` shortcut, else `None`; the caller
+/// also clears `flag5` and returns to mode 2 (`:49263-49264`).
+pub fn hair_style_screen_back_cue(row: i32, flag5: bool) -> Option<u32> {
+    if row == 2 || flag5 {
         Some(11) // `:49265` — Back
     } else {
         None
     }
+}
+
+/// Both cue sites of the menuMode 17 hair-style screen, in play order
+/// (`Main.cs:49243-49266`): the cycle cue 12 (at most one of the
+/// `selectedMenu == 0` / `selectedMenu2 == 0` arms) and the independent Back
+/// cue 11. Since the Back `if` is not part of the cycle `else if`, a
+/// `selectedMenu == 2 && selectedMenu2 == 0` frame yields `[Some(12), Some(11)]`
+/// — two cues in one frame — while `flag5` alone yields `[None, Some(11)]`.
+pub fn hair_style_screen_ticks(row: i32, back_cycle: bool, flag5: bool) -> [Option<u32>; 2] {
+    [
+        hair_style_screen_cue(row, back_cycle),
+        hair_style_screen_back_cue(row, flag5),
+    ]
 }
 
 /// The legacy colour-screen Back rows (`Main.cs:49268-49410`): menuModes
@@ -407,14 +435,15 @@ pub fn world_difficulty_row_cue(row: i32) -> Option<u32> {
 }
 
 /// The menuMode -71 world-evil select's row cues (`Main.cs:49541-49584`):
-/// the three evil rows (Corruption/Crimson/Random, `WorldGenParam_Evil`
-/// 0/1/-1) play 10 (`:49558`/`:49566`/`:49574`) then open mode 7; the Back
-/// row plays 11 (`:49582`) and returns to mode -7. The row indices are the
-/// C# `num16` walk (0/1/2 for the evils, 3 for Back).
+/// the `num16` walk starts on the non-selectable title row 0 (`:49551-49553`),
+/// so the three evil rows (Corruption/Crimson/Random, `WorldGenParam_Evil`
+/// 0/1/-1) are `selectedMenu` 1/2/3 and play 10 (`:49558`/`:49566`/`:49574`)
+/// then open mode 7; the Back row is `selectedMenu` 4 and plays 11 (`:49582`),
+/// returning to mode -7. Row 0 is the title and never cues (`None`).
 pub fn world_evil_row_cue(row: i32) -> Option<u32> {
     match row {
-        0 | 1 | 2 => Some(10), // `:49558`/`:49566`/`:49574`
-        3 => Some(11),         // `:49582` — Back
+        1 | 2 | 3 => Some(10), // `:49558`/`:49566`/`:49574`
+        4 => Some(11),         // `:49582` — Back
         _ => None,
     }
 }

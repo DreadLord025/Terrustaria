@@ -14,13 +14,20 @@
 //!   damage = 0, knockBack = 0`).
 //! * **The placement** (`:25329-25365`, LOCAL OWNER only —
 //!   `owner != Main.myPlayer → return`): the probe cell
-//!   `((pos.X + width/2) / 16, (pos.Y + height − 4) / 16)`; the tile-85
+//!   `((pos.X + width/2) / 16, (pos.Y + height − 4) / 16)` — the X half
+//!   is the C# INTEGER `width / 2` (`Entity.cs:22`) before the float
+//!   cast; the tile-85
 //!   style — 201-205 → type−200, 527-531 → type−527+6, every other kind
 //!   (the plain 43) keeps style 0; `TileObject.CanPlace(x, y, 85,
 //!   style, direction)` + `TileObject.Place`, then the Dig thud
 //!   (`PlaySound(0, x*16, y*16)`), the sign read
 //!   (`Sign.ReadSign` — the tombstone tile 85 IS a `tileSign` kind, so
 //!   the epitaph lands through `Sign.TextSign(miscText)`) and `Kill()`.
+//!   The `Kill()` has NO `return` in the C# (unlike the two owner/tile
+//!   guards above): `Update` still runs `HandleMovement` on the dead
+//!   slot once (`:17013-17015`), then the direction flip (`:17016`),
+//!   and only then the `!active` return (`:17027`). The movement half
+//!   below is that last step.
 //!   The `NetMessage` sends are the single-player no-ops.
 //! * **The movement** (`HandleMovement`): the blocked-move prologue
 //!   consumes exactly ONE `Next(3)` per blocked move (`:17948` — the
@@ -120,7 +127,11 @@ pub(crate) fn tombstone_step(
     // `:25329-25332` — the placement is LOCAL-OWNER only.
     if p.owner == local_owner {
         // `:25333-25334` — the probe cell (the C# `(int)` truncation).
-        let tx = ((p.pos.x + p.w / 2.0) / 16.0) as i32;
+        // `base.width / 2` is INTEGER halving before the float cast
+        // (`Entity.cs:22` — `width` is `int`), so the half-size is 12
+        // for the 24-wide rows rather than a float 12.0.
+        let half_w = (p.w as i32) / 2;
+        let tx = ((p.pos.x + half_w as f32) / 16.0) as i32;
         let ty = ((p.pos.y + p.h - 4.0) / 16.0) as i32;
         // `:25335-25338` — `Main.tile[x, y] == null → return` (the
         // out-of-world cell; the port's `tile()` None).
@@ -156,11 +167,18 @@ pub(crate) fn tombstone_step(
                         crate::signs::text_sign(world, idx, ox, oy, p.misc_text.clone());
                     }
                 }
-                // `:25364` — Kill().
+                // `:25364` — Kill(). The C# has NO `return` here: this
+                // arm exits `AI()`, and `Update` then still runs the
+                // `oldPosition`/`oldDirection` latch, `HandleMovement`
+                // (`:17013-17015`), `AutomaticallyChangesDirection`
+                // (`:17016`) and only THEN the `!active` return
+                // (`:17027-17030`). The dead slot therefore takes one
+                // last movement/integration step this tick — falling
+                // through to the movement half below, which is exactly
+                // that step.
                 p.kill_time_left = p.time_left;
                 p.active = false;
                 p.time_left = 0;
-                return;
             }
         }
     }

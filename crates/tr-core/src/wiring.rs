@@ -8895,7 +8895,7 @@ mod w4_f11_witness_legs {
     //! W4-f11 §8.5 witness-only KEEPs (research/133 rows 5/6), re-shaped
     //! onto the c42 stamped-boxes gate + door_echoes tuple queue at the
     //! batch-H merge (the f11 CellBlocked/DoorToggle shapes dropped per
-    //! §8.1). WRITTEN NOT RUN (code-only).
+    //! §8.1). Ordinary `#[cfg(test)]` items — `cargo test` runs them.
 
     use super::*;
     use crate::tile::{Tile, FLAG_ACTIVE};
@@ -8919,7 +8919,7 @@ mod w4_f11_witness_legs {
     /// stamped-boxes gate): the forced door-11 close runs THROUGH a full
     /// blocker — `CloseDoor(forced: true)` skips the occupancy gate
     /// (`Wiring.cs:1463`); the trapdoor/gate refusal legs are pinned by
-    /// `w4_c42_final_seam_tests` (the dedupe). WRITTEN NOT RUN.
+    /// `w4_c42_final_seam_tests` (the dedupe). Runs under `cargo test`.
     #[test]
     fn w4_f11_the_forced_door_closes_through_a_full_blocker() {
         let mut w = world();
@@ -8947,7 +8947,7 @@ mod w4_f11_witness_legs {
     /// trapdoor's stamped-box refusal produces NO echo). The open/close-1/
     /// open-0+lean legs are pinned by
     /// `c42_the_door_echo_queue_computes_the_send_data_19_fields` (the
-    /// dedupe). WRITTEN NOT RUN.
+    /// dedupe). Runs under `cargo test`.
     #[test]
     fn w4_f11_the_gate_close_echo_and_the_refusal_queue_nothing() {
         // The tall gate: open (388 → action 4) then close (389 → action 5),
@@ -8988,7 +8988,7 @@ mod w4_f11_residual_tests {
     //! SkipWire/running lifecycle, (4) the mass-wire rectangle walk + pay.
     //! Adapted from f11 `ad80daaa` onto the union tree (the c42 fix-round
     //! arms kept — the 422 lamp witness flips a NON-actuated lamp, identical
-    //! under the actuator guard). Witnesses WRITTEN NOT RUN (code-only).
+    //! under the actuator guard). The witnesses run under `cargo test`.
 
     use super::*;
     use crate::smart_cursor::multi_tool_mode as m;
@@ -9165,9 +9165,32 @@ mod w4_f11_residual_tests {
         );
         assert_eq!(out, Some(true));
         assert_eq!((wires, actuators), (6, 9), "no re-bill on existing bits");
+        // A one-wire budget over Green|Blue pins the PAIR's order: Green is
+        // placed first (`Wiring.cs:3356-3365`), then Blue's guard sees the
+        // dry stock and halts (`:3366-3374`). A Green/Blue swap would place
+        // Blue and leave Green bare.
+        let mut w2 = world();
+        put(&mut w2, 10, 20, 1, 0, 0);
+        let mut wires2 = 1;
+        let mut actuators2 = 10;
+        let mut cache2 = (0, 0);
+        let out = mass_wire_operation_step(
+            &mut w2,
+            10,
+            20,
+            m::GREEN | m::BLUE,
+            &mut wires2,
+            &mut actuators2,
+            &ok,
+            &mut cache2,
+        );
+        assert_eq!(out, Some(false), "the blue guard ran the stock dry");
+        assert!(w2.wires.get(10, 20, WireColor::Green), "green placed before blue");
+        assert!(!w2.wires.get(10, 20, WireColor::Blue), "blue halted on the dry stock");
+        assert!(!w2.wires.get(10, 20, WireColor::Red), "red not selected");
     }
 
-    /// (4) The dry-stock halt (`Wiring.cs:3348-3351`): a missing channel
+    /// (4) The dry-stock halt (`Wiring.cs:3356-3361`, the Green guard): a missing channel
     /// with zero wires returns `Some(false)` — the walk stops; the
     /// channels before it in the order already placed.
     #[test]
@@ -9307,7 +9330,7 @@ mod w4_c42_final_seam_tests {
     //! W4-c42 FINAL — the research/95 §8 seam closures: §8.1 the entity
     //! boxes gate the wired trapdoor/tall-gate shifts, §8.2 the SendData(19)
     //! echo queue computes the subtype/direction verbatim, §8.9 the
-    //! IsHopperInRangeOf port. WRITTEN NOT RUN (code-only lane).
+    //! IsHopperInRangeOf port. These pins run under `cargo test`.
 
     use super::*;
     use crate::tile::{FLAG_ACTIVE, Tile};
@@ -9328,8 +9351,8 @@ mod w4_c42_final_seam_tests {
     /// variant), the body stays closed. The refusal returns BEFORE any
     /// sound (`:51466` precedes the `:51470` PlaySound) — no cues queue
     /// (the double-thud shape is the FALL-THROUGH path, not this one).
-    /// The box (160, 336, 20, 42) covers cells (10, 21) and (11, 21) —
-    /// the styleX-0 destination row.
+    /// The box (160, 336, 16, 16) is exactly cell (10, 21) — the styleX-0
+    /// destination row; a box one row lower (22) must NOT refuse.
     #[test]
     fn c42_the_stamped_player_box_refuses_the_wired_trapdoor_open() {
         let mut w = world();
@@ -9339,13 +9362,28 @@ mod w4_c42_final_seam_tests {
             }
         }
         let mut wiring = Wiring::new();
-        wiring.set_entity_boxes(vec![(160.0, 336.0, 20.0, 42.0)]);
+        // A box over EXACTLY the destination cell (10, 21). The C# gate
+        // reads only `x`/`x + 1` at `y + 1` (`WorldGen.cs:51466`).
+        wiring.set_entity_boxes(vec![(160.0, 336.0, 16.0, 16.0)]);
         wiring.hit_wire_single(&mut w, 10, 20);
         assert!(w.tile(10, 20).is_some_and(|t| t.active() && t.kind == 386), "still closed");
         // No cue: the entity gate precedes every PlaySound site.
         assert!(wiring.take_door_cues().is_empty());
         // No echo on the both-fail path (`num66 == 0`, `:1448`).
         assert!(wiring.take_door_echoes().is_empty());
+        // Negative control: a box over row 22 (y + 2) is OUTSIDE the scanned
+        // destination row, so the open must run.
+        let mut w2 = world();
+        for col in 0..2i32 {
+            for row in 0..2i32 {
+                put(&mut w2, 10 + col, 20 + row, 386, (col * 18) as i16, (row * 18) as i16);
+            }
+        }
+        let mut wiring2 = Wiring::new();
+        wiring2.set_entity_boxes(vec![(160.0, 352.0, 16.0, 16.0)]);
+        wiring2.hit_wire_single(&mut w2, 10, 20);
+        assert_eq!(w2.tile(10, 21).unwrap().kind, 387, "row y+2 must not gate");
+        assert_eq!(wiring2.take_door_cues(), vec![(true, 10 * 16 + 16, 20 * 16 + 16)]);
         // Clear the boxes: the same trip opens (the gate was the refusal).
         wiring.set_entity_boxes(Vec::new());
         wiring.hit_wire_single(&mut w, 10, 20);
@@ -9353,22 +9391,51 @@ mod w4_c42_final_seam_tests {
     }
 
     /// §8.1 — the tall gate's occupancy gate (`WorldGen.cs:51755-51761`):
-    /// a box over any column cell refuses the shift; the C# still queues
-    /// the UNCONDITIONAL `19` echo (`Wiring.cs:1458`).
+    /// a box over any cell of the DECODED 5-row column refuses the shift;
+    /// the C# still queues the UNCONDITIONAL `19` echo (`Wiring.cs:1458`).
+    /// The fixture's clicked row 16 decodes to the anchor row 14, so rows
+    /// 14..18 are the scanned set — a box on row 13 or 19 must not refuse.
     #[test]
     fn c42_the_stamped_box_refuses_the_wired_tall_gate_but_the_echo_queues() {
+        let gate = |w: &mut World| {
+            for (k, y) in (14..=18).enumerate() {
+                put(w, 10, y, 388, 0, [0i16, 20, 38, 56, 74][k]);
+            }
+        };
+        // A box over EXACTLY the gate's LAST scanned row (18, y 288..304);
+        // the pixel box is one cell, so only the decoded row set can hit it.
         let mut w = world();
-        for (k, y) in (14..=18).enumerate() {
-            put(&mut w, 10, y, 388, 0, [0i16, 20, 38, 56, 74][k]);
-        }
+        gate(&mut w);
         let mut wiring = Wiring::new();
-        // A box over the gate's third row (y 16 → 256..272).
-        wiring.set_entity_boxes(vec![(160.0, 258.0, 20.0, 42.0)]);
+        wiring.set_entity_boxes(vec![(160.0, 288.0, 16.0, 16.0)]);
         wiring.hit_wire_single(&mut w, 10, 16);
         assert_eq!(w.tile(10, 16).unwrap().kind, 388, "the shift refused");
         assert!(wiring.take_door_cues().is_empty(), "no cue before the gate passes");
         // `4 + flag4` = 4 (the original kind was the CLOSED gate 388).
         assert_eq!(wiring.take_door_echoes(), vec![(4, 10, 16, 0)]);
+        // A box over the decoded TOP row (14) also refuses: the anchor is
+        // the snapped row 14, not the clicked row 16.
+        let mut w2 = world();
+        gate(&mut w2);
+        let mut wiring2 = Wiring::new();
+        wiring2.set_entity_boxes(vec![(160.0, 224.0, 16.0, 16.0)]);
+        wiring2.hit_wire_single(&mut w2, 10, 16);
+        assert_eq!(w2.tile(10, 16).unwrap().kind, 388, "the top row is scanned");
+        assert_eq!(wiring2.take_door_echoes(), vec![(4, 10, 16, 0)]);
+        // Negative controls: rows 13 and 19 lie outside 14..18, so the
+        // shift runs and the gate opens (389).
+        for (top, row) in [(208.0, 13), (304.0, 19)] {
+            let mut w3 = world();
+            gate(&mut w3);
+            let mut wiring3 = Wiring::new();
+            wiring3.set_entity_boxes(vec![(160.0, top, 16.0, 16.0)]);
+            wiring3.hit_wire_single(&mut w3, 10, 16);
+            assert_eq!(
+                w3.tile(10, 16).unwrap().kind, 389,
+                "row {row} is outside the decoded set"
+            );
+            assert_eq!(wiring3.take_door_echoes(), vec![(4, 10, 16, 0)]);
+        }
     }
 
     /// §8.2 — the door echoes: the forced close queues `(1, i, j, 0)`

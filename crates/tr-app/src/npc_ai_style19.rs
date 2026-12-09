@@ -74,7 +74,7 @@ use tr_core::particles::{Color, DustPool, SpawnCtx};
 use tr_core::{UnifiedRandom, World};
 
 use crate::npc::{HostileShotAi, Npc};
-use crate::npc_target::{target_closest, TargetCandidate};
+use crate::npc_target::{target_closest, TargetCandidate, NO_TARGET};
 
 /// The Antlion's `SetDefaults` row (`NPC.cs:9666-9679`), verbatim.
 pub struct AntlionDefaults {
@@ -125,14 +125,18 @@ pub struct Ai19Effects {
 }
 
 /// The target slot's candidate (the `npc_ai_style16.rs::target_of`
-/// fallback — an unset/stale slot reads slot 0).
+/// fallback — an unset/stale slot reads slot 0). `Main.player[this.target]`
+/// (`NPC.cs:24410`) indexes the fixed 256-slot C# array, so the read can
+/// never miss; the port's slot-indexed slice may be shorter (or empty in a
+/// test / front-end tick), so a missing slot falls back to the inactive C#
+/// dummy (`npc_target::NO_TARGET`) instead of panicking.
 fn target_of<'a>(npc: &Npc, players: &'a [TargetCandidate]) -> &'a TargetCandidate {
     let i = if npc.target >= 0 && (npc.target as usize) < players.len() {
         npc.target as usize
     } else {
         0
     };
-    &players[i]
+    players.get(i).unwrap_or(&NO_TARGET)
 }
 
 /// The aiStyle-19 arm (`NPC.cs:24407-24536`). One fixed step; the dust
