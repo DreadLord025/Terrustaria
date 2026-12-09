@@ -178,11 +178,21 @@ pub fn meteor(world: &mut World, i: i32, j: i32, rng: &mut UnifiedRandom) -> boo
             let dx = (i - x).abs() as f32;
             let dy = (j - y).abs() as f32;
             if (dx * dx + dy * dy).sqrt() < num3 as f32 * 0.7 {
+                // `:6471-6474` — `WorldGen.KillTile`, not a bare
+                // deactivate: KillTile's terrain tail (frame reset, half-brick,
+                // paint/slope clear, `type = 0`, its own `SquareTileFrame`)
+                // runs here. `WorldGen.stopDrops` is already true for the whole
+                // `meteor` body (`:6421`, reset at `:6542`), and that gates
+                // `KillTile_DropItems` (`:63860`) even at runtime, so
+                // `no_item` stays true — the audit's "runtime drops items"
+                // reading ignores `stopDrops`.
+                if world
+                    .tile(x, y)
+                    .is_some_and(|t| t.active() && destroyed_for_meteors(t.kind))
+                {
+                    crate::edit::kill_tile(world, x, y, true, rng);
+                }
                 if let Some(t) = world.tile_mut(x, y) {
-                    if t.active() && destroyed_for_meteors(t.kind) {
-                        t.flags &= !FLAG_ACTIVE;
-                        t.kind = 0;
-                    }
                     t.liquid = 0;
                 }
             }
@@ -231,11 +241,18 @@ pub fn meteor(world: &mut World, i: i32, j: i32, rng: &mut UnifiedRandom) -> boo
                 if (dx * dx + dy * dy).sqrt() >= r {
                     continue;
                 }
+                // `:6505-6508`/`:6530-6533` — `WorldGen.KillTile` (its full
+                // terrain tail), not a bare deactivate. No item drop:
+                // `WorldGen.stopDrops` is set for the whole `meteor` body
+                // (`:6421`, reset `:6542`) and gates `KillTile_DropItems`
+                // (`:63860`) even at runtime, so `no_item` stays true.
+                if world
+                    .tile(x, y)
+                    .is_some_and(|t| destroyed_for_meteors(t.kind))
+                {
+                    crate::edit::kill_tile(world, x, y, true, rng);
+                }
                 if let Some(t) = world.tile_mut(x, y) {
-                    if destroyed_for_meteors(t.kind) {
-                        t.flags &= !FLAG_ACTIVE;
-                        t.kind = 0;
-                    }
                     t.set_paint(0);
                     t.set_slope(0);
                     t.kind = METEORITE;
