@@ -11819,8 +11819,8 @@ impl Player {
             // The Worm Scarf (`:15081-15084`): +17% endurance.
             3224 => self.endurance += 0.17,
             // The Mana Flower (`:15591-15594`), the Arcane Flower
-            // (`:14405-14410` — also +5 magic crit / +5% magic damage; the
-            // aggro -400 has no port consumer), the Magnet Flower
+            // (`:14405-14410` — also +5 magic crit / +5% magic damage; its
+            // `aggro -= 400` row is still unported), the Magnet Flower
             // (`:14455-14458`, its manaMagnet half live since i52 — the
             // merged arm below) and the Mana
             // Cloak (`:14459-14460`) arm `manaFlower`; the ONE -0.08
@@ -11883,8 +11883,8 @@ impl Player {
             // The sentry-backpack slings (`ApplyEquipFunctional`,
             // `Player.cs:14506-14508`/`:14564-14579`): the Heavy Sling
             // (6172) grants the bare flag; the Scout Sling (6175) adds
-            // +5% to all four damage classes (its `aggro -= 400` half has
-            // no port field — skipped, no aggro consumer); the Templar
+            // +5% to all four damage classes (its `aggro -= 400` row is
+            // still unported); the Templar
             // Sling (6176) also arms `accGolemSentryBackpack` (no port
             // consumer — the Golem-backpack crit arm is unported); the
             // Royal Guard's Harness (6177) adds the Cobalt Shield's
@@ -13625,15 +13625,20 @@ impl Player {
         // inline copies are deleted; ONE grant path per row). The flag
         // is set by the stones (`:15412-15423`): 1865 (Celestial Stone)
         // and 3110 (Celestial Shell) always, 899 (Sun Stone) by day,
-        // 900 (Moon Stone) by night or during an eclipse. The fold adds
-        // the bundle's stats incl. `minionKB += 0.5f` (`:13002` — the
-        // inline copy had missed it); its `lifeRegen += 2` half rides
-        // the `accessory_life_regen` fold after `update_equips`.
-        self.sky_stone_effects = crate::accessory_combat::set_sky_stone_flag(
-            &self.equipped[..10],
-            world.day_time,
-            world.eclipse,
-        );
+        // 900 (Moon Stone) by night or during an eclipse. Only the
+        // functional slots the C# would visit arm it: the `:12946-12952`
+        // gate excludes armor slots 0..2 and locked slots 8/9. The fold
+        // adds the bundle's stats incl. `minionKB += 0.5f` (`:13002` —
+        // the inline copy had missed it); its `lifeRegen += 2` half
+        // rides the `accessory_life_regen` fold after `update_equips`.
+        let mut sky_stones = [0u16; 7];
+        for slot in 3..10 {
+            if self.is_item_slot_unlocked_and_usable(slot) {
+                sky_stones[slot - 3] = self.equipped[slot];
+            }
+        }
+        self.sky_stone_effects =
+            crate::accessory_combat::set_sky_stone_flag(&sky_stones, world.day_time, world.eclipse);
         if self.sky_stone_effects {
             crate::accessory_combat::apply_sky_stone_effects(self);
         }

@@ -18,10 +18,13 @@
 //! the ammo-mastery seam tail (`world_sim/player.rs::grant_ammo_mastery`)
 //! where the flags grant.
 //!
-//! Deviations (also in ANALYSIS): `aggro` has no port field (no
-//! multiplayer aggro consumer — same precedent as the Scout Sling row
-//! in `player.rs`), and `meleeScaleGlove` has no port field or consumer
-//! yet, so that half is documented and skipped. `autoReuseGlove` IS
+//! Deviations (also in ANALYSIS): `meleeScaleGlove` has no port field or
+//! consumer yet, so that half is documented and skipped. `aggro` IS
+//! ported (`Player.aggro`, `Player.cs:1446`): the Putrid Scent/Flesh
+//! Knuckles/Berserker's Glove arms here grant their signed ±400 rows
+//! (the Hero Shield's +400 rides the defense pass in
+//! `accessory_defense.rs`); the field's single-player consumers are the
+//! NPC target scan (`NPC.cs:77688`) and the `NPCUtils` pick. `autoReuseGlove` IS
 //! ported (S1-P-i12): the gloves grant it and `TryAllowingItemReuse`
 //! (`Player.cs:52905-52920`) reads it in the use path. No RNG rides
 //! these arms.
@@ -71,10 +74,10 @@ fn destroyer_emblem(p: &mut Player) {
     p.minion_damage += 0.1;
 }
 
-/// The Putrid Scent (`Player.cs:14636-14646`): `aggro -= 400` (no port
-/// field — skipped, no aggro consumer), +5 melee/magic/ranged crit and
-/// +5% to all four damage classes.
+/// The Putrid Scent (`Player.cs:14636-14646`): `aggro -= 400`, +5
+/// melee/magic/ranged crit and +5% to all four damage classes.
 fn putrid_scent(p: &mut Player) {
+    p.aggro -= 400;
     p.melee_crit += 5;
     p.magic_crit += 5;
     p.ranged_crit += 5;
@@ -85,9 +88,9 @@ fn putrid_scent(p: &mut Player) {
 }
 
 /// The Flesh Knuckles (`Player.cs:14647-14650`): `aggro += 400` only.
-/// `aggro` has no port field, so the row grants nothing until an aggro
-/// consumer lands — kept as an explicit arm so the mapping is complete.
-fn flesh_knuckles(_p: &mut Player) {}
+fn flesh_knuckles(p: &mut Player) {
+    p.aggro += 400;
+}
 
 /// The Power Glove (`Player.cs:15299-15305`): `kbGlove = true`,
 /// `autoReuseGlove = true` (the reuse gate `TryAllowingItemReuse`,
@@ -110,7 +113,7 @@ fn mechanical_glove(p: &mut Player) {
 
 /// The Berserker's Glove (`Player.cs:14411-14417`): the POWER Glove's
 /// rows (`kbGlove`/`autoReuseGlove`/`meleeScaleGlove`/`meleeSpeed`) plus
-/// `aggro += 400` (no port field — skipped). NOTE: unlike the Mechanical
+/// `aggro += 400`. NOTE: unlike the Mechanical
 /// Glove/Fire Gauntlet there is NO `meleeDamage` row here — wave B's
 /// original arm copied the Mechanical +0.12 in error; wave E's re-read
 /// of the switch arm removed it (S1-C-12e dedupe).
@@ -118,6 +121,7 @@ fn berserker_glove(p: &mut Player) {
     p.kb_glove = true;
     p.auto_reuse_glove = true;
     p.melee_speed_bonus += 0.12;
+    p.aggro += 400;
 }
 
 /// The Fire Gauntlet (`Player.cs:15306-15314`): the Mechanical Glove's
@@ -168,8 +172,9 @@ pub(crate) fn apply_combat_accessory(kind: u16, p: &mut Player) -> bool {
 /// The sky-stone flag arms (`Player.cs:15412-15423`): the Celestial
 /// Stone (1865) and Celestial Shell (3110) always set `skyStoneEffects`;
 /// the Sun Stone (899) only by day, the Moon Stone (900) only at night
-/// or during an eclipse. The port folds the whole `equipped[..10]`
-/// scan into this call (`player.rs` sets the flag from the same rows).
+/// or during an eclipse. The caller passes only the gated functional
+/// slots 3..9 (`Player.cs:12946-12952`), so armor slots 0..2 and locked
+/// accessory slots cannot arm the bundle.
 pub(crate) fn set_sky_stone_flag(equipped: &[u16], day_time: bool, eclipse: bool) -> bool {
     equipped.contains(&1865)
         || equipped.contains(&3110)
