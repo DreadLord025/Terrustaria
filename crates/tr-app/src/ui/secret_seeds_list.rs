@@ -314,7 +314,9 @@ pub fn draw_screen(
 
     // The description panel (`AddDescriptionPanel`, `:133-162`): the
     // highlight slice + the wrapped hovered description at 0.7
-    // (PaddingLeft/Right 20, PaddingTop 4, Top 2).
+    // (PaddingLeft/Right 20, PaddingTop 4, Top 2). `UIText.DrawSelf`
+    // (`UIText.cs:131-155`) centres the measured block (its widest line)
+    // in the padded width and rides the small font `2 * 0.7` up.
     let desc = description_rect(&panel);
     uistate::draw_spliced_panel(
         r,
@@ -331,9 +333,19 @@ pub fn draw_screen(
         Some(row) => lang::text(&description_key(row.id)),
         None => lang::text("UI.WorldDescriptionDefault"),
     };
-    let mut y = desc[1] + 2.0 + 4.0;
-    for line in wrap_lines(r, lookups, &body, 0.7, desc[2] - 40.0) {
-        text::hud_text(r, lookups, desc[0] + 20.0, y, 0.7, [1.0; 4], &line);
+    // `UIText.DrawSelf` (`UIText.cs:131-155`): the wrapped body
+    // (`IsWrapped = true`, `:156`) centres its whole laid-out block — the widest
+    // line, `ChatManager.GetStringSize` — in the padded width and rides
+    // `2 * 0.7` up. The block starts at `Top 2` + `PaddingTop 4`.
+    let lines = wrap_lines(r, lookups, &body, 0.7, desc[2] - 40.0);
+    let body_w = lines
+        .iter()
+        .map(|line| text::hud_text_width(r, lookups, line, 0.7))
+        .fold(0.0_f32, f32::max);
+    let body_x = desc[0] + 20.0 + (desc[2] - 40.0 - body_w) * 0.5;
+    let mut y = desc[1] + 2.0 + 4.0 - 2.0 * 0.7;
+    for line in &lines {
+        text::hud_text(r, lookups, body_x, y, 0.7, [1.0; 4], line);
         y += text::line_height(lookups) * 0.7;
     }
 
