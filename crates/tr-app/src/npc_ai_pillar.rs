@@ -1719,11 +1719,12 @@ mod tests {
         assert!((7.0..12.0).contains(&speed), "the launch speed: {speed}");
         assert!(goop.vy < 0.0, "the launch is upward (±π/4 of -UnitY)");
         assert_eq!(n.ai[1], 60.0, "the rearm");
-        // The spawn point sits in the tower-top box (± the 1.5-px hover
-        // sink of the air world): x ∈ Top.X + [-42.9, +42.9], y ∈ Top.Y-20..Top.Y.
-        // I9-23: `Top.X == position.X` — no `w*0.5` centre term.
-        let top_x = 1535.0;
-        assert!((goop.bottom_x as f32 - top_x).abs() <= 44.0);
+        // The spawn point sits in the tower-top box. `Entity.Top.X` is
+        // `position.X + width/2` (`Entity.cs:86-90`), so the C# spawn X is
+        // Top.X + [-w*0.33, +w*0.33] (the 0.66 band around the centre).
+        let (tw, _) = n.size();
+        let top_x = 1535.0 + tw * 0.5;
+        assert!((goop.bottom_x as f32 - top_x).abs() <= tw * 0.34);
         // The tower sank 1.5 px (the air world's Down(20)-miss hover), so
         // Top.Y = 1331.5 and the spawn y ∈ [1311.5, 1331.5].
         assert!(goop.bottom_y as f32 >= 1311.0 && goop.bottom_y as f32 <= 1332.0);

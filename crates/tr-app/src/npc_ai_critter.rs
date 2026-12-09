@@ -636,7 +636,8 @@ mod tests {
     }
 
     /// The idle → walk start draws Next(300) then Next(200, 400) (the
-    /// TownCritter duration), setting ai[0] = 1 (`NPC.cs:53745-53753`).
+    /// TownCritter duration), setting ai[0] = 1, and the same tick's
+    /// home-window roll adds one Next(80) (`NPC.cs:53745-53753`/`:53782`).
     #[test]
     fn w4_d38_the_critter_walk_start_draws_two() {
         let w = ground();
@@ -649,6 +650,10 @@ mod tests {
         let mut witness = UnifiedRandom::new(5);
         let d1 = witness.next_max(300);
         let d2 = witness.next_range(200, 400);
+        // The idle tick also draws the home-window `Next(80)` AFTER the
+        // walk-start pair (`NPC.cs:53782`; the port's homeless critters
+        // always take the else-if arm).
+        let _roll = witness.next_max(80);
         critter_ai(&mut n, &w, &player, &mut rng);
         assert_eq!(rng.peek(), witness.peek(), "the two duration draws");
         assert_eq!(n.ai[0], 1.0, "the walk starts");

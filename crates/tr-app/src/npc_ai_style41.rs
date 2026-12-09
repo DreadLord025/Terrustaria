@@ -1134,9 +1134,11 @@ mod tests {
     }
 
     /// W4-e2 (sites 29941/29945/29948) — the ai[2] > 7 explosion burst:
-    /// 8 type-31 spawns, then 32 type-6 pairs, then the 2 gores' argument
-    /// draws (5 each). The mirror replays every draw through the same
-    /// pool calls on a cloned stream and compares full state.
+    /// 8 type-31 spawns, then 32 type-6 pairs, then the 2 gores' 7 draws
+    /// each (offset ×2, type, the two NewGore body kicks, the two caller
+    /// nudges — `Gore.cs:1327-1328`). The mirror replays every draw
+    /// through the same pool calls on a cloned stream and compares full
+    /// state.
     #[test]
     fn w4_e2_the_bomb_burst_draw_order() {
         let w = arena();
@@ -1172,6 +1174,8 @@ mod tests {
             probe.next_max(100); // the gore offset X (:29954)
             probe.next_max(100); // the gore offset Y
             probe.next_range(61, 64); // the gore type
+            probe.next_range(10, 31); // NewGore body Y kick (Gore.cs:1327)
+            probe.next_range(-20, 21); // NewGore body X kick (Gore.cs:1328)
             probe.next_range(-10, 11); // the velocity nudge X (:29956)
             probe.next_range(-10, 11); // the velocity nudge Y (:29957)
         }

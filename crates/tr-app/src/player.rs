@@ -31197,9 +31197,12 @@ mod tests {
         p.equipped[1] = 2201; // the Scale Mail (defense)
         p.equipped[2] = 2202;
         // The 180th tick grants the 95 buff; the orb count derives from it
-        // on the next tick's ladder (`Player.cs:10342-10376`).
+        // in the same tick's `UpdateBuffs` ladder (`Player.cs:10342-10376`).
+        // The plain `update()` test wrapper passes `projectiles = None`, so it
+        // skips the buff-frame wiring; drive the canonical pass (the production
+        // world-sim order) to exercise the ladder the game actually runs.
         for _ in 0..181 {
-            p.update(&w, PlayerInput::default());
+            update_with_buff_frame(&mut p, &w);
         }
         assert!(p.beetle_defense, "the Scale Mail arms beetleDefense");
         assert!(p.beetle_orbs >= 1, "an orb recharges after 180 ticks");

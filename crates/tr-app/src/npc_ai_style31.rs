@@ -1090,9 +1090,9 @@ mod tests {
         spazmatism_ai(&mut n, &w, &p, &mut rng, &env(), &mut tr_core::particles::DustPool::new(), &dctx());
         assert_eq!(rng.peek(), witness.peek(), "drip gate + spin pair");
         assert!((n.ai[2] - 0.005).abs() < 1e-6, "the ramp steps 0.005");
-        // The transition into phase 2: the 12 gore + 40 burst-argument
-        // draws, each dust followed by its own NewDust internals, then
-        // the per-tick pair.
+        // The transition into phase 2: the 6 gores (2 × 3, each with its
+        // two call-site draws plus the two NewGore velocity kicks) then the
+        // 20-dust burst, then the per-tick pair.
         n.ai = [1.0, 99.0, 0.5, 0.0];
         let mut witness = rng.clone();
         witness_drip(&mut witness, wpc as i32, hpc);
@@ -1100,6 +1100,10 @@ mod tests {
             for _ in 0..3 {
                 let _ = witness.next_range(-30, 31);
                 let _ = witness.next_range(-30, 31);
+                // Gore.NewGore's own velocity kicks (`Gore.cs:1327-1328`):
+                // Next(10, 31) then Next(-20, 21), per gore.
+                let _ = witness.next_range(10, 31);
+                let _ = witness.next_range(-20, 21);
             }
         }
         for _ in 0..20 {

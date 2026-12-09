@@ -1708,8 +1708,17 @@ mod tests {
             assert_eq!(d.velocity.y, vy * 0.5 - b.vy * 0.3);
             assert!(!d.no_gravity, "the Fart arm sets no noGravity");
         }
+        // The three Fart gore siblings (`:20855-20863`): each `Gore.NewGore`
+        // draws its type argument `Next(435,438)` plus the two velocity kicks
+        // (`Gore.cs:1327-1328`); the gore BODIES are W4-d55's, the draws are
+        // this lane's (the drain replays them, so the mirror must too).
+        for _ in 0..3 {
+            let _ = rng.next_range(435, 438);
+            let _ = rng.next_range(10, 31);
+            let _ = rng.next_range(-20, 21);
+        }
         assert_eq!(stream_of(&mut app), rng);
-        assert_eq!(stream_of(&mut app), draws_after(0x5EED, 10 * 6));
+        assert_eq!(stream_of(&mut app), draws_after(0x5EED, 10 * 6 + 3 * 3));
     }
 
     /// `:20874-20891` / `:20902-20919` / `:20930-20947` — the mount rings:
@@ -1822,9 +1831,21 @@ mod tests {
                 assert_eq!(d.fade_in, 0.0);
             }
         }
+        // The three Santank gore siblings (`:20989-20993`): type
+        // `Next(61,63)` + the two `NewGore` kicks + the two
+        // `NextVector2Circular(1,1)` floats (two `NextFloat`) per gore.
+        // The gore bodies are W4-d55's; these 5 draws per gore ride this
+        // lane's stream.
+        for _ in 0..3 {
+            let _ = rng.next_range(61, 63);
+            let _ = rng.next_range(10, 31);
+            let _ = rng.next_range(-20, 21);
+            let _ = rng.next_float();
+            let _ = rng.next_float();
+        }
         assert_eq!(stream_of(&mut app), rng);
-        // 15 × (6 + 7) + 8 even-iteration fadeIn draws.
-        assert_eq!(stream_of(&mut app), draws_after(0x5EED, 15 * 13 + 8));
+        // 15 × (6 + 7) + 8 even-iteration fadeIn draws + 3 × 5 gore draws.
+        assert_eq!(stream_of(&mut app), draws_after(0x5EED, 15 * 13 + 8 + 3 * 5));
     }
 
     /// `:21007-21012` — the Cloud: 10 type-16 puffs, the Fart shape, 6 draws
@@ -1850,8 +1871,16 @@ mod tests {
             assert_eq!(d.velocity.y, vy * 0.5 - b.vy * 0.3);
             assert!(!d.no_gravity);
         }
+        // The three Cloud gore siblings (`:21013-21021`): type `Next(11,14)`
+        // + the two `NewGore` velocity kicks per gore (the bodies are
+        // W4-d55's; the draws ride this lane's stream).
+        for _ in 0..3 {
+            let _ = rng.next_range(11, 14);
+            let _ = rng.next_range(10, 31);
+            let _ = rng.next_range(-20, 21);
+        }
         assert_eq!(stream_of(&mut app), rng);
-        assert_eq!(stream_of(&mut app), draws_after(0x5EED, 10 * 6));
+        assert_eq!(stream_of(&mut app), draws_after(0x5EED, 10 * 6 + 3 * 3));
     }
 
     // ---- the DashMovement lane (`Player.cs:21259-21512`) ------------------
@@ -2134,8 +2163,18 @@ mod tests {
             assert_eq!(d.velocity, Vec2::new(vx, vyy) * 0.2);
             assert_eq!(d.scale, scale * (1.0 + rng.next_max(20) as f32 * 0.01));
         }
+        // The two Tabi gore siblings (`:21427-21434`): type `Next(61,64)`
+        // + the two `NewGore` kicks + the two `Next(-50,51)` velocity
+        // post-writes per gore (the bodies are d55's).
+        for _ in 0..2 {
+            let _ = rng.next_range(61, 64);
+            let _ = rng.next_range(10, 31);
+            let _ = rng.next_range(-20, 21);
+            let _ = rng.next_range(-50, 51);
+            let _ = rng.next_range(-50, 51);
+        }
         assert_eq!(stream_of(&mut app), rng);
-        assert_eq!(stream_of(&mut app), draws_after(0x5EED, 20 * 9));
+        assert_eq!(stream_of(&mut app), draws_after(0x5EED, 20 * 9 + 2 * 5));
     }
 
     /// `:21474-21484` — the Solar start: the Tabi shape on type 6 (the tweak
@@ -2511,9 +2550,10 @@ mod tests {
     /// W4-f3 seal (KEEP-E1) — `:21920-21922`: when the `miscCounter % 3 == 0`
     /// gate fires, the Sandstorm gore sibling's type ARGUMENT `Next(220,223)`
     /// draws on `UpdatePlayers` AFTER the three puffs' 18 default draws (the
-    /// gore body is d55's, unported; the argument draw is NOT — it must ride
-    /// the stream). The dust records are unchanged; the stream advances one
-    /// extra `next_range` step.
+    /// gore body is d55's, unported; the argument + the two `NewGore`
+    /// velocity draws are NOT — they must ride the stream). The dust records
+    /// are unchanged; the stream advances three extra steps
+    /// (`Next(220,223)` + `Next(10,31)` + `Next(-20,21)`).
     #[test]
     fn w4_f3_the_sandstorm_gore_gate_draws_the_argument() {
         let mut app = rig(0x5EED);
@@ -2529,8 +2569,12 @@ mod tests {
             assert_eq!(d.velocity, v * (0.5 * num4));
             assert_eq!(d.fade_in, 1.5 * num4);
         }
-        // The gore argument draw rides after the 18 default draws.
+        // The gore type argument `Next(220,223)` rides after the 18 default
+        // draws, followed by `Gore.NewGore`'s two velocity kicks
+        // (`Gore.cs:1327-1328`) — the body is d55's, the three draws are not.
         let _ = rng.next_range(220, 223);
+        let _ = rng.next_range(10, 31);
+        let _ = rng.next_range(-20, 21);
         assert_eq!(stream_of(&mut app), rng);
     }
 

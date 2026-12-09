@@ -506,13 +506,17 @@ mod tests {
             net_mode: 0,
         };
         let out = style119_step(&mut n, &mut env);
-        let count = 1 + oracle.next_max(3);
-        for _ in 0..count {
+        // C# `for (int i = 0; i < 1 + Main.rand.Next(3); i++)`: the bound
+        // is a side-effecting expression re-drawn on EVERY iteration
+        // (including the terminating test), so mirror the `while` form.
+        let mut fired = 0usize;
+        while fired < 1 + oracle.next_max(3) as usize {
             oracle.next_range(-2, 10);
             oracle.next_range(-6, 6);
+            fired += 1;
         }
         assert_eq!(env.rng.peek(), oracle.peek(), "the burst draw order");
-        assert_eq!(out.shots.len(), count as usize);
+        assert_eq!(out.shots.len(), fired);
         for s in &out.shots {
             assert_eq!(s.projectile_type, 836);
             assert_eq!(s.damage, 7);

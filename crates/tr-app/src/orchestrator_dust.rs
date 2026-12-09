@@ -921,9 +921,10 @@ mod tests {
         assert_eq!(rng.next_range(0, 1000), bare.next_range(0, 1000));
     }
 
-    /// W4-e4 — site 2893: the Next(0,2) gate, the gore ARGUMENT pairs
-    /// (the body rolls stay d55/g17's), then 7 dusts each with a Next(3)
-    /// noGravity gate. The mirror replays the exact draw sequence.
+    /// W4-e4 — site 2893: the Next(0,2) gate, the gore ARGUMENT pair + the
+    /// two `NewGore` velocity kicks (the body rolls stay d55/g17's), then 7
+    /// dusts each with a Next(3) noGravity gate. The mirror replays the exact
+    /// draw sequence.
     #[test]
     fn w4_e4_classy_cane_keeps_the_gore_argument_split() {
         let w = world();
@@ -939,6 +940,10 @@ mod tests {
         for _ in 0..num4 {
             let _gx = mirror.next_max(20);
             let _gy = mirror.next_max(20);
+            // `Gore.NewGore`'s two velocity kicks (`Gore.cs:1327-1328`) ride
+            // BEFORE the `:2889` velocity overwrite (production replays them).
+            let _gy_kick = mirror.next_range(10, 31);
+            let _gx_kick = mirror.next_range(-20, 21);
             let _vx = mirror.next_range(-10, 11);
             let _vy = mirror.next_max(6);
         }

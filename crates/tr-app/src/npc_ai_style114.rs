@@ -581,7 +581,8 @@ mod tests {
         let len = (n.vx * n.vx + n.vy * n.vy).sqrt();
         assert!((len - 3.0).abs() < 1e-4, "the ×3 re-dart, len {len}");
         assert!(n.vx > 0.0, "toward the right anchor");
-        // The client never re-darts (but the counter still ticks).
+        // The client never re-darts (the `&&` at `:47733` short-circuits, so
+        // `++this.ai[1]` does NOT run on netMode == 1: the counter freezes).
         let mut n = fly(100.0, 100.0);
         n.ai[0] = 0.0;
         n.ai[1] = 119.0;
@@ -595,7 +596,7 @@ mod tests {
         };
         style114_step(&mut n, &mut env);
         assert_eq!(n.ai[0], 0.0);
-        assert_eq!(n.ai[1], 120.0);
+        assert_eq!(n.ai[1], 119.0);
     }
 
     /// `:47753-47765` — the dart timer: 4 ticks near the anchor, 200

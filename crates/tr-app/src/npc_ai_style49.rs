@@ -534,15 +534,19 @@ mod tests {
         assert_eq!(n.old_y, y0);
         assert!(!n.collide_x && !n.collide_y, "free air: no latches");
         // A ceiling directly above: the row above the head is solid →
-        // the vy 0.01 nudge + the collideY latch (vy changed).
+        // the vy 0.01 nudge + the collideY latch (vy changed). The AI runs
+        // FIRST and would re-aim a preset vy, so park the cloud ON the
+        // hover point (distance < 20 keeps the CURRENT velocity, `:31596`):
+        // player centre (1610, 981) → hover (1610, 781), cloud centre
+        // (1610, 781) → top y = 768.
         let mut w2 = air();
-        let head_row = ((40.0 * TILE_PX - 1.0) / TILE_PX) as i32;
+        let head_row = ((768.0 - 1.0) / TILE_PX) as i32; // 47
         for x in 90..130 {
             let i = w2.index(x, head_row);
             w2.tiles[i] = Tile { kind: 1, ..Default::default() };
             w2.tiles[i].flags |= FLAG_ACTIVE;
         }
-        let mut n2 = nimbus(100.0 * TILE_PX + 400.0, 40.0 * TILE_PX);
+        let mut n2 = nimbus(1593.0, 768.0); // centre (1610, 781)
         n2.vy = -0.5;
         nimbus_step(&mut n2, &w2, &p, &mut rng);
         assert!(n2.collide_y, "the ceiling changed vy");

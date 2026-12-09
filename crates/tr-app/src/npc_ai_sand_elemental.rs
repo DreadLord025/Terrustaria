@@ -793,7 +793,10 @@ mod tests {
         assert_eq!(SAND_ELEMENTAL.hit_sound, (3, 23));
         assert_eq!(SAND_ELEMENTAL.death_sound, (4, 39));
         assert_eq!(SAND_ELEMENTAL.knock_back_resist, 0.05);
-        assert_eq!(SAND_ELEMENTAL.value, 10150.0); // buyPrice(0,1,50)
+        // `:15907` — `value = Item.buyPrice(0, 1, 50)`
+        // (`Item.cs:2455-2465`: platinum ×1e6 + gold ×1e4 + silver ×100),
+        // so 1 gold + 50 silver = 15000 copper (not 10150).
+        assert_eq!(SAND_ELEMENTAL.value, 15000.0); // buyPrice(0,1,50)
         assert_eq!(SAND_ELEMENTAL.rarity, 2);
         assert_eq!(SAND_ELEMENTAL_FRAME_COUNT, 13);
     }

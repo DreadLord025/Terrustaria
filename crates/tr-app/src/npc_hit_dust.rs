@@ -3048,20 +3048,32 @@ mod tests {
         let world = air();
         let ctx = ctx();
         let mut gore = GorePool::new();
-        for t in [382, 390, 383, 385, 386, 389, 388, 399] {
+        // 382/390/383/385/386/389 emit dust 227; the Drone 388 and Probe
+        // 399 reuse the martian divisor but the dust-226 Lerp shape
+        // (`NPC.cs:84470-84479`/`:84502-84511`).
+        for (t, ty) in [
+            (382, 227),
+            (390, 227),
+            (383, 227),
+            (385, 227),
+            (386, 227),
+            (389, 227),
+            (388, 226),
+            (399, 226),
+        ] {
             let s = snap(t, 300, 300, 300.0); // 0.02 bound -> 1 (index 0 < 0.02)
             let mut rng = UnifiedRandom::new(71);
             let mut dust = DustPool::new();
             replay_hit_dust(&s, &mut rng, &mut dust, &mut gore, &ctx, &world);
             let live: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
             assert_eq!(live.len(), 1, "type {t}: the 0.02 bound still runs once");
-            assert!(live.iter().all(|d| d.dust_type == 227), "type {t}");
+            assert!(live.iter().all(|d| d.dust_type == ty), "type {t}");
             let big = snap(t, 300, 300, 15000.0); // 15000/15000 = 1 → 1
             let mut rng2 = UnifiedRandom::new(71);
             let mut dust2 = DustPool::new();
             replay_hit_dust(&big, &mut rng2, &mut dust2, &mut gore, &ctx, &world);
             assert_eq!(dust2.slots().iter().filter(|d| d.active).count(), 1, "type {t}");
-            assert!(dust2.slots().iter().filter(|d| d.active).all(|d| d.dust_type == 227));
+            assert!(dust2.slots().iter().filter(|d| d.active).all(|d| d.dust_type == ty));
         }
     }
 

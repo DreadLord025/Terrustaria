@@ -361,21 +361,24 @@ mod tests {
     #[test]
     fn w4_d33_s116_the_water_line_ride() {
         let mut w = air();
-        // A full water tile at (6, 7): the centre (105, 117) → tile
-        // (6, 7); GetWaterLine finds the line at row 7's top + the
-        // liquid shortfall.
-        let i = w.index(6, 7);
+        // A full water tile at (6, 10). `Collision.GetWaterLine` first
+        // requires `WorldGen.InWorld(X, Y, 10)` (`Collision.cs:1501`), so
+        // the probe row must be >= 10; a full tile at row 10 gives
+        // line = (10+1)*16 - 255/16 = 161. The strider centre (105, 162)
+        // then sits below the line and takes the -0.8 lift.
+        let i = w.index(6, 10);
         w.tiles[i].liquid = 255;
         let mut rng = UnifiedRandom::new(116);
-        let mut n = strider(100.0, 112.0); // centre y 117 > the line
-        let line = get_water_line(&w, 6, 7).expect("the water line");
+        let mut n = strider(100.0, 157.0); // centre y 162 > the line 161
+        let line = get_water_line(&w, 6, 10).expect("the water line");
+        assert_eq!(line, 161.0);
         let mut env = Style116Env {
             world: &w,
             rng: &mut rng,
         };
         style116_step(&mut n, &mut env);
         // The lift: vy = -0.8, then the overshoot clamp if it crosses.
-        let bottom_minus_1 = 112.0 + 10.0 - 1.0;
+        let bottom_minus_1 = 157.0 + 10.0 - 1.0;
         let want = if bottom_minus_1 - 0.8 < line {
             line - bottom_minus_1
         } else {

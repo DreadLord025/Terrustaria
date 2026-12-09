@@ -1876,13 +1876,13 @@ mod tests {
         app.place_down = true;
         let text = crate::world_sim::npcs::talk_to_npc(&mut app, false)
             .expect("the overflow still answers the cake text");
-        // The overflow drop pays the velocity/phase triplet first (the cake
-        // is not prefixable — `roll_prefix` draws nothing), THEN the text's
+        // The overflow drop pays the scatter's TWO integer draws
+        // (`Item.cs:49749-49750`: Next(-30,31) then Next(-40,-15)); the cake
+        // is not prefixable — `roll_prefix` draws nothing — THEN the text's
         // Next(1, 4) — all on the same seed-0 global stream.
         let mut expect = tr_core::UnifiedRandom::new(0);
-        expect.next_float();
-        expect.next_float();
-        expect.next_float();
+        expect.next_range(-30, 31);
+        expect.next_range(-40, -15);
         let n = expect.next_range(1, 4);
         assert_eq!(
             text,
@@ -2421,13 +2421,13 @@ mod tests {
         app.place_down = true;
         let text = crate::world_sim::npcs::talk_to_npc(&mut app, false)
             .expect("the overflow still answers the cake text");
-        // The overflow drop pays the velocity/phase triplet first (the cake
-        // is not prefixable — `roll_prefix` draws nothing), THEN the text's
+        // The overflow drop pays the scatter's TWO integer draws
+        // (`Item.cs:49749-49750`: Next(-30,31) then Next(-40,-15)); the cake
+        // is not prefixable — `roll_prefix` draws nothing — THEN the text's
         // Next(1, 4) — all on the same seed-0 global stream.
         let mut expect = tr_core::UnifiedRandom::new(0);
-        expect.next_float();
-        expect.next_float();
-        expect.next_float();
+        expect.next_range(-30, 31);
+        expect.next_range(-40, -15);
         let n = expect.next_range(1, 4);
         assert_eq!(
             text,

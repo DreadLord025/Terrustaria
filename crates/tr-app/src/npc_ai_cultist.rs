@@ -1420,11 +1420,14 @@ mod tests {
         assert!(s.dont_take_damage && !s.chaseable);
         assert!(out.net_update);
         // Tick 1 entered with ai[0] == 0, so the head gate DID draw
-        // Next(1000) (`:64416` runs BEFORE the latch sets -1).
+        // Next(1000) (`:64416` runs BEFORE the latch sets -1), and the
+        // first-tick latch's `PlaySound(29, .., 89)` (`:64589`) pays one
+        // case-29 pitch `Next(-10, 11)` (LegacySoundPlayer.cs:1041-1048).
         let mut mirror = UnifiedRandom::new(42);
         if mirror.next_max(1000) == 0 {
             let _ = mirror.next_range(88, 92);
         }
+        let _ = mirror.next_range(-10, 11); // the :64589 latch pitch
         assert_eq!(rng, mirror);
         // Ticks 2..420: ai[0] == -1 at entry — NO draws.
         for _ in 1..420 {
@@ -1739,7 +1742,10 @@ mod tests {
                 active: true,
             })
             .collect();
-        let env = env_at(1000.0, 25.0);
+        let mut env = env_at(1000.0, 25.0);
+        // The ritual cancel fires only for a LIVE tracked ritual (`:64547`
+        // `TryGetActive(490)`), modelled by `env.ritual_center = Some`.
+        env.ritual_center = Some((1000.0, 25.0));
         let mut fx = CultistEffects::default();
         let mut rng = UnifiedRandom::new(23);
         cultist_ai_step(&mut s, &env, &mut clones, &mut fx, &mut rng);
@@ -1844,10 +1850,13 @@ mod tests {
         assert_eq!(s.local_ai2, 13.0);
     }
 
-    /// The deferred states (4/7/8) are reported, not silently run.
+    /// The deferred-state seam: state 4 (lightning orb) and state 7
+    /// (ancient light) are FULLY LANDED (their arms run and tick the
+    /// timer), while state 8 (ancient doom) still reports on
+    /// `CultistOut::deferred_state` — only its 523 tile-scan is skipped.
     #[test]
     fn the_deferred_states_are_reported() {
-        for state in [4.0f32, 7.0, 8.0] {
+        for state in [4.0f32, 7.0] {
             let mut s = boss();
             s.local_ai0 = 1.0;
             s.ai0 = state;
@@ -1855,9 +1864,18 @@ mod tests {
             let mut fx = CultistEffects::default();
             let mut rng = UnifiedRandom::new(41);
             let out = cultist_ai_step(&mut s, &env, &mut [], &mut fx, &mut rng);
-            assert_eq!(out.deferred_state, Some(state));
-            assert_eq!(s.ai1, 0.0, "the deferred state is untouched");
+            assert_eq!(out.deferred_state, None, "state {state} is landed");
+            assert_eq!(s.ai1, 1.0, "the landed arm ticks its timer");
         }
+        let mut s = boss();
+        s.local_ai0 = 1.0;
+        s.ai0 = 8.0;
+        let env = env_at(1000.0, 25.0);
+        let mut fx = CultistEffects::default();
+        let mut rng = UnifiedRandom::new(41);
+        let out = cultist_ai_step(&mut s, &env, &mut [], &mut fx, &mut rng);
+        assert_eq!(out.deferred_state, Some(8.0));
+        assert_eq!(s.ai1, 1.0, "the deferred arm still ticks its timer");
     }
 
     /// The whole scripted run replays byte-identically on a mirrored

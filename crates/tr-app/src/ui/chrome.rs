@@ -1620,20 +1620,24 @@ mod tests {
         assert!(!hotbar_lock_hit(&lk, false, Vec2::new(0.0, 30.0)), "x strict");
         assert!(!hotbar_lock_hit(&lk, false, Vec2::new(9.0, 30.0)), "right strict");
         assert!(!hotbar_lock_hit(&lk, false, Vec2::new(4.0, 21.0)), "top strict");
-        assert!(!hotbar_lock_hit(&lk, false, Vec2::new(4.0, 40.8)), "bottom strict");
+        // The C# reads the int `Main.mouseY`, so the first integer at/below
+        // the 40.8 bottom edge is 41 (40 still truncates inside the box).
+        assert!(!hotbar_lock_hit(&lk, false, Vec2::new(4.0, 41.0)), "bottom strict");
         // Pushed up: y = 0 (`:42485`).
         assert!(hotbar_lock_hit(&lk, true, Vec2::new(4.0, 5.0)));
         assert!(!hotbar_lock_hit(&lk, true, Vec2::new(4.0, 30.0)));
         // Block replace: cell 12x26 → box (0,44)..(10.8,67.4) idle,
         // (0,23)..(10.8,46.4) pushed up (`:42524-42528`).
         assert!(block_replace_hit(&lk, false, Vec2::new(5.0, 50.0)));
-        assert!(!block_replace_hit(&lk, false, Vec2::new(10.8, 50.0)));
+        // Int mouse: 10 truncates inside 10.8; 11 is the first miss.
+        assert!(!block_replace_hit(&lk, false, Vec2::new(11.0, 50.0)));
         assert!(block_replace_hit(&lk, true, Vec2::new(5.0, 30.0)));
         assert!(!block_replace_hit(&lk, true, Vec2::new(5.0, 50.0)));
         // Torch biome: cell 13x28 → box (0,68)..(11.7,93.2) idle,
         // (0,47)..(11.7,72.2) pushed up (`:42564-42568`).
         assert!(torch_biome_hit(&lk, false, Vec2::new(5.0, 75.0)));
-        assert!(!torch_biome_hit(&lk, false, Vec2::new(11.7, 75.0)));
+        // Int mouse: 11 truncates inside 11.7; 12 is the first miss.
+        assert!(!torch_biome_hit(&lk, false, Vec2::new(12.0, 75.0)));
         assert!(torch_biome_hit(&lk, true, Vec2::new(5.0, 50.0)));
         assert!(!torch_biome_hit(&lk, true, Vec2::new(5.0, 75.0)));
         // A missing sheet never hits (the C# would draw nothing).

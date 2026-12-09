@@ -800,9 +800,14 @@ mod tests {
         let mut ay = (1021.0 - 1015.0) + jy;
         ax *= sx;
         ay *= sy;
-        let len = (ax * ax + ay * ay).sqrt();
-        ax = ax / len * 14.0;
-        ay = ay / len * 14.0;
+        // `:35203` — `Vector2.Normalize` is `1f / sqrt(x²+y²)` then a
+        // component multiply (not a division); mirror the exact order so
+        // the f32 result is bit-identical.
+        let inv = 1.0f32 / ((ax * ax + ay * ay) as f64).sqrt() as f32;
+        ax *= inv;
+        ay *= inv;
+        ax *= 14.0;
+        ay *= 14.0;
         assert_eq!(shot.vx, ax, "the X chain matches the oracle");
         assert_eq!(shot.vy, ay, "the Y chain matches the oracle");
         assert_eq!(rng.next(), oracle.next(), "exactly four draws consumed");

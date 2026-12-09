@@ -5029,7 +5029,12 @@ mod tests {
     fn a_zero_stamp_falls_back_to_the_file_mtime_on_the_disk_read() {
         let dir = crate::test_world_helpers::test_scratch("plr-stamp-fallback");
         let path = dir.join("Zero.plr");
-        write_player_file(&path, &sample()).unwrap(); // sample stamps 0
+        // `write_player_file` stamps a zero to the wall clock (C#'s
+        // `Serialize` always writes `DateTime.UtcNow.ToBinary()`, `:54909`),
+        // so the zero-stamp fixture has to be laid down at the BYTE level:
+        // `write_player_bytes` keeps the caller's 0, exactly what the old
+        // port-written files carry on disk.
+        std::fs::write(&path, write_player_bytes(&sample())).unwrap();
         let file = read_player_file(&path).unwrap();
         assert_ne!(file.last_saved_binary, 0, "the mtime fallback fills the zero stamp");
         assert_eq!(file.last_saved_binary as u64 >> 62, 1, "kind Utc");

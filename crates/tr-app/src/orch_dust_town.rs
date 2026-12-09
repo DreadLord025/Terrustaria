@@ -505,7 +505,8 @@ mod tests {
     }
 
     /// `:2332-2345` — Next(4) count, (3+n)×(3×6 type-216 block), the
-    /// Next(30) gore gate (+ Next(580,583) when it fires).
+    /// Next(30) gore gate (+ Next(580,583) and the two `NewGore` velocity
+    /// kicks when it fires).
     #[test]
     fn w4_d54_digestion_draws_match_the_oracle() {
         let w = World::new("t".into(), 200, 200);
@@ -522,6 +523,9 @@ mod tests {
             }
             if probe.next_max(30) == 0 {
                 probe.next_range(580, 583);
+                // `Gore.NewGore`'s two velocity kicks (`Gore.cs:1327-1328`).
+                probe.next_range(10, 31);
+                probe.next_range(-20, 21);
             }
             assert_eq!(rng.peek(), probe.peek(), "digestion stream @{i}");
             drain(&mut dust);

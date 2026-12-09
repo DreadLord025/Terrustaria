@@ -1454,18 +1454,18 @@ mod tests {
         // 502 Meowmere (site 4, rowed by d75 `b59e3a874`), the 1092 book
         // (site 7, rowed + wired by g5 `96f074959`) and the 466 orb-arc
         // (site 16, rowed by d53 `c0dc7d37f`); their activation witnesses
-        // are below. What stays absent: the still-unrowed kinds — the 465
-        // cultist orb (site 15, d75's Item121 latch armed but the row is
-        // rows-only owed), the 731 thunder staff (31), the phaseblades
-        // (35-36, the 19-kind set), the 756 sharp tears (62); the 978
-        // Volcano's d12 row is aiStyle 189, not the trio's 117 (the third
-        // term unreachable); and the 248 FlowerPowPetal (aiStyle 1, never
-        // reaches AI_196) plus the 973/972 sword beams (rowed by d19/d20
-        // but with NO light arm — the wave-1 register misattributed sites
-        // 45/46 to them). A slot carrying any of them feeds no light.
+        // are below. The 465 cultist orb was rows-only owed at round 4 but
+        // F8-1 rowed it (`data.rs:4700`) and wired its AI arm, so it now
+        // lights (its witness is with the 466/580 arm above). What stays
+        // absent: the still-unrowed kinds — the 731 thunder staff (31), the
+        // phaseblades (35-36, the 19-kind set), the 756 sharp tears (62);
+        // the 978 Volcano's d12 row is aiStyle 189, not the trio's 117 (the
+        // third term unreachable); and the 248 FlowerPowPetal (aiStyle 1,
+        // never reaches AI_196) plus the 973/972 sword beams (rowed by
+        // d19/d20 but with NO light arm — the wave-1 register misattributed
+        // sites 45/46 to them). A slot carrying any of them feeds no light.
         for kind in [
-            465u16, 978, 731,
-            1059, 1074, 248, 973, 972, 756,
+            978u16, 731, 1059, 1074, 248, 973, 972, 756,
             // The rand-gated four: armed in the sim, dark in this feed.
             409, 590, 849, 912,
         ] {
@@ -1671,13 +1671,18 @@ mod tests {
     fn the_d21_activated_arms_light_their_colours() {
         // Site 33 (`:38458`) — the 1105 RC car: One·0.3.
         assert_eq!(proj_lights_a(&slot(1105), None, DISCO), vec![(10, 11, [0.3, 0.3, 0.3])]);
-        // Site 34 (`:38707`) — the 1098/1123 digtoise: ai[0] in {1,2,3} only.
+        // Site 34 (`:38707`) — the 1098/1123 digtoise: the light sits inside
+        // `flag8` (ai[0] in {1,2,3}) AND `ai[1] > num4` (num4 = 40), so a
+        // fresh mining phase is dark for its first ~40 frames.
         for k in [1098u16, 1123] {
             let mut p = slot(k);
+            p.ai[0] = 2.0;
+            p.ai[1] = 40.0; // the `:38656` gate is strict: 40 is still dark
+            assert!(proj_lights_a(&p, None, DISCO).is_empty(), "ai[1] == 40");
+            p.ai[1] = 41.0;
+            assert_eq!(proj_lights_a(&p, None, DISCO)[0].2, [0.3, 0.3, 0.1]);
             p.ai[0] = 0.0; // the appear state → dark
             assert!(proj_lights_a(&p, None, DISCO).is_empty());
-            p.ai[0] = 2.0;
-            assert_eq!(proj_lights_a(&p, None, DISCO)[0].2, [0.3, 0.3, 0.1]);
             p.ai[0] = 4.0; // the despawn state → dark
             assert!(proj_lights_a(&p, None, DISCO).is_empty());
         }

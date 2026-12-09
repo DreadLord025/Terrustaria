@@ -1061,7 +1061,11 @@ mod tests {
         let players = [cand(1200.0, 220.0 * 16.0)];
         let mut h = Harness::new(1);
         h.step(&mut n, &w, &players);
-        assert_eq!(n.hp, 0);
+        // `:25639` is `this.active = false` — NOT a death: `life` stays
+        // 8000. The port models the deactivation as `despawn_timer = 0`
+        // (the no-loot/no-gore cull), so assert that request instead.
+        assert_eq!(n.hp, 8000, "active=false leaves life intact (:25639)");
+        assert_eq!(n.despawn_timer, 0, "the deactivation request");
         assert_eq!(n.local_ai[0], 2.0, "the tick ran past the kill");
         assert_eq!(h.spawns.len(), 13);
     }

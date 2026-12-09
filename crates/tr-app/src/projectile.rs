@@ -58167,16 +58167,22 @@ mod ammo_proj_tests {
             BOMB,
         ] {
             let d = proj_data(kind).unwrap();
-            assert!(!d.uses_local_immunity, "kind {kind}");
-            assert_eq!(d.local_hit_cooldown, -2, "kind {kind}");
+            if kind == POISON_DART {
+                // `Projectile.cs:6953-6966`: the dart turns both fields on.
+                assert!(d.uses_local_immunity, "kind {kind}");
+                assert_eq!(d.local_hit_cooldown, -1, "kind {kind}");
+            } else {
+                assert!(!d.uses_local_immunity, "kind {kind}");
+                assert_eq!(d.local_hit_cooldown, -2, "kind {kind}");
+            }
         }
         let mut pool = ProjectilePool::new();
         let slot = pool
             .spawn_with_data(POISON_DART, 160.0, 200.0, 4.0, 0.0, 10, 0.0)
             .unwrap();
         let p = &pool.slots[slot];
-        assert!(!p.uses_local_immunity);
-        assert_eq!(p.local_hit_cooldown, -2);
+        assert!(p.uses_local_immunity);
+        assert_eq!(p.local_hit_cooldown, -1);
         assert_eq!((p.w, p.h), (10.0, 10.0));
         assert_eq!(p.extra_updates, 5);
         assert_eq!(p.damage, 10);
@@ -61550,6 +61556,7 @@ mod magic_ai_tests {
             )
             .unwrap();
         pool.set_wind(-0.6);
+        pool.set_wind_physics(true); // `Main.windPhysics` (`Main.cs:66841`)
         let mut w = world();
         step(&mut pool, &mut w);
         assert!(
@@ -61680,6 +61687,7 @@ mod magic_ai_tests {
             )
             .unwrap();
         pool.set_wind(-1.0);
+        pool.set_wind_physics(true); // `Main.windPhysics` (`Main.cs:66841`)
         let mut w = world();
         for _ in 0..319 {
             step(&mut pool, &mut w);
@@ -70998,8 +71006,9 @@ mod s1_d_4b_8_tests {
 
     /// `:23219-23239` + the default tail вЂ” the 968: the one-shot latch, the
     /// 50/tick alpha fade floored at 0, `frame = (int)ai[1]`, and the tail's
-    /// 20-tick gravity (the 968 has no chain arm). The 8-dust burst's 16
-    /// `NextFloat` rolls are skipped with the dust.
+    /// 20-tick gravity (the 968 has no chain arm). The 8-dust burst draws its
+    /// 32 floats (per dust: 1 scale + 2 rotated_by_random + 1 velocity) on
+    /// the pass stream (`:23226-23234`).
     #[test]
     fn s1_d_4b_8_the_968_fades_and_pins_its_frame() {
         let w = world();
@@ -71012,7 +71021,7 @@ mod s1_d_4b_8_tests {
         assert_eq!(p.alpha, 205, "255 - 50");
         assert_eq!(p.frame, 7, "the ai[1] pin");
         assert_eq!(p.ai[0], 1.0, "the tail counts the age");
-        assert_eq!(rng.floats, 0, "the dust rolls are skipped");
+        assert_eq!(rng.floats, 32, "the 8-dust burst's 4 floats each");
         for _ in 0..4 {
             tick(&mut p, &w, &mut rng);
         }

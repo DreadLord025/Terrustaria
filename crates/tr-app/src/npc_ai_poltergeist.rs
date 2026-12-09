@@ -560,15 +560,17 @@ mod tests {
         assert!(n.vx.abs() <= 4.0 + 0.001, "the 330 cap holds");
     }
 
-    /// `justHit` (the `hurt_cd` stand-in) resets the dwell/dash counter
-    /// (`:24682-24685`) — even mid-dash.
+    /// `justHit` (the one-tick `just_hit` strike flag) resets the
+    /// dwell/dash counter (`:24682-24685`) — even mid-dash.
     #[test]
     fn s1_f_13b2c_the_just_hit_resets_the_counter() {
         let w = world();
         let p = player(&w);
         let mut n = polt(60.0 * TILE_PX, 60.0 * TILE_PX);
         n.ai = [0.0, 0.0, -150.0, 0.0];
-        n.hurt_cd = 0.18;
+        // `:24682-24685` gates on the ONE-TICK `justHit` strike flag, not the
+        // ~11-tick `hurt_cd` cooldown (`NPC.cs:81274`/`:90516`).
+        n.just_hit = true;
         let mut rng = UnifiedRandom::new(7);
         poltergeist_ai(&mut n, &w, &p, &mut rng);
         // Reset to 0 → the dwell branch runs (not the dash's +0.1).

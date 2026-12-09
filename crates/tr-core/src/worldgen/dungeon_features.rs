@@ -1624,17 +1624,24 @@ mod tests {
     /// (`DungeonGlobalLights.cs:187-216`).
     #[test]
     fn the_switch_wires_back_to_its_light() {
-        // An open room (rows 61..=80 free) with two brick pillars at columns
-        // 29 and 31 — the 1-wide nook a switch needs (dungeon tiles on both
-        // sides plus a solid floor below).
+        // An open room (rows 61..=80 free) whose brick ledge at row 78 is a
+        // comb — solid odd columns 19..=41, one air slot between each pair. A
+        // nook is the air cell with dungeon brick on both sides and (the
+        // support check's OR) a brick neighbour; the room above stays open.
+        //
+        // The faithful `Collision.CanHit` (`Collision.cs:386-479`) walks up
+        // from the switch and rejects a stepped cell whose *both* flanks are
+        // solid, so the old fixture's pillars through the whole 64..80 band
+        // blocked every walk (`can_hit` -> false). The comb leaves every row
+        // above the ledge open, exactly as a real dungeon recess does.
         let mut w = World::new("switch-test".into(), 60, 120);
         for x in 0..60 {
             for y in 0..120 {
                 let i = w.index(x, y);
                 w.tiles[i].wall = 7;
                 let solid_row = y <= 60 || y >= 81;
-                let pillar = (x == 29 || x == 31) && (64..=80).contains(&y);
-                if solid_row || pillar {
+                let peg = y == 78 && (19..=41).contains(&x) && x % 2 == 1;
+                if solid_row || peg {
                     w.tiles[i].kind = 41;
                     w.tiles[i].flags |= FLAG_ACTIVE;
                 }
@@ -1649,21 +1656,26 @@ mod tests {
                 t.kind == SWITCH && t.active()
             });
         let (sx, sy) = switch.expect("the switch lands in the nook");
-        assert_eq!(sx, 30, "the only nook column");
-        assert!((64..=80).contains(&sy));
-        // The wire walk sets the switch's cell, the light's cell and the L
-        // between them (`:203-216`).
+        // Only the row-78 slots qualify: the roll band is y+3..y+21 = 65..82,
+        // and 79+ see air on a flank (no dungeon tile) or the floor cell.
+        assert_eq!(sy, 78, "the ledge row");
+        assert!(
+            (20..=40).contains(&sx) && sx % 2 == 0,
+            "an air slot between two bricks ({sx})"
+        );
+        // Both flanks are dungeon brick (the nook test).
+        assert!(w.tiles[w.index(sx - 1, sy)].kind == 41 && w.tiles[w.index(sx + 1, sy)].kind == 41);
+        // The wire walk sets the switch's cell and walks x-then-y to the
+        // light's tile (`DungeonGlobalLights.cs:203-216`; the light sits at
+        // (30, 62)).
         assert!(
             w.wires.get(sx, sy, crate::wiring::WireColor::Red),
             "the switch is wired"
         );
-        let mut wired_up = false;
-        for y in 62..=sy {
-            if w.wires.get(30, y, crate::wiring::WireColor::Red) {
-                wired_up = true;
-            }
-        }
-        assert!(wired_up, "the path back toward the light is wired");
+        assert!(
+            w.wires.get(30, 62, crate::wiring::WireColor::Red),
+            "the run reaches the light's tile"
+        );
     }
 
     /// The style roll (`DungeonCrawler.cs:213-280`): the colour's wall
@@ -1830,7 +1842,13 @@ mod tests {
     fn a_dart_trap_lands_with_its_plate_and_wire() {
         let (mut w, _fp) = trap_corridor(240, 40);
         let mut r = HallSeed::new(0x1234);
-        assert!(place_dart_trap(&mut w, 60, 61, &mut r), "the trap places");
+        // `WorldGen.cs:8933-8936`: the roll point must sit >= 100 tiles from
+        // `GenVars.shimmerPosition`. The Dungeon pass runs before the Shimmer
+        // pass, so that centre is still `Vector2D.Zero` (`WorldGen.cs:7039`);
+        // the old fixture's (60, 61) is only 85.6 away and the faithful guard
+        // now rejects it. (100, 61) is 117.1 away and an open (non-pillar)
+        // column.
+        assert!(place_dart_trap(&mut w, 100, 61, &mut r), "the trap places");
         // The plate sits on the floor the walk found.
         let plate = (0..w.height)
             .flat_map(|y| (0..w.width).map(move |x| (x, y)))
@@ -1839,9 +1857,10 @@ mod tests {
                 t.kind == PRESSURE_PLATE && t.active()
             })
             .expect("a pressure plate");
-        assert_eq!(plate.0, 60, "the plate is under the roll point");
+        assert_eq!(plate.0, 100, "the plate is under the roll point");
         assert_eq!(plate.1, 80, "and rests on the floor row");
-        // The dart trap is one of the two pillars beside the roll point.
+        // The dart trap is one of the two pillars beside the roll point — the
+        // 40-wide corridor's pillars at x = 80 and x = 120, both 20 away.
         let dart = (0..w.height)
             .flat_map(|y| (0..w.width).map(move |x| (x, y)))
             .find(|&(x, y)| {
@@ -1850,7 +1869,7 @@ mod tests {
             })
             .expect("a dart trap");
         assert!(
-            dart.0 == 40 || dart.0 == 80,
+            dart.0 == 80 || dart.0 == 120,
             "the dart sits in a pillar ({dart:?})"
         );
         assert!(
@@ -1874,10 +1893,12 @@ mod tests {
     /// (`WorldGen.cs:9206-9214`).
     #[test]
     fn a_room_too_narrow_pockets_no_dart() {
-        // Pillars 4 apart: neither side clears the `> 5` distance.
+        // Pillars 4 apart: neither side clears the `> 5` distance. The roll
+        // point must still pass the `shimmerPosition`-Zero guard
+        // (`WorldGen.cs:8933`), so (82, 61) — 101.9 away — not (60, 61).
         let (mut w, _fp) = trap_corridor(120, 4);
         let mut r = HallSeed::new(9);
-        assert!(!place_dart_trap(&mut w, 60, 61, &mut r));
+        assert!(!place_dart_trap(&mut w, 82, 61, &mut r));
         assert!(
             !w.tiles.iter().any(|t| t.kind == DART_TRAP && t.active()),
             "no dart trap in a 3-wide pocket"

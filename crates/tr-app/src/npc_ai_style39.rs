@@ -1294,10 +1294,11 @@ mod tests {
     /// order, W4-e2 with the REAL pool internals: the dust gate Next(3),
     /// on a pass the type-6 body (7 default draws + the Next(-10,6) vy
     /// re-roll), then on ai[3] == 1 the 32 type-6 pairs, the 4 gores'
-    /// Next(100)×2 / Next(61,64) / Next(-10,11)×2 each (the NewGore body
-    /// is d55's), then the 5 type-31 spawns each + its NextFloat scale;
-    /// ai[3] counts to 10 and wraps. The mirror replays every cited draw
-    /// through the same pool calls and compares full stream state.
+    /// Next(100)×2 / Next(61,64) / the two NewGore body kicks
+    /// (Gore.cs:1327-1328) / Next(-10,11)×2 each, then the 5 type-31
+    /// spawns each + its NextFloat scale; ai[3] counts to 10 and wraps.
+    /// The mirror replays every cited draw through the same pool calls
+    /// and compares full stream state.
     #[test]
     fn the_ball_fx_layer_consumes_the_cited_draws() {
         let w = air();
@@ -1340,6 +1341,8 @@ mod tests {
             probe.next_max(100); // the gore offset X (:29564)
             probe.next_max(100); // the gore offset Y
             probe.next_range(61, 64); // the gore type
+            probe.next_range(10, 31); // NewGore body Y kick (Gore.cs:1327)
+            probe.next_range(-20, 21); // NewGore body X kick (Gore.cs:1328)
             probe.next_range(-10, 11); // the velocity nudge X (:29566)
             probe.next_range(-10, 11); // the velocity nudge Y (:29567)
         }
