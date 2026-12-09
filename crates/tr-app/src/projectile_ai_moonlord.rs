@@ -274,23 +274,31 @@ pub(crate) fn step(p: &mut Projectile, world: &World, npcs: &[Npc], immune: &[i3
         if p.local_ai[1] > 0.0 {
             p.pos += crate::projectile_wet::wet_velocity(p, world);
         } else {
+            // `HandleMovement`'s `:17849` `TileCollision` (the `:17887-17890`
+            // slope-snap is an identity on flat ground, the port's existing
+            // stand-in convention): the velocity becomes the collision-CLIPPED
+            // move — the free gap to the wall, `tile.X - (pos.X + width)` — not
+            // the requested vector and NOT a zeroed axis. Only a clamped move
+            // sets the C# `flag` (`:17896`, `lastVelocity != base.velocity`)
+            // that gates the type switches in this `if (flag)` block.
             let last = p.vel;
-            let hit_x =
-                crate::player::collides_rect(world, p.pos.x + last.x, p.pos.y, p.w, p.h);
-            let hit_y =
-                crate::player::collides_rect(world, p.pos.x, p.pos.y + last.y, p.w, p.h);
-            if hit_x || hit_y {
+            let tc = crate::collision::tile_collision(
+                world,
+                [p.pos.x, p.pos.y],
+                [last.x, last.y],
+                p.w,
+                p.h,
+                true,
+                true,
+            );
+            let clipped = Vec2::new(tc.vel[0], tc.vel[1]);
+            if clipped != last {
                 // `:18310-18314` — `localAI[1] += 2f; position += velocity;
-                // velocity = Vector2.Zero`; at `:18313` `base.velocity` is
-                // the `:17849` `TileCollision` RESULT, so the last step is
-                // the collision-resolved (clipped) vector, not the request.
+                // velocity = Vector2.Zero`; at `:18313` `base.velocity` is the
+                // `:17849` TileCollision RESULT (the clipped residual), so the
+                // last step is exactly the permitted amount.
                 p.local_ai[1] += 2.0;
-                if hit_x {
-                    p.vel.x = 0.0;
-                }
-                if hit_y {
-                    p.vel.y = 0.0;
-                }
+                p.vel = clipped;
                 p.pos += crate::projectile_wet::wet_velocity(p, world);
                 p.vel = Vec2::ZERO;
             } else {
@@ -453,13 +461,14 @@ mod tests {
     }
 
     /// 640 (`:18308-18316`): the first blocked move sticks — localAI[1]
-    /// jumps to 2, one last full-velocity step, velocity zeroed. The
+    /// jumps to 2, one last `TileCollision`-clipped step (`:17849`: the move
+    /// shrinks to the gap left in front of the wall), velocity zeroed. The
     /// subsequent steps integrate freely (the `:17590` collision skip).
     #[test]
     fn the_trail_sticks_on_the_first_blocked_move() {
         let mut w = air();
-        // A wall at tile x = 102 (px 1632): the 10-wide trail at 1620 flies
-        // 10 px into it.
+        // A wall at tile x = 102 (px 1632): the 10-wide trail at 1620 has its
+        // right edge at 1630, so only the 2 px gap `1632 - 1630` is free.
         for y in 40..60 {
             let i = w.index(102, y);
             w.tiles[i].kind = 1;
@@ -469,7 +478,11 @@ mod tests {
         p.pos = Vec2::new(1620.0, 800.0);
         step(&mut p, &w, &[], &[]);
         assert_eq!(p.local_ai[1], 2.0, "the stick latch (`:18312`)");
-        assert_eq!(p.pos, Vec2::new(1630.0, 800.0), "the last step (`:18313`)");
+        // `:17849` clips `velocity` to `tile.X - (pos.X + width)` = 1632 - 1630
+        // = 2, and `:18313` adds THAT (not the requested 10, not a zeroed
+        // axis): 1620 + 2. (The old boolean `collides_rect` zeroed the axis
+        // and lost the 2 px residual the original keeps.)
+        assert_eq!(p.pos, Vec2::new(1622.0, 800.0), "the clipped last step (`:18313`)");
         assert_eq!(p.vel, Vec2::ZERO, "the velocity zeroes (`:18314`)");
         assert!(p.active);
         // At rest: the hook resets ai[0] then the counter increments (→ 1,

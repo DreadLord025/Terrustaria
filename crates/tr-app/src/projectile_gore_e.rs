@@ -267,7 +267,10 @@ mod tests {
             assert_eq!(g.gore_type, 1218);
             // spriteDirection -1 → vx positive; vy always negative.
             assert!(g.velocity.x > 0.0);
-            assert!(g.velocity.y < -2.0);
+            // `Projectile.cs:62892`: `0f - (2f + Next(4) * 0.3f)` — Next(4) ∈
+            // {0,1,2,3}, so vy ∈ {-2.0, -2.3, -2.6, -2.9}; the Next(4) == 0
+            // draw gives EXACTLY -2.0, so `<` was too strict.
+            assert!(g.velocity.y <= -2.0);
         }
     }
 
