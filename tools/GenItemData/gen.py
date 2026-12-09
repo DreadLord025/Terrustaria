@@ -2192,6 +2192,73 @@ def scan_recipes(recipe_lines, groups, full_ids, texture_copy_load):
     return direct, used_group_members, recipes
 
 
+def parse_set_ingredients(recipe_lines):
+    """Ids passed to `Recipe.currentRecipe.SetIngredients(...)`.
+
+    `SetIngredients(params int[] ingredients)` (`Recipe.cs:16696-16712`) writes
+    an `(id, stack)` pair per two arguments into `requiredItem[]`, and
+    `UpdateWhichItemsAreMaterials` (`Recipe.cs:15205-15239`) then marks every
+    such id `ItemID.Sets.IsAMaterial`. Calls live inline in `SetupRecipes` and
+    in the furniture helpers it invokes (`AddSolarFurniture` ..
+    `AddStandardFurnitureSetRecipes`, `Recipe.cs:15260-16671`), so scan the
+    whole file. `int num = N;` locals and the `primaryMaterial` parameter of
+    `AddStandardFurnitureSetRecipes` are resolved from their definitions / call
+    sites; anything else is a hard failure so a source change cannot silently
+    drop an ingredient.
+    """
+    # method header -> parameter names, for the parameterised furniture helper
+    params = {}
+    for m in re.finditer(r"\t(?:public|private|internal) static \S+ (\w+)\(([^)]*)\)",
+                         "\n".join(recipe_lines)):
+        names = []
+        for p in m.group(2).split(","):
+            pm = re.search(r"(\w+)\s*$", p.strip())
+            names.append(pm.group(1) if pm else "")
+        params[m.group(1)] = names
+    # numeric argument at each call site, keyed by (method, parameter name)
+    param_vals = {}
+    for m in re.finditer(r"(?:Recipe\.)?(\w+)\(([^;()]*)\);", "\n".join(recipe_lines)):
+        name = m.group(1)
+        if name not in params:
+            continue
+        for pname, arg in zip(params[name], [a.strip() for a in m.group(2).split(",")]):
+            if re.match(r"^\d+$", arg):
+                param_vals.setdefault((name, pname), set()).add(int(arg))
+
+    ids = set()
+    cur = None
+    locals_ = {}
+    for i, raw in enumerate(recipe_lines):
+        s = raw.strip()
+        m = re.match(r"\t(?:public|private|internal) static \S+ (\w+)\(", raw)
+        if m:
+            cur = m.group(1)
+            locals_ = {}
+            continue
+        m = re.match(r"int (\w+) = (\d+);$", s)
+        if m:
+            locals_[m.group(1)] = int(m.group(2))
+            continue
+        m = re.match(r"(?:Recipe\.currentRecipe\.)?SetIngredients\((.*)\);$", s)
+        if not m:
+            continue
+        for k, a in enumerate([p.strip() for p in m.group(1).split(",")]):
+            if k % 2:  # the stack half of the (id, stack) pair
+                continue
+            if re.match(r"^\d+$", a):
+                ids.add(int(a))
+            elif a in locals_:
+                ids.add(locals_[a])
+            elif cur and a in (params.get(cur) or []):
+                vals = param_vals.get((cur, a))
+                if not vals:
+                    fail("Recipe.cs", i + 1, "no call-site value for %s.%s" % (cur, a))
+                ids.update(vals)
+            else:
+                fail("Recipe.cs", i + 1, "cannot resolve SetIngredients id: " + a)
+    return ids
+
+
 def compute_material(rows, itemid_text, ids):
     """The full IsAMaterial set (Recipe.cs:15205-15239 semantics)."""
     recipe_lines = read_lines(RECIPE_CS)
@@ -2221,7 +2288,8 @@ def compute_material(rows, itemid_text, ids):
             reverse_platform.add(create)
         if create_wall(create) > 0 and (not ings or create_wall(ings[0]) < 0):
             reverse_wall.add(create)
-    material = direct | group_members | reverse_platform | reverse_wall
+    material = (direct | group_members | reverse_platform | reverse_wall
+                | parse_set_ingredients(recipe_lines))
     return material
 
 
@@ -2267,21 +2335,41 @@ def parse_on_created(item_lines):
 
 def parse_projhook_set():
     """Projectile ids whose SetDefaults assigns `aiStyle = 7` — Main.cs:6612-6624
-    sets Main.projHook[i] for exactly those (aiStyle 7 = grapple)."""
+    sets Main.projHook[i] for exactly those (aiStyle 7 = grapple).
+
+    The 20 assignment sites sit in `if`/`else if` bodies that are not always a
+    single id: C# groups them as `this.type == 73 || this.type == 74`,
+    `this.type >= 230 && this.type <= 235`, `this.type >= 486 && this.type <= 489`
+    and `this.type >= 646 && this.type <= 649`. Expand the enclosing condition
+    instead of remembering the last single-id header (that credited 645 and
+    dropped 646-649, and also the 73/74, 230-235 and 486-488 ids)."""
     lines = read_lines(PROJECTILE_CS)
     span_lo, span_hi = find_method_span(lines, "public void SetDefaults(int Type)", "Projectile.cs")
-    ids = []
-    cur = None
+    ids = set()
+    sites = 0
     for i in range(span_lo, span_hi):
-        s = lines[i].strip()
-        m = re.match(r"(?:else )?if \(this\.type == (\d+)\)", s)
-        if m:
-            cur = int(m.group(1))
-        if s == "this.aiStyle = 7;" and cur is not None:
-            ids.append(cur)
-    if len(ids) != 20:
-        fail("Projectile.cs", span_lo, "expected 20 aiStyle = 7 sites, got %d" % len(ids))
-    return set(ids)
+        if lines[i].strip() != "this.aiStyle = 7;":
+            continue
+        sites += 1
+        indent = len(lines[i]) - len(lines[i].lstrip("\t"))
+        cond = None
+        for j in range(i - 1, span_lo - 1, -1):
+            s = lines[j].strip()
+            j_indent = len(lines[j]) - len(lines[j].lstrip("\t"))
+            if s and j_indent < indent and re.match(r"(?:else )?if \(", s):
+                cond = s
+                break
+        if cond is None:
+            fail("Projectile.cs", i + 1, "aiStyle = 7 without an enclosing if")
+        found = [int(n) for n in re.findall(r"this\.type == (\d+)", cond)]
+        for lo, hi in re.findall(r"this\.type >= (\d+) && this\.type <= (\d+)", cond):
+            found.extend(range(int(lo), int(hi) + 1))
+        if not found:
+            fail("Projectile.cs", i + 1, "unrecognized projHook condition: " + cond)
+        ids.update(found)
+    if sites != 20:
+        fail("Projectile.cs", span_lo + 1, "expected 20 aiStyle = 7 sites, got %d" % sites)
+    return ids
 
 
 def parse_dye_shader_ids():
@@ -3146,7 +3234,8 @@ SPOT_CHECKS = [
     ]),
     # 4254 is a golf BALL, not a hook — DefaultToGolfBall (Item.cs:35444-35460)
     # sets its own timings; the projHook zeroing (Item.cs:48893-48898) applies
-    # only to hook projectiles (aiStyle 7: 84, 185, 939, 1273, 1800).
+    # only to hook projectiles (`Main.projHook`, i.e. `aiStyle == 7`: 73/74,
+    # 230-235, 486-489, 646-649, ... — projectile 751 is not one).
     (4254, [
         ("projectile", ("Some", 751), "Item.cs case 4254: DefaultToGolfBall(751)"),
         ("use_style", 1, "DefaultToGolfBall — Item.cs:35448-35460"),
