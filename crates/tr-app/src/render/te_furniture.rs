@@ -33,17 +33,21 @@
 //!   rides the animator.
 //! * `TeItem` carries only the wire triple (kind/prefix/stack): `item.alpha`
 //!   and `item.color` are not in the generated `ItemDef`, so the callers
-//!   pass them in (0 / transparent stand-ins); the prefix scale resolve is a
-//!   separate item-runtime gap.
+//!   pass them in (0 / transparent stand-ins). The icon scale resolves the
+//!   prefix multiplier through `prefix::prefixed_stats` (`Item.cs:582`).
 //! * The `DrawItemIcon` glowmask / TrapSigned / DrawUnsafeIndicator tails
 //!   (`ItemSlot.cs:2891-2950`) need the glowmask atlas + the wire sheet —
 //!   the base + `item.color` second pass are ported here.
-//! * `Main.gFade` (the `GetAlpha` 1446/1506/1507/1543-1545 arm) is unported;
-//!   the caller passes 0.
+//! * `Main.gFade` (the `GetAlpha` 1446/1506/1507/1543-1545 arm) is derived
+//!   from the app clock by `item::main_g_fade` (the C# start-up ramp is not
+//!   reproduced).
 //! * The display doll's dye chain (`UpdateDyes`/`c_head`…) and the held
 //!   projectile preview ([`ai_display_doll`]) stay unwired; the hat rack's
-//!   `invis = true` draw filters the player layers to the helmet (the port
-//!   has no per-layer invisibility gate).
+//!   `invis = true` is exempt from `Player.ShouldNotDraw`
+//!   (`Player.cs:4006-4015`, `isDisplayDollOrInanimate`), so the caller
+//!   reproduces the transparent body/head by keeping only the helmet layer.
+//! * The anchor tile's paint/fullbright set (`TEDisplayDoll.cs:491-492`) has
+//!   no port paint shader or `Player.isFullbright` field (ANALYSIS).
 
 #![allow(dead_code)] // the doll dye chain + the held-projectile preview keep their decision ports.
 
@@ -1588,7 +1592,9 @@ pub(crate) fn ai_display_doll(
                 scale = 1.0;
             }
             sprite_dir = env.direction;
-            let base_len = if defaults.ai_style == 140 { 12.0 } else { 4.0 };
+            // `:23107-23111`: `UnitX * 12` for the default (142) and
+            // `UnitX * 4` when `num == 140` — 140 is the short arm.
+            let base_len = if defaults.ai_style == 140 { 4.0 } else { 12.0 };
             let mut spin = mul([1.0, 0.0], base_len);
             let aim = pose.item_aim_radians.unwrap_or(0.0);
             spin = rotated(spin, aim);
@@ -1836,12 +1842,15 @@ fn plan_icons_at(cx: &TeDrawCtx<'_>, points: &[(TeKind, i32, i32)]) -> Vec<TeQua
                 |s| s.scale,
             );
         let env = tile_light_bytes(cx.style, cx.light, cx.anim_time, ax, ay);
+        // `Main.gFade` (`Main.cs:19571-19586`, the 1446/1506/1507/1543-1545
+        // ghost arm) from the app clock.
+        let g_fade = crate::item::main_g_fade(cx.anim_time);
         let (sw, sh) = (sheet_w as i32, sheet_h as i32);
         match kind {
             // `TileDrawing.cs:7951-7958`: context 40, sizeLimit 20.
             TeKind::ItemFrame => {
                 let Some(d) = item_frame_icon(
-                    item, item_scale, 0, [0; 4], 0, env, sw, sh, cx.ess_scale, cx.disco, ax,
+                    item, item_scale, 0, [0; 4], g_fade, env, sw, sh, cx.ess_scale, cx.disco, ax,
                     ay, [0.0, 0.0],
                 ) else {
                     continue;
@@ -1877,7 +1886,7 @@ fn plan_icons_at(cx: &TeDrawCtx<'_>, points: &[(TeKind, i32, i32)]) -> Vec<TeQua
             // the anchor's frameX >= 54.
             TeKind::WeaponsRack => {
                 let Some(d) = weapons_rack_te_icon(
-                    item, item_scale, 0, [0; 4], 0, env, sw, sh, cx.ess_scale, cx.disco, ax,
+                    item, item_scale, 0, [0; 4], g_fade, env, sw, sh, cx.ess_scale, cx.disco, ax,
                     ay, tile.frame_x, [0.0, 0.0],
                 ) else {
                     continue;
@@ -1915,7 +1924,7 @@ fn plan_icons_at(cx: &TeDrawCtx<'_>, points: &[(TeKind, i32, i32)]) -> Vec<TeQua
             TeKind::FoodPlatter => {
                 let is_food = crate::sortdata::IS_FOOD.get(item.kind);
                 let Some(d) = food_platter_draw(
-                    item, 0, [0; 4], 0, env, sw, sh, is_food, cx.ess_scale, cx.disco, ax, ay,
+                    item, 0, [0; 4], g_fade, env, sw, sh, is_food, cx.ess_scale, cx.disco, ax, ay,
                     tile.frame_x, [0.0, 0.0],
                 ) else {
                     continue;
@@ -1973,17 +1982,29 @@ pub(crate) fn display_doll_mount(equip: &[Option<TeItem>; 9]) -> i32 {
 
 /// Reset the one reused [`Player`] to the doll's draw inputs
 /// (`TEDisplayDoll.cs:349-458`). `doll.position` IS the C# `player.position`
-/// (the 20x42 hitbox top-left); the layer builder turns it into the 40x56
-/// sprite box with its own `- (10, 10)` (the `Position` set in
-/// `PlayerDrawSet.cs:341` minus the body-layer formula,
+/// (the doll hitbox top-left, `42 + mount heightBoost` tall); the layer
+/// builder turns it into the 40x56 sprite box with its own `- (10, 10)` (the
+/// `Position` set in `PlayerDrawSet.cs:341` minus the body-layer formula,
 /// `PlayerDrawLayers.cs:1094`).
-fn p_reset_doll(p: &mut Player, doll: &DollDraw, misc: Option<&TeItem>) {
+fn p_reset_doll(
+    p: &mut Player,
+    doll: &DollDraw,
+    misc: Option<&TeItem>,
+    equip: &[Option<TeItem>; 9],
+    dye: &[Option<TeItem>; 9],
+    world: &World,
+) {
     p.x = doll.position[0];
     p.y = doll.position[1];
     p.facing = doll.direction;
     p.leg_frame = doll.leg_frame_row;
     p.body_frame = doll.leg_frame_row;
     p.sitting = doll.sitting;
+    // `PlayerDrawSet.cs:318-347` + `PlayerSittingHelper.cs:18-32`: a seated
+    // player takes `seatAdjustment = -4` (`sittingIndex`/`offsetForSeat` are
+    // zero for the doll), so the torso/leg strips drop 4 px.
+    p.seat_y_offset = if doll.sitting { -4 } else { 0 };
+    p.seat_pos_offset = (0.0, 0.0);
     // `TEDisplayDoll.cs:120`: the doll's synthetic player is built with
     // `skinColor = Color.White`, so the skin layers (`PlayerDrawLayers.cs:2091`)
     // keep the raw sheet shading instead of the stock player skin
@@ -1998,12 +2019,61 @@ fn p_reset_doll(p: &mut Player, doll: &DollDraw, misc: Option<&TeItem>) {
     // `skinVariant = 10` and flips only `Male` (recorded deviation).
     p.skin_variant = if doll.male { 10 } else { 4 };
     p.invis = false;
+    // `:406-452` — the pose velocity `PlayerFrame` walks/falls on.
+    p.vx = doll.velocity[0];
+    p.vy = doll.velocity[1];
     p.item_rotation = doll.item_rotation;
-    p.frame_inputs.item_rotation = doll.item_rotation;
-    p.frame_inputs.swing_anim = doll.item_animation as f32 / 60.0;
-    p.frame_inputs.swing_anim_max = doll.item_animation_max as f32 / 60.0;
-    p.frame_inputs.use_animation = doll.item_animation;
-    p.frame_inputs.item_type = misc.map_or(0, |i| i.kind as i32);
+    // `TEDisplayDoll.cs:342-346`: `armor[0..8] = _equip[0..8]` and the same
+    // for `dye`. Slots 0..3 are handed to the layer builder separately; the
+    // accessory slots 3..8 feed `visible_accessory_slots` (`Player.cs:36753-
+    // 37001`) so wings/boots/shields draw.
+    for i in 3..8 {
+        p.equipped[i] = slot_kind(&equip[i]);
+        p.equipped_prefix[i] = equip[i].as_ref().map_or(0, |it| it.prefix as u16);
+        p.dye_slots[i] = slot_kind(&dye[i]);
+    }
+    let misc_def = misc
+        .filter(|i| !i.is_air())
+        .and_then(|i| crate::registry::get(i.kind));
+    let use_style = misc_def.map_or(0, |d| d.use_style);
+    let hold_style = misc_def.map_or(0, |d| d.hold_style);
+    let item_animation = doll.item_animation;
+    let item_animation_max = doll.item_animation_max;
+    p.frame_inputs = crate::player::FrameInputs {
+        use_style,
+        use_turn: misc_def.is_some_and(|d| d.use_turn),
+        // `flag6` (`Player.cs:36146`): the hidden/raise-lamp/hold-orb styles
+        // keep the locomotion rows.
+        use_style_blocks_frames: !matches!(use_style, 10 | 14 | 15),
+        item_type: misc.map_or(0, |i| i.kind as i32),
+        hold_style: hold_style as i32,
+        // `CanVisuallyHoldItem` (`Player.cs:50196-50237`): the petting/rope
+        // refusals have no doll input.
+        can_visually_hold: misc_def.is_some(),
+        // `AnimatePlayerAndGetItemFrame` (`Player.cs:43372-43380`): the raw
+        // itemAnimation decides the use vs hold composite arms.
+        swing_active: item_animation > 0,
+        swing_remaining: if item_animation_max > 0 {
+            item_animation as f32 / item_animation_max as f32
+        } else {
+            0.0
+        },
+        swing_anim: item_animation as f32 / 60.0,
+        swing_anim_max: item_animation_max as f32 / 60.0,
+        // `Item.useAnimation` (`Item.cs:49029`), not the live counter: the
+        // style-13 rhythm base reads it.
+        use_animation: misc_def.map_or(0, |d| i32::from(d.use_animation)),
+        use_time_ticks: misc_def.map_or(0, |d| i32::from(d.use_time)),
+        item_rotation: doll.item_rotation,
+        aim_relative: doll.item_rotation * doll.direction as f32,
+        hold_style_dry: true,
+        torch_hold_ok: true,
+        ..Default::default()
+    };
+    // `TEDisplayDoll.cs:453`: `PlayerFrame()` — the leg/body rows; then
+    // `:457`'s `AnimatePlayerAndGetItemFrame` resets and re-applies the
+    // composite use/hold arms (inside the port's `update_frames`).
+    p.update_frames(world);
 }
 
 /// Reset the reused [`Player`] to one hat's draw inputs (`TEHatRack.cs:186/199`).
@@ -2018,7 +2088,12 @@ fn p_reset_hat(p: &mut Player, pos: [f32; 2], direction: i32, _skip: bool) {
     p.leg_frame = 0;
     p.body_frame = 0;
     p.sitting = false;
-    p.invis = true;
+    // `TEHatRack.cs:180/192` sets `invis = true`, but `Player.ShouldNotDraw`
+    // (`Player.cs:4006-4015`) exempts `isDisplayDollOrInanimate`, so the gate
+    // must NOT zero the layers. The body/leg/head transparency comes from the
+    // `isHatRackDoll` colour overrides (`PlayerDrawSet.cs:901-909`), which
+    // the caller reproduces by keeping only the helmet layer.
+    p.invis = false;
     p.item_rotation = 0.0;
     p.frame_inputs.item_rotation = 0.0;
     p.frame_inputs.swing_anim = 0.0;
@@ -2034,9 +2109,10 @@ fn p_reset_hat(p: &mut Player, pos: [f32; 2], direction: i32, _skip: bool) {
 /// produces the layer list. `Player::spawn` is the port's cheap stock ctor;
 /// the doll overrides every field the draw reads.
 ///
-/// The hat rack's `invis = true` (`TEHatRack.cs:180/192`) is reproduced by
-/// keeping only the helmet layer — the port has no per-layer invis gate
-/// (recorded deviation).
+/// The hat rack's `invis = true` (`TEHatRack.cs:180/192`) is exempt from
+/// `Player.ShouldNotDraw` (`Player.cs:4006-4015`, `isDisplayDollOrInanimate`);
+/// the transparent body/head comes from the `isHatRackDoll` colour overrides
+/// (`PlayerDrawSet.cs:901-909`), reproduced by keeping only the helmet layer.
 pub(crate) fn doll_layers(cx: &TeDrawCtx<'_>) -> Vec<LayerSprite> {
     let (x0, x1, y0, y1) = view_range(cx.camera, cx.zoom, cx.screen);
     doll_layers_at(cx, &collect_te_points(cx.world, x0, x1, y0, y1))
@@ -2061,7 +2137,7 @@ fn doll_layers_at(cx: &TeDrawCtx<'_>, points: &[(TeKind, i32, i32)]) -> Vec<Laye
                 TeKind::DisplayDoll,
                 TeData::DisplayDoll {
                     equip,
-                    dye: _,
+                    dye,
                     misc,
                     pose,
                 },
@@ -2074,8 +2150,27 @@ fn doll_layers_at(cx: &TeDrawCtx<'_>, points: &[(TeKind, i32, i32)]) -> Vec<Laye
                 // (`result.equip`'s ninth slot), NOT the held `_misc[0]`.
                 let mount = display_doll_mount(equip);
                 let use_style = misc_def.map(|d| d.use_style);
-                let doll =
-                    display_doll_draw(*pose, tile.frame_x, mount, use_style, 20.0, 42.0, ax, ay);
+                let base = base.get_or_insert_with(|| Player::spawn(cx.world));
+                // `TEDisplayDoll.cs:379-389`: mount/dismount BEFORE the pose
+                // and position, so `width`/`height` are the grown hitbox
+                // (`Mount.cs:6244-6277`) and the mount sprite draws.
+                if mount == -1 {
+                    if base.mount.is_active() {
+                        base.dismount(cx.world, true);
+                    }
+                } else if !base.mount.is_active() || base.mount.kind() != mount {
+                    base.set_mount(mount, false);
+                }
+                let doll = display_doll_draw(
+                    *pose,
+                    tile.frame_x,
+                    mount,
+                    use_style,
+                    base.width,
+                    base.height,
+                    ax,
+                    ay,
+                );
                 let armor = [
                     slot_kind(&equip[0]),
                     slot_kind(&equip[1]),
@@ -2092,8 +2187,7 @@ fn doll_layers_at(cx: &TeDrawCtx<'_>, points: &[(TeKind, i32, i32)]) -> Vec<Laye
                     };
                     (i.kind, frac, i.prefix as u16)
                 });
-                let base = base.get_or_insert_with(|| Player::spawn(cx.world));
-                p_reset_doll(base, &doll, misc.as_ref());
+                p_reset_doll(base, &doll, misc.as_ref(), equip, dye, cx.world);
                 out.extend(player_draw_layers(
                     cx.player_assets,
                     cx.lookups,
