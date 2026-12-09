@@ -212,9 +212,24 @@ impl XactWaveBank {
             bail!("unexpected entry metadata element size {meta_elem}");
         }
 
-        // ENTRYMETADATA.
+        // ENTRYMETADATA. `entryCount` is taken straight from the file and is
+        // therefore untrusted: a corrupt or torn `Wave Bank.xwb` can carry any
+        // 32-bit value. Bound the buffer by the declared ENTRYMETADATA segment
+        // length and by the bytes actually present before allocating, so a bad
+        // count cannot drive a huge allocation (or wrap the element multiply on
+        // a 32-bit target) ahead of the `read_exact` that would reject it.
         let meta_off = u64::from(segments[1].0);
-        let mut meta = vec![0u8; entry_count * meta_elem];
+        let file_len = file.metadata().context("stat-ing the wave bank")?.len();
+        let meta_len = entry_count
+            .checked_mul(meta_elem)
+            .filter(|&len| len <= segments[1].1 as usize)
+            .filter(|&len| meta_off + len as u64 <= file_len)
+            .with_context(|| {
+                format!(
+                    "wave bank entry metadata ({entry_count} entries of {meta_elem} bytes) does not fit the bank"
+                )
+            })?;
+        let mut meta = vec![0u8; meta_len];
         file.seek(SeekFrom::Start(meta_off))?;
         file.read_exact(&mut meta)
             .context("reading the wave bank entry metadata")?;
