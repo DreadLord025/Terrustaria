@@ -1266,21 +1266,31 @@ pub(crate) fn kill_tile_dust_amount_fail(kind: u16, frame_x: i16) -> i32 {
 }
 
 /// `WorldGen.KillTile_MakeTileDust`'s `WorldGen.genRand` draws
-/// (`WorldGen.cs:66689-67450`) for the block types that can pass
-/// [`create_ground_explosion`]'s full-solid, non-solid-top gate: 633
-/// (`:67064-67066`, one `Next(6)`), 641 (`:67170-67173`, one `Next(2)`) and
-/// 370 (`:67198-67201`, one `Next(2)`). `WorldGen.genRand` is `Main.rand`
-/// (`WorldGen.cs:4445`), so these land on the `UpdateProjectiles` stream.
-/// Every other type draws nothing on this path: 583-589/634/637/638 are not
-/// full solids, and the type-19 platform `Next(3)` at `:67402` is solid-top
-/// (gated out above).
+/// (`WorldGen.cs:66687-69169`) for the block types that can pass
+/// [`create_ground_explosion`]'s active/full-solid/non-solid-top/
+/// non-frame-important gate (`Projectile.cs:53426-53430`):
+/// 633 AshGrass -> `Next(6)` (`:67065`); 385 CrystalBlock -> `Next(68, 71)`
+/// (`:69000`); and the `Next(2)` type picks for 2/477 (`:68364`),
+/// 204/478 (`:68467`), 109/492 (`:68876`), 58/76/684 (`:68948`),
+/// 23/661 (`:68964`), 25 (`:68968`), 37 (`:68952`), 370 (`:67200`) and
+/// 641 (`:67172`). `WorldGen.genRand` is `Main.rand` (`WorldGen.cs:4445`),
+/// so these land on the `UpdateProjectiles` stream. Every other type either
+/// fails the gate (583-589/634/637/638 are non-solid trees, 77 Hellforge is
+/// frame-important, 171 is not solid) or draws nothing here (160/155/156);
+/// the type-19 platform `Next(3)` at `:67402` is solid-top (gated out above).
 fn kill_tile_make_tile_dust_draws(kind: u16, rng: &mut dyn DropRng) {
     match kind {
         633 => {
             let _ = rng.next_range(0, 6); // `:67065`
         }
-        641 | 370 => {
-            let _ = rng.next_range(0, 2); // `:67172` / `:67200`
+        385 => {
+            let _ = rng.next_range(68, 71); // `:69000`
+        }
+        2 | 23 | 25 | 37 | 58 | 76 | 109 | 204 | 370 | 477 | 478 | 492 | 641 | 661 | 684 => {
+            // 2/477 `:68364`, 204/478 `:68467`, 109/492 `:68876`,
+            // 58/76/684 `:68948`, 23/661 `:68964`, 25 `:68968`, 37 `:68952`,
+            // 370 `:67200`, 641 `:67172`.
+            let _ = rng.next_range(0, 2);
         }
         _ => {}
     }
