@@ -41,7 +41,7 @@
 //! ≤3-cactus + >10-sand gates, the tall-arm's 11-height budget + the
 //! `Next(11,13)` cap, the three-way fork/lean/highten rolls).
 
-use crate::tile::FLAG_ACTIVE;
+use crate::tile::{FLAG_ACTIVE, FLAG_FULLBRIGHT, FLAG_HALF_BRICK};
 use crate::UnifiedRandom;
 use crate::world::World;
 
@@ -226,7 +226,8 @@ pub fn grow_cactus(world: &mut World, i: i32, j: i32, rng: &mut UnifiedRandom) {
     // The water box abort (:56590-56602): k in [i-50, i+50), l in [j-25, j+25)
     // (EXCLUSIVE high), the InWorld guard, `num3 / 255 > cactusWaterLimit(25)`.
     // The remix-world below-surface exemption (`!remixWorld || !(j >
-    // worldSurface)`) is constants-off (no remix seed in the runtime pass).
+    // worldSurface)`) waives the abort for remix seeds below the surface
+    // (B17).
     let mut num3 = 0u32;
     for k in (i - 50)..(i + 50) {
         for l in (j - 25)..(j + 25) {
@@ -235,7 +236,9 @@ pub fn grow_cactus(world: &mut World, i: i32, j: i32, rng: &mut UnifiedRandom) {
             }
         }
     }
-    if num3 / 255 > 25 {
+    let remix_below_surface =
+        world.seeds.contains(crate::seeds::SeedFlags::REMIX) && (j as f64) > world.world_surface;
+    if !remix_below_surface && num3 / 255 > 25 {
         return;
     }
     if is_sand {
@@ -352,9 +355,13 @@ pub fn grow_cactus(world: &mut World, i: i32, j: i32, rng: &mut UnifiedRandom) {
             }
         }
     }
-    // The drunk arm's cap is the 11-20 range (`:56690-56698`); the classic
-    // worlds take the 11-13 cap the port already carried.
-    if num9 >= 11 + rng.next_max(2) {
+    // `:56705-56715` — the drunk world takes `Next(11, 20)`, every other world
+    // `Next(11, 13)` (B17).
+    if world.seeds.contains(crate::seeds::SeedFlags::DRUNK) {
+        if num9 >= rng.next_range(11, 20) {
+            return;
+        }
+    } else if num9 >= rng.next_range(11, 13) {
         return;
     }
     num = i;
@@ -465,7 +472,9 @@ fn growth_solid(world: &World, x: i32, y: i32) -> bool {
                 && t.slope() == 0
                 && !t.inactive()
         }
-        None => false,
+        // C# `SolidTile` returns true for a null/out-of-world cell
+        // (`WorldGen.cs:70115-70117` — F9).
+        None => true,
     }
 }
 
@@ -503,14 +512,33 @@ fn count_growing_plant_tiles(world: &World, x: i32, y: i32, range: i32, kind: u1
     num
 }
 
-/// `Tile.CopyPaintAndCoating(other)` (`Tile.cs:867-873`): copies the paint
-/// colour and the coating/extra bits, NOT the source's slope — the port's
-/// packed `meta` keeps slope in its low three bits, so `set_paint` preserves
-/// the freshly written tile's own slope. `dst`/`src` are world indices.
+/// `Tile.CopyPaintAndCoating(other)` (`Tile.cs:867-872`): copies the block
+/// paint colour plus the block Glow (fullbright) and Echo bits — NOT the
+/// source's slope and NOT the source's WALL paint/coatings. The port's packed
+/// `meta` keeps slope in its low three bits, so `set_paint` preserves the
+/// freshly written tile's own slope; the destination's wall fields stay put
+/// (the old whole-`extras` copy leaked the source's wall paint and wall
+/// coatings and never copied the Glow bit — B13). `dst`/`src` are world
+/// indices.
 fn copy_paint_and_coating(world: &mut World, dst: usize, src: usize) {
-    let (paint, extras) = (world.tiles[src].paint(), world.extras_at(src));
+    let paint = world.tiles[src].paint();
+    let glow = world.tiles[src].fullbright_block();
+    let echo = world.extras_at(src) & 0x20 != 0;
     world.tiles[dst].set_paint(paint);
-    world.set_extras_at(dst, extras);
+    if glow {
+        world.tiles[dst].flags |= FLAG_FULLBRIGHT;
+    } else {
+        world.tiles[dst].flags &= !FLAG_FULLBRIGHT;
+    }
+    let wall_and_coating = world.extras_at(dst);
+    world.set_extras_at(
+        dst,
+        if echo {
+            wall_and_coating | 0x20
+        } else {
+            wall_and_coating & !0x20
+        },
+    );
 }
 
 /// `WorldGen.PlaceBamboo` (`:58391-58445`): one bamboo stalk on the jungle
@@ -565,7 +593,11 @@ fn place_bamboo(world: &mut World, x: i32, y: i32, rng: &mut UnifiedRandom) -> b
         let color = grass::block_color_at(world, x, y + 1);
         if let Some(t) = world.tile_mut(x, y) {
             t.kind = 571;
-            t.flags = FLAG_ACTIVE;
+            // `active(active: true)` MERGES the active bit (`:58435`) — the old
+            // whole-byte assignment wiped the actuator / inactive / wire /
+            // liquid bits on the target (B16).
+            t.flags |= FLAG_ACTIVE;
+            t.flags &= !FLAG_HALF_BRICK;
             t.frame_x = 0;
             t.frame_y = 0;
             t.set_slope(0);
@@ -880,13 +912,9 @@ pub(crate) fn grow_vine_arm(world: &mut World, i: i32, j: i32, rng: &mut Unified
     if !flag {
         return;
     }
-    // `CopyPaintAndCoating(source)` copies the paint bits + the extras byte,
-    // NOT the source's slope (the port's packed `meta` carries slope in the
-    // low three bits; `set_paint` preserves the new tile's own).
-    let (src_paint, src_extras) = {
-        let si = world.index(i, j);
-        (world.tiles[si].paint(), world.extras_at(si))
-    };
+    // `CopyPaintAndCoating(source)` copies the block paint/Glow/Echo only —
+    // not the source's slope and not its wall paint (B13).
+    let si = world.index(i, j);
     if let Some(t) = world.tile_mut(i, j + 1) {
         t.kind = vine;
         t.flags |= FLAG_ACTIVE;
@@ -895,13 +923,11 @@ pub(crate) fn grow_vine_arm(world: &mut World, i: i32, j: i32, rng: &mut Unified
     if gated {
         // `:73334-73335`: `SquareTileFrame` BEFORE `CopyPaintAndCoating`.
         crate::edit::square_tile_frame_default(world, i, j + 1, rng);
-        world.tiles[di].set_paint(src_paint);
-        world.set_extras_at(di, src_extras);
+        copy_paint_and_coating(world, di, si);
     } else {
         // `:73373-73374` (and the 70/528, 661/636, 662/205 twins):
         // `CopyPaintAndCoating` BEFORE `SquareTileFrame`.
-        world.tiles[di].set_paint(src_paint);
-        world.set_extras_at(di, src_extras);
+        copy_paint_and_coating(world, di, si);
         crate::edit::square_tile_frame_default(world, i, j + 1, rng);
     }
     // W4-g83 contract §2: the port-only `frame_important[vine] = true` write
@@ -988,16 +1014,13 @@ pub fn grow_spike(
         t.kind = spike_type;
         t.flags |= FLAG_ACTIVE;
     }
-    // `CopyPaintAndCoating(Main.tile[i, j])` (`:45481`) — the paint/coating
-    // rides from the seed tile (the port's `Tile` carries paint in `meta` and
-    // the coatings in `extras`).
-    let (src_meta, src_extras) = {
-        let si = world.index(i, j);
-        (world.tiles[si].meta, world.extras_at(si))
-    };
+    // `CopyPaintAndCoating(Main.tile[i, j])` (`:45481`) — the block
+    // paint/Glow/Echo rides from the seed tile; the destination's slope and
+    // wall fields are kept (the old whole-`meta` copy also cloned the source
+    // slope — B13).
+    let si = world.index(i, j);
     let di = world.index(num2, num3);
-    world.tiles[di].meta = src_meta;
-    world.set_extras_at(di, src_extras);
+    copy_paint_and_coating(world, di, si);
     // `WorldGen.SquareTileFrame` (`:45482`) — on the caller's ACTIVE genRand
     // stream (W4-g83 contract §2: the growth tick's UpdateWorldGen stream;
     // the framing dispatch's seaweed tip re-rolls draw it).
@@ -1034,23 +1057,26 @@ fn overworld_mushroom_growth(
                 });
             if below_ok {
                 let fx = (rng.next_max(5) * 18) as i16;
-                let idx = world.index(i, min_j);
-                let t = &mut world.tiles[idx];
-                t.flags |= FLAG_ACTIVE;
-                t.kind = 71;
-                t.frame_x = fx;
-                // `CopyPaintAndCoating(Main.tile[i, j])` (`:74713`).
-                let (src_meta, src_extras) = {
-                    let si = world.index(i, j);
-                    (world.tiles[si].meta, world.extras_at(si))
-                };
+                let si = world.index(i, j);
                 let di = world.index(i, min_j);
-                world.tiles[di].meta = src_meta;
-                world.set_extras_at(di, src_extras);
-                if world.frame_important.len() <= 71 {
-                    world.frame_important.resize(crate::tiledata::TILE_COUNT, false);
+                // `PlaceTile(i, minJ, 71)` (`:74710`): the inactive target is
+                // `Clear(Tile | TilePaint | Slope)` first (`:59473-59476`), so
+                // the stale frameY/slope/halfBrick are reset and the type +
+                // frameX then written (`:59672-59676`).
+                {
+                    let t = &mut world.tiles[di];
+                    t.flags |= FLAG_ACTIVE;
+                    t.flags &= !FLAG_HALF_BRICK;
+                    t.kind = 71;
+                    t.frame_x = fx;
+                    t.frame_y = 0;
+                    t.set_slope(0);
                 }
-                world.frame_important[71] = true;
+                // `CopyPaintAndCoating(Main.tile[i, j])` (`:74713`).
+                copy_paint_and_coating(world, di, si);
+                // `Main.tileFrameImportant[71]` is a boot static (`Main.cs:7380`)
+                // — the C# growth arm never writes it (F5); the port's
+                // `boot_statics` already marks 71.
             }
         }
         // The tree roll (`:74720-74727`): Next(300), then TryGrowingTreeByType(5).
@@ -1135,10 +1161,15 @@ pub fn update_world_overground_tile_ts(
         // `else if` only gates the pre-chain against the beach arm).
         grow_alch(world, x, y, day_time, raining, rng);
     } else if !active {
-        // `:72072-72145`: the beach shell pile. `grow_shell_pile` carries the
-        // `j < worldSurface+10` / beach-x / inactive gates itself, so a
-        // non-beach cell draws nothing.
-        grow_shell_pile(world, x, y, wind_speed, max_raining, raining, rng);
+        // `:72072-72145`: the beach shell pile. `grow_shell_pile_outcome`
+        // carries the `j < worldSurface+10` / beach-x / inactive gates itself,
+        // so a non-beach cell draws nothing. An existing 324 above the sand
+        // makes the C# `return` abort the whole tile update (F6).
+        if grow_shell_pile_outcome(world, x, y, wind_speed, max_raining, raining, rng)
+            == ShellPile::AbortTile
+        {
+            return;
+        }
     }
     // `:72146-72152`: the sakura/willow sapling or its grown tile standing on
     // evil grass is killed (the TYPE-only below-gate — an actuated evil grass
@@ -1148,8 +1179,14 @@ pub fn update_world_overground_tile_ts(
             .tile(x, y + 1)
             .is_some_and(|t| matches!(t.kind, 199 | 23))
     {
-        if let Some(t) = world.tile_mut(x, y) {
-            t.flags &= !FLAG_ACTIVE;
+        // `WorldGen.KillTile(i, j)` (`:72146-72148`, default `noItem = false`):
+        // the drop record must reach the caller's queue (the C1-2 loot seam);
+        // flipping only the active bit lost the drop and the kill side effects
+        // (F7).
+        if let Some(kill) = crate::edit::kill_tile(world, x, y, false, rng) {
+            if let Some(q) = kills.as_deref_mut() {
+                q.push(kill);
+            }
         }
     }
     // `:72154-72156`: the bamboo arm — the bamboo 571 or the jungle grass 60
@@ -1877,8 +1914,14 @@ fn growth_solid_tile_allow_bottom_slope(world: &World, x: i32, y: i32) -> bool {
     t.active()
         && (crate::tiledata::TILE_SOLID.has(t.kind)
             || crate::tiledata::TILE_SOLID_TOP.has(t.kind))
-        && !t.top_slope()
+        // `(!topSlope() || (Platforms[type] && PlatformProperTopFrame(frameX)))`
+        // (`WorldGen.cs:70180`) — a properly-framed platform with a top slope
+        // still counts solid (B6/F9).
+        && (!t.top_slope()
+            || (crate::tiledata::SET_PLATFORMS.has(t.kind)
+                && crate::torch::platform_proper_top_frame(t.frame_x)))
         && !t.half_brick()
+        && !t.inactive()
 }
 
 /// `WorldGen.OasisPlantWaterCheck(x, y, boost)` (`WorldGen.cs:47506-47536`):
@@ -2011,16 +2054,20 @@ fn plant_sea_oat_runtime(world: &mut World, x: i32, y: i32, rng: &mut UnifiedRan
     if !sea_oat_water_check(world, x, y) {
         return false;
     }
+    // `:58313-58320` — the block colour cache comes from the sand BELOW
+    // before the write; the vanilla oat inherits its paint/Glow/Echo (F8).
+    let color = grass::block_color_at(world, x, y + 1);
     // `:58314-58320` — the write (slope 0, halfBrick false, 529, Next(5)*18).
     let frame_x = (rng.next_max(5) * 18) as i16;
     if let Some(t) = world.tile_mut(x, y) {
         t.flags |= FLAG_ACTIVE;
         t.set_slope(0);
-        t.flags &= !crate::tile::FLAG_HALF_BRICK;
+        t.flags &= !FLAG_HALF_BRICK;
         t.kind = 529;
         t.frame_x = frame_x;
         t.frame_y = 0;
     }
+    grass::use_block_colors(world, x, y, color);
     true
 }
 
@@ -2064,6 +2111,16 @@ fn roll_sea_shell_style(rng: &mut UnifiedRandom) -> i32 {
     result
 }
 
+/// The beach-shells arm's three outcomes. `AbortTile` mirrors the C# `return`
+/// from the whole `UpdateWorld_OvergroundTile` when a 324 already stands on
+/// the target cell (`WorldGen.cs:72093-72095` — F6).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ShellPile {
+    NotPlaced,
+    Placed,
+    AbortTile,
+}
+
 /// The beach-shells arm of `UpdateWorld_OvergroundTile`
 /// (`WorldGen.cs:72073-72135`): a dry empty cell in the beach margin under
 /// the surface grows a shell pile — the calmer and drier the weather the
@@ -2071,7 +2128,7 @@ fn roll_sea_shell_style(rng: &mut UnifiedRandom) -> i32 {
 /// 300), then the sand scan, the pile-count cap `Next(2, 5)` with the
 /// ±`Next(8, 11)` box check and the coral (81, on deep water) / seashell
 /// (324, the rolled style) write.
-pub fn grow_shell_pile(
+fn grow_shell_pile_outcome(
     world: &mut World,
     i: i32,
     j: i32,
@@ -2079,19 +2136,19 @@ pub fn grow_shell_pile(
     max_raining: f32,
     raining: bool,
     rng: &mut UnifiedRandom,
-) -> bool {
+) -> ShellPile {
     let surface = world.world_surface;
     let width = world.width;
     // The gate: an inactive cell under the surface inside the beach margins
     // (`:72073`).
     if !((j as f64) < surface + 10.0) {
-        return false;
+        return ShellPile::NotPlaced;
     }
     if !(i < BEACH_DISTANCE || i > width - BEACH_DISTANCE) {
-        return false;
+        return ShellPile::NotPlaced;
     }
     if world.tile(i, j).is_some_and(|t| t.active()) {
-        return false;
+        return ShellPile::NotPlaced;
     }
     // The odds (`:72074-72080`).
     let mut num5 = 3000 - (wind_speed.abs() * 1250.0) as i32;
@@ -2102,7 +2159,7 @@ pub fn grow_shell_pile(
         num5 = 300;
     }
     if rng.next_max(num5.max(1)) != 0 {
-        return false;
+        return ShellPile::NotPlaced;
     }
     // The sand scan (`:72083-72090`): down to the first solid within 15 rows.
     let mut k = j;
@@ -2115,7 +2172,7 @@ pub fn grow_shell_pile(
         .is_some_and(|t| t.active() && t.kind == 53)
         && crate::edit::solid_tile_allow_bottom_slope(world, i, k);
     if !sand_ok {
-        return false;
+        return ShellPile::NotPlaced;
     }
     // `:72091-72092` — snapshot the sand cell, then step ONTO the cell above:
     // every later read (the 324 check, the density box, the liquid depth) and
@@ -2123,9 +2180,11 @@ pub fn grow_shell_pile(
     let sand = k;
     k -= 1;
     let sand_idx = world.index(i, sand);
-    // The pile above the sand (`:72093-72096`): an existing pile stands down.
+    // The pile above the sand (`:72093-72095`): an existing 324 makes the C#
+    // `return` exit the WHOLE `UpdateWorld_OvergroundTile`, not just this
+    // helper (F6).
     if world.tile(i, k).is_some_and(|t| t.active() && t.kind == 324) {
-        return false;
+        return ShellPile::AbortTile;
     }
     // The density cap and the box count (`:72097-72110`).
     let num6 = rng.next_range(2, 5);
@@ -2139,7 +2198,7 @@ pub fn grow_shell_pile(
         }
     }
     if num8 >= num6 {
-        return false;
+        return ShellPile::NotPlaced;
     }
     // The coral on the deep water, the seashell otherwise (`:72111-72130`).
     let coral = rng.next_max(2) == 0 && world.tile(i, k).is_some_and(|t| t.liquid >= 230);
@@ -2163,7 +2222,21 @@ pub fn grow_shell_pile(
     // `:72119`/`:72134` — `CopyPaintAndCoating(other)` with `other` = the sand
     // cell the scan stopped on (both branches).
     copy_paint_and_coating(world, idx, sand_idx);
-    true
+    ShellPile::Placed
+}
+
+/// [`grow_shell_pile_outcome`] with the historical `bool` contract (whether a
+/// pile landed) for the unit fixtures and outside callers.
+pub fn grow_shell_pile(
+    world: &mut World,
+    i: i32,
+    j: i32,
+    wind_speed: f32,
+    max_raining: f32,
+    raining: bool,
+    rng: &mut UnifiedRandom,
+) -> bool {
+    grow_shell_pile_outcome(world, i, j, wind_speed, max_raining, raining, rng) == ShellPile::Placed
 }
 
 #[cfg(test)]
