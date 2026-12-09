@@ -7123,6 +7123,14 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     // BEFORE `UpdateWorld_NPCs` (`:17767`). The ambient spawn now opens
     // the NPC phase so a new enemy acts on its spawn tick (the C# order).
     spawn_npcs(app);
+    // F6/B6: stamp the App's `Main.netMode` on the buff engines before the
+    // NPC pass. `UpdateNPC_BuffClearExpiredBuffs` returns on the client
+    // (`NPC.cs:91890-91896`), so a client keeps expired slots until the
+    // server's `54` instead of compacting its own bar.
+    let npc_net_mode = crate::bug_net::app_net_mode(app);
+    for n in app.npcs.iter_mut() {
+        n.buffs.net_mode = npc_net_mode;
+    }
     // F-14: `PressurePlateHelper.Update` (`Main.cs:17763-17765`) sits between
     // `UpdateWorld_SpawnNPCs` and `UpdateWorld_NPCs`: the one-shot load wake-up
     // pokes every plate the save recorded pressed (then clears the store).

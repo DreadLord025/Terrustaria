@@ -1196,8 +1196,14 @@ impl App {
             C2s::AddNpcBuff(ab) => {
                 let slot = ab.npc as usize;
                 if let Some(npc) = self.npcs.get_mut(slot) {
+                    // `case 53` applies with `quiet: true` and sends the ONE
+                    // `54` below itself (`MessageBuffer.cs:2570`/`:2573`):
+                    // drop the AddBuff role intents so the pass drain cannot
+                    // fan out a second list for the same tick (W4 B7).
                     npc.buffs
                         .add_buff(ab.buff_type as i32, ab.time as i32); // `:2570`
+                    let _ = npc.buffs.take_net_sends();
+                    let _ = npc.buffs.take_client_sends();
                     let buffs = npc_buffs_of(npc);
                     server.broadcast(&S2c::NpcBuffs(net::NpcBuffs {
                         npc: ab.npc,
@@ -9877,9 +9883,11 @@ impl App {
     /// (`NpcBuffs::net_sends`). The C# has two role-gated branches at the
     /// same `NPC.AddBuff` site: the client's `53` BEFORE the apply
     /// (`NPC.cs:89932-89935`) and the host's `54` full list AFTER it
-    /// (`:89979-89982`). The port queues at the accepted-write point and
-    /// this drain picks the wire by role тАФ client: one `53` per queued pair
-    /// through the host slot map; host: ONE `54` per touched NPC (the C#
+    /// (`:89979-89982`). The port keeps two queues: `client_sends` lands
+    /// right after the immune guard (so the same-id and 20-debuff reject
+    /// paths still report) and `net_sends` at the accepted write. The drain
+    /// picks the wire by role: the client sends one `53` per queued pair
+    /// through the host slot map; the host sends ONE `54` per touched NPC (the C#
     /// sends per AddBuff call, but the list body is identical within a
     /// pass тАФ the last write wins, the same bytes). SP: the queue drops.
     /// W4-c28: the expiry-sweep latch (`NpcBuffs::expired_send`,
@@ -9895,7 +9903,10 @@ impl App {
                     // The client's sweep returns before the send
                     // (`NPC.cs:91892-91895`) тАФ the latch drops, no wire.
                     self.npcs[idx].buffs.expired_send = false;
-                    let sends = self.npcs[idx].buffs.take_net_sends();
+                    // W4 B7: a client sends `53`, never `54`; the host intent
+                    // (`net_sends`, queued at the accepted write) drops here.
+                    self.npcs[idx].buffs.net_sends.clear();
+                    let sends = self.npcs[idx].buffs.take_client_sends();
                     for (buff, time) in sends {
                         self.send_npc_add_buff(idx, buff as u16, time);
                     }
@@ -9906,6 +9917,9 @@ impl App {
                     return;
                 };
                 for idx in 0..self.npcs.len() {
+                    // W4 B7: a host sends `54`, never `53`; drop the client
+                    // intent (`client_sends`, queued after the immune guard).
+                    self.npcs[idx].buffs.client_sends.clear();
                     let added = !self.npcs[idx].buffs.take_net_sends().is_empty();
                     // W4-c28: the expired-sweep's `flag` latch
                     // (`NPC.cs:91896-91908`). The decision layer owns the
@@ -9937,6 +9951,7 @@ impl App {
             _ => {
                 for n in self.npcs.iter_mut() {
                     n.buffs.net_sends.clear();
+                    n.buffs.client_sends.clear();
                     n.buffs.expired_send = false;
                 }
             }

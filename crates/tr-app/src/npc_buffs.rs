@@ -145,21 +145,38 @@ pub struct NpcBuffs {
     /// `NPC.lifeRegenCount` (`NPC.cs:6249`): the ±120 damage/heal chunk
     /// accumulator carried between ticks.
     pub life_regen_count: i32,
-    /// W4-c28: the `NPC.AddBuff` send queue (`NPC.cs:89932-89935` client `53`,
-    /// `:89979-89982` host `54`) — every accepted (type, time) pair queues one
-    /// intent at the write point (the immune/longer-time rejections never
-    /// queue). The App-side drains (`netglue::drain_npc_buff_sends`, at the
-    /// sim-pass tails + the 60 Hz net-step catch-all) pick the wire by role.
+    /// W4-c28: the `NPC.AddBuff` HOST `54` intent (`NPC.cs:89979-89982`):
+    /// every accepted (type, time) pair queues one here at the write point;
+    /// the immune/same-id/20-debuff rejections never reach it (the C# host
+    /// send sits after the apply). The App-side drains
+    /// (`netglue::drain_npc_buff_sends`, at the sim-pass tails + the 60 Hz
+    /// net-step catch-all) send one full `54` list per touched NPC.
     /// NOT part of the buff state — the `54` reader's array writes never
     /// touch it.
     pub net_sends: Vec<(i32, i32)>,
+    /// W4 B7/F3: the client `53` intent (`NPC.cs:89932-89935`). The C#
+    /// client send sits immediately after the immune guard, BEFORE the
+    /// same-id and 20-debuff rejection returns, so those two reject paths
+    /// still report the attempt; every non-immune `add_buff` queues one
+    /// here. The drain's client arm sends these and drops `net_sends` (a
+    /// client never sends `54`); the host arm drops these (a host never
+    /// sends `53`). NOT part of the buff state.
+    pub client_sends: Vec<(i32, i32)>,
+    /// F6/B6: the App's `Main.netMode` mirror (0 SP, 1 client, 2 host),
+    /// stamped before the NPC pass (`world_sim::npcs::update_npcs`). The C#
+    /// `UpdateNPC_BuffClearExpiredBuffs` returns on `netMode == 1`
+    /// (`NPC.cs:91890-91896`) — a client keeps expired slots until the
+    /// server's `54` — so [`Self::clear_expired_buffs`] reads it. Default 0
+    /// (SP) keeps the sweep for every non-net caller/test.
+    pub net_mode: u8,
     /// W4-c28: the host `54` latch. The C# sends the full buff list from two
     /// places that both produce the same body: the expired sweep's `flag`
     /// (`UpdateNPC_BuffClearExpiredBuffs`, `NPC.cs:91896-91908`) and a
     /// non-quiet `DelBuff` (`:90019-90022`, reached by the buff-353 immune
     /// mid-scan delete `:92137`, the town-shimmer removal `:91589` and the
-    /// water strip `:93286`/`:93298`). The port has no netMode inside the
-    /// buff engine, so both latch here and the App-side drain
+    /// water strip `:93286`/`:93298`). The buff engine only mirrors the
+    /// netMode for the expiry-sweep gate (see [`Self::net_mode`]), so both
+    /// sites latch here and the App-side drain
     /// (`netglue::drain_npc_buff_sends`) sends one list host-only
     /// (`net_npc_sync::expired_buff_sweep` owns the role gate). NOT part of
     /// the buff state.
@@ -174,6 +191,8 @@ impl Default for NpcBuffs {
             buff_immune: [false; BUFF_ID_COUNT],
             life_regen_count: 0,
             net_sends: Vec::new(),
+            client_sends: Vec::new(),
+            net_mode: 0,
             expired_send: false,
         }
     }
@@ -907,13 +926,20 @@ impl NpcBuffs {
     /// `NPC.AddBuff` (`NPC.cs:89926-89983`): the immune guard, the same-id
     /// early-outs, then the evict loop — first non-debuff slot, first empty
     /// slot from there, evict and retry, otherwise reject. A bar of 20
-    /// debuffs rejects everything. The net/quiet branches (`NPC.cs:89932-89935`,
-    /// `:89979-89982`) are single-player dead code; unlike `Player.AddBuff`
-    /// there are no fed/pet/melee/reduce-time/`DetermineBuffTimeToAdd` stages.
+    /// debuffs rejects everything. The net branches (`NPC.cs:89932-89935`
+    /// client `53`, `:89979-89982` host `54`) queue role-tagged intents that
+    /// the App drain sends by role; unlike `Player.AddBuff` there are no
+    /// fed/pet/melee/reduce-time/`DetermineBuffTimeToAdd` stages.
     pub fn add_buff(&mut self, buff_type: i32, time: i32) {
         if self.buff_immune[buff_type as usize] {
             return; // NPC.cs:89928-89931
         }
+        // W4 B7/F3 — the C# client `53` is sent HERE, right after the immune
+        // guard and before the rejection returns (`NPC.cs:89932-89935`): a
+        // same-id/longer-time or 20-debuff rejection still reports the
+        // attempt. The host's `54` stays at the accepted write below
+        // (`:89979-89982`), so the two role intents are queued separately.
+        self.client_sends.push((buff_type, time));
         let mut num: i32 = -1;
         for i in 0..NPC_MAX_BUFFS {
             if self.buff_type[i] == buff_type {
@@ -949,10 +975,9 @@ impl NpcBuffs {
         }
         self.buff_type[num as usize] = buff_type; // NPC.cs:89977-89978
         self.buff_time[num as usize] = time;
-        // W4-c28: the net-send intent (`NPC.cs:89932-89935` client `53` /
-        // `:89979-89982` host `54`) — the port queues at the accepted-write
-        // point (the immune/longer-time early-outs above never reach it);
-        // the App-side drain picks the wire by role.
+        // W4-c28/B7: the host `54` intent (`NPC.cs:89979-89982`) queues at
+        // the accepted-write point; the client `53` already queued after the
+        // immune guard above. The App-side drain sends one wire per role.
         self.net_sends.push((buff_type, time));
     }
 
@@ -961,6 +986,12 @@ impl NpcBuffs {
     /// wire slot + the role gate.
     pub fn take_net_sends(&mut self) -> Vec<(i32, i32)> {
         std::mem::take(&mut self.net_sends)
+    }
+
+    /// W4 B7/F3: takes the queued client `53` intents
+    /// (`NPC.cs:89932-89935`) — the drain's client arm owns the wire.
+    pub fn take_client_sends(&mut self) -> Vec<(i32, i32)> {
+        std::mem::take(&mut self.client_sends)
     }
 
     /// `NPC.FindBuffIndex` (`NPC.cs:89910-89924`): the immune table hides the
@@ -1136,13 +1167,19 @@ impl NpcBuffs {
         flags
     }
 
-    /// `UpdateNPC_BuffClearExpiredBuffs` (`NPC.cs:91890-91909`). Like the C#,
-    /// the loop does not rescan after `DelBuff`: an expired buff shifted into
-    /// an already-passed slot is only removed on a later tick. The per-slot
+    /// `UpdateNPC_BuffClearExpiredBuffs` (`NPC.cs:91890-91909`). The C# head
+    /// returns immediately on `netMode == 1` (`:91892-91895`), so a client
+    /// keeps its expired slots until the server's `54` rewrites the list;
+    /// [`Self::net_mode`] carries the App role. Like the C#, the loop does
+    /// not rescan after `DelBuff`: an expired buff shifted into an
+    /// already-passed slot is only removed on a later tick. The per-slot
     /// `DelBuff`s are QUIET (`:91901`); the sweep's `flag` (`:91896`/`:91902`)
     /// rides `expired_send` — the ONE host `54` (`:91905-91908`) fires at the
     /// App-side drain (the sweep itself runs with no netMode).
     fn clear_expired_buffs(&mut self) {
+        if self.net_mode == 1 {
+            return; // NPC.cs:91892-91895
+        }
         for i in 0..NPC_MAX_BUFFS {
             if self.buff_type[i] > 0 && self.buff_time[i] <= 0 {
                 self.del_buff(i);
@@ -1769,13 +1806,16 @@ mod tests {
         assert!(!NpcBuffs::for_kind(NpcKind::Zombie).buff_immune[353]);
         // The full-set compare ran scripted against NPCID.cs:10467
         // (131 ids, zero drift) — the range compression is exact.
+    }
+
     /// W4-g5 RETIRE — the caster/sphere family's `DebuffImmunitySets` rows
     /// (the base's "no debuff-immunity rows" comment was wrong): 29 {31}
     /// (`NPCID.cs:6244-6250`), 45/32 {20,31} (`:6364-6368`/`:6272-6278`),
     /// 24 {24,31,323} (`:6227-6233`), 533 the 14-row set (`:9085-9095`),
     /// 25/30/33 {31} (`:6234-6240`/`:6251-6257`/`:6279-6285`); the 665
     /// ChaosBallTim clone shares the 30's {31} (`:6258-6264`) — the R4
-    /// fold's one kind carries both net ids' immunity. WRITTEN NOT RUN.
+    /// fold's one kind carries both net ids' immunity. (W4 B8/F10: this used
+    /// to sit spliced inside `w4_c9_...`, so the harness never collected it.)
     #[test]
     fn w4_g5_the_caster_family_immunity_rows_match_the_id_sets() {
         let sorc = NpcBuffs::for_kind(NpcKind::GoblinSorcerer);
@@ -1797,7 +1837,6 @@ mod tests {
             assert!(b.buff_immune[31], "{kind:?} Confused-immune");
             assert!(!b.buff_immune[20], "{kind:?} not Poisoned-immune");
         }
-            }
     }
 
     #[test]
