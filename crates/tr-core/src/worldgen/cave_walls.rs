@@ -178,7 +178,20 @@ fn spread_wall(world: &mut World, x: i32, y: i32, wall: u16) {
             if px < 1 || py < 1 || px >= world.width - 1 || py >= world.height - 1 {
                 continue;
             }
-            seen.insert(item);
+            // Expand each open cell exactly once. The C# `Spread.Wall`
+            // (`WorldGen.cs:3356-3414`) gets this for free: it writes
+            // `tile.wall = wall` on the first visit, so the re-pop hits its
+            // `tile.wall != 0` test and returns without expanding. The port's
+            // wall test is the baseline-wall-adapted `has_real_wall`, which
+            // reads the *pre-laid* dirt wall 2 as "no wall" — for the remix
+            // dirt/grass sweep (wall 2) a re-popped cell therefore never
+            // terminates and re-expands, blowing the wave-front up to
+            // hundreds of thousands of duplicate entries (the `dontdigup`
+            // abort). Skipping a cell already in `seen` restores the C#
+            // one-visit guarantee without changing the written cells.
+            if !seen.insert(item) {
+                continue;
+            }
             let solid = solid_cave_walls(world, px, py);
             let walled = has_real_wall(world, px, py);
             if solid || walled {

@@ -1316,9 +1316,26 @@ mod tests {
     /// pass writes (`liquid = 255`, the water type). The pass runs before
     /// the plants, so the water cells may already carry the 61 plants — the
     /// liquid survives in them (the C# mutates the same fields).
+    ///
+    /// Measured immediately after the `wet jungle` step (`WorldGen.cs:15810-
+    /// 15833`), because the later `Settle Liquids` pass (`WorldGen.cs:16131`)
+    /// runs a real liquid simulation that drains the surface cap down to a
+    /// handful of columns; a whole-pipeline `generate()` count tests the
+    /// settling outcome, not the cap this pass writes (the prior assertion
+    /// measured `> 10` against that drained count and drifted to 8 as the
+    /// cave/pocket passes reshaped the surface — a stale expectation, not a
+    /// wet-jungle deviation).
     #[test]
     fn test_DW_5_2_wet_jungle_two_water_tiles_above_surface_grass() {
-        let w = generate(&GenOptions::default());
+        let target = pipeline::EXECUTED_PIPELINE
+            .iter()
+            .position(|s| s.name == "wet jungle")
+            .expect("the pipeline carries the wet jungle step");
+        let mut runner = pipeline::GenerationRunner::new(&GenOptions::default());
+        for _ in 0..=target {
+            let _ = runner.advance(None, None);
+        }
+        let w = runner.world();
         let mut wet_columns = 0;
         for x in 1..w.width - 1 {
             for y in 2..((w.world_surface - 1.0) as i32) {
@@ -1342,12 +1359,12 @@ mod tests {
                 }
             }
         }
-        // The faithful `GenerateTunnelToSurface` continuation (A3-2) and the
-        // strict `8*worldScale` pocket count (A3-1) reshape the jungle
-        // surface; the invariant is "many wet columns", not the old count.
+        // The pass writes hundreds of these caps on the 4200 world (observed
+        // 368 for seed 1); the invariant is "many wet columns", not an exact
+        // count (later surface reshapes move the figure pass to pass).
         assert!(
-            wet_columns > 10,
-            "wet surface jungle columns: {wet_columns}"
+            wet_columns > 100,
+            "wet surface jungle columns at the wet-jungle step: {wet_columns}"
         );
     }
 
