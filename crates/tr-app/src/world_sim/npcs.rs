@@ -3991,6 +3991,13 @@ pub(crate) fn update_destroyers(app: &mut App) {
     let has_probe = app.npcs.iter().any(|n| n.kind == NpcKind::Probe && n.hp > 0);
     let has_probe_req = app.npcs.iter().any(|n| n.wants_probe.is_some());
     if !has_family && !has_probe && !has_probe_req {
+        // Nothing in this deferred pass runs; release any one-tick `justHit`
+        // a dead/despawning family member or Probe still carries.
+        for n in app.npcs.iter_mut() {
+            if crate::npc_ai_style37::is_destroyer_family(n.kind) || n.kind == NpcKind::Probe {
+                n.just_hit = false;
+            }
+        }
         return;
     }
     // The target candidate (the `npc_target` convention, single-player).

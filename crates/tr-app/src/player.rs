@@ -1847,6 +1847,11 @@ pub struct Player {
     /// (`:11945`: the tier's -0.05/-0.1/-0.15); the mining hardness
     /// multiplies by (1 - bonus).
     pub pick_speed_bonus: f32,
+    /// `Player.chiselSpeed` (`Player.cs:938`): the Ancient Chisel (4056) /
+    /// Hand of Creation (5126) arm it per equip pass; `UpdateEquips` folds
+    /// the ONE `pickSpeed -= 0.25f` after the accessory loop
+    /// (`:13032-13035`), and `ResetEffects` clears it (`:18494`).
+    pub chisel_speed: bool,
     /// The WellFed melee speed add (`meleeSpeed +=`, `:11937`) — rides the
     /// swing pacing until the per-item meleeSpeed lands (M3-ITEM).
     pub melee_speed_bonus: f32,
@@ -5475,6 +5480,7 @@ impl Player {
             stat_defense: 0,
             well_fed: false,
             pick_speed_bonus: 0.0,
+            chisel_speed: false,
             melee_speed_bonus: 0.0,
             tile_speed_bonus: 0.0,
             wall_speed_bonus: 0.0,
@@ -10714,8 +10720,33 @@ impl Player {
         // Snapshot the slots: the `DoBootsEffect` helper below takes `&mut
         // self`, so the loop must not hold a borrow of `self.equipped`.
         let equipped = self.equipped;
-        for &kind in equipped[..10].iter() {
+        for (slot, &kind) in equipped[..10].iter().enumerate() {
             if kind == 0 {
+                continue;
+            }
+            // `UpdateEquips`' per-slot gate (`Player.cs:12919-12930`):
+            // unlocked/usable, the expert-only row, and
+            // `UpdateEquips_CanItemGrantBenefits` (head/body/leg slots for
+            // 0/1/2, `accessory` for 3..10).
+            if !self.is_item_slot_unlocked_and_usable(slot) {
+                continue;
+            }
+            let Some(def) = crate::registry::get(kind) else {
+                continue;
+            };
+            if def.expert_only && !self.buffs.expert_mode {
+                continue;
+            }
+            let can_grant = if slot < 3 {
+                match slot {
+                    0 => def.head_slot > -1,
+                    1 => def.body_slot > -1,
+                    _ => def.leg_slot > -1,
+                }
+            } else {
+                def.accessory
+            };
+            if !can_grant {
                 continue;
             }
             if let Some(def) = crate::registry::get(kind) {
@@ -11034,6 +11065,11 @@ impl Player {
             }
             self.apply_equip_functional(m, kind, world, rng);
         }
+        // `Player.cs:13032-13035`: the ONE chisel fold after the accessory
+        // loop — both 4056 and 5126 only set the boolean.
+        if self.chisel_speed {
+            self.pick_speed_bonus += 0.25;
+        }
         // W4-d10 — `UpdateEquips`' vanity loop (`Player.cs:13009-13015`,
         // slots 13..20): `ApplyEquipVanity`'s counterweight row
         // (`:14220-14223`): a social 3309-3314 maps to
@@ -11321,31 +11357,20 @@ impl Player {
             _ => {}
         }
         match kind {
-            // S1-P-i29 — the Ancient Chisel (`Player.cs:14396-14398`):
-            // `chiselSpeed = true`, folded by `UpdateEquips` into
-            // `pickSpeed -= 0.25f` (`:13032-13035`). The port keeps the
-            // positive-bonus convention (a lower pickSpeed mines faster),
-            // so the fold lands here directly — the same sum the C#
-            // reaches, one grant path. The Architect's Gizmo Pack (5126)
-            // carries the same `chiselSpeed` (`:15293`) plus the range
-            // flag the reach scan reads (`craft.rs`).
-            4056 => self.pick_speed_bonus += 0.25,
+            // S1-P-i29 — the Ancient Chisel (`Player.cs:14396-14398`): sets
+            // `chiselSpeed`; `UpdateEquips` folds the single `pickSpeed
+            // -= 0.25f` once after the accessory loop (`:13032-13035`).
+            4056 => self.chisel_speed = true,
             // W4-g15 lane 5 — the Treasure Magnet 5010 (`Player.cs:14551-
             // 14553`): the bare `treasureMagnet` flag, the +150 grab-range
             // add (`GetItemGrabRange` `:35149-35152`).
             5010 => self.treasure_magnet = true,
-            // The Hand Of Creation 5126: the chisel row above PLUS the
-            // `treasureMagnet` row (`:15292`) — ONE arm (a second 5126 arm
-            // below would be unreachable, the i52 keep-one convention).
-            // flag the reach scan reads (`craft.rs`). W4-f49 — the 5126
-            // row's `treasureMagnet` half (`:15292`) lands here too (the
-            // other four flags ride the tile/wall scans + `autoPaint`).
-            4056 => self.pick_speed_bonus += 0.25,
+            // The Hand Of Creation 5126: the chisel flag PLUS the
+            // `treasureMagnet` row (`:15292-15293`) — ONE arm.
             5126 => {
-                self.pick_speed_bonus += 0.25;
+                self.chisel_speed = true;
                 self.treasure_magnet = true;
             }
-            4056 | 5126 => self.pick_speed_bonus += 0.25,
             // W4-g78 — `ApplyEquipFunctional` case 4409 (`Player.cs:14548-
             // 14550`): the Spectre Goggles grant `CanSeeInvisibleBlocks`
             // (the Echo-sight half of `Main.ShouldShowInvisibleBlocksAndWalls`,
@@ -13425,6 +13450,7 @@ impl Player {
         self.frost_armor = false;
         self.well_fed = false;
         self.pick_speed_bonus = 0.0;
+        self.chisel_speed = false;
         self.melee_speed_bonus = 0.0;
         // W4-f34 — `ResetEffects`' `deadCellsPotionStation = false`
         // (`Player.cs:18362`): the buff-366 arm below re-arms it per tick;
@@ -15503,7 +15529,6 @@ impl Player {
             } else if self.jump == 0
                 && released
                 && self.can_jump_again.iter().any(|&c| c)
-                && !self.in_water
             {
                 // `Player.cs:20698-21022`: the extra-jump priority chain —
                 // the mount jumps first, then Sandstorm, Blizzard, Fart,
