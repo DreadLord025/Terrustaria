@@ -205,6 +205,21 @@ pub fn bat_ai(npc: &mut Npc, env: &Style14Env<'_>, rng: &mut UnifiedRandom) -> O
                 env.world, npc.x, npc.y, w, h, p.x, p.y, p.width as f32, p.height as f32,
             )
         {
+            // C#'s in-tick `Transform(159)` (`:81084-81114`) writes
+            // `ai[0..3] = aiArg` (all 0f) BEFORE the drift cycle, so
+            // `:23356`'s unconditional `ai[1]++` leaves 1 and the
+            // `type == 158` second increment (`:23359`) is already false
+            // (the type is 159 by then). Reset `ai[1]` to the Transform
+            // value so the drift cycle's `> 200` body cannot fire on a
+            // counter carried in from the previous tick. The port's kind
+            // swap waits for the drain, so its drift still adds the
+            // type-158 second increment (`ai[1]` is 2 transiently) —
+            // overwritten by the drain's `ai1` write below. The drain
+            // re-zeroes `ai` in `transform_to_kind` and then writes the
+            // `ai1` argument, so pass the post-Transform value (1):
+            // without it the tick ended at `ai[1] == 0` instead of C#'s 1.
+            npc.ai[1] = 0.0;
+            npc.wants_transform_ai1 = 1.0;
             npc.wants_transform = Some(159);
         }
     }
@@ -414,10 +429,12 @@ pub fn generic_approach(npc: &mut Npc) {
 /// near-zero brake — the generic arm's shape at ±7 instead of ±4/±1.5).
 fn vampire_bat_approach(npc: &mut Npc, env: &Style14Env<'_>) {
     // `:22901-22905` — `(double)position.Y < worldSurface * 16.0 &&
-    // Main.IsItDay() && !Main.eclipse`. The port's `IsItDay` stand-in is
-    // `world.day_time` (the remix half is unported, the npc_ai
-    // convention).
-    if (npc.y as f64) < env.world.world_surface * 16.0 && env.world.day_time && !env.world.eclipse {
+    // Main.IsItDay() && !Main.eclipse`. All three terms read the
+    // `Style14Env` overrides (`world_surface`/`is_day`/`eclipse`); the
+    // single wiring fills them from the world (`world.world_surface`,
+    // `world.day_time`, `world.eclipse` — the remix `IsItDay` half is
+    // unported, the npc_ai convention).
+    if (npc.y as f64) < env.world_surface * 16.0 && env.is_day && !env.eclipse {
         npc.direction_y = -1;
         npc.facing *= -1;
     }
