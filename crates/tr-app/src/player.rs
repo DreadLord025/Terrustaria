@@ -16358,7 +16358,11 @@ impl Player {
     /// unreachable until it lands: Sandstorm in a Bottle (`sand_storm`), the
     /// Magic Carpet (`carpet_frame`), flippers (`ShouldFloatInWater`), the
     /// pulley/rope item (`pulley`) and the raised shield (`shield_raised`).
-    fn update_frames(&mut self, world: &World) {
+    ///
+    /// `pub(crate)`: the display-doll draw runs this on its synthetic player
+    /// (`TEDisplayDoll.cs:453,457` — `PlayerFrame` +
+    /// `AnimatePlayerAndGetItemFrame`) before `player_draw_layers`.
+    pub(crate) fn update_frames(&mut self, world: &World) {
         let held = self.frame_inputs;
         // W4-d115 wiring round — `PlayerFrame`'s visible-accessory call
         // (`Player.cs:35768-35771`): `if (!dead) UpdateVisibleAccessories()`.
