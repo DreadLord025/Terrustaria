@@ -164,20 +164,22 @@ impl ItemSlot {
         self
     }
 
-    /// `Item.Refresh` (`Item.cs:49945-49961`, S1-F-10, simplified): re-apply the
-    /// kind's default name and clamp the stack to the current `maxStack`. The
-    /// port has no variant system, so `onlyIfVariantChanged` is ignored and the
-    /// snapshot is refreshed unconditionally when the slot is not air.
+    /// `Item.Refresh` (`Item.cs:49945-49958`, S1-F-10, simplified): re-apply
+    /// the kind's default name and keep the slot's own `prefix`. The stack is
+    /// restored VERBATIM — C# snapshots `int num = this.stack` and writes it
+    /// back after `SetDefaults` (`:49950`, `:49955`), so an over-`maxStack`
+    /// stack is NOT clamped. Air slots are skipped entirely (`!this.IsAir`,
+    /// `:49947`) and keep their fields. The port has no variant system, so
+    /// `onlyIfVariantChanged` is ignored and a live slot always refreshes.
     pub(crate) fn refresh(&mut self, _only_if_variant_changed: bool) {
-        if self.kind == 0 || self.count == 0 {
-            *self = EMPTY_SLOT;
+        // `if (!this.IsAir && ...)` (`:49947`): an air slot is untouched.
+        if self.is_air() {
             return;
         }
+        // `SetDefaults(type)` + `Prefix(prefixWeWant)` (`:49953-49954`): the
+        // port's `name` is the base name and `prefix` is the roll, so only
+        // the name is re-derived; `count`/`prefix` stay as they were.
         self.name = registry::name(self.kind);
-        let max = registry::max_stack(self.kind);
-        if self.count > max {
-            self.count = max;
-        }
     }
 
     /// `Item.TryAddStack(itemType, ref amountLeftToAdd)` (`Item.cs:49543-49570`,
@@ -342,8 +344,10 @@ pub(crate) fn slot_for_pickup(
     None
 }
 
-/// `Player.GetItem`'s fill loop over the port's split carry storage: moves as
-/// much of `count` as fits, running `DoCoins` on a coin-row fill
+/// `Player.GetItem`'s fill loop over the port's split carry storage: merges
+/// into partial stacks up to `maxStack` and dumps the remainder into the first
+/// empty slot (`GetItem_FillEmptyInventorySlot`'s whole-item assign,
+/// `Player.cs:39551-39561`), running `DoCoins` on a coin-row fill
 /// (`Player.cs:39286`/`:39301`/`:39319`). Returns the leftover the caller
 /// drops (the C# `GetItem` return item).
 pub(crate) fn fill_pickup(
@@ -367,22 +371,30 @@ pub(crate) fn fill_pickup(
         };
         {
             let slot = target.get_mut(inventory, coins, ammo);
-            let room = max.saturating_sub(slot.count);
-            if room == 0 {
-                break;
-            }
-            let take = left.min(room);
             if slot.count == 0 {
+                // `GetItem_FillEmptyInventorySlot` (`Player.cs:39551-39561`):
+                // `this.inventory[i] = returnItem` — the WHOLE remaining grant
+                // lands in the empty slot, with NO `maxStack` clamp (C# keeps
+                // an over-max stack as-is). Mirrored by `deposit_pickup`'s
+                // empty arm; unlike a split, the empty pass then stops.
                 *slot = ItemSlot {
                     kind,
                     name: registry::name(kind),
-                    count: take,
+                    count: left,
                     prefix,
                 };
+                left = 0;
             } else {
+                // `GetItem_FillIntoOccupiedSlot` (`:39493-39516`): merge only
+                // up to `maxStack` and let the remainder try the next slot.
+                let room = max.saturating_sub(slot.count);
+                if room == 0 {
+                    break;
+                }
+                let take = left.min(room);
                 slot.count += take;
+                left -= take;
             }
-            left -= take;
         }
         // `DoCoins` runs after every fill arm (`Player.cs:39286`/`:39301`/
         // `:39319`, and the empty-slot helpers too) — it is a no-op for
