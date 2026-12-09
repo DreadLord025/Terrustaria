@@ -184,10 +184,11 @@ pub(crate) fn zone_changed(
 
 /// The port's `tr_core::scene::Zones` snapshot packed into the C# zone
 /// BitsBytes (`Player.cs:3427-3821`'s property slots): zone1 bit0 Dungeon,
-/// bit1 Corrupt, bit2 Hallow, bit3 Meteor, bit4 Jungle, bit5 Snow,
-/// bit6 Crimson; zone2 bit5 Desert, bit6 Glowshroom; zone4 bit5 Temple.
-/// The unported zones (meteor/beach/graveyard/shimmer/…) ride 0 — the
-/// scene-metrics lane fills them (recorded in ANALYSIS).
+/// bit1 Corrupt, bit2 Hallow, bit4 Jungle, bit5 Snow, bit6 Crimson; zone2
+/// bit5 Desert, bit6 Glowshroom, bit7 UndergroundDesert (`:3607-3611`);
+/// zone4 bit5 Temple, bit6 Graveyard (`:3787-3797`). The unported zones
+/// (meteor/beach/…) ride 0 — the scene-metrics lane fills them (recorded in
+/// ANALYSIS).
 pub(crate) fn zone_bytes(
     z: &tr_core::scene::Zones,
     shimmer: bool,
@@ -215,9 +216,17 @@ pub(crate) fn zone_bytes(
     if z.glowshroom {
         z2 |= 1 << 6;
     }
+    // `Player.cs:3607-3611` — `ZoneUndergroundDesert` is zone2 bit 7.
+    if z.underground_desert {
+        z2 |= 1 << 7;
+    }
     let mut z4 = 0u8;
     if z.temple {
         z4 |= 1 << 5;
+    }
+    // `Player.cs:3787-3797` — `ZoneGraveyard` is zone4 bit 6.
+    if z.graveyard {
+        z4 |= 1 << 6;
     }
     let z5 = u8::from(shimmer); // zone5 bit0 = ZoneShimmer (`Player.cs:3811`)
     // The `36` body's trailing byte (`NetMessage.cs:942`): `townNPCs`
@@ -326,14 +335,16 @@ pub(crate) fn stealth_hit_reset(net_mode: u8, out: &mut Vec<PlayerSend>) -> bool
 }
 
 /// `Player.TrySwitchingLoadout`'s send (`Player.cs:5674`): one `147` with the
-/// new index + the visibility mask. The swap gate itself is the caller's.
+/// new index + the visibility mask. The swap gate and the C#
+/// `whoAmI == Main.myPlayer` identity gate (`:5668`) are the caller's; the
+/// only netMode effect left here is `SendData`'s no-op at netMode 0.
 pub(crate) fn loadout_switch(
     loadout: u8,
     hide_accessory: u16,
     net_mode: u8,
     out: &mut Vec<PlayerSend>,
 ) {
-    if net_mode == 1 {
+    if net_mode != 0 {
         out.push(PlayerSend::Loadout {
             loadout,
             hide_accessory,
@@ -548,9 +559,10 @@ pub(crate) fn try_syncing_my_player_tail(
     clone.minion_attack = minion_attack;
 }
 
-/// The `13` control-bit packing for `net::PlayerState.flags_a`/`flags_d`
-/// (`NetMessage.cs:450-490`): the bits the port's control state reaches.
-/// Bits with no port field ride false (the recorded two-client deviation).
+/// The `13` control-bit packing for `net::PlayerState.flags_a`/`flags_b`/
+/// `flags_d` (`NetMessage.cs:450-490`): the bits the port's control state
+/// reaches. The remaining unported bits (pulley/mount/…) ride false (the
+/// recorded two-client deviation).
 pub(crate) fn apply_control_bits(ps: &mut net::PlayerState, c: &ControlState) {
     ps.flags_a.set(0, c.up);
     ps.flags_a.set(1, c.down);
@@ -560,10 +572,12 @@ pub(crate) fn apply_control_bits(ps: &mut net::PlayerState, c: &ControlState) {
     ps.flags_a.set(5, c.use_item);
     ps.flags_a.set(6, c.direction == 1);
     ps.flags_a.set(7, c.dash);
+    ps.flags_b.set(5, c.shield_raised); // `NetMessage.cs:466`
     ps.flags_d.set(1, c.auto_reuse_all);
     ps.flags_d.set(2, c.down_hold);
     ps.flags_d.set(3, c.operating_entity);
     ps.flags_d.set(6, c.last_use_success);
+    ps.flags_d.set(7, c.snap_stone_light); // `NetMessage.cs:488`
 }
 
 #[cfg(test)]

@@ -9417,15 +9417,46 @@ impl App {
                         hide_accessory,
                     }));
                 }
-                // The 36 zone body is W4-c27's `PlayerZone` (its net.rs lane);
-                // 35/40/84/99/115/138 have no port wire yet тАФ the decisions
-                // are recorded, the sends land with their bodies (ANALYSIS).
-                // The 55 BuffPvp body is also c27's lane (`PlayerBuffPvp`).
-                PlayerSend::Zone { .. }
-                | PlayerSend::Heal { .. }
-                | PlayerSend::TalkNpc { .. }
-                | PlayerSend::Stealth { .. }
-                | PlayerSend::MinionTarget { .. }
+                // The player-family bodies exist in `net.rs` (W4-d96/c27):
+                // 36 `PlayerZone`, 35 `PlayerHeal`, 40 `TalkNpc`, 84
+                // `PlayerStealth`; their host arms are in the dispatcher
+                // above. 99/115 (`MinionTarget`, no body) and 138
+                // (`InventorySynced`, no reader/writer) stay parked with the
+                // M6-NET-5 gap. The 55 BuffPvp body is c27's lane.
+                PlayerSend::Zone {
+                    zone1,
+                    zone2,
+                    zone3,
+                    zone4,
+                    zone5,
+                    town_npcs,
+                } => {
+                    client.send(&C2s::PlayerZone(net::PlayerZone {
+                        player_id: me,
+                        zone1: net::BitsByte(zone1),
+                        zone2: net::BitsByte(zone2),
+                        zone3: net::BitsByte(zone3),
+                        zone4: net::BitsByte(zone4),
+                        zone5: net::BitsByte(zone5),
+                        town_npcs,
+                    }));
+                }
+                PlayerSend::Heal { amount } => {
+                    client.send(&C2s::PlayerHeal(net::PlayerHeal {
+                        player_id: me,
+                        amount,
+                    }));
+                }
+                PlayerSend::TalkNpc { npc } => {
+                    client.send(&C2s::TalkNpc(net::TalkNpc { player_id: me, npc }));
+                }
+                PlayerSend::Stealth { stealth } => {
+                    client.send(&C2s::PlayerStealth(net::PlayerStealth {
+                        player_id: me,
+                        stealth,
+                    }));
+                }
+                PlayerSend::MinionTarget { .. }
                 | PlayerSend::BuffPvp { .. }
                 | PlayerSend::InventorySynced => {}
             }
