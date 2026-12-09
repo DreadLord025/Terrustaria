@@ -1265,14 +1265,36 @@ pub(crate) fn kill_tile_dust_amount_fail(kind: u16, frame_x: i16) -> i32 {
     }
 }
 
+/// `WorldGen.KillTile_MakeTileDust`'s `WorldGen.genRand` draws
+/// (`WorldGen.cs:66689-67450`) for the block types that can pass
+/// [`create_ground_explosion`]'s full-solid, non-solid-top gate: 633
+/// (`:67064-67066`, one `Next(6)`), 641 (`:67170-67173`, one `Next(2)`) and
+/// 370 (`:67198-67201`, one `Next(2)`). `WorldGen.genRand` is `Main.rand`
+/// (`WorldGen.cs:4445`), so these land on the `UpdateProjectiles` stream.
+/// Every other type draws nothing on this path: 583-589/634/637/638 are not
+/// full solids, and the type-19 platform `Next(3)` at `:67402` is solid-top
+/// (gated out above).
+fn kill_tile_make_tile_dust_draws(kind: u16, rng: &mut dyn DropRng) {
+    match kind {
+        633 => {
+            let _ = rng.next_range(0, 6); // `:67065`
+        }
+        641 | 370 => {
+            let _ = rng.next_range(0, 2); // `:67172` / `:67200`
+        }
+        _ => {}
+    }
+}
+
 /// `CreateGroundExplosion(MAX_SPREAD, fluff, distFluff, layerStart,
 /// layerEnd, layerJump)` (`Projectile.cs:53401-53464`) тАФ the state-1
 /// burst's ground dust: the fluffed tile box, the four layers (2/4/6/8),
 /// the radius gate, the exposed-solid-tile gate, then per tile the dust
-/// amount's `NextFloat` velocity scales (the `KillTile_MakeTileDust`
-/// bodies are the dust skip; its one explicit `Next(3)` at `:67402` is
-/// the type-30 arm тАФ not a full solid, unreachable here), the `Next(3)`
-/// gore gate and the taken branch's gore (`61 + Next(3)` type + the
+/// amount's `KillTile_MakeTileDust` type draws
+/// ([`kill_tile_make_tile_dust_draws`]) followed by its `NextFloat` velocity
+/// scale (only the dust BODY is the skip; the type-19 platform `Next(3)` at
+/// `:67402` is solid-top, gated out above), the `Next(3)` gore gate and the
+/// taken branch's gore (`61 + Next(3)` type + the
 /// NewGore kicks + one `NextFloat` velocity scale).
 ///
 /// The `InWorld(j, k, 10)` refusal RETURNS from the whole walk (`:53418-
@@ -1334,11 +1356,13 @@ fn create_ground_explosion(
                 // `:53436-53443` тАФ the first dust row: one NextFloat each.
                 let amount = kill_tile_dust_amount_fail(t.kind, t.frame_x);
                 for _ in 0..amount {
+                    kill_tile_make_tile_dust_draws(t.kind, rng);
                     let _ = rng.next_float();
                 }
                 // `:53444-53452` тАФ the layer >= 2 second row (amount - 1).
                 if layer >= 2 {
                     for _ in 0..(amount - 1) {
+                        kill_tile_make_tile_dust_draws(t.kind, rng);
                         let _ = rng.next_float();
                     }
                 }
@@ -2521,6 +2545,13 @@ fn set_opacity(p: &mut Projectile, opacity: f32) {
 /// `AI_172_GetPelletStormsCount` (`Projectile.cs:45606-45609`) ╤В╨Р╨д a constant 6.
 const PELLET_STORMS_COUNT: i32 = 6;
 
+/// `Utils.GetLerpValue(from, to, t)` with the 4-arg `clamped: false` shape
+/// the AI_172 sites use (`Utils.cs:315-342`): the raw `(t - from) /
+/// (to - from)`, allowed outside `[0, 1]`.
+fn get_lerp_value_unclamped(from: f32, to: f32, t: f32) -> f32 {
+    (t - from) / (to - from)
+}
+
 /// `HallowBossPelletStormInfo` (`Projectile.cs:197-237`) ╤В╨Р╨д one storm's
 /// fan parameters. The port keeps the four fields the AI reads; the
 /// hitbox helper (`GetBulletHitbox`, `:233-236`) is the damage-side slice
@@ -2575,7 +2606,11 @@ fn pellet_storm_info(storm_index: i32, age: f32) -> PelletStormInfo {
             + storm_index as f32 * (std::f32::consts::PI / 5.0),
         angle_per_bullet: std::f32::consts::PI * 2.0 / 3.0,
         bullets_in_storm: 3,
-        progress_start: get_lerp_value(num, to, age),
+        // `:45620` - `Utils.GetLerpValue(num, to, localAI[0])` with the
+        // default `clamped: false`: the progress is < 0 before the window
+        // and > 1 after it, so `is_valid` rejects the out-of-window
+        // bullets (`Projectile.cs:218-226`).
+        progress_start: get_lerp_value_unclamped(num, to, age),
         progress_bonus_by_index: 0.0,
         storm_total_range: 500.0,
         bullet_size: Vec2::new(16.0, 16.0),
@@ -2596,7 +2631,10 @@ pub(crate) fn ai_pellet_storm(p: &mut Projectile) {
         p.local_ai[1] += 1.0;
         p.scale = 0.5;
         set_opacity(p, 0.5);
-        let lerp_value = get_lerp_value(0.0, 90.0, p.local_ai[1]);
+        // `:45576` - `Utils.GetLerpValue(0, 90, localAI[1])` with the default
+        // `clamped: false`: tick 91 gives 91/90 = 1.0111 and the scale
+        // 0.9556 (not the clamped 1.0).
+        let lerp_value = get_lerp_value_unclamped(0.0, 90.0, p.local_ai[1]);
         // `:45577` ╤В╨Р╨д MathHelper.Lerp(5, 1, t) = 5 + (1 ╤В╨Ш╨в 5)тФмтХЦt.
         p.scale = 5.0 + (1.0 - 5.0) * lerp_value;
         // `:45578` ╤В╨Р╨д Opacity = 1 ╤В╨Ш╨в (1 ╤В╨Ш╨в tтФмтЦУ) = tтФмтЦУ.
