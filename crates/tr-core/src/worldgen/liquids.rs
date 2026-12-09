@@ -669,7 +669,13 @@ mod tests {
 
     fn settle_gv() -> GenVars {
         let mut gv = GenVars::default();
-        gv.shimmer_position = None;
+        // The real pipeline arms `GenVars.shimmerPosition` in the Shimmer pass
+        // (`pipeline.rs:3258`, `WorldGen.cs:15241`) before Settle Liquids. A
+        // `None` here is the C# `Vector2D.Zero` reset (`:7039`), and the
+        // `QuickWater` head `ShimmerRemoveWater` arm (`Liquid.cs:108`, c0581 B2)
+        // would then clear the whole fixture (it is a tiny world inside the
+        // zeroed 150-radius quarter-disc). Park it outside the world.
+        gv.shimmer_position = Some((1000, 1000));
         gv.water_line = 60;
         gv.lava_line = 90;
         gv

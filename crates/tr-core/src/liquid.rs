@@ -4374,6 +4374,13 @@ mod liquid_settle_wiring {
         put_as(&mut w, 10, 16, 200, 0);
         let mut sys = LiquidSystem::new_flow_fixture(&w);
         sys.set_gen_settle_context(26, 36, false); // waterLine 26 < landing 55
+        // A real worldgen run arms `GenVars.shimmerPosition` (the Shimmer
+        // pass runs before Settle Liquids, `WorldGen.cs:15241`). `None` maps
+        // to the C# `Vector2D.Zero` reset (`:7039`), whose `QuickWater` head
+        // arm (`Liquid.cs:108`) clears the top-left 150-radius quarter-disc —
+        // this 21x72 fixture sits entirely inside it (c0581 B2). Park the
+        // position outside the fixture so only the settle is under test.
+        sys.set_gen_shimmer_position(Some((w.width + 400, 0)));
         sys.quick_water(&mut w, &mut rng(), -1, -1);
         assert_eq!(w.tiles[w.index(10, 55)].liquid, 200, "the mass landed");
             let __bi = w.index(10, 55);
@@ -4392,6 +4399,13 @@ mod liquid_settle_wiring {
         put_as(&mut w, 10, 16, 200, 0);
         let mut sys = LiquidSystem::new_flow_fixture(&w);
         sys.set_gen_settle_context(61, 66, false); // waterLine 61 > landing 55
+        // The armed shimmer position parks the `QuickWater` head
+        // `ShimmerRemoveWater` arm (`:108`, c0581 B2: `None` = the C#
+        // `Vector2D.Zero` clear of the top-left quarter-disc) outside this
+        // fixture, exactly as the real pipeline's `gv.shimmer_position`
+        // (`pipeline.rs:3258`, `WorldGen.cs:15241`) sits elsewhere in the
+        // world.
+        sys.set_gen_shimmer_position(Some((w.width + 400, 0)));
         sys.quick_water(&mut w, &mut rng(), -1, -1);
             let __bi = w.index(10, 55);
         assert_eq!(
@@ -4404,6 +4418,7 @@ mod liquid_settle_wiring {
         put_as(&mut w2, 10, 16, 200, 2); // honey origin
         let mut sys2 = LiquidSystem::new_flow_fixture(&w2);
         sys2.set_gen_settle_context(26, 36, false);
+        sys2.set_gen_shimmer_position(Some((w2.width + 400, 0)));
         sys2.quick_water(&mut w2, &mut rng(), -1, -1);
             let __bi = w2.index(10, 55);
         assert_eq!(
@@ -4509,8 +4524,12 @@ mod liquid_settle_wiring {
         let __bi = w.index(10, 16);
         w.tiles[__bi].wall = 7; // the origin's dungeon wall
         put_as(&mut w, 10, 16, 200, 0);
-        let mut sys = LiquidSystem::new(&w);
+        // W4-g46: every flow witness uses the evaporation-sentinel ctor
+        // (`new_flow_fixture`) — a 72-tall fixture would otherwise sit below
+        // `underworld_layer = height - 200` and shed water (c0581 B1).
+        let mut sys = LiquidSystem::new_flow_fixture(&w);
         sys.set_gen_settle_context(26, 36, false); // waterLine 26 < landing 55
+        sys.set_gen_shimmer_position(Some((w.width + 400, 0)));
         sys.set_gen_dungeon_context(Some(GenDungeonContext {
             outer_bounds: vec![(0, 46, 21, 61)], // covers the landing (10,55)
             extra_dungeon_walls: vec![],
@@ -4539,8 +4558,9 @@ mod liquid_settle_wiring {
             let __bi = w.index(10, 16);
             w.tiles[__bi].wall = wall;
             put_as(&mut w, 10, 16, 200, 0);
-            let mut sys = LiquidSystem::new(&w);
+            let mut sys = LiquidSystem::new_flow_fixture(&w);
             sys.set_gen_settle_context(26, 36, false);
+            sys.set_gen_shimmer_position(Some((w.width + 400, 0)));
             sys.set_gen_dungeon_context(bounds.map(|(l, t, r, b)| GenDungeonContext {
                 outer_bounds: vec![(l, t, r, b)],
                 extra_dungeon_walls: vec![],
@@ -5860,8 +5880,11 @@ mod liquid_gen_driver {
         // caller arms the gen context + QuickWater pre-settle first.
         let mut w = shaft(9, 60, 50, 4);
         put_as(&mut w, 10, 16, 200, 0);
-        let mut sys = LiquidSystem::new(&w);
+        // W4-g46 / c0581 B1: the flow witnesses use the evaporation-sentinel
+        // ctor (a 72-tall world sits under `underworld_layer`).
+        let mut sys = LiquidSystem::new_flow_fixture(&w);
         sys.set_gen_settle_context(w.height, 0, false);
+        sys.set_gen_shimmer_position(Some((w.width + 400, 0)));
         sys.world_gen_tiles_ignore_water(true);
         sys.quick_water(&mut w, &mut rng(), 9, -1);
         sys.gen_settle_loop(&mut w, &mut rng());
@@ -5895,7 +5918,7 @@ mod liquid_gen_driver {
             let i = w.index(x, 30);
             w.tiles[i].liquid = if x % 2 == 0 { 3 } else { 2 };
         }
-        let mut sys = LiquidSystem::new(&w);
+        let mut sys = LiquidSystem::new_flow_fixture(&w);
         sys.set_gen_settle_context(w.height, 0, false);
         sys.gen_settle_loop(&mut w, &mut rng());
         assert_eq!(sys.num_liquid_total(), 0, "the tail clears regardless");

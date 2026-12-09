@@ -288,9 +288,14 @@ mod tests {
     use super::*;
     use crate::tile::FLAG_ACTIVE;
 
-    /// A 40×30 basin: stone floor at y=25, walls at x=0/39, open air above.
+    /// A 40×240 basin: stone floor at y=25, walls at x=0/39, open air above.
     fn basin() -> World {
-        let mut w = World::new("settle".into(), 40, 30);
+        // The world is 240 tall so the fixture content sits ABOVE the C#
+        // `Main.UnderworldLayer = maxTilesY - 200` (`Main.cs:2790`, the
+        // evaporation band of `Liquid.cs:466`): a 30-tall world puts every
+        // row below its own underworld line and the settle loop evaporates
+        // the water it is meant to level. The real gen world is 1200 tall.
+        let mut w = World::new("settle".into(), 40, 240);
         for x in 0..40 {
             for y in 25..30 {
                 let i = w.index(x, y);
@@ -308,7 +313,13 @@ mod tests {
 
     fn gv() -> GenVars {
         let mut g = GenVars::default();
-        g.shimmer_position = None;
+        // The Shimmer pass runs before Settle Liquids in the real chain and
+        // publishes `GenVars.shimmerPosition` (`pipeline.rs:3258`,
+        // `WorldGen.cs:15241`). `None` is the C# `Vector2D.Zero` reset
+        // (`:7039`), which makes the `QuickWater` head arm (`Liquid.cs:108`,
+        // c0581 B2) clear the zeroed top-left quarter-disc — the whole 40×240
+        // fixture. Park it far outside the world.
+        g.shimmer_position = Some((1000, 1000));
         g.water_line = 20;
         g.lava_line = 24;
         g
@@ -398,9 +409,10 @@ mod tests {
     /// dungeon re-type reads the ORIGIN cell's wall — the C# `tile`
     /// reference binds at `:152` and `:188` reads `tile.wall`, NOT the
     /// landing cell's (the bounds test DOES read the landing cell).
-    /// Fixture: on the 40x30 basin with `world_surface = 0` the potential
-    /// bounds are x 22..38, y 10..11 (top = clamp(10) = 10, bottom =
-    /// clamp(-180) = 10 bumped to 11). A FULL-WIDTH stone shelf at y=11
+    /// Fixture: on the 40x240 basin with `world_surface = 0` the potential
+    /// bounds are x 22..30, y 10..30 (width clamp: `right = clamp_x(38)` =
+    /// `maxTilesX-10`; height: `top = clamp_y(10)`, `bottom = clamp_y(30)`).
+    /// A FULL-WIDTH stone shelf at y=11
     /// holds the pool on row 10 (a partial shelf would let the fan's
     /// hole-scan walk the mass off the edge — the `flag7` escape); the
     /// origin (25, 9) — OUTSIDE the bounds — carries water 200 behind a
