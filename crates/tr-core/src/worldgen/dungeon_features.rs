@@ -8,13 +8,25 @@
 //! (`DungeonBounds.SetBounds`, grown per hall and room) — and each pass below
 //! is a port of its `DungeonGlobal*` counterpart.
 //!
-//! Ported so far: `DungeonGlobalSpikes` (`MakeDungeon`'s `:0.75` step).
-//! Out: the doors and platforms (they need the door/platform lists that
-//! `DungeonRoom/Hall.CalculatePlatformsAndDoors` builds), the chests
-//! (M5-CHEST-gen), the wall variants, the lights/traps/furniture/paintings/
-//! banners, and the entrance-protection terms of
-//! `DungeonData.CanGenerateFeatureAt` — the port has no entrance object, so
-//! only the world-bounds and `wall != 350` terms are kept (`DungeonData.cs:124-136`).
+//! The passes wired here are Spikes, wall variants, Lights, Traps, ground
+//! furniture, Paintings and Banners (see `dungeon::generate_dungeon`'s feature
+//! tail); the doors/platforms are driven by the crawler's room/hall records
+//! (`dungeon::place_doors`/`place_platforms`), and the chests/bookshelves live
+//! in `dungeon`/`dungeon_room_content`.
+//!
+//! [`DungeonFootprint::can_generate_at`] is the two-term part of
+//! `DungeonData.CanGenerateFeatureAt` (`DungeonData.cs:124-166`): the
+//! world-bounds (`InWorld(x, y, 5)`) and `wall != 350` terms.
+//! [`DungeonFootprint::can_generate_at_feature`] adds the `dungeonEntrance`
+//! term for callers that know their `IDungeonFeature` identity (the chest gate
+//! does). The remaining terms have no data in the port's model: the
+//! `protectedDungeonBounds` list is never populated (`DungeonData.cs:30` only
+//! initialises it), the generated-feature term only applies to per-room
+//! `DungeonFeature` objects the port's crawler never builds, and for a global
+//! feature the room term reduces to `DungeonGenerationStyleData.
+//! CanGenerateFeatureAt` (base `true`, `DungeonGenerationStyleData.cs:97-100`;
+//! only the Shimmer/LivingWood/Beehive/Temple overrides refuse, and none of
+//! them names a global chest feature).
 
 use crate::tile::{Tile, FLAG_ACTIVE, FLAG_HALF_BRICK};
 use crate::world::World;
@@ -28,6 +40,29 @@ pub const WOODEN_SPIKE: u16 = 232;
 /// `WallID.LihzahrdBrickUnsafe`-adjacent wall the feature passes refuse
 /// (`DungeonData.CanGenerateFeatureAt`, `DungeonData.cs:130`).
 pub const UNBREAKABLE_WALL: u16 = 350;
+
+/// The `IDungeonFeature` identities `DungeonData.CanGenerateFeatureAt`'s
+/// entrance term distinguishes (`DungeonEntrance.cs:39-46`,
+/// `DomeDungeonEntrance.cs:31-38`, `TowerDungeonEntrance.cs:31-38`). Only the
+/// global passes the port runs are named; every other feature falls through
+/// `Other` (no entrance refuses it).
+///
+/// The chest gate is the only caller today; the other identities are kept so
+/// the term mirrors the C# override table and a future pass can opt in without
+/// re-deriving it.
+#[expect(
+    dead_code,
+    reason = "only the basic-chest gate threads its feature identity today"
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FeatureKind {
+    BasicChests,
+    BiomeChests,
+    Bookshelves,
+    Paintings,
+    Spikes,
+    Other,
+}
 
 /// The dungeon's bounding box, as `DungeonBounds` tracks it — `Left`/`Right`/
 /// `Top`/`Bottom`. `MakeDungeon` inflates it by 25 before the lights pass
@@ -97,6 +132,38 @@ impl DungeonFootprint {
         world.tiles[world.index(x, y)].wall != UNBREAKABLE_WALL
     }
 
+    /// [`Self::can_generate_at`] plus the `dungeonEntrance` term
+    /// (`DungeonData.cs:134-137`): a cell inside the entrance rectangle is
+    /// refused when that entrance's `CanGenerateFeatureAt` says so for
+    /// `feature` (`FeatureKind`). The rectangle is the same `(left, top,
+    /// right, bottom)` stand-in the wall-variant/lights passes carry; `right`/
+    /// `bottom` are exclusive, matching `DungeonBounds.Contains`
+    /// (`DungeonBounds.cs:169-176`).
+    pub(crate) fn can_generate_at_feature(
+        &self,
+        world: &World,
+        x: i32,
+        y: i32,
+        feature: FeatureKind,
+        entrance: Option<(i32, i32, i32, i32)>,
+        entrance_type: super::dungeon::DungeonEntranceType,
+    ) -> bool {
+        if !self.can_generate_at(world, x, y) {
+            return false;
+        }
+        if let Some((left, top, right, bottom)) = entrance {
+            if x >= left
+                && x < right
+                && y >= top
+                && y < bottom
+                && !entrance_allows(entrance_type, feature)
+            {
+                return false;
+            }
+        }
+        true
+    }
+
     /// `DungeonGlobalSpikes.Spikes_CanSupportSpike` (`:230-245`).
     fn can_support_spike(&self, world: &World, x: i32, y: i32) -> bool {
         if !in_world(world, x, y, 0) {
@@ -118,6 +185,29 @@ impl DungeonFootprint {
         // tests `genVars.isCrackedBrick[type]` = all of `TileID.Sets.CrackedBricks`
         // (481/482/483), not just the current colour's cracked tile (F1).
         !CRACKED_BRICKS.contains(&t.kind)
+    }
+}
+
+/// `DungeonEntrance.CanGenerateFeatureAt` (`DungeonEntrance.cs:39-46`) and the
+/// Dome/Tower overrides (`DomeDungeonEntrance.cs:31-38`,
+/// `TowerDungeonEntrance.cs:31-38`): the buried (Legacy) entrance refuses only
+/// the biome-chest pass inside its bounds; a precalculated Dome/Tower entrance
+/// also refuses bookshelves, paintings and spikes.
+fn entrance_allows(
+    entrance_type: super::dungeon::DungeonEntranceType,
+    feature: FeatureKind,
+) -> bool {
+    if feature == FeatureKind::BiomeChests {
+        return false;
+    }
+    match entrance_type {
+        super::dungeon::DungeonEntranceType::Dome | super::dungeon::DungeonEntranceType::Tower => {
+            !matches!(
+                feature,
+                FeatureKind::Bookshelves | FeatureKind::Paintings | FeatureKind::Spikes
+            )
+        }
+        super::dungeon::DungeonEntranceType::Legacy => true,
     }
 }
 
