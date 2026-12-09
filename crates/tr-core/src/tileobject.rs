@@ -72,10 +72,10 @@
 //!   tile-based `GetTileData(Tile)` overload (:5196-5261) is ported as
 //!   [`resolve_tile_def`] — the frameX/frameY style decode, the three
 //!   `GetStyle_*` overrides (:5294-5327), the `StyleLineSkip` re-decode and the
-//!   sub-tile/alternate range walk. Consumers: `object_tiles_at` and the
-//!   kill-cascade anchor lookup keep their base-def frame math (their C#
-//!   counterparts are the `WorldGen.Check*` loops, not this overload); the
-//!   framing/liquid-death consumers wire in with their own tasks.
+//!   sub-tile/alternate range walk. Consumer: `object_tiles_at`, which
+//!   decodes the anchor cell's frames against the resolved def's own
+//!   coordinate grid (see its doc); the framing/liquid-death consumers wire
+//!   in with their own tasks.
 //!   W4-d114 ports the after-placement INVOCATION seam
 //!   ([`call_post_placement_player_hook`], `Player.cs:40144`/:45816 wiring)
 //!   and its `OriginToTopLeft` helper ([`origin_to_top_left`]) — with every
@@ -1047,252 +1047,6 @@ pub fn check_lava_death(tile: &Tile) -> bool {
         _ => crate::tiledata::TILE_LAVA_DEATH.has(tile.kind),
     }
 }
-/// `TileObjectData.GetTileData(Tile)` (`TileObjectData.cs:5196-5261`) — the
-/// frame-based resolution consumer (W4-d112, S1-F-7 wave B): decodes the
-/// stored `frameX`/`frameY` into a style/alternate pair and walks the def's
-/// sub-tiles and alternates. The `GetStyleOverride` hook (:5222-5226) wins
-/// over the whole decode when present ([`apply_style_override`], the three
-/// `GetStyle_*` bodies :5294-5327).
-///
-/// C# deviations (documented): a null `Tile` is the caller's `world.tile()`
-/// `None`; the out-of-range-type throw (:5203-5206) degrades to `None` like
-/// [`def_for_tile`] (the port never indexes past `BY_KIND`). Integer division
-/// truncates toward zero in both languages (negative frames degrade the same
-/// way). The sub-tile null-padding (`addSubTile` :2085-2091) is the port's
-/// (style, def) pair lookup — a null slot keeps the current def, 1:1.
-pub fn resolve_tile_def_legacy_b(tile: &Tile) -> Option<&'static TileObjectDef> {
-    // :5198-5201 — inactive tiles resolve nothing.
-    if !tile.active() {
-        return None;
-    }
-    // :5202-5211 — `_data[type]`, null for unregistered kinds.
-    let mut resolved = def_for_tile(tile.kind)?;
-    // :5212-5213 — the frame cell inside the coordinate grid.
-    let num = tile.frame_x as i32 / resolved.coordinate_full_width();
-    let num2 = tile.frame_y as i32 / resolved.coordinate_full_height();
-    // :5214-5218 — StyleWrapLimit 0 means 1.
-    let mut num3 = resolved.style_wrap_limit;
-    if num3 == 0 {
-        num3 = 1;
-    }
-    // :5219 — horizontal sheets lay styles out row-major, vertical column-major.
-    let num4 = if !resolved.style_horizontal {
-        num * num3 + num2
-    } else {
-        num2 * num3 + num
-    };
-    // :5220-5221 — style (sub-tile index) and alternate (range offset).
-    let mut num5 = num4 / resolved.style_multiplier;
-    let mut num6 = num4 % resolved.style_multiplier;
-    // :5222-5226 — the override hook replaces the entire decode.
-    if resolved.get_style_override != GetStyleOverride::None {
-        return apply_style_override(resolved.get_style_override, tile, resolved);
-    }
-    // :5227-5240 — StyleLineSkip re-decodes around the skipped frame lines.
-    let style_line_skip = resolved.style_line_skip;
-    if style_line_skip > 1 {
-        if resolved.style_horizontal {
-            num5 = num2 / style_line_skip * num3 + num;
-            num6 = num2 % style_line_skip;
-        } else {
-            num5 = num / style_line_skip * num3 + num2;
-            num6 = num % style_line_skip;
-        }
-    }
-    // :5241-5248 — SubTiles[num5] when present and non-null.
-    if num5 >= 0 {
-        if let Some((_, sub)) = resolved
-            .subtiles
-            .iter()
-            .find(|(sub_style, _)| *sub_style as i32 == num5)
-        {
-            resolved = sub;
-        }
-    }
-    // :5249-5259 — the FIRST alternate whose [Style, Style+RandomStyleRange]
-    // window contains num6 wins (inclusive upper bound, list order).
-    if let Some(alt) = alternate_in_style_range(resolved, num6) {
-        return Some(alt);
-    }
-    // :5260
-    Some(resolved)
-}
-
-/// The alternate-window scan of `GetTileData(Tile)` (`TileObjectData.cs:5249-
-/// 5259`): the first alternate whose `[Style, Style + RandomStyleRange]`
-/// window contains the decoded offset wins — the upper bound is INCLUSIVE
-/// and list order breaks overlapping windows.
-fn alternate_in_style_range(
-    def: &'static TileObjectDef,
-    offset: i32,
-) -> Option<&'static TileObjectDef> {
-    for alt in def.alternates {
-        if offset >= alt.style && offset <= alt.style + alt.random_style_range {
-            return Some(alt);
-        }
-    }
-    None
-}
-
-/// The three `GetStyleOverride` bodies (`TileObjectData.cs:5294-5327`), called
-/// from [`resolve_tile_def`] at :5222-5226. Each indexes `current.SubTiles`
-/// POSITIONALLY (C# list index, not style): the generated sub-tile pairs of
-/// the three override kinds are dense from 0 (`addSubTile(0)` :4973/:4984,
-/// `addSubTile(0/1/2)` :4999/:5005/:5011), so the pair slice index is the C#
-/// list index. A missing slot degrades to `None` (C# throws).
-fn apply_style_override_legacy_b(
-    tag: GetStyleOverride,
-    tile: &Tile,
-    current: &'static TileObjectDef,
-) -> Option<&'static TileObjectDef> {
-    let sub = |i: usize| current.subtiles.get(i).map(|(_, def)| *def);
-    match tag {
-        GetStyleOverride::None => Some(current),
-        // GetStyle_Detritus (:5294-5301).
-        GetStyleOverride::Detritus => {
-            if tile.frame_y >= 36 {
-                sub(0)
-            } else {
-                Some(current)
-            }
-        }
-        // GetStyle_SmallPiles (:5303-5310).
-        GetStyleOverride::SmallPiles => {
-            if tile.frame_y >= 18 {
-                sub(0)
-            } else {
-                Some(current)
-            }
-        }
-        // GetStyle_Stalactite (:5312-5327) — descending thresholds.
-        GetStyleOverride::Stalactite => {
-            if tile.frame_y >= 90 {
-                sub(2)
-            } else if tile.frame_y >= 72 {
-                sub(1)
-            } else if tile.frame_y >= 36 {
-                sub(0)
-            } else {
-                Some(current)
-            }
-        }
-    }
-}
-/// `TileObjectData.GetTileData(Tile)` (`TileObjectData.cs:5196-5261`) —
-/// the frame-based style resolution: `frameX / CoordinateFullWidth` and
-/// `frameY / CoordinateFullHeight` pick the sub-tile and alternate. The
-/// three `GetStyleOverride` resolvers (`:5294-5327`) short-circuit it.
-/// Returns the resolved def (the base def when no sub-tile/alternate
-/// matches), or `None` for an unregistered / inactive tile.
-pub fn get_tile_data_for_tile_legacy_b(tile: &Tile) -> Option<&'static TileObjectDef> {
-    if !tile.active() {
-        return None;
-    }
-    let def = def_for_tile(tile.kind)?;
-    let num = i32::from(tile.frame_x) / def.coordinate_full_width().max(1);
-    let num2 = i32::from(tile.frame_y) / def.coordinate_full_height().max(1);
-    // :5222-5226 — the style override wins before the arithmetic.
-    match def.get_style_override {
-        GetStyleOverride::Detritus => {
-            // :5294-5301 — frameY >= 36 -> SubTiles[0].
-            if tile.frame_y >= 36 {
-                return def.subtiles.first().map(|(_, d)| *d).or(Some(def));
-            }
-            return Some(def);
-        }
-        GetStyleOverride::SmallPiles => {
-            // :5303-5310 — frameY >= 18 -> SubTiles[0].
-            if tile.frame_y >= 18 {
-                return def.subtiles.first().map(|(_, d)| *d).or(Some(def));
-            }
-            return Some(def);
-        }
-        GetStyleOverride::Stalactite => {
-            // :5312-5327 — frameY >= 90/72/36 -> SubTiles[2/1/0].
-            let idx = if tile.frame_y >= 90 {
-                2
-            } else if tile.frame_y >= 72 {
-                1
-            } else if tile.frame_y >= 36 {
-                0
-            } else {
-                return Some(def);
-            };
-            return def.subtiles.get(idx).map(|(_, d)| *d).or(Some(def));
-        }
-        GetStyleOverride::None => {}
-    }
-    let mut wrap = def.style_wrap_limit;
-    if wrap == 0 {
-        wrap = 1;
-    }
-    let num4 = if !def.style_horizontal {
-        num * wrap + num2
-    } else {
-        num2 * wrap + num
-    };
-    let mut num5 = num4 / def.style_multiplier.max(1);
-    let mut num6 = num4 % def.style_multiplier.max(1);
-    let skip = def.style_line_skip;
-    if skip > 1 {
-        if def.style_horizontal {
-            num5 = num2 / skip * wrap + num;
-            num6 = num2 % skip;
-        } else {
-            num5 = num / skip * wrap + num2;
-            num6 = num % skip;
-        }
-    }
-    // :5241-5248 — the sub-tile pick.
-    let mut resolved = def;
-    if num5 >= 0 {
-        if let Some((_, sub)) = def.subtiles.iter().find(|(s, _)| *s as i32 == num5) {
-            resolved = sub;
-        }
-    }
-    // :5249-5259 — the alternate whose style band covers num6.
-    for alt in resolved.alternates {
-        if num6 >= alt.style && num6 <= alt.style + alt.random_style_range {
-            return Some(alt);
-        }
-    }
-    Some(resolved)
-}
-
-/// `TileObjectData.CheckWaterDeath(Tile)` (`TileObjectData.cs:5083-5095`):
-/// the resolved def's `WaterDeath` flag, or the global `Main.tileWaterDeath`
-/// table when the def is absent / uses the global liquid checks. An
-/// inactive tile answers false (:5085-5088).
-pub fn check_water_death_legacy_b(tile: &Tile) -> bool {
-    check_liquid_death(tile, false)
-}
-
-/// `TileObjectData.CheckLavaDeath(Tile)` (`TileObjectData.cs:5107-5119`).
-pub fn check_lava_death_legacy_b(tile: &Tile) -> bool {
-    check_liquid_death(tile, true)
-}
-
-fn check_liquid_death(tile: &Tile, lava: bool) -> bool {
-    if !tile.active() {
-        return false;
-    }
-    match get_tile_data_for_tile(tile) {
-        Some(def) if !def.uses_global_liquid_checks => {
-            if lava {
-                def.lava_death
-            } else {
-                def.water_death
-            }
-        }
-        _ => {
-            if lava {
-                crate::tiledata::TILE_LAVA_DEATH.has(tile.kind)
-            } else {
-                TILE_WATER_DEATH.contains(&tile.kind)
-            }
-        }
-    }
-}
 
 /// `TileObjectData.CalculatePlacementStyle` (`TileObjectData.cs:1990-1998`).
 /// The `alternate` parameter is part of the C# signature but its body never
@@ -1413,166 +1167,10 @@ pub fn check_liquid_placement(kind: u16, style: i32, tile: &Tile) -> bool {
     }
 }
 
-/// `TileObjectData.GetTileData(Tile)` (`TileObjectData.cs:5196-5261`) — the
-/// frame-based resolution: decode the stored `frameX`/`frameY` into a
-/// style/alternate pair and walk the def's sub-tiles and alternates. The
-/// `GetStyleOverride` hook (:5222-5226) wins over the whole decode when
-/// present (the three `GetStyle_*` bodies :5294-5327). Read by the liquid
-/// death checks below (`CheckWaterDeath`/`CheckLavaDeath`'s Tile overloads).
-///
-/// C# deviations (documented): a null `Tile` is the caller's `world.tile()`
-/// `None`; the out-of-range-type throw (:5203-5206) degrades to `None` like
-/// [`def_for_tile`]. Integer division truncates toward zero in both languages.
-/// The sub-tile null-padding (`addSubTile` :2085-2091) is the port's
-/// (style, def) pair lookup — a null slot keeps the current def, 1:1.
-pub fn resolve_tile_def_legacy_d(tile: &Tile) -> Option<&'static TileObjectDef> {
-    // :5198-5201 — inactive tiles resolve nothing.
-    if !tile.active() {
-        return None;
-    }
-    // :5202-5211 — `_data[type]`, null for unregistered kinds.
-    let mut resolved = def_for_tile(tile.kind)?;
-    // :5212-5213 — the frame cell inside the coordinate grid.
-    let num = tile.frame_x as i32 / resolved.coordinate_full_width();
-    let num2 = tile.frame_y as i32 / resolved.coordinate_full_height();
-    // :5214-5218 — StyleWrapLimit 0 means 1.
-    let mut num3 = resolved.style_wrap_limit;
-    if num3 == 0 {
-        num3 = 1;
-    }
-    // :5219 — horizontal sheets lay styles out row-major, vertical column-major.
-    let num4 = if !resolved.style_horizontal {
-        num * num3 + num2
-    } else {
-        num2 * num3 + num
-    };
-    // :5220-5221 — style (sub-tile index) and alternate (range offset).
-    let mut num5 = num4 / resolved.style_multiplier;
-    let mut num6 = num4 % resolved.style_multiplier;
-    // :5222-5226 — the override hook replaces the entire decode.
-    if resolved.get_style_override != GetStyleOverride::None {
-        return apply_style_override(resolved.get_style_override, tile, resolved);
-    }
-    // :5227-5240 — StyleLineSkip re-decodes around the skipped frame lines.
-    let style_line_skip = resolved.style_line_skip;
-    if style_line_skip > 1 {
-        if resolved.style_horizontal {
-            num5 = num2 / style_line_skip * num3 + num;
-            num6 = num2 % style_line_skip;
-        } else {
-            num5 = num / style_line_skip * num3 + num2;
-            num6 = num % style_line_skip;
-        }
-    }
-    // :5241-5248 — SubTiles[num5] when present and non-null.
-    if num5 >= 0 {
-        if let Some((_, sub)) = resolved
-            .subtiles
-            .iter()
-            .find(|(sub_style, _)| *sub_style as i32 == num5)
-        {
-            resolved = sub;
-        }
-    }
-    // :5249-5259 — the FIRST alternate whose [Style, Style+RandomStyleRange]
-    // window contains num6 wins (inclusive upper bound, list order).
-    for alt in resolved.alternates {
-        if num6 >= alt.style && num6 <= alt.style + alt.random_style_range {
-            return Some(alt);
-        }
-    }
-    // :5260
-    Some(resolved)
-}
-
-/// The three `GetStyleOverride` bodies (`TileObjectData.cs:5294-5327`), called
-/// from [`resolve_tile_def`] at :5222-5226. Each indexes `current.SubTiles`
-/// POSITIONALLY (C# list index, not style): the generated sub-tile pairs of
-/// the three override kinds are dense from 0, so the pair slice index is the
-/// C# list index. A missing slot degrades to `None` (C# throws).
-fn apply_style_override_legacy_d(
-    tag: GetStyleOverride,
-    tile: &Tile,
-    current: &'static TileObjectDef,
-) -> Option<&'static TileObjectDef> {
-    let sub = |i: usize| current.subtiles.get(i).map(|(_, def)| *def);
-    match tag {
-        GetStyleOverride::None => Some(current),
-        // GetStyle_Detritus (:5294-5301).
-        GetStyleOverride::Detritus => {
-            if tile.frame_y >= 36 {
-                sub(0)
-            } else {
-                Some(current)
-            }
-        }
-        // GetStyle_SmallPiles (:5303-5310).
-        GetStyleOverride::SmallPiles => {
-            if tile.frame_y >= 18 {
-                sub(0)
-            } else {
-                Some(current)
-            }
-        }
-        // GetStyle_Stalactite (:5312-5327) — descending thresholds.
-        GetStyleOverride::Stalactite => {
-            if tile.frame_y >= 90 {
-                sub(2)
-            } else if tile.frame_y >= 72 {
-                sub(1)
-            } else if tile.frame_y >= 36 {
-                sub(0)
-            } else {
-                Some(current)
-            }
-        }
-    }
-}
-
-/// `TileObjectData.CheckWaterDeath(Tile)` (`TileObjectData.cs:5083-5095`):
-/// an inactive tile never dies; a registered def answers through its own
-/// `WaterDeath` unless `UsesGlobalLiquidChecks` routes it to the global
-/// `Main.tileWaterDeath` table; an unregistered kind reads the global table.
-/// Read by `WorldGen.WaterCheck` (`WorldGen.cs:80444`) and `Liquid.AddWater`
-/// (`Liquid.cs:1195`).
-pub fn check_water_death_legacy_d(tile: &Tile) -> bool {
-    if !tile.active() {
-        return false;
-    }
-    match resolve_tile_def(tile) {
-        Some(td) if !td.uses_global_liquid_checks => td.water_death,
-        _ => TILE_WATER_DEATH.contains(&tile.kind),
-    }
-}
-
-/// `TileObjectData.CheckLavaDeath(Tile)` (`TileObjectData.cs:5107-5119`) —
-/// the lava twin of [`check_water_death`], reading `LavaDeath` /
-/// `Main.tileLavaDeath` (the generated [`crate::tiledata::TILE_LAVA_DEATH`]).
-/// Read by `WorldGen.WaterCheck` (`WorldGen.cs:80439`) and `Liquid.AddWater`
-/// (`Liquid.cs:1190`).
-pub fn check_lava_death_legacy_d(tile: &Tile) -> bool {
-    if !tile.active() {
-        return false;
-    }
-    match resolve_tile_def(tile) {
-        Some(td) if !td.uses_global_liquid_checks => td.lava_death,
-        _ => crate::tiledata::TILE_LAVA_DEATH.has(tile.kind),
-    }
-}
-
 /// Membership in [`TILE_CUT`] — read by the placement cut rule
 /// (`Player.cs:41303`) and the door sweep (`WorldGen.cs:37704-37717`).
 pub fn tile_cut(kind: u16) -> bool {
     TILE_CUT.contains(&kind)
-}
-
-/// `TileObjectData.GetTileData(Tile)` (`TileObjectData.cs:5196-5261`) — the
-/// frame-based def resolution. KEEP-ONE at the batch-B merge: the existing
-/// [`resolve_tile_def`] is the same C# window (the f25/core port); d106's
-/// duplicate copy dropped (matrix-88 §3.3, research-312 §1.3). The
-/// `CheckLavaDeath`/`CheckWaterDeath` consumers read `resolve_tile_def`.
-pub fn get_tile_data_for_tile_legacy_d(tile: &Tile) -> Option<&'static TileObjectDef> {
-    resolve_tile_def(tile)
 }
 
 /// `Player.PlaceThing_IsReplaceableBlock` (`Player.cs:39753-39760`): a
@@ -2516,13 +2114,10 @@ pub fn place_with_def_collect(
                         world.mark_chunk(num6 + k, num7 + l);
                     }
                 }
-                // :108
-                num9 += tile_data
-                    .coordinate_heights
-                    .get(l as usize)
-                    .copied()
-                    .unwrap_or(0)
-                    + tile_data.coordinate_padding;
+                // :108 — C# indexes `CoordinateHeights[l]` directly and
+                // throws when `Height` exceeds the array; the port panics the
+                // same way instead of silently framing the row at height 0.
+                num9 += tile_data.coordinate_heights[l as usize] + tile_data.coordinate_padding;
             }
         }
         world.revision = world.revision.wrapping_add(1);
@@ -2622,18 +2217,25 @@ impl ObjectTiles {
     }
 }
 
-/// Anchor lookup for the kill cascade: resolves the object instance a cell
-/// belongs to. The origin is reconstructed from the anchor cell's frames —
-/// the same derivation the `WorldGen.Check*` routines perform
-/// (`WorldGen.cs:57929-57937` chest, `:86439-86442` closed door,
-/// `:86346-86371` open door, `:43343-43361` chair, `:46981-46988` bench,
-/// `:49200-49211` table) — generalized through the registry: for every def
-/// `coordinate_full_width()/18 % width == 0` and
-/// `coordinate_full_height()/18 % height == 0`, so
-/// `dx = frameX/18 % width`, `dy = frameY/18 % height` reproduce each C# loop
-/// for the wooden slice. The size comes from `GetTileData(Tile)` so style
-/// sub-tiles answer their own `Width`/`Height` (`B2-7`: pile 185 style 0 is
-/// 2x1, table 14 style 25 is 3x1, while the base defs are 1x1 / 3x2).
+/// Anchor lookup: resolves the object instance a cell belongs to. The origin
+/// is reconstructed from the anchor cell's frames — the derivation the C#
+/// `WorldGen.Check*` routines perform (`WorldGen.cs:57929-57937` chest,
+/// `:86439-86442` closed door, `:86346-86371` open door, `:43343-43361` chair,
+/// `:46981-46988` bench, `:49200-49211` table) — generalized through the
+/// registry. A cell's frame is decoded against the RESOLVED def's own
+/// coordinate grid (`tileobject::place` wrote it): the column is the
+/// `coordinate_width + coordinate_padding` stride inside one style block
+/// (`frameX % CoordinateFullWidth`), the row the walk of
+/// `CoordinateHeights[row] + CoordinatePadding` inside one style block
+/// (`frameY % CoordinateFullHeight`). That reproduces the C# hard-coded
+/// `/18` loops on the 18 px sheet grid (every live caller — the chest hook
+/// kinds 21/88/467 and the TE kinds 378/395/423/470/471/475/520/597/698 — is
+/// on it) and also answers the off-grid registry defs (567's 26+2 column /
+/// 18+2 row strides). Kind 171 is the exception: `PlaceXmasTree_Direct`
+/// writes literal column/row indices, not coordinate-grid frames. The size
+/// comes from `GetTileData(Tile)` so style sub-tiles answer their own
+/// `Width`/`Height` (`B2-7`: pile 185 style 0 is 2x1, table 14 style 25 is
+/// 3x1, while the base defs are 1x1 / 3x2).
 pub fn object_tiles_at(world: &World, x: i32, y: i32) -> Option<ObjectTiles> {
     let t = world.tile(x, y)?;
     if !t.active() {
@@ -2643,15 +2245,54 @@ pub fn object_tiles_at(world: &World, x: i32, y: i32) -> Option<ObjectTiles> {
     // `TileObjectData.GetTileData(Tile)` (`:5196-5261`): the frame-decoded
     // style/sub-tile def carries the bounds the C# per-type loops use.
     let resolved = get_tile_data_for_tile(t)?;
-    // The C# per-type loops read `frameX / 18` and `frameY / 18` with plain
-    // truncating integer division (positive frames in practice); a corrupt
-    // frame degrades exactly like the C# arithmetic does. The modulo uses the
-    // RESOLVED def's size: a style-specific sub-tile may be wider/taller than
-    // the base (`D_185_S0` 2x1, `D_14_S25` 3x1). For the open door the C#
-    // box start is `num4` (`:86388-86392`), i.e. the mirrored hinge column
-    // this modulo already yields (frameX%72 0/18/36/54 -> 0/1/0/1 dx).
-    let dx = (t.frame_x as i32 / 18) % resolved.width;
-    let dy = (t.frame_y as i32 / 18) % resolved.height;
+    // `WorldGen.PlaceXmasTree_Direct` (`:39542-39551`) is the only writer of
+    // 171 frames and it does not use the coordinate grid: `frameX` is the
+    // literal column (the top-left cell is the 10 special case) and `frameY`
+    // the literal row.
+    if resolved.kind == 171 {
+        let dx = if t.frame_x == 10 {
+            0
+        } else {
+            i32::from(t.frame_x)
+        };
+        return Some(ObjectTiles {
+            def,
+            origin: Point16::new(x - dx, y - i32::from(t.frame_y)),
+            width: resolved.width,
+            height: resolved.height,
+        });
+    }
+    // Column: `frameX = styleColumn*CFW + column*stride`, so the remainder
+    // inside one style block is `column*stride`. Truncating division matches
+    // the C# integer arithmetic (positive frames in practice). The resolved
+    // def's own strides also cover defs off the 18 px grid (`D_567`).
+    let full_width = resolved.coordinate_full_width();
+    let stride = resolved.coordinate_width + resolved.coordinate_padding;
+    let dx = if full_width > 0 && stride > 0 {
+        (i32::from(t.frame_x) % full_width) / stride
+    } else {
+        0
+    };
+    // Row: `frameY = styleRow*CFH + Σ(heights[row] + padding)`; walk the
+    // same sum over the remainder inside one style block. A remainder past
+    // the last real row (only a `CoordinatePaddingFix.Y` block or a corrupt
+    // frame can produce it) clamps to the last row, like the old modulo.
+    let full_height = resolved.coordinate_full_height();
+    let remainder = if full_height > 0 {
+        i32::from(t.frame_y) % full_height
+    } else {
+        0
+    };
+    let mut dy = 0;
+    let mut top = 0;
+    for h in resolved.coordinate_heights {
+        top += *h + resolved.coordinate_padding;
+        if remainder < top {
+            break;
+        }
+        dy += 1;
+    }
+    let dy = dy.min((resolved.height - 1).max(0));
     Some(ObjectTiles {
         def,
         origin: Point16::new(x - dx, y - dy),

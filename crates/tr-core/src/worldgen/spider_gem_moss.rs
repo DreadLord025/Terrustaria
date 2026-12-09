@@ -169,6 +169,14 @@ const TILE_LARGE_PILES: u16 = 187;
 const TILE_EXPOSED_GEMS: u16 = 178;
 /// `TileID.LavaMoss` (`TileID.cs:1391`).
 const TILE_LAVA_MOSS: u16 = 381;
+/// `WorldGen.PlaceTile`'s positive-liquid refusal set (`WorldGen.cs:59454,59468`) —
+/// a cell with `liquid > 0` refuses these types. Of these only 51 (cobweb) is
+/// ever written through [`place_framed`]; the rest are listed for fidelity. The
+/// C#'s `checkingLiquid()` half of the gate is not modelled: the port has no
+/// pending-liquid bit and worldgen never sets one.
+const LIQUID_REFUSED_TILES: [u16; 17] = [
+    3, 20, 24, 27, 32, 51, 69, 72, 201, 352, 529, 624, 700, 637, 656, 701, 697,
+];
 /// `TileID.GreenMoss`..`PurpleMoss` (`TileID.cs:987-995`).
 const MOSS_TILES: [u16; 5] = [179, 180, 181, 182, 183];
 /// The neon moss list `WorldGen.randMoss` draws from (`WorldGen.cs:9766`):
@@ -1017,8 +1025,14 @@ pub(crate) fn place_pot(world: &mut World, rng: &mut Rng, x: i32, y: i32, style:
             }
         }
         let below = world.tile(i, y + 1);
+        // `:54090` — the C# reads `nactive()` (active AND NOT the
+        // actuated-inactive bit) on the seat row, not the bare active bit.
         if below.is_none_or(|t| {
-            !t.active() || t.half_brick() || t.slope() != 0 || !TILE_SOLID.has(t.kind)
+            !t.active()
+                || (t.flags & crate::tile::FLAG_INACTIVE) != 0
+                || t.half_brick()
+                || t.slope() != 0
+                || !TILE_SOLID.has(t.kind)
         }) {
             ok = false;
         }
@@ -1104,6 +1118,16 @@ pub(crate) fn place_small_pile(
 /// the port's single-tile idiom with the object style in `frame_x`.
 fn place_framed(world: &mut World, x: i32, y: i32, kind: u16, frame_x: i32) -> bool {
     if !in_world(world, x, y, 1) {
+        return false;
+    }
+    // `:59454-59471` — the C# `PlaceTile` liquid gate: a wet cell refuses the
+    // type outright. On the `ILied` webs arm the liquid is kept (converted to
+    // honey, `:20024-20027`) instead of cleared, so the cobweb write at
+    // `:20056` is refused; the port used to place it anyway.
+    if world
+        .tile(x, y)
+        .is_some_and(|t| t.liquid > 0 && LIQUID_REFUSED_TILES.contains(&kind))
+    {
         return false;
     }
     if world.tile(x, y).is_some_and(|t| t.active()) {

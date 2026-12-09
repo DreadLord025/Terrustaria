@@ -626,7 +626,9 @@ pub fn read_player_name(path: &Path) -> Option<String> {
     if version >= 135 {
         r.skip(20)?; // FileMetadata
     }
-    r.cs_string()
+    // `BinaryReader.ReadString` (`:55137`) decodes invalid UTF-8 with U+FFFD
+    // instead of failing, so a later-version card still shows its name (B9).
+    r.cs_string_lossy()
 }
 
 /// `Player.LoadPlayer` (`Player.cs:55058`): decrypt, then walk the version +
@@ -848,7 +850,9 @@ fn looks_like_legacy_player(plain: &[u8]) -> bool {
     if !(1..135).contains(&version) {
         return false;
     }
-    let Some(name) = r.cs_string() else {
+    // `BinaryReader.ReadString` lossily decodes invalid UTF-8 (B9); the
+    // legacy head is still a valid vanilla shape in that case.
+    let Some(name) = r.cs_string_lossy() else {
         return false;
     };
     if name.is_empty() || name.chars().count() > 20 || name.chars().any(|c| c.is_control()) {
@@ -973,7 +977,9 @@ fn read_player_fields(
     // the header fields land on it too; defaults for the sections a shallower
     // port-only depth (or an older release gate) never reaches.
     let mut tail = PlayerTail::default();
-    let name = r.cs_string().ok_or(PlayerFileError::Truncated("name"))?;
+    // `Deserialize:55137`: `BinaryReader.ReadString` replaces invalid UTF-8
+    // with U+FFFD and keeps the walk aligned instead of rejecting the file (B9).
+    let name = r.cs_string_lossy().ok_or(PlayerFileError::Truncated("name"))?;
     // `Deserialize:55139-55149`: difficulty is a byte at release >= 17, a
     // bool (true -> 2) at 10..16, and absent below 10 (D3-5).
     let difficulty = if version >= 17 {
@@ -1333,7 +1339,7 @@ fn read_player_fields(
         }
         let sp_y = r.i32().ok_or(PlayerFileError::Truncated("spawnY"))?;
         let sp_i = r.i32().ok_or(PlayerFileError::Truncated("spawnI"))?;
-        let sp_n = r.cs_string().ok_or(PlayerFileError::Truncated("spawnN"))?;
+        let sp_n = r.cs_string_lossy().ok_or(PlayerFileError::Truncated("spawnN"))?;
         tail.spawn_points.push((sp_x, sp_y, sp_i, sp_n));
     }
     if version >= 16 {
@@ -1442,7 +1448,7 @@ fn read_player_fields(
         }
         let n = r.i32().ok_or(PlayerFileError::Truncated("sacrCount"))?;
         for _ in 0..n {
-            let key = r.cs_string().ok_or(PlayerFileError::Truncated("sacrKey"))?;
+            let key = r.cs_string_lossy().ok_or(PlayerFileError::Truncated("sacrKey"))?;
             let val = r.i32().ok_or(PlayerFileError::Truncated("sacrVal"))?;
             tail.research.push((key, val));
         }
@@ -1583,7 +1589,7 @@ fn read_player_fields(
         // keeps first occurrences only.
         let n = r.i32().ok_or(PlayerFileError::Truncated("dialogueCount"))?;
         for _ in 0..n {
-            let key = r.cs_string().ok_or(PlayerFileError::Truncated("dialogue"))?;
+            let key = r.cs_string_lossy().ok_or(PlayerFileError::Truncated("dialogue"))?;
             if !tail.dialogues.contains(&key) {
                 tail.dialogues.push(key);
             }
@@ -1846,7 +1852,7 @@ fn read_legacy_port_subset(
     revision: u32,
     is_favorite: bool,
 ) -> Result<PlayerFile, PlayerFileError> {
-    let name = r.cs_string().ok_or(PlayerFileError::Truncated("name"))?;
+    let name = r.cs_string_lossy().ok_or(PlayerFileError::Truncated("name"))?;
     let difficulty = r.u8().ok_or(PlayerFileError::Truncated("difficulty"))?;
     // W4-f44 ph3: the subset's playtime/hairDye ride (it has no team byte).
     let play_time_ticks = r.u64().ok_or(PlayerFileError::Truncated("playtime"))? as i64;
@@ -2731,7 +2737,7 @@ fn rename_plaintext_name(plain: &[u8], new_name: &str) -> Option<Vec<u8>> {
     let mut r = Reader::new(plain);
     r.skip(4 + 20)?;
     let name_start = r.pos();
-    r.cs_string()?;
+    r.cs_string_lossy()?;
     let name_end = r.pos();
     let mut w = Writer::new();
     w.bytes(&plain[..name_start]);

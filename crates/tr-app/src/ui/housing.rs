@@ -123,6 +123,12 @@ pub fn heads_for(npcs: &[Npc]) -> Vec<(usize, usize)> {
     let mut drawn: Vec<(usize, usize)> = Vec::new();
     let mut seen_kinds: Vec<NpcKind> = Vec::new();
     for (i, npc) in npcs.iter().enumerate() {
+        // `Main.npc[j].active` (`:42010`): the port's liveness is `hp > 0`.
+        // The death retain sweeps a corpse at the sim tail, but this keeps the
+        // scan faithful and guards the dying tick before that sweep.
+        if npc.hp <= 0 {
+            continue;
+        }
         if seen_kinds.contains(&npc.kind) {
             continue;
         }
@@ -255,9 +261,10 @@ impl MouseNpc {
 pub fn carried_head(mouse: MouseNpc, npcs: &[Npc]) -> (MouseNpc, Option<usize>) {
     let mut mouse = mouse;
     if mouse.index >= 0 {
+        // `:45208`: `!nPC.active || nPC.type != mouseNPCType` downgrades.
         let live = npcs
             .get(mouse.index as usize)
-            .is_some_and(|n| n.kind.net_id() == mouse.ty);
+            .is_some_and(|n| n.hp > 0 && n.kind.net_id() == mouse.ty);
         if !live {
             // `:45208-45211`: `SetMouseNPC_ToHousingQuery()`.
             mouse = MouseNpc::QUERY;

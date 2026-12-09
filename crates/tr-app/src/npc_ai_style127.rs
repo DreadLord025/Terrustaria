@@ -335,7 +335,7 @@ pub fn style127_step(npc: &mut Npc, npc_type: i32, env: &mut Style127Env<'_>) ->
         }
         if npc.ai[0] == 1.0 {
             let p = target_of(npc, env.players);
-            let pc = Vec2::new(p.x + (p.width / 2) as f32, p.y + (p.height / 2) as f32);
+            let pc = Vec2::new(p.x + p.width as f32 / 2.0, p.y + p.height as f32 / 2.0);
             if distance(center, pc) < 100.0 {
                 npc.ai[0] = 2.0;
                 npc.ai[1] = 0.0;

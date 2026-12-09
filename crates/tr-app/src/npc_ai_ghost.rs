@@ -16,9 +16,9 @@
 //!
 //! `SetDefaults` (`NPC.cs:12991-13006`): noGravity + noTileCollide, 24x44,
 //! aiStyle 22, dmg 15, def 4, 50 HP, kb 0.5, NPCHit1/NPCDeath6, alpha 100,
-//! value 90. The body integrates WITHOUT tile collision (the
-//! `integrate_no_tile_collide` shape); the collideX/Y bounces
-//! (`:25111-25134`) are dead under noTileCollide (the flags never set).
+//! value 90. The body integrates WITHOUT tile collision, through the shared
+//! `Npc::integrate_no_tile_collide` (`NPC.cs:90495-90502`); the collideX/Y
+//! bounces (`:25111-25134`) are dead under noTileCollide (the flags never set).
 //!
 //! RNG: the flee drift's `Main.rand.Next(-1, 2) * 1.5f` when `velocity.X ==
 //! 0f` (`:24716-24720`) — the caller's `UpdateNPCs` stream, exactly once per
@@ -33,7 +33,7 @@
 
 use crate::npc::{Npc, NpcKind};
 use crate::player::Player;
-use tr_core::{UnifiedRandom, World, TILE_PX};
+use tr_core::{UnifiedRandom, World};
 
 /// `NPC.TargetClosest()` through the shared selection (the drippler twin).
 fn target_closest(npc: &mut Npc, world: &World, player: &Player) {
@@ -251,15 +251,13 @@ pub fn ghost_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut Unified
             npc.vy = max_y;
         }
     }
-    // The noTileCollide integration (`NPC.cs:92605-92607` — the Ghost flies
-    // through tiles; the collideX/Y bounces are dead under noTileCollide).
-    npc.old_vx = npc.vx;
-    npc.old_vy = npc.vy;
-    npc.collide_x = false;
-    npc.collide_y = false;
-    npc.x += npc.vx;
-    npc.y += npc.vy;
-    let _ = TILE_PX;
+    // `NPC.cs:90495-90502` — the noTileCollide arm: `oldPosition = position`,
+    // `oldDirection = direction`, `position += velocity`, then the
+    // `WetCollision` → `TryRemovingWaterPerishableEffects(false)` strip.
+    // This arm does NOT write `oldVelocity` (that latch lives only in
+    // `UpdateCollision`, `:92538`); the collideX/Y bounces are dead here
+    // (the flags are never set without `UpdateCollision`).
+    npc.integrate_no_tile_collide(world);
 }
 
 #[cfg(test)]

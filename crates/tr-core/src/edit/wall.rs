@@ -488,9 +488,20 @@ pub enum WallBreak {
 /// wall and reports [`WallBreak::Failed`] — the app plays the cue on both
 /// arms (`Player.PickWall` `Player.cs:45949`/`:45957` calls this on every
 /// hammer tick, success or sub-100).
+///
+/// W5 F1 — the `FramesOnKillWall` tail (`:60404-60407`) draws the ONE
+/// `Main.rand` stream the `SquareWallFrame` rolls already used, so this
+/// wrapper snapshots `world.frame_rng` (the port's `genRand` stand-in)
+/// AFTER the re-frame and writes it back: the live stream advances by the
+/// tail's draws instead of a seed-fresh `legacy_gen_rng` replaying it.
 pub fn kill_wall(world: &mut World, x: i32, y: i32, fail: bool) -> Option<WallBreak> {
-    let mut rng = super::kill::legacy_gen_rng(world);
-    kill_wall_with_drops(world, x, y, fail, &mut rng).map(|(outcome, _)| outcome)
+    kill_wall_apply(world, x, y, fail, |world| {
+        let mut rng = world.frame_rng.clone();
+        let record = super::kill::square_tile_frame_record(world, x, y, &mut rng);
+        world.frame_rng = rng;
+        record
+    })
+    .map(|(outcome, _)| outcome)
 }
 
 /// [`kill_wall`] with the post-break drop record (ED-06/ED-07): the torches
@@ -498,12 +509,32 @@ pub fn kill_wall(world: &mut World, x: i32, y: i32, fail: bool) -> Option<WallBr
 /// cell's tile is in `TileID.Sets.FramesOnKillWall`, the `TileFrame` re-check
 /// `WorldGen.cs:60404-60407` runs (signs/item frames die and drop). The app
 /// feeds the record through `break_drop_events`.
+///
+/// `rng` is the caller's live `genRand` stream (the W4-g83 threading): the
+/// app passes its `UpdatePlayers` stream (`world_sim::editing::break_wall`).
+/// The [`kill_wall`] wrapper above continues `world.frame_rng` instead.
 pub fn kill_wall_with_drops(
     world: &mut World,
     x: i32,
     y: i32,
     fail: bool,
     rng: &mut crate::unified_random::UnifiedRandom,
+) -> Option<(WallBreak, TileKill)> {
+    kill_wall_apply(world, x, y, fail, |world| {
+        super::kill::square_tile_frame_record(world, x, y, rng)
+    })
+}
+
+/// Shared body of [`kill_wall`] and [`kill_wall_with_drops`]: the guards, the
+/// fail arm's `SquareWallFrame`, the success clear + re-frame, then the
+/// `FramesOnKillWall` tail. `tail` receives the world so each entry picks the
+/// stream the C# draws the tail from (one `Main.rand` per context).
+fn kill_wall_apply(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    fail: bool,
+    mut tail: impl FnMut(&mut World) -> TileKill,
 ) -> Option<(WallBreak, TileKill)> {
     let t = *world.tile(x, y)?;
     if t.wall == 0 || t.wall == WALL_UNBREAKABLE {
@@ -535,10 +566,14 @@ pub fn kill_wall_with_drops(
             frame_y: tk.frame_y,
         });
     }
-    // `:60404-60407` — `if (TileID.Sets.FramesOnKillWall[tile.type]) TileFrame(i, j);`
+    // `:60404-60407` — `if (tile.type >= 0 && tile.type < TileID.Count &&
+    // TileID.Sets.FramesOnKillWall[tile.type]) TileFrame(i, j);`. No
+    // `active()` test (W5 F2): the kind survives `active(false)` and
+    // `TileFrame` takes its own inactive branch; `TileSet::has` already
+    // bounds-checks `type < TileID.Count`.
     if let Some(cur) = world.tile(x, y).copied() {
-        if cur.active() && crate::tiledata::SET_FRAMES_ON_KILL_WALL.has(cur.kind) {
-            let r = super::kill::square_tile_frame_record(world, x, y, rng);
+        if crate::tiledata::SET_FRAMES_ON_KILL_WALL.has(cur.kind) {
+            let r = tail(world);
             super::kill::merge_cascade_record(&mut record, r);
         }
     }

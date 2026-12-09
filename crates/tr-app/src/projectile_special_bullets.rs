@@ -192,13 +192,16 @@ pub(crate) fn step_dust(
     // `:55660-55671` — the 242 HighVelocity fade (the 302/438/462/592
     // siblings are other modules' kinds): `num109 = (float)Math.Sqrt(
     // vx*vx + vy*vy)` (a DOUBLE sqrt cast back to float), `alpha -=
-    // (byte)((double)num109 * 0.9)` while positive, clamp 0. The byte
-    // cast truncates; speeds stay under the ±16 clamp so the product
-    // never wraps 256 (the RAY_GUNNER 438 precedent, ai001_a).
+    // (byte)((double)num109 * 0.9)` while positive, clamp 0. The C# byte
+    // cast is an unchecked `conv.u1`: truncate toward zero, then wrap
+    // modulo 256 — the `i64 as u8` pair below reproduces that (Rust's
+    // direct `as u8` would saturate). Speeds stay under the ±16 clamp so
+    // the product never wraps in practice (the RAY_GUNNER 438 precedent,
+    // ai001_a).
     if p.kind == HIGH_VELOCITY_BULLET {
         let speed = ((p.vel.x * p.vel.x + p.vel.y * p.vel.y) as f64).sqrt() as f32;
         if p.alpha > 0 {
-            p.alpha -= (speed as f64 * 0.9) as u8 as i32;
+            p.alpha -= ((speed as f64 * 0.9) as i64 as u8) as i32;
         }
         if p.alpha < 0 {
             p.alpha = 0;
@@ -330,25 +333,22 @@ fn chlorophyte_homing(
     }
     // `:56847-56865` — the held-target validity: `npc[ai[1]-1]` active
     // and `CanBeChasedBy(ignoreDontTakeDamage: true)` and
-    // `!dontTakeDamage`, inside the Manhattan 1000; else the lock drops
-    // (`ai[1] = 0f`).
+    // `!dontTakeDamage`. The C# `else` binds to that validity `if`, so the
+    // lock (`ai[1]`) drops ONLY on an invalid NPC; a valid target that is
+    // >= 1000 Manhattan away keeps the lock and simply does not steer this
+    // tick (`flag5` stays false; it steers again inside 1000).
     if p.ai[1] > 0.0 {
         let idx = (p.ai[1] - 1.0) as usize;
-        let mut held = false;
-        if let Some(n) = npcs.get(idx) {
-            if chaseable_held(n) && !n.dont_take_damage {
+        match npcs.get(idx) {
+            Some(n) if chaseable_held(n) && !n.dont_take_damage => {
                 let nc = npc_center(n);
                 if (cx - nc.x).abs() + (cy - nc.y).abs() < 1000.0 {
-                    held = true;
+                    found = true;
                     tx = nc.x;
                     ty = nc.y;
                 }
             }
-        }
-        if held {
-            found = true;
-        } else {
-            p.ai[1] = 0.0;
+            _ => p.ai[1] = 0.0,
         }
     }
     // `:56866-56869` — `if (!this.friendly) flag5 = false`: a hostile
@@ -363,12 +363,13 @@ fn chlorophyte_homing(
         let dx = tx - cx;
         let dy = ty - cy;
         // `:56876` — `num201 = num198 / (float)Math.Sqrt(dx*dx + dy*dy)`
-        // (the double sqrt; an exactly-coincident centre divides by zero
-        // in the C# too — the port keeps the unguarded division's NaN
-        // out of the state by the epsilon guard the pool's scans use,
-        // the `steer_blend` precedent).
+        // (the double sqrt). The C# divides UNGUARDED: an exactly
+        // coincident centre yields infinity, `0 * infinity` then NaN in
+        // both velocity components — the port keeps that same NaN so the
+        // later out-of-world/NaN death guard sees the identical state
+        // (no epsilon stand-in).
         let len = ((dx * dx + dy * dy) as f64).sqrt() as f32;
-        let k = speed / len.max(f32::EPSILON);
+        let k = speed / len;
         let (dx, dy) = (dx * k, dy * k);
         p.vel.x = (p.vel.x * 7.0 + dx) / 8.0;
         p.vel.y = (p.vel.y * 7.0 + dy) / 8.0;

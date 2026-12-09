@@ -34,9 +34,10 @@
 //!    the target is a live player OUTSIDE the Hallow on a non-remix
 //!    world — that case also forces the rise), the `ai[2] >= 60`
 //!    despawn EARLY RETURN, the `Opacity` fade
-//!    (`GetLerpValue(60, num4/2, ai[2], clamped)` — 1 at ai2=0, 0 at
-//!    ai2=num4/2), the 1/5-gated type-267 shimmer dust + its half-scale
-//!    clone, and `dontTakeDamage = ai[2] >= num4/2`.
+//!    (`GetLerpValue(60, num4/2, ai[2], clamped)` — 1 while
+//!    ai2 <= num4/2, falling to 0 at ai2 = 60), the 1/5-gated type-267
+//!    shimmer dust + its half-scale clone, and
+//!    `dontTakeDamage = ai[2] >= num4/2`.
 //! 2. `:44956-45014` — `Main.netMode != 1` folds true (single-player):
 //!    the one-time colour roll `ai[2]` (non-661, `Next(100)` ladder),
 //!    the one-time scale latch `ai[3]` (`Next(75,111)*0.01f`), the
@@ -215,8 +216,9 @@ pub struct Ai65Effects {
     /// `active = false` + `SendData(23)` + RETURN. The caller
     /// deactivates the slot; nothing else ran this tick.
     pub despawn: bool,
-    /// `this.Opacity` (`:44928`) — the 661 draw fade, 1 at ai2=0 → 0
-    /// at ai2=num4/2. `Npc` has no opacity field; 0.0 for non-661
+    /// `this.Opacity` (`:44928`) — the 661 draw fade: 1 while
+    /// ai2 <= num4/2, then linear to 0 at ai2 = 60 (`num3`).
+    /// `Npc` has no opacity field; 0.0 for non-661
     /// (the C# never writes it there — the stock 1 is the draw-side
     /// default; the wiring reads this only for 661).
     pub opacity: f32,

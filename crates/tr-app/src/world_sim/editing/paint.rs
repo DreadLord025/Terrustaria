@@ -151,8 +151,9 @@ impl PaintSlot {
 
 /// `WorldGen.paintColor`'s dust carrier (`WorldGen.cs:43921-44033`): the byte
 /// table's colour at the C# `Color`'s alpha — white 255 by default, the
-/// negative-paint 30 arm alone writes `A = 150` (`:44031`).
-fn paint_dust_color(color: u8) -> Color {
+/// negative-paint 30 arm alone writes `A = 150` (`:44031`). Shared with
+/// `auto_paint`'s `paintEffect` so both editing paint effects keep that arm.
+pub(super) fn paint_dust_color(color: u8) -> Color {
     let [r, g, b] = tr_core::tile_light::paint_color_bytes(color);
     Color::new(r, g, b, if color == 30 { 150 } else { 255 })
 }
