@@ -21,10 +21,12 @@ pub fn place_tile(world: &mut World, x: i32, y: i32, kind: u16) -> bool {
 /// [`place_tile`] with the entity half of `Collision.EmptyTile` threaded in
 /// (`Collision.cs:1359-1381`): `entity_free` is false when a live, non-dead,
 /// non-ghost player rectangle or any active NPC rectangle intersects the
-/// target cell. The core [`World`] carries no live entity list, so the app's
-/// direct projectile callers (the Ice Rod block, the rope coil) compute it and
-/// pass it (`projectile.rs`); every other caller places in an entity-free
-/// context and uses [`place_tile`].
+/// target cell. The core [`World`] carries no live entity list, so an
+/// entity-aware caller must compute it. The gate is prepared here, but the
+/// app's direct projectile callers (the Ice Rod block, the rope coil) live in
+/// `projectile.rs` — another wave's locked file — and still use the
+/// [`place_tile`] wrapper, so the veto is not yet exercised in production
+/// (a follow-up cross-file unit must pass the computed flag).
 pub fn place_tile_with_entities(
     world: &mut World,
     x: i32,
