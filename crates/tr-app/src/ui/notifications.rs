@@ -241,6 +241,9 @@ pub fn draw(
             // opacity`, `DrawBorderString` at `vector - (10, 0)`, scale
             // `num * 0.9`, anchor `(1, 0.4)` — the origin is the unscaled
             // measure times the anchor (the `draw_anchored_text` convention).
+            // `DrawBorderString` -> `DrawColorCodedStringWithShadow` draws the
+            // four ±1.5 px `ChatManager.ShadowDirections` passes (`Utils.cs:
+            // 2510-2518`, `ChatManager.cs:333-344`), not one `(+1, +1)` corner.
             let mtc = mouse_text_color;
             let title_color = color::mul([mtc, mtc, mtc / 5, mtc], opacity);
             let t_scale = num * 0.9;
@@ -253,7 +256,7 @@ pub fn draw(
                 vector[0] - 10.0 - w * t_scale,
                 vector[1] - 0.4 * h * t_scale,
                 t_scale,
-                &[[1.0, 1.0]],
+                &text::BORDER_STRING_SHADOW,
                 color::tint(title_color),
                 &popup.title,
             );
