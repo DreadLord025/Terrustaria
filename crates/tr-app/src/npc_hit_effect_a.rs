@@ -98,7 +98,7 @@
 //!   the `== 2` arms drop), the pool's own convention.
 //!
 //! See docs/ANALYSIS.md "The NPC HitEffect gore table (W4-d55, wave A)".
-#![allow(dead_code)] // wiring deferred (code-only mode) — the strike-path claim is the follow-up round
+#![allow(dead_code)] // the death dispatch is wired (`world_sim/npcs.rs`); the live halves are `npc_hit_dust.rs`
 
 use crate::npc::Npc;
 use crate::npc_ai_town::shimmer_town_transform;
@@ -200,9 +200,12 @@ pub fn party_hat_color(
     if !uses_party_hat || name.is_empty() {
         return 0;
     }
-    // `:66642` — `Length + name[0]` (the C# char widens to int; the port
-    // hashes the first BYTE — ASCII town names are the vanilla set).
-    let mut num = name.len() as i32 + name.as_bytes()[0] as i32;
+    // `:66642` — `GivenOrTypeName.Length + GivenOrTypeName[0]`: the C#
+    // `string.Length` counts UTF-16 code units and `name[0]` is the first
+    // UTF-16 code unit widened to int (not a UTF-8 byte).
+    let first_unit = name.encode_utf16().next().unwrap_or(0) as i32;
+    let unit_len = name.encode_utf16().count() as i32;
+    let mut num = unit_len + first_unit;
     // `:66643-66647`.
     let mut num2 = moon_phase;
     if day_time {
@@ -515,14 +518,18 @@ pub(crate) fn empress_tail_gores(
 
 /// `NPC.HitEffect(hitDirection, dmg)` (`NPC.cs:81654-81958`) — wave A:
 /// the first 30 gore sites in source order. `npc.hp` is `this.life` AT
-/// THE CALL (the strike writes it before calling, `:81488`); `dmg` rides
-/// the daybreak/668/636 hit-half loop bounds (the death halves here use
-/// the flat counts). Returns the side-effects the wiring caller owes.
+/// THE CALL (the strike writes it before calling, `:81488`); the death
+/// halves here use the flat counts. Returns the side-effects the wiring
+/// caller owes.
 ///
-/// The 690 (`:81782`) and 661 (`:81813`) blocks are dust-only (no gore
-/// sites) and stay with the wiring wave's dust pass; the 521 block
-/// (`:81862`) likewise. The 686 hit-half has no gore (the burst is
-/// `life <= 0`-gated, `:81752`).
+/// The live (`life > 0`) dust halves are a different lane: the 690
+/// every-strike burst (`:81782`), the 661/521 hit loops (`:81813`/
+/// `:81862`), the 668/636 dmg-scaled loops (`:81883`/`:81911`) and the
+/// 667 hit-arm gore twin all replay from the strike snapshots in
+/// `npc_hit_dust.rs`, drained by `world_sim/npcs.rs` before this death
+/// dispatch. They are NOT re-run here (a dead NPC skips every `life > 0`
+/// arm). The 686 hit-half has no gore (the burst is `life <= 0`-gated,
+/// `:81752`).
 pub fn hit_effect(
     npc: &mut Npc,
     npc_type: i32,
@@ -535,7 +542,7 @@ pub fn hit_effect(
     rng: &mut UnifiedRandom,
     world: &World,
 ) -> HitEffectOutcome {
-    let _ = dmg; // the death halves use flat counts; the hit halves are wave B
+    let _ = dmg; // wave B consumes it (the 551 CheckProgress gate); wave A's death arms use flat counts
     let _ = hit_direction; // wave A's arms read no hitDirection; wave B's do
     let mut outcome = HitEffectOutcome::default();
     // `:81660-81729` — the party-hat block (sites 1-14).
@@ -552,8 +559,12 @@ pub fn hit_effect(
         npc.x = b.x;
         npc.y = b.y + 48.0;
         npc.wants_transform = Some(680);
-        // `:81772-81779` — the unlock (the caller raises the World flag).
-        outcome.unlock_slime_purple = true;
+        // `:81772-81779` — the unlock lives inside
+        // `if (!NPC.unlockedSlimePurpleSpawn)`; only report the write when
+        // the World flag is still down (the caller raises it).
+        if !world.unlocked_slime_purple_spawn {
+            outcome.unlock_slime_purple = true;
+        }
     }
     // `:81789-81812` — the Windy Balloon 594 (sites 19-22).
     if npc_type == 594 && npc.hp <= 0 {

@@ -2560,6 +2560,54 @@ fn death_hit_effect_dispatch(app: &mut App, npc: &mut Npc) {
     if out.unlock_slime_purple {
         app.world.unlocked_slime_purple_spawn = true;
     }
+    // `:81740-81750` — the daybreak death's proximity sweep: every ACTIVE
+    // NPC within 100 px of the dead NPC's centre that is not immune to
+    // buff 189 and passes the `!dontTakeDamage && lifeMax > 5 && !friendly
+    // && !townNPC` gate gets `AddBuff(189, 300)`. The dead clone is no
+    // longer in `app.npcs` (the retain above dropped it), so this walks
+    // the surviving roster — the C# `Main.npc` loop excludes nothing else.
+    if let Some((cx, cy)) = out.daybreak_add_buff {
+        for m in app.npcs.iter_mut() {
+            // `nPC.active` — the port's `hp > 0` (the retained roster).
+            if m.hp <= 0 || m.buffs.buff_immune[189] {
+                continue;
+            }
+            let (mw, mh) = m.size();
+            let dx = cx - (m.x + mw * 0.5);
+            let dy = cy - (m.y + mh * 0.5);
+            // `base.Distance(nPC.Center) < 100f` — strict.
+            if (dx * dx + dy * dy).sqrt() >= 100.0 {
+                continue;
+            }
+            if m.dont_take_damage
+                || m.max_hp <= 5
+                || m.friendly
+                || m.kind.is_town_npc_like()
+            {
+                continue;
+            }
+            m.buffs.add_buff(189, 300);
+        }
+    }
+    // `:81805-81811` — the popped Windy Balloon's slave release. The AI pop
+    // raised the same request on the live balloon, but the death retain has
+    // already removed that slot before the balloon slave pass runs, so the
+    // release must be applied from the dead clone's stable `carrier_uid`
+    // link here. `AI_113_WindyBalloon_GetSlaveNPC` returns null unless the
+    // link is an active type-1 slime still tagged `ai[0] == -999`.
+    if out.windy_balloon_slave_release {
+        let slave_uid = npc.carrier_uid;
+        if slave_uid != 0 {
+            if let Some(s) = app.npcs.iter_mut().find(|m| {
+                m.uid == slave_uid && m.hp > 0 && m.kind.cs_id() == 1 && m.ai[0] == -999.0
+            }) {
+                s.ai[0] = 0.0;
+                s.y -= 10.0;
+                s.net_update = true;
+                s.carrier_uid = 0;
+            }
+        }
+    }
     let _out_c = crate::npc_hit_effect_c::hit_effect_c(
         npc,
         ty,
