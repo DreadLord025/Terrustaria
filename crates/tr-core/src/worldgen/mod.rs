@@ -231,23 +231,41 @@ pub(crate) fn slime_rain_and_cloud_bg(rng: &mut impl ResetDraws) {
     let _ = rng.reset_range(8_640, 86_400);
 }
 
-/// The ore-tier coin-flips (`WorldGen.cs:11274-11296`), in C# order copper →
-/// iron → silver → gold. The iron/gold draws are gated
-/// `(!dontStarveWorldGen || drunkWorldGen)`.
-pub(crate) fn ore_tier_draws(rng: &mut impl ResetDraws, flags: crate::seeds::SeedFlags) {
+/// The ore-tier coin-flips (`WorldGen.cs:11274-11297`), in C# order copper →
+/// iron → silver → gold, returning the `SavedOreTiers` the statics hold for the
+/// rest of the world. The iron/gold rolls are gated
+/// `(!dontStarveWorldGen || drunkWorldGen)` — the C# short-circuits the
+/// expression, so a non-drunk Constant draws none for those two tiers.
+pub(crate) fn ore_tier_draws(
+    rng: &mut impl ResetDraws,
+    flags: crate::seeds::SeedFlags,
+) -> crate::ores::SavedOreTiers {
     use crate::seeds::SeedFlags;
-    // `:11274` copper tier.
-    let _ = rng.reset_range(0, 2);
-    // `:11280` iron tier.
-    if !flags.contains(SeedFlags::DONT_STARVE) || flags.contains(SeedFlags::DRUNK) {
-        let _ = rng.reset_range(0, 2);
+    let mut tiers = crate::ores::SavedOreTiers::new();
+    // `:11266-11273` the static-constructor defaults, re-applied per world:
+    // copper 7 / iron 6 / silver 9 / gold 8 (and the bar id quartet, unused
+    // here — the port's recipes carry both bar families statically).
+    // `:11274-11279` copper tier.
+    if rng.reset_range(0, 2) == 0 {
+        tiers.copper = 166;
     }
-    // `:11286` silver tier.
-    let _ = rng.reset_range(0, 2);
-    // `:11292` gold tier — the same gate as iron.
-    if !flags.contains(SeedFlags::DONT_STARVE) || flags.contains(SeedFlags::DRUNK) {
-        let _ = rng.reset_range(0, 2);
+    // `:11280-11285` iron tier, gated `(!dontStarveWorldGen || drunkWorldGen)`.
+    if (!flags.contains(SeedFlags::DONT_STARVE) || flags.contains(SeedFlags::DRUNK))
+        && rng.reset_range(0, 2) == 0
+    {
+        tiers.iron = 167;
     }
+    // `:11286-11291` silver tier.
+    if rng.reset_range(0, 2) == 0 {
+        tiers.silver = 168;
+    }
+    // `:11292-11297` gold tier — the same gate as iron.
+    if (!flags.contains(SeedFlags::DONT_STARVE) || flags.contains(SeedFlags::DRUNK))
+        && rng.reset_range(0, 2) == 0
+    {
+        tiers.gold = 169;
+    }
+    tiers
 }
 
 /// `:11305` `WorldGen.crimson = genRand.Next(2) == 0`.
@@ -295,7 +313,7 @@ pub fn roll_crimson(
     // `:11260` slime rain, `:11265` cloud background.
     slime_rain_and_cloud_bg(&mut rand);
     // `:11274-11296` the four ore tiers.
-    ore_tier_draws(&mut rand, flags);
+    let _ = ore_tier_draws(&mut rand, flags);
     // `:11305` `WorldGen.crimson = genRand.Next(2) == 0`.
     reset_crimson_roll(&mut rand)
 }
