@@ -25,22 +25,28 @@ use std::collections::HashSet;
 
 use crate::edit::kill_tile;
 use crate::world::World;
+use super::micro_surface::{TILE_DUNGEON, solid_tile3};
 use super::noise::Rng;
 use super::pipeline::Streams;
 use super::GenOptions;
 use crate::seeds::{MicroSeedFlags, active_secret_seed_count};
 
-/// The `FinalizeSecretSeeds` paint/coat/trap arms, in the C#'s dispatch
-/// order (`WorldGen.cs:639-662`: echo and illuminant first, then gray,
-/// negative, rainbow). `actuallyNoTraps` (`:603`) and the spider-cave sweep
-/// (`:688`) come earlier; the trap arm lives here and the spider-cave wall
-/// sweep runs inside the spider pass (its host), so both orderings hold.
+/// `DoActuallyNoTraps` (`WorldGen.cs:603-606`), the one secret-seed arm that
+/// runs between the surface head (desert/in-space) and the mushrooms/frozen
+/// block. The spider-cave wall sweep (`:688`) runs inside the spider pass.
+pub(crate) fn run_no_traps(world: &mut World, rng: &mut Rng, opts: &GenOptions) {
+    let micro = opts.micro_flags;
+    if micro.contains(MicroSeedFlags::ACTUALLY_NO_TRAPS) {
+        actually_no_traps(world, rng, micro, active_secret_seed_count(micro));
+    }
+}
+
+/// The `FinalizeSecretSeeds` paint/coat arms, in the C#'s dispatch order
+/// (`WorldGen.cs:639-662`: echo and illuminant first, then gray, negative,
+/// rainbow).
 pub(crate) fn run(world: &mut World, rng: &mut Rng, opts: &GenOptions) {
     let micro = opts.micro_flags;
     let count = active_secret_seed_count(micro);
-    if micro.contains(MicroSeedFlags::ACTUALLY_NO_TRAPS) {
-        actually_no_traps(world, rng, micro, count);
-    }
     if micro.contains(MicroSeedFlags::COAT_EVERYTHING_ECHO) {
         coat_everything_echo(world, micro, count);
     }
@@ -117,7 +123,7 @@ fn coat_just_inner_blocks(micro: MicroSeedFlags, count: u32) -> bool {
 /// `Variations.coatEverythingIlluminantJustSomeThings` (`:141-151`).
 fn illuminant_just_some_things(micro: MicroSeedFlags, count: u32) -> bool {
     micro.contains(MicroSeedFlags::COAT_EVERYTHING_ECHO)
-        && if count < 3 {
+        && if count < 3 && !micro.contains(MicroSeedFlags::PAINT_EVERYTHING_GRAY) {
             micro.contains(MicroSeedFlags::PAINT_EVERYTHING_NEGATIVE)
         } else {
             true
@@ -143,10 +149,6 @@ fn active_at(world: &World, x: i32, y: i32) -> bool {
     world.tile(x, y).is_some_and(|t| t.active())
 }
 
-fn solid(world: &World, x: i32, y: i32) -> bool {
-    world.tile(x, y).is_some_and(|t| t.active() && crate::tiledata::TILE_SOLID.has(t.kind))
-}
-
 fn set_kind(world: &mut World, x: i32, y: i32, kind: u16) {
     if let Some(t) = world.tile_mut(x, y) {
         t.kind = kind;
@@ -159,12 +161,22 @@ fn set_paint(world: &mut World, x: i32, y: i32, paint: u8) {
     }
 }
 
-fn is_cloud(kind: u16) -> bool {
-    matches!(kind, 189 | 196 | 460 | 717 | 718 | 719)
+/// `Tile.ClearBlockPaintAndCoating` (`Tile.cs:904-909`): the tile paint, the
+/// Glow coating bit and the Echo (`invisibleBlock`) coating bit.
+fn clear_block_paint_and_coating(world: &mut World, x: i32, y: i32) {
+    if let Some(t) = world.tile_mut(x, y) {
+        t.set_paint(0);
+        t.flags &= !crate::tile::FLAG_FULLBRIGHT;
+    }
+    world.set_invisible_block(x, y, false);
 }
 
 fn is_dungeon_brick(kind: u16) -> bool {
-    matches!(kind, 41 | 43 | 44 | 481 | 482 | 483)
+    TILE_DUNGEON.contains(&kind)
+}
+
+fn is_cracked_brick(kind: u16) -> bool {
+    crate::tiledata::SET_CRACKED_BRICKS.has(kind)
 }
 
 fn is_dungeon_wall(wall: u16) -> bool {
@@ -216,8 +228,11 @@ fn actually_no_traps(world: &mut World, rng: &mut super::Rng, micro: MicroSeedFl
                     let can_kill = !is_treasure(inner)
                         && (!active_at(world, m, n)
                             || (!world.tile(m, n).is_some_and(|t| t.flags & crate::tile::FLAG_ACTUATOR != 0)
-                                && !world.frame_important[inner as usize]
-                                && !solid(world, m, n)));
+                                && crate::edit::can_kill_tile(world, m, n, |_, _| false)
+                                && (!world.frame_important[inner as usize]
+                                    || crate::tiledata::SET_BREAKABLE_WHEN_PLACING.has(inner)
+                                    || crate::tileobject::tile_cut(inner))
+                                && !crate::tiledata::TILE_SOLID.has(inner)));
                     if !can_kill {
                         continue;
                     }
@@ -248,17 +263,28 @@ fn paint_everything_gray(world: &mut World, rng: &mut super::Rng, micro: MicroSe
     let paint = if gray_use_white(micro) { 26u8 } else { 27 };
     let border = 5;
     for x in border..(world.width - border).max(border + 1) {
-        let mut rows = (world.height - border).max(border);
+        // `WorldGen.cs:775-784`: the default row bound is `maxTilesY` (not
+        // `maxTilesY - 5`); the surface-only arm re-bounds it per column.
+        let mut rows = world.height;
         if surface {
-            rows = rows.min(world.world_surface as i32 + rng.range(0, 3));
+            rows = (world.width - border).min(world.world_surface as i32 + rng.range(0, 3));
         }
         for y in border..rows {
             let kind = kind_at(world, x, y);
-            if treasure && !crate::tiledata::SET_ORE.has(kind) && kind != 178 {
-                continue;
+            if treasure {
+                // `WorldGen.cs:800-806`: the ore/gem/178 subset paints only
+                // the tile; the full arm (`:807-811`) also paints the wall.
+                if !(crate::tiledata::SET_ORE.has(kind)
+                    || crate::tiledata::SET_GEMS.has(kind)
+                    || kind == 178)
+                {
+                    continue;
+                }
+                set_paint(world, x, y, paint);
+            } else {
+                set_paint(world, x, y, paint);
+                world.set_wall_paint(x, y, paint);
             }
-            set_paint(world, x, y, paint);
-            world.set_wall_paint(x, y, paint);
         }
     }
 }
@@ -279,11 +305,47 @@ fn paint_everything_negative(world: &mut World, rng: &mut super::Rng, micro: Mic
             let kind = kind_at(world, x, y);
             let wall = wall_at(world, x, y);
             if some {
-                if is_dungeon_brick(kind) || is_dungeon_wall(wall) || is_cloud(kind) || wall == 73
-                    || matches!(kind, 192 | 384)
-                    || wall == 60
-                {
+                // `WorldGen.cs:838-887`: the six independent arms, in source
+                // order. `Main.tileDungeon` (41/43/44/677/678/679) and
+                // `TileID.Sets.CrackedBricks` (481-483) are separate sets.
+                if is_dungeon_brick(kind) {
                     set_paint(world, x, y, 30);
+                }
+                if is_cracked_brick(kind) {
+                    set_paint(world, x, y, 30);
+                }
+                if is_dungeon_wall(wall) {
+                    world.set_wall_paint(x, y, 30);
+                    if kind == 19 {
+                        set_paint(world, x, y, 30);
+                    }
+                }
+                if crate::tiledata::SET_CLOUDS.has(kind) {
+                    set_paint(world, x, y, 30);
+                }
+                if wall == 73 {
+                    world.set_wall_paint(x, y, 30);
+                }
+                if matches!(kind, 192 | 384) {
+                    set_paint(world, x, y, 30);
+                    if matches!(kind_at(world, x, y + 1), 52 | 382 | 62) {
+                        let mut i = y + 1;
+                        while i < world.height
+                            && active_at(world, x, i)
+                            && matches!(kind_at(world, x, i), 52 | 382 | 62)
+                        {
+                            set_paint(world, x, i, 30);
+                            i += 1;
+                        }
+                    }
+                    if matches!(kind_at(world, x, y - 1), 186 | 187) {
+                        set_paint(world, x, y - 1, 30);
+                        if matches!(kind_at(world, x, y - 2), 186 | 187) {
+                            set_paint(world, x, y - 2, 30);
+                        }
+                    }
+                }
+                if wall == 60 {
                     world.set_wall_paint(x, y, 30);
                 }
             } else {
@@ -315,9 +377,9 @@ fn coat_everything_echo(world: &mut World, micro: MicroSeedFlags, count: u32) {
                 let mut enclosed = true;
                 for i in x - 1..=x + 1 {
                     for j in y - 1..=y + 1 {
-                        if !world.tile(i, j).is_some_and(|t| {
-                            t.active() && crate::tiledata::TILE_SOLID_TOP.has(t.kind)
-                        }) {
+                        // `WorldGen.cs:957` — `SolidTile3` (`solid &&
+                        // !solidTop`), not the solid-top table.
+                        if !solid_tile3(world, i, j) {
                             enclosed = false;
                         }
                     }
@@ -343,9 +405,9 @@ fn coat_everything_echo(world: &mut World, micro: MicroSeedFlags, count: u32) {
                         t.flags &= !crate::tile::FLAG_ACTIVE;
                     }
                 }
-                if world.invisible_wall(x, y) || world.tile(x, y).is_some_and(|t| {
-                    t.active() && crate::tiledata::TILE_SOLID_TOP.has(t.kind)
-                }) {
+                // `WorldGen.cs:991` — the error-world wall clear also tests
+                // `SolidTile3`, not the solid-top table.
+                if world.invisible_wall(x, y) || solid_tile3(world, x, y) {
                     if let Some(t) = world.tile_mut(x, y) {
                         t.wall = 0;
                     }
@@ -388,52 +450,119 @@ fn coat_everything_illuminant(world: &mut World, rng: &mut super::Rng, micro: Mi
     }
 }
 
-/// `DoRainbowStuff` (`WorldGen.cs:2707-2781`): the whole-map re-type sweep.
-/// The kinds are ported; the frame re-writes (the torch `frameY = 308`, the
-/// banner reframes, the 184/202 art) are documented out — the port's
-/// `finish_seeds` precedent carries the frame arms only where the C# writes
-/// them through the tile paint, and a frame-only sweep would need the full
-/// frame writer.
+/// `DoRainbowStuff` (`WorldGen.cs:2707-2781`): the whole-map re-type sweep,
+/// arms in source order. The `Main.tileSolid[379] = false` prologue is a
+/// global table mutation the generated `TILE_SOLID` cannot express (379 is
+/// already non-solid there).
 fn rainbow_stuff(world: &mut World, rng: &mut super::Rng, micro: MicroSeedFlags, count: u32) {
     let extra_liquid = micro.contains(MicroSeedFlags::EXTRA_LIQUID);
     let round = micro.contains(MicroSeedFlags::ROUND_LANDMASSES);
-    let multiplier = if extra_liquid && !round { 2 } else { 1 };
+    // `:2710`: `flag = !extraLiquid || !roundLandmasses` gates the half-brick arm.
+    let flag = !extra_liquid || !round;
+    // `:2782-2790`: the decorative count is `maxTilesX * 2`, doubled when
+    // `!flag` (extraLiquid && roundLandmasses; the skyblock halving is not
+    // modelled here). The extra sweep itself stays unported.
+    let multiplier = if !flag { 2 } else { 1 };
     let border = 5;
+    let surface = world.world_surface as i32;
     for x in border..(world.width - border).max(border + 1) {
         for y in border..(world.height - border).max(border + 1) {
-            let kind = kind_at(world, x, y);
-            let new = match kind {
-                189 => Some(719),
-                202 => Some(692),
-                _ => None,
-            };
-            if let Some(k) = new {
-                set_kind(world, x, y, k);
+            let mut kind = kind_at(world, x, y);
+            if kind == 189 {
+                set_kind(world, x, y, 719);
+                kind = 719;
             }
             if kind == 4 {
                 if let Some(t) = world.tile_mut(x, y) {
                     t.frame_y = 308;
-                    t.set_paint(0);
+                }
+                clear_block_paint_and_coating(world, x, y);
+            }
+            // `:2724-2736`: the half-brick -> 160 water-conduit conversion.
+            if flag && world.tile(x, y).is_some_and(|t| t.half_brick()) {
+                let left = world.tile(x - 1, y);
+                let right = world.tile(x + 1, y);
+                let left_water = left.is_some_and(|t| {
+                    t.liquid == u8::MAX && t.liquid_kind() == crate::tile::LiquidKind::Water
+                });
+                let right_water = right.is_some_and(|t| {
+                    t.liquid == u8::MAX && t.liquid_kind() == crate::tile::LiquidKind::Water
+                });
+                if left_water
+                    && (!right.is_some_and(|t| t.active()) || right.is_some_and(|t| t.half_brick()))
+                    && right.is_some_and(|t| t.liquid == 0)
+                {
+                    set_kind(world, x, y, 160);
+                    clear_block_paint_and_coating(world, x, y);
+                    kind = 160;
+                }
+                if right_water
+                    && (!left.is_some_and(|t| t.active()) || left.is_some_and(|t| t.half_brick()))
+                    && left.is_some_and(|t| t.liquid == 0)
+                {
+                    set_kind(world, x, y, 160);
+                    clear_block_paint_and_coating(world, x, y);
+                    kind = 160;
                 }
             }
-            if kind == 138 && rng.range(0, 4) == 0 {
-                set_kind(world, x, y, 711);
+            // `:2737-2747`: the 138 -> 2x2 711 gate (frame (0,0) + Next(4)).
+            let frame_ok = world
+                .tile(x, y)
+                .is_some_and(|t| t.frame_x == 0 && t.frame_y == 0);
+            if kind == 138 && frame_ok && rng.range(0, 4) == 0 {
+                for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                    set_kind(world, x + dx, y + dy, 711);
+                    clear_block_paint_and_coating(world, x + dx, y + dy);
+                }
+                kind = 711;
             }
-            if kind == 184 {
+            if kind == 202 {
+                set_kind(world, x, y, 692);
+                clear_block_paint_and_coating(world, x, y);
+                kind = 692;
+            }
+            // `:2753-2757`: the wall 82 -> 346 arm (the C# clears the BLOCK
+            // paint/coating here, not the wall's).
+            if wall_at(world, x, y) == 82 {
+                if let Some(t) = world.tile_mut(x, y) {
+                    t.wall = 346;
+                }
+                clear_block_paint_and_coating(world, x, y);
+            }
+            // `:2758-2769`: the 91 -> three-cell frame writes. The `Next(5)`
+            // is drawn first; the surface `Next(2)` only when it misses.
+            let frame_y = world.tile(x, y).map_or(0, |t| t.frame_y);
+            if kind == 91
+                && frame_y % 54 == 0
+                && (rng.range(0, 5) == 0 || (y < surface && rng.range(0, 2) == 0))
+            {
+                if let Some(t) = world.tile_mut(x, y) {
+                    t.frame_x = 1206;
+                    t.frame_y = 54;
+                }
+                if let Some(t) = world.tile_mut(x, y + 1) {
+                    t.frame_x = 1206;
+                    t.frame_y = 72;
+                }
+                if let Some(t) = world.tile_mut(x, y + 2) {
+                    t.frame_x = 1206;
+                    t.frame_y = 90;
+                }
+                for dy in 0..=2 {
+                    clear_block_paint_and_coating(world, x, y + dy);
+                }
+            }
+            if crate::tiledata::SET_CONVERSION_MOSS.has(kind) {
+                set_kind(world, x, y, 627);
+                clear_block_paint_and_coating(world, x, y);
+            } else if kind == 184 {
                 if let Some(t) = world.tile_mut(x, y) {
                     t.frame_x = 220;
                 }
-            }
-            if kind == 91 && rng.range(0, 5) > 0 && y < world.world_surface as i32
-                && rng.range(0, 2) == 0
-            {
-                set_kind(world, x, y, 627);
+                clear_block_paint_and_coating(world, x, y);
             }
         }
     }
-    // The C#'s `maxTilesX * 2` extra pass (×2 under the extraLiquid arm) is
-    // the glowstick/cloud-family decor the port does not model; the count is
-    // kept for the record.
     let _ = (world.width * 2 * multiplier, count);
 }
 
