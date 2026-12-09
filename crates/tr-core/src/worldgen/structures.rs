@@ -99,16 +99,18 @@ pub(crate) fn place_chest_kind(world: &mut World, x: i32, y: i32, kind: u16, sty
 }
 
 /// The resolved chest style — `AddBuriedChest`'s `num9` arm
-/// (`WorldGen.cs:35978-35988`): the caller's `chestStyle` when it is
-/// `>= 0`, else `1` (the gold chest) once the anchor sits below
-/// `worldSurface + 25` (`flag15`; the `mainItemInChest > 0` disjunct rides
-/// the same default). The remix variant of `flag15` stays out (M5-SEED-2).
-pub(crate) fn resolved_chest_style(chest_style: i32, main_item: u16, y: i32, world_surface: f64) -> i32 {
+/// (`WorldGen.cs:35974-35985`): `1` (the gold chest) once the anchor sits
+/// below `worldSurface + 25` (`flag15`; set `:35976`), else `0`. The
+/// C#`flag15 || num10 > 0` disjunct is dead: `num10` is still 0 at that
+/// read (`:35968`) and `mainItemInChest` is only copied into it afterwards
+/// (`:35982-35985`), so the caller's item must not influence the style.
+/// The remix variant of `flag15` stays out (M5-SEED-2).
+pub(crate) fn resolved_chest_style(chest_style: i32, _main_item: u16, y: i32, world_surface: f64) -> i32 {
     if chest_style >= 0 {
         return chest_style;
     }
     let flag15 = y as f64 >= world_surface + super::chest_stock::SURFACE_BAND_PAD as f64;
-    if flag15 || main_item > 0 {
+    if flag15 {
         1
     } else {
         0
@@ -448,34 +450,92 @@ pub(crate) fn pass_chests(
     placed
 }
 
-/// `DemonAndCrimsonAltars` (`WorldGen.cs:15750-15800`): the count
-/// `tiles × 3.3e-6`, the 3×2 altar 26 placed in the cavern band, skipping
-/// the middle 10 % of the world and the ocean bands; the style rides the
-/// evil flavour in the X stride (`Place3x2`'s `frameX = 54 · style`).
-pub(crate) fn pass_altars(world: &mut World, crimson: bool, rng: &mut super::Rng) -> u32 {
-    let count = ((world.width as f64 * world.height as f64) * 3.3e-6) as i32;
+/// `DemonAndCrimsonAltars` (`WorldGen.cs:15750-15805`): the count
+/// `tiles × 3.3e-6` (`×3` on remix), the 3×2 altar 26 placed in the
+/// cavern band, skipping the middle 10 % of the world and the ocean bands
+/// (`oceanDepths`), the shimmer safety radius and (absent from the port)
+/// the dual-dungeon bounds; the style rides the evil flavour in the X
+/// stride (`Place3x2`'s `frameX = 54 · style`), with the drunk half split
+/// over `crimson_left`. The remix y band `Next(100, height·0.9)` is
+/// reproduced; the dualDungeons count/`InAnyPotentialDungeonBounds` arms
+/// have no port model (repo-wide inactive, `mini_biomes.rs:2746`).
+pub(crate) fn pass_altars(
+    world: &mut World,
+    crimson: bool,
+    crimson_left: bool,
+    shimmer_position: Option<(i32, i32)>,
+    rng: &mut super::Rng,
+) -> u32 {
+    let mut count = ((world.width as f64 * world.height as f64) * 3.3e-6) as i32;
+    // `:15757-15760`: remix triples the count; the dualDungeons `/2`
+    // (`:15761-15764`) stays out with the dungeon-bounds model.
+    let remix = world.seeds.contains(SeedFlags::REMIX);
+    let drunk = world.seeds.contains(SeedFlags::DRUNK);
+    if remix {
+        count *= 3;
+    }
     let mut placed = 0u32;
     // `:15758`: `Next(281, maxTilesX - 3 - 280)` — the 281-tile ocean
     // margins; the tiny worlds collapse to the inner band without them.
     let x_lo = 281.min(world.width / 4);
     let x_hi = (world.width - 3 - 280).max(x_lo + 1);
     let keep_mid_band = world.width > 1200;
+    let mid0 = (world.width as f64 * 0.45) as i32;
+    let mid1 = (world.width as f64 * 0.55) as i32;
+    let y_lo = ((world.world_surface * 2.0 + world.rock_layer) / 3.0) as i32;
+    let y_hi = ((world.rock_layer + (world.height - 350) as f64 * 2.0) / 3.0) as i32;
+    if y_hi <= y_lo {
+        return placed;
+    }
+    // `:15780`: `oceanDepths(num2, num3)` (`:10963-10974`, the
+    // `oceanLevel` `:4447`) and the shimmer safety radius. The
+    // dualDungeons `InAnyPotentialDungeonBounds` arm is not modelled.
+    let ocean_level = (world.world_surface + world.rock_layer) / 2.0 + 40.0;
+    let shimmer = shimmer_position.unwrap_or((0, 0));
+    // Sub-vanilla guard: the beach predicate can only re-roll when inland
+    // columns exist (`pass_piles` `inland` precedent).
+    let inland = world.width > 2 * super::ocean::ZONE_MARGIN;
     for _ in 0..count {
         // `:15768`: the C# retries each altar up to 10 000 spots.
         for _ in 0..10000 {
-            let x = rng.range(x_lo, x_hi);
-            // `:15759-15762`: the middle 10 % band is excluded.
-            let mid0 = (world.width as f64 * 0.45) as i32;
-            let mid1 = (world.width as f64 * 0.55) as i32;
-            if keep_mid_band && x > mid0 && x < mid1 {
-                continue;
+            let mut x = rng.range(x_lo, x_hi);
+            // `:15771-15774`: the middle 10 % band is excluded.
+            while keep_mid_band && x > mid0 && x < mid1 {
+                x = rng.range(x_lo, x_hi);
             }
-            let y_lo = ((world.world_surface * 2.0 + world.rock_layer) / 3.0) as i32;
-            let y_hi = ((world.rock_layer + (world.height - 350) as f64 * 2.0) / 3.0) as i32;
-            if y_hi <= y_lo {
-                return placed;
+            let mut y = rng.range(y_lo, y_hi);
+            if remix {
+                // `:15776-15779`: the remix y band.
+                y = rng.range(100, ((world.height as f64) * 0.9) as i32);
             }
-            let y = rng.range(y_lo, y_hi);
+            // `:15780-15792`: the re-roll off the beach/shimmer band.
+            while inland
+                && (super::traps::ocean_depths_trap(world, x, y, ocean_level)
+                    || distance((x, y), shimmer) < super::shimmer::SHIMMER_SAFETY_DISTANCE)
+            {
+                x = rng.range(x_lo, x_hi);
+                while keep_mid_band && x > mid0 && x < mid1 {
+                    x = rng.range(x_lo, x_hi);
+                }
+                y = rng.range(y_lo, y_hi);
+                if remix {
+                    y = rng.range(100, ((world.height as f64) * 0.9) as i32);
+                }
+            }
+            // `:15793-15797`: the evil style, with the drunk half split.
+            let style = if drunk {
+                if crimson_left {
+                    if x < world.width / 2 { 1 } else { 0 }
+                } else if x >= world.width / 2 {
+                    1
+                } else {
+                    0
+                }
+            } else if crimson {
+                1
+            } else {
+                0
+            };
             // `:15798`: the C# vetoes a spot with another altar within 3
             // tiles (`IsTileNearby(..., 26, 3)`).
             if trap_is_tile_nearby(world, x, y, TILE_ALTAR, 3) {
@@ -497,7 +557,6 @@ pub(crate) fn pass_altars(world: &mut World, crimson: bool, rng: &mut super::Rng
             if !floor_ok {
                 continue;
             }
-            let style = if crimson { 1 } else { 0 };
             for (dx, dy) in [(0i32, 0i32), (1, 0), (2, 0), (0, 1), (1, 1), (2, 1)] {
                 let i = world.index(x + dx, y + dy);
                 let t = &mut world.tiles[i];
@@ -513,6 +572,14 @@ pub(crate) fn pass_altars(world: &mut World, crimson: bool, rng: &mut super::Rng
         }
     }
     placed
+}
+
+/// `Vector2D.Distance` (`ReLogic/Vector2D.cs`) — the plain Euclidean
+/// distance the altar shimmer veto compares against the safety radius.
+fn distance(a: (i32, i32), b: (i32, i32)) -> f64 {
+    let dx = (a.0 - b.0) as f64;
+    let dy = (a.1 - b.1) as f64;
+    (dx * dx + dy * dy).sqrt()
 }
 
 /// `Pyramids` (`WorldGen.cs:15360-15460`): the `numPyr` loop over the
@@ -1064,41 +1131,189 @@ fn solid_tile_window(world: &World, x: i32, y: i32, ice_solid: bool, spike_solid
         && (t.flags & crate::tile::FLAG_INACTIVE) == 0
 }
 
-/// The pots arm of `PotsGraveyardsAndBoulderPiles` (`WorldGen.cs:17996+`):
-/// the pot 28 scattered on the cave floors across the underground.
-pub(crate) fn pass_pots(world: &mut World, rng: &mut super::Rng) -> u32 {
-    let count = ((world.width as f64 * world.height as f64) * 1.2e-4) as i32;
+/// `PlacePot` (`WorldGen.cs:54066-54114`): the 2×1 pot 28 anchored at
+/// `(x, y)` (rows `y-1..y`, floor `y+1`), the `nactive` + flat + `tileSolid`
+/// floor gate per column, the remix-underworld veto, and the
+/// `Next(3) * 36` X base + `style * 36` / `(l+1) * 18` Y base frame write.
+fn place_pot(world: &mut World, x: i32, y: i32, style: i32, rng: &mut super::Rng) -> bool {
+    let mut flag = true;
+    // `:54069`: remix refuses the centre-bottom band.
+    if world.seeds.contains(SeedFlags::REMIX)
+        && (x as f64) > (world.width as f64) * 0.48
+        && (x as f64) < (world.width as f64) * 0.52
+        && y > world.height - 220
+    {
+        flag = false;
+    }
+    for i in x..x + 2 {
+        for j in (y - 1)..y + 1 {
+            if world.tile(i, j).is_some_and(|t| t.active()) {
+                flag = false;
+            }
+        }
+        // `:54090`: the floor row per column.
+        if !world.tile(i, y + 1).is_some_and(|t| {
+            crate::tileobject::nactive(t)
+                && !t.half_brick()
+                && t.slope() == 0
+                && crate::tiledata::TILE_SOLID.has(t.kind)
+        }) {
+            flag = false;
+        }
+    }
+    if !flag {
+        return false;
+    }
+    // `:54097`: the X base draw fires only on a valid placement.
+    let num = rng.range(0, 3) * 36;
+    for k in 0..2 {
+        for l in -1..1 {
+            if let Some(t) = world.tile_mut(x + k, y + l) {
+                t.flags |= FLAG_ACTIVE;
+                t.frame_x = (k * 18 + num) as i16;
+                t.frame_y = ((l + 1) * 18 + style * 36) as i16;
+                t.kind = TILE_POT;
+                t.flags &= !FLAG_HALF_BRICK;
+            }
+        }
+    }
+    true
+}
+
+/// `IsDungeonPlatformOrShelf` (`WorldGen.cs:11484-11500`): an active
+/// platform (19) whose `frameY / 18` is 6/7/8 or 9..=12.
+fn pot_dungeon_platform_or_shelf(tile: &Tile) -> bool {
+    if !tile.active() || tile.kind != 19 {
+        return false;
+    }
+    let row = tile.frame_y / 18;
+    matches!(row, 6 | 7 | 8) || (9..=12).contains(&row)
+}
+
+/// The pots arm of `PotsGraveyardsAndBoulderPiles` (`WorldGen.cs:18075-18184`):
+/// the pot 28 scattered on the cave floors across the underground, at
+/// `area * 0.0008` (`ceil` loop) with a 10 000-try budget per pot, the
+/// full-column fall scan from `worldSurfaceHigh` (with the progress-band
+/// y overrides), the `oceanDepths`/shimmer/lava vetoes, and the floor-type
+/// style cascade (`Next(0,4)` default, then the floor/wall arms). The
+/// `Main.starGame` `0.2×` count is the runtime joke seed, not a worldgen
+/// option, and stays out.
+pub(crate) fn pass_pots(world: &mut World, layers: &Layers, rng: &mut super::Rng) -> u32 {
+    let area = world.width as f64 * world.height as f64;
+    let mut num7 = area * 0.0008;
+    let mut num8 = 10000;
+    let skyblock = world.seeds.contains(SeedFlags::SKYBLOCK);
+    if skyblock {
+        // `:18081-18084`: the skyblock valve, one fifth of both.
+        num8 = 5;
+        num7 /= 5.0;
+    }
+    let ocean_level = (world.world_surface + world.rock_layer) / 2.0 + 40.0;
+    let underworld_layer = world.height - 200; // `Main.cs:2790`
     let mut placed = 0u32;
-    for _ in 0..count {
-        let x = rng.range(40, world.width - 40);
-        let y = rng.range(world.world_surface as i32, world.height - 260);
-        // The cave floors are sparse in the picked span — the spot scans
-        // down up to 20 rows for the first air-over-solid seat.
-        let mut seat = None;
-        for dy in 0..20 {
-            let py = y + dy;
-            let below = world.tile(x, py + 1).is_some_and(|t| {
-                t.active() && crate::tiledata::TILE_SOLID.has(t.kind)
-            });
-            let air = world.tile(x, py).is_none_or(|t| !t.active());
-            if below && air {
-                seat = Some(py);
+    let mut num9 = 0i32;
+    // `:18086`: `for (num9 = 0; (double)num9 < num7; num9++)`.
+    while (num9 as f64) < num7 {
+        let num10 = if num7 > 0.0 { num9 as f64 / num7 } else { 0.0 };
+        let mut flag = false;
+        let mut num11 = 0;
+        // `:18092`: the per-pot retry budget.
+        while !flag {
+            // `:18094`: the fall start, with the progress-band overrides.
+            let mut num12 = rng.range(layers.surface_high as i32, world.height - 10);
+            if num10 > 0.93 {
+                num12 = world.height - 150;
+            } else if num10 > 0.75 {
+                num12 = layers.surface_low as i32;
+            }
+            let num13 = rng.range(20, world.width - 20);
+            let mut flag2 = false;
+            let mut num14 = num12;
+            while num14 < world.height - 20 {
+                if !flag2 {
+                    // `:18109-18115`: the first solid floor below the start.
+                    if world
+                        .tile(num13, num14)
+                        .is_some_and(|t| t.active() && crate::tiledata::TILE_SOLID.has(t.kind))
+                    {
+                        let above_liquid = world.tile(num13, num14 - 1).is_some_and(|t| {
+                            (t.liquid > 0 && t.liquid_kind() == LiquidKind::Lava)
+                                || (t.liquid > 0 && t.liquid_kind() == LiquidKind::Shimmer)
+                        });
+                        if !above_liquid {
+                            flag2 = true;
+                        }
+                    } else if skyblock && (num14 as f64) > world.world_surface + 50.0 {
+                        // `:18116-18119`: the skyblock fallback.
+                        flag2 = true;
+                    }
+                } else if (num14 as f64) >= world.world_surface
+                    || world.tile(num13, num14).is_some_and(|t| t.wall != 0)
+                {
+                    // `:18123`: the style default draw fires for every
+                    // eligible row, before the floor check.
+                    let mut style = rng.range(0, 4);
+                    let Some(floor) = world.tile(num13, num14 + 1).copied() else {
+                        break;
+                    };
+                    if floor.active()
+                        && !super::traps::ocean_depths_trap(world, num13, num14, ocean_level)
+                        && !world.tile(num13, num14).is_some_and(|t| {
+                            t.liquid > 0 && t.liquid_kind() == LiquidKind::Shimmer
+                        })
+                        && !world.tile(num13, num14).is_some_and(|t| {
+                            t.liquid > 0 && t.liquid_kind() == LiquidKind::Lava
+                        })
+                    {
+                        // `:18127-18168`: the floor-type / wall cascade.
+                        let kind = floor.kind;
+                        let wall = world.tile(num13, num14).map(|t| t.wall).unwrap_or(0);
+                        if matches!(kind, 147 | 161 | 162) {
+                            style = rng.range(4, 7);
+                        }
+                        if kind == 60 {
+                            style = rng.range(7, 10);
+                        }
+                        if TRAP_DUNGEON_WALLS.contains(&wall)
+                            || matches!(kind, 41 | 43 | 44 | 481 | 482 | 483)
+                            || pot_dungeon_platform_or_shelf(&floor)
+                        {
+                            style = rng.range(10, 13);
+                        }
+                        if matches!(kind, 23 | 25 | 22 | 163) {
+                            style = rng.range(16, 19);
+                        }
+                        if matches!(kind, 199 | 203 | 204 | 200) {
+                            style = rng.range(22, 25);
+                        }
+                        if kind == 367 {
+                            style = rng.range(31, 34);
+                        }
+                        if kind == 226 {
+                            style = rng.range(28, 31);
+                        }
+                        if matches!(wall, 187 | 216 | 223) {
+                            style = rng.range(34, 37);
+                        }
+                        if num14 > underworld_layer {
+                            style = rng.range(13, 16);
+                        }
+                        if place_pot(world, num13, num14, style, rng) {
+                            flag = true;
+                            placed += 1;
+                            break;
+                        }
+                    }
+                }
+                num14 += 1;
+            }
+            num11 += 1;
+            if num11 >= num8 {
+                flag = true;
                 break;
             }
         }
-        let Some(y) = seat else {
-            continue;
-        };
-        let style = rng.range(0, 7);
-        {
-            let i = world.index(x, y);
-            let t = &mut world.tiles[i];
-            t.kind = TILE_POT;
-            t.frame_x = (style * 18) as i16;
-            t.frame_y = 0;
-            t.flags |= FLAG_ACTIVE;
-            placed += 1;
-        }
+        num9 += 1;
     }
     placed
 }
@@ -1280,90 +1495,127 @@ fn place_larva(world: &mut World, x: i32, y: i32) {
     crate::edit::square_tile_frame_gen_legacy(world, x, y);
 }
 
-/// `HellFort` (`WorldGen.cs:32683+`, the tile 75 / the wall 14 defaults):
-/// the brick boxes in the hell layer — the shell with the carved rooms, the
-/// lava pools on the floors and the chests.
+/// `AddHellHouses`'s fort scan (`WorldGen.cs:32134-32171`) + the `HellFort`
+/// shape (`:32683+`, approximated by two carved rooms): the outer-quarter
+/// column band (the middle band on drunk/remix), the per-column floor drop
+/// from `height - 40`, the `Next(75,77)` / `Next(5)` tile+wall pick (76 on
+/// the get-good seed), and the `Next(30,130)` / `Next(10)` / `Next(0,200)`
+/// column skips. `HellFort` itself places **no chest** and draws no extra
+/// `Next(3)` — the chest stock is not a hell-fort feature (removed).
 pub(crate) fn pass_hell_forts(
     world: &mut World,
-    hell_top: i32,
+    _hell_top: i32,
     rng: &mut super::Rng,
-    mut stock: Option<&mut super::chest_stock::ChestStockHook<'_>>,
+    _stock: Option<&mut super::chest_stock::ChestStockHook<'_>>,
 ) -> u32 {
-    let count = 2 + (world.width / 4200) as i32;
-    let mut placed = 0u32;
-    let cy_lo = hell_top + 20;
-    let cy_hi = world.height - 60;
-    if cy_hi <= cy_lo {
-        return placed;
+    if world.height <= 120 {
+        return 0;
     }
-    for _ in 0..count {
-        let cx = rng.range(200, (world.width - 200).max(201));
-        let cy = rng.range(cy_lo, cy_hi);
-        let hw = rng.range(10, 18);
-        let hh = rng.range(6, 10);
-        // The shell.
-        for px in (cx - hw)..=(cx + hw) {
-            for py in (cy - hh)..=(cy + hh) {
-                if px < 2 || py < 2 || px >= world.width - 2 || py >= world.height - 2 {
-                    continue;
-                }
-                if !world.tile(px, py).is_some_and(|t| t.active() || t.liquid > 0) {
-                    continue;
-                }
-                put_hive(world, px, py, TILE_HELL_BRICK);
-                let i = world.index(px, py);
-                world.tiles[i].wall = WALL_HELL_BRICK;
-            }
+    let band = (world.width as f64 * 0.25) as i32;
+    let drunk = world.seeds.contains(SeedFlags::DRUNK);
+    let remix = world.seeds.contains(SeedFlags::REMIX);
+    let get_good = world.seeds.contains(SeedFlags::FOR_THE_WORTHY);
+    let mut placed = 0u32;
+    let mut x = 100;
+    // `:32137`: `for (i = 100; i < maxTilesX - 100; i++)`.
+    while x < world.width - 100 {
+        // `:32139`: the outer bands, or the middle band on drunk/remix.
+        let in_band = if drunk || remix {
+            x > band && x < world.width - band
+        } else {
+            x < band || x > world.width - band
+        };
+        if !in_band {
+            x += 1;
+            continue;
         }
-        // The two floors of the carved rooms with the lava pools.
-        for floor in 0..2 {
-            let fy = cy - hh / 2 + floor * hh;
-            for px in (cx - hw + 2)..=(cx + hw - 2) {
-                for py in (fy - 3)..=fy {
-                    if px < 2 || py < 2 || px >= world.width - 2 || py >= world.height - 2 {
-                        continue;
-                    }
-                    let i = world.index(px, py);
-                    world.tiles[i] = Tile::default();
-                    world.tiles[i].wall = WALL_HELL_BRICK;
-                }
-                // The lava pool strip on the floor.
-                if px % 7 != 0 {
-                    let i = world.index(px, fy);
-                    let t = &mut world.tiles[i];
-                    t.liquid = 200;
-                    t.set_liquid_kind(crate::tile::LiquidKind::Lava);
-                }
-            }
+        // `:32143-32147`: drop from `height - 40` through air/liquid.
+        let mut num2 = world.height - 40;
+        while num2 > 0 && world.tile(x, num2).is_some_and(|t| t.active() || t.liquid > 0) {
+            num2 -= 1;
         }
-        // The chest in the upper room — the hell house's own chest. The
-        // caller's living-tree-style main roll (`:29292-29297`) is kept (it
-        // is the site's `Next(3)` draw), but the C#'s style-12 arm discards it
-        // on the hell-brick wall: `:36134-36150` only keeps num9 12 / the
-        // main when `Main.tile[i-1, num7-1].wall == 244`, and a hell house is
-        // not living wood. It falls through to the flag8 arm
-        // (`:36115-36125`), which sets `num9 = 4` and `num10 =
-        // GenVars.hellChestItem[GenVars.hellChest]`. S1-A-4: the stock rides
-        // inline (the main-0 event lets `stock_chest`'s flag8 family arm pick
-        // the shuffled hell item).
-        let _living_style_main = if rng.range(0, 3) == 0 { 4281 } else { 832 };
-        let style = 4;
-        if place_chest(world, cx - 3, cy - hh / 2 - 1, style) {
-            super::chest_stock::stock_placed_chest(
-                world,
-                stock.as_deref_mut(),
-                rng,
-                cx - 3,
-                cy - hh / 2 - 1,
-                style,
-                TILE_CHEST,
-                0,
-                false,
-            );
-            placed += 1;
+        // `:32148`: only a column with a solid floor below gets a fort.
+        if !world.tile(x, num2 + 1).is_some_and(|t| t.active()) {
+            x += 1;
+            continue;
+        }
+        // `:32150-32163`: the tile/wall pick (75/76 + wall 13/14).
+        let mut tile_type: u16 = rng.range(75, 77) as u16;
+        let mut wall_type: u16 = 13;
+        if rng.range(0, 5) > 0 {
+            tile_type = TILE_HELL_BRICK;
+        }
+        if tile_type == TILE_HELL_BRICK {
+            wall_type = WALL_HELL_BRICK;
+        }
+        if get_good {
+            tile_type = 76;
+        }
+        hell_fort_box(world, x, num2, tile_type, wall_type, rng);
+        placed += 1;
+        // `:32165-32169`: the column skips (the `for` still does its `i++`).
+        x += rng.range(30, 130) + 1;
+        if rng.range(0, 10) == 0 {
+            x += rng.range(0, 200);
         }
     }
     placed
+}
+
+/// The `HellFort` shape stand-in (the multi-room `:32683+` generator is not
+/// ported): a brick shell over the existing cave cells, two carved room
+/// floors with the lava strips. The fort sits above `floor_y`
+/// (`HellFort`'s rooms grow upward from the floor). Approximation documented
+/// in the module header.
+fn hell_fort_box(
+    world: &mut World,
+    cx: i32,
+    floor_y: i32,
+    tile_type: u16,
+    wall_type: u16,
+    rng: &mut super::Rng,
+) {
+    let hw = rng.range(10, 18);
+    let hh = rng.range(6, 10);
+    let cy = (floor_y - hh).max(hh + 2);
+    // W5-chest-order: the `let _living_style_main` marker retired with the
+    // invented hell-house chest — `HellFort` (`WorldGen.cs:32683-33092`)
+    // places no chest, so there is no style to resolve here (B6 fix).
+    // The shell.
+    for px in (cx - hw)..=(cx + hw) {
+        for py in (cy - hh)..=(cy + hh) {
+            if px < 2 || py < 2 || px >= world.width - 2 || py >= world.height - 2 {
+                continue;
+            }
+            if !world.tile(px, py).is_some_and(|t| t.active() || t.liquid > 0) {
+                continue;
+            }
+            put_hive(world, px, py, tile_type);
+            let i = world.index(px, py);
+            world.tiles[i].wall = wall_type;
+        }
+    }
+    // The two floors of the carved rooms with the lava pools.
+    for floor in 0..2 {
+        let fy = cy - hh / 2 + floor * hh;
+        for px in (cx - hw + 2)..=(cx + hw - 2) {
+            for py in (fy - 3)..=fy {
+                if px < 2 || py < 2 || px >= world.width - 2 || py >= world.height - 2 {
+                    continue;
+                }
+                let i = world.index(px, py);
+                world.tiles[i] = Tile::default();
+                world.tiles[i].wall = wall_type;
+            }
+            // The lava pool strip on the floor.
+            if px % 7 != 0 {
+                let i = world.index(px, fy);
+                let t = &mut world.tiles[i];
+                t.liquid = 200;
+                t.set_liquid_kind(crate::tile::LiquidKind::Lava);
+            }
+        }
+    }
 }
 
 // --- W4-g38 C2: the Traps pass ------------------------------------------------
@@ -2951,6 +3203,16 @@ fn pile_place_tile(world: &mut World, x: i32, y: i32, kind: u16, style: i32, no_
         t.set_slope(0);
         t.flags &= !FLAG_HALF_BRICK;
         world.set_invisible_block(x, y, false);
+    } else if crate::tiledata::SET_RESETS_HALF_BRICK_PLACEMENT_ATTEMPT.has(kind)
+        && !crate::tileobject::frame_important(kind)
+    {
+        // `:59477-59482`: the active non-frame-important seat resets the
+        // half-brick attempt (the `!active` disjunct is dead in this branch).
+        let i = world.index(x, y);
+        let t = &mut world.tiles[i];
+        t.flags &= !FLAG_HALF_BRICK;
+        t.frame_y = 0;
+        t.frame_x = 0;
     }
     pile_place_3x2(world, x, y, kind, style, no_traps);
 }
@@ -3119,7 +3381,10 @@ pub(crate) fn pass_piles(world: &mut World, layers: &Layers, rng: &mut super::Rn
     }
 
     // ---- Ladder 2: the hell piles (`:18931-18994`), 0.01w -----------------
-    if band_ok && world.height - 300 < world.height - 10 {
+    // The y band is `Next(height-300, height-10)`; the guard must reject a
+    // non-positive lower bound (the old `height-300 < height-10` was a
+    // tautology and drew negative rows on sub-300 worlds).
+    if band_ok && world.height > 300 {
         for _ in 0..ladder(0.01) {
             let mut tries = attempts;
             let mut placed = false;
@@ -4385,6 +4650,10 @@ fn pile_cluster(world: &mut World, x: i32, y: i32, rng: &mut super::Rng) {
 /// small-pile dirt/snow-wall surface (`width*0.15`). The
 /// `Skyblock.denySomeGeneration` gate rides the step adapter; the
 /// `tileSolid` window rides [`pile_floor`].
+///
+/// **Dead duplicate**: the wired pass is [`pass_piles`] (the pipeline step);
+/// this copy is referenced only by the `w4_d104_35` test. The counts use
+/// the same C# float `(float)i < num` ceil loop as the live pass.
 pub(crate) fn pass_piles_surface_bands(
     world: &mut World,
     world_surface: f64,
@@ -4398,8 +4667,19 @@ pub(crate) fn pass_piles_surface_bands(
     }
     let ocean_level = (world_surface + rock_layer) / 2.0 + 40.0;
     let attempts = pile_attempts(world);
+    // `:18810-18811` etc.: the C# float product + `(float)i < num2` ceil
+    // loop (the live `pass_piles` `ladder` closure convention), not `as i32`.
+    let width = world.width;
+    let ladder = |coeff: f32| -> i32 {
+        let num2 = width as f32 * coeff;
+        let mut i = 0i32;
+        while (i as f32) < num2 {
+            i += 1;
+        }
+        i
+    };
     // --- scatter 1: the large-pile underground (`:18809-18927`) ---------
-    let num2 = (world.width as f32 * 0.06) as i32;
+    let num2 = ladder(0.06);
     for _ in 0..num2 {
         let mut num3 = attempts;
         let mut flag = false;
@@ -4499,7 +4779,7 @@ pub(crate) fn pass_piles_surface_bands(
         }
     }
     // --- scatter 2: the large-pile deep (`:18928-18993`) ----------------
-    let num2 = (world.width as f32 * 0.01) as i32;
+    let num2 = ladder(0.01);
     for _ in 0..num2 {
         let mut num9 = attempts;
         let mut flag2 = false;
@@ -4543,7 +4823,7 @@ pub(crate) fn pass_piles_surface_bands(
         }
     }
     // --- scatter 3: the large-pile surface (`:18994-19054`) -------------
-    let num2 = (world.width as f32 * 0.03) as i32;
+    let num2 = ladder(0.03);
     for _ in 0..num2 {
         let mut num18 = attempts;
         let mut flag3 = false;
@@ -4602,7 +4882,7 @@ pub(crate) fn pass_piles_surface_bands(
         }
     }
     // --- scatter 4: the large-pile walled surface (`:19055-19125`) ------
-    let num2 = (world.width as f32 * 0.0035) as i32;
+    let num2 = ladder(0.0035);
     for _ in 0..num2 {
         let mut num24 = attempts;
         let mut flag4 = false;
@@ -4660,7 +4940,7 @@ pub(crate) fn pass_piles_surface_bands(
         }
     }
     // --- scatter 5: the small-pile underground (`:19126-19287`) ---------
-    let num2 = (world.width as f32 * 0.6) as i32;
+    let num2 = ladder(0.6);
     for _ in 0..num2 {
         let mut num34 = attempts;
         let mut flag5 = false;
@@ -4786,7 +5066,7 @@ pub(crate) fn pass_piles_surface_bands(
         }
     }
     // --- scatter 6: the small-pile surface (`:19288-19366`) -------------
-    let num2 = (world.width as f32 * 0.02) as i32;
+    let num2 = ladder(0.02);
     for _ in 0..num2 {
         let mut num44 = attempts;
         let mut flag6 = false;
@@ -4856,7 +5136,7 @@ pub(crate) fn pass_piles_surface_bands(
         }
     }
     // --- scatter 7: the small-pile dirt/snow-wall surface (`:19367-19440`)
-    let num2 = (world.width as f32 * 0.15) as i32;
+    let num2 = ladder(0.15);
     for _ in 0..num2 {
         let mut num50 = attempts;
         let mut flag7 = false;

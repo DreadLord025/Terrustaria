@@ -4269,34 +4269,30 @@ fn draw_stars(r: &mut SpriteRenderer, lookups: &Lookups, origin: [f32; 2], fille
     }
 }
 
-/// `UIText.IsWrapped`'s word wrap (`UIText.cs`'s `WordWrapping` pass): the
-/// words greedily fill `max_w` at `scale`, one line per overflow; a word
-/// longer than the line rides its own line (the vanilla breaks mid-word
-/// only through `TrimTextIfNeeded`, not the wrap). At least one line.
+/// `UIText`'s wrapped text (`UIText.cs:170-189` → `ChatManager.LayoutSnippets`
+/// `:151-172` → `DynamicSpriteFont.CreateWrappedText` `:329-341`): the
+/// ReLogic `WrappedTextBuilder` (`ui/text_wrap.rs`), run at `max_w` screen px
+/// (the builder wants the width divided by `scale`, `DynamicSpriteFont.cs:326`).
+/// The builder hard-breaks a word wider than the line and treats `\n` as a hard
+/// break (`WrappedTextBuilder.cs:117-149`, `:155-168`). `LayoutSnippets` keeps
+/// one row per `\n`-separated run but emits nothing for an empty tail, so a
+/// trailing newline adds no row.
 fn wrap_text(
-    r: &SpriteRenderer,
+    _r: &SpriteRenderer,
     lookups: &Lookups,
     text_in: &str,
     scale: f32,
     max_w: f32,
 ) -> Vec<String> {
-    let mut lines = Vec::new();
-    let mut current = String::new();
-    for word in text_in.split_whitespace() {
-        let candidate = if current.is_empty() {
-            word.to_string()
-        } else {
-            format!("{current} {word}")
-        };
-        if !current.is_empty() && text::hud_text_width(r, lookups, &candidate, scale) > max_w {
-            lines.push(std::mem::take(&mut current));
-            current = word.to_string();
-        } else {
-            current = candidate;
-        }
-    }
-    if !current.is_empty() || lines.is_empty() {
-        lines.push(current);
+    let wrapped = super::text_wrap::create_wrapped_text(
+        lookups.ui_font.as_ref(),
+        text_in,
+        max_w / scale,
+        crate::lang::active_culture(),
+    );
+    let mut lines: Vec<String> = wrapped.split('\n').map(str::to_string).collect();
+    while lines.len() > 1 && lines.last().is_some_and(|line| line.is_empty()) {
+        lines.pop();
     }
     lines
 }

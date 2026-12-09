@@ -3388,7 +3388,13 @@ fn step_altars(
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
-    structures::pass_altars(world, opts.crimson, &mut streams.pass_rng());
+    structures::pass_altars(
+        world,
+        opts.crimson,
+        gv.crimson_left,
+        gv.shimmer_position,
+        &mut streams.pass_rng(),
+    );
 }
 
 // W4-c33 KEEP-ONE (research/120 §1/§9 FINAL): c33's `step_water_chests`
@@ -3429,13 +3435,13 @@ fn step_pyramids(
 
 fn step_pots(
     world: &mut World,
-    _gv: &mut GenVars,
+    gv: &mut GenVars,
     streams: &mut Streams,
     _opts: &GenOptions,
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
-    structures::pass_pots(world, &mut streams.pass_rng());
+    structures::pass_pots(world, gv.layers(), &mut streams.pass_rng());
 }
 
 /// `Spider Caves` (`WorldGen.cs:17356`) — the cave-pocket search and the

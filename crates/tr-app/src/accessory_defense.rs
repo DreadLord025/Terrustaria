@@ -69,13 +69,23 @@ pub fn apply_defense_accessories(p: &mut Player) {
                 p.no_knockback = true;
                 p.fire_walk = true;
             }
-            // `Player.cs:15348-15353` — the Paladin's Shield (938), the
-            // Frozen Shield (3997) and the Hero Shield (3998):
-            // `noKnockback` unconditionally; `hasPaladinShield` only
-            // while `statLife > statLifeMax2 * 0.25f` (strict >). The
-            // multiplayer team-dust arm (`:15354-15365`) is out; the
-            // hurt-side team redirect (`:38190`) rides C-7.
-            938 | 3997 | 3998 => {
+            // `Player.cs:15348-15353` — the Paladin's Shield (938) and the
+            // Frozen Shield (3997): `noKnockback` unconditionally;
+            // `hasPaladinShield` only while `statLife > statLifeMax2 *
+            // 0.25f` (strict >). The multiplayer team-dust arm
+            // (`:15354-15365`) is out; the hurt-side team redirect
+            // (`:38190`) rides C-7.
+            938 | 3997 => {
+                p.no_knockback = true;
+                if p.hp as f32 > p.max_hp as f32 * 0.25 {
+                    p.has_paladin_shield = true;
+                }
+            }
+            // `Player.cs:14445-14447` — the Hero Shield's switch arm:
+            // `aggro += 400` (the knockback/paladin half is the
+            // `:15348-15353` row above).
+            3998 => {
+                p.aggro += 400;
                 p.no_knockback = true;
                 if p.hp as f32 > p.max_hp as f32 * 0.25 {
                     p.has_paladin_shield = true;
