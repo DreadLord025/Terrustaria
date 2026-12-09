@@ -223,6 +223,7 @@ fn crim_ids(world: &World) -> (u16, u16) {
 /// world half (`:13962`, `:14302`); `GenVars.flipInfections`
 /// (`:11298-11304`) swaps the ebonstone/crimstone pairs so the branches trade
 /// their walkers.
+#[allow(dead_code)] // the pass tests call the empty-rect arm; production uses the twin
 pub(crate) fn corruption_and_crimson(
     world: &mut World,
     rng: &mut Rng,
@@ -231,6 +232,35 @@ pub(crate) fn corruption_and_crimson(
     rock_layer: f64,
     dungeon_location: i32,
     crimson: bool,
+) {
+    corruption_and_crimson_with_desert(
+        world,
+        rng,
+        world_surface_low,
+        world_surface,
+        rock_layer,
+        dungeon_location,
+        crimson,
+        None,
+    );
+}
+
+/// The [`corruption_and_crimson`] body with `GenVars.UndergroundDesertLocation`
+/// threaded in for the band-retry overlap checks (`WorldGen.cs:14018-14029`
+/// crimson / `:14342-14353` corruption). `None` is the C#
+/// `Rectangle.Empty` the location starts at (`GenVars.cs`), which the checks
+/// never match; production passes the rect `Full Desert` published
+/// (`desert.rs`, `GenVars.underground_desert`). The wrapper keeps the direct
+/// pass tests on that empty-rect path.
+pub(crate) fn corruption_and_crimson_with_desert(
+    world: &mut World,
+    rng: &mut Rng,
+    world_surface_low: f64,
+    world_surface: f64,
+    rock_layer: f64,
+    dungeon_location: i32,
+    crimson: bool,
+    underground_desert: Option<super::desert::Rect>,
 ) {
     // The secret-seed context read off the world (`World::seeds` — the
     // `generate` publication of `GenOptions::flags`). `crimsonLeft` is the
@@ -312,7 +342,7 @@ pub(crate) fn corruption_and_crimson(
         // --- the crimson branch (`:13946-14277`); the drunk `flag = true`
         // (`:13938`) runs it even on a corruption-flavoured world ---
         for _k in 0..count {
-            let Some((num15, num16, num17)) = evil_band_retry(
+            let Some((num15, num16, num17)) = evil_band_retry_with_desert(
                 world,
                 rng,
                 (num5, num6),
@@ -321,6 +351,7 @@ pub(crate) fn corruption_and_crimson(
                 true,
                 drunk,
                 crimson_left,
+                underground_desert,
             ) else {
                 continue; // the D15 valve
             };
@@ -429,7 +460,7 @@ pub(crate) fn corruption_and_crimson(
     if !flag {
         // --- the corruption branch (`:14280-14554`) ---
         for _k in 0..count {
-            let Some((num46, num47, num48)) = evil_band_retry(
+            let Some((num46, num47, num48)) = evil_band_retry_with_desert(
                 world,
                 rng,
                 (num5, num6),
@@ -438,6 +469,7 @@ pub(crate) fn corruption_and_crimson(
                 false,
                 drunk,
                 crimson_left,
+                underground_desert,
             ) else {
                 continue; // the D15 valve
             };
@@ -526,12 +558,12 @@ pub(crate) fn corruption_and_crimson(
 }
 
 /// The per-biome centre/band retry loop (`WorldGen.cs:13957-14043` — the
-/// crimson branch; the corruption twin `:14391-14469` differs only in the
+/// crimson branch; the corruption twin `:14291-14367` differs only in the
 /// dungeon-side 400-clamps). Returns `(centre, start, end)` or `None` when
-/// the D15 valve fired. The desert-overlap retry gates are skipped (D17 —
-/// the port carries no `UndergroundDesertLocation`; they draw no RNG).
+/// the D15 valve fired.
 /// The drunk arms (`:13961-13964` crimson, `:14302-14304` corruption) pass
 /// `drunk`/`crimson_left` when the world carries the flag.
+#[allow(dead_code)] // the band tests call the empty-rect arm; production uses the twin
 fn evil_band_retry(
     world: &World,
     rng: &mut Rng,
@@ -541,6 +573,35 @@ fn evil_band_retry(
     crimson: bool,
     drunk: bool,
     crimson_left: bool,
+) -> Option<(i32, i32, i32)> {
+    evil_band_retry_with_desert(
+        world,
+        rng,
+        snow_band,
+        jungle_band,
+        dungeon_location,
+        crimson,
+        drunk,
+        crimson_left,
+        None,
+    )
+}
+
+/// The [`evil_band_retry`] body with `GenVars.UndergroundDesertLocation`
+/// threaded in (the overlap checks at `WorldGen.cs:14018-14029` crimson /
+/// `:14342-14353` corruption). `None` is the C# `Rectangle.Empty` the location
+/// starts at (`GenVars.cs`); the checks never match it, which is the direct
+/// band-retry tests' flat world.
+fn evil_band_retry_with_desert(
+    world: &World,
+    rng: &mut Rng,
+    snow_band: (i32, i32),
+    jungle_band: (i32, i32),
+    dungeon_location: i32,
+    crimson: bool,
+    drunk: bool,
+    crimson_left: bool,
+    underground_desert: Option<super::desert::Rect>,
 ) -> Option<(i32, i32, i32)> {
     let max_x = world.width;
     // `num8`/`num9` (`:13925-13936`): the centre draw margin and the
@@ -647,7 +708,22 @@ fn evil_band_retry(
                     retry = true;
                 }
             }
-            // The desert-overlap retries (`:14018-14029`) — skipped (D17).
+            // The desert-overlap retries (`:14018-14029` crimson /
+            // `:14342-14353` corruption): any of the centre/start/end falling
+            // inside the underground desert's X-span re-runs the whole band
+            // draw. `Rectangle.Empty` (the `None` arm) never matches.
+            if let Some(desert) = underground_desert {
+                let desert_right = desert.x + desert.w;
+                if centre > desert.x && centre < desert_right {
+                    retry = true;
+                }
+                if start > desert.x && start < desert_right {
+                    retry = true;
+                }
+                if end > desert.x && end < desert_right {
+                    retry = true;
+                }
+            }
             if start < snow.1 && end > snow.0 {
                 snow.0 += 1;
                 snow.1 -= 1;
