@@ -1578,6 +1578,9 @@ fn hell_fort_box(
     let hw = rng.range(10, 18);
     let hh = rng.range(6, 10);
     let cy = (floor_y - hh).max(hh + 2);
+    // W5-chest-order: the `let _living_style_main` marker retired with the
+    // invented hell-house chest — `HellFort` (`WorldGen.cs:32683-33092`)
+    // places no chest, so there is no style to resolve here (B6 fix).
     // The shell.
     for px in (cx - hw)..=(cx + hw) {
         for py in (cy - hh)..=(cy + hh) {
