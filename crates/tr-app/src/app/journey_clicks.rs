@@ -19,8 +19,9 @@ use crate::ui::journey as j;
 
 impl App {
     /// `CreativeUI.Draw`'s gate (`CreativeUI.cs:98-102`): the difficulty-3
-    /// player, unblocked. The port's difficulty stand-in is the session
-    /// draft (`active_player_difficulty`, `app/mod.rs`).
+    /// player, unblocked (including `Blocked`'s `tileEntityAnchor` arm,
+    /// `:61`). The port's difficulty stand-in is the session draft
+    /// (`active_player_difficulty`, `app/mod.rs`).
     pub(crate) fn journey_available(&self) -> bool {
         self.active_player_difficulty() == 3
             && !j::blocked(
@@ -28,6 +29,21 @@ impl App {
                 self.open_container() >= 0,
                 self.crafting_open,
             )
+            // `CreativeUI.Blocked`'s `tileEntityAnchor` arm (`:61`): an
+            // in-use anchor is this player's `net_te_anchors` entry.
+            && !self.net_te_anchors.contains_key(&(self.local_id as u8))
+    }
+
+    /// The Journey search bar's `DrawSelf` gate (`UISearchBar.cs:145-167`):
+    /// the bar is mounted only on the duplication page, and `CreativeUI.Draw`
+    /// skips the powers UI while blocked — the text input is read only while
+    /// the bar is actually drawn. `IsWritingText` itself survives a close and
+    /// resumes when the menu reopens.
+    pub(crate) fn journey_search_drawn(&self) -> bool {
+        self.journey.enabled
+            && self.inventory_open
+            && self.journey.category == j::CATEGORY_DUPLICATION
+            && self.journey_available()
     }
 
     /// `CreativeUI.ToggleMenu` (`CreativeUI.cs:198-217`): the flip, sound 12,
@@ -44,8 +60,9 @@ impl App {
                 p.chest = crate::bank::CHEST_CLOSED;
             }
         } else {
-            // The close arm stops the search input (`OnDeactivate`).
-            self.journey.search_writing = false;
+            // `CreativeUI.ToggleMenu`'s close arm never deactivates the powers
+            // UI, so the search bar's `IsWritingText` persists
+            // (`UISearchBar.OnDeactivate` is not on this path).
             if self.journey.sacrifice.count > 0 {
                 self.return_sacrifice_slot();
                 j::stop_animation(&mut self.journey);
@@ -54,15 +71,14 @@ impl App {
     }
 
     /// `CreativeUI.CloseMenu` (`CreativeUI.cs:183-190`) — the inventory-close
-    /// / chest-open rule (`Main.cs:45647,45664`).
+    /// / chest-open rule (`Main.cs:45647,45664`). It only flips `Enabled`
+    /// (and stops the animation); it never deactivates the powers UI, so the
+    /// search bar's `IsWritingText` survives the close.
     pub(crate) fn journey_close_menu(&mut self) {
         if self.journey.enabled {
             self.journey.enabled = false;
             j::stop_animation(&mut self.journey);
         }
-        // The search input stops with the menu (`UISearchBar.OnDeactivate`,
-        // `UISearchBar.cs:190-196`).
-        self.journey.search_writing = false;
     }
 
     /// `Player.GetOrDropItem(sacrifice, ReturnItemFromSlot)`
@@ -96,17 +112,25 @@ impl App {
         if !alive || self.active_player_difficulty() != 3 {
             return;
         }
-        if self.inventory_open && !j::blocked(
-            self.talk_npc.is_some(),
-            self.open_container() >= 0,
-            self.crafting_open,
-        ) {
+        if self.inventory_open
+            && !j::blocked(
+                self.talk_npc.is_some(),
+                self.open_container() >= 0,
+                self.crafting_open,
+            )
+            && !self.net_te_anchors.contains_key(&(self.local_id as u8))
+        {
             self.journey_toggle_menu();
             return;
         }
         // `IngameUIWindows.CloseAll(!playerInventory)` + `OpenInventory`
-        // (`:5100-5103`): the port's windows close with the inventory open.
+        // (`:5100-5103`): `OpenInventory(!flag)` is non-quiet when the
+        // inventory was closed, so sound 10 precedes ToggleMenu's 12.
+        let was_closed = !self.inventory_open;
         self.inventory_open = true;
+        if was_closed {
+            self.audio.play("Menu_Open");
+        }
         self.journey_toggle_menu();
     }
 
@@ -142,9 +166,10 @@ impl App {
             self.journey.toggle_hovered = false;
         }
         if !self.journey.enabled || !self.inventory_open {
-            // The search input stops when the menu closes
-            // (`UISearchBar.OnDeactivate`, `UISearchBar.cs:190-196`).
-            self.journey.search_writing = false;
+            // `CreativeUI.Update` stops with `Enabled`/`playerInventory`, but
+            // that never deactivates the powers UI: the search bar's
+            // `IsWritingText` persists across the close
+            // (`UISearchBar.OnDeactivate` is not on this path).
             return;
         }
         let research_page = self.journey.category == j::CATEGORY_RESEARCH;
@@ -158,17 +183,39 @@ impl App {
             let mut play = |cue: &str| audio.play(cue);
             j::tick_animation(&mut self.journey, research_page, rng, &mut play);
         }
-        // `descriptionText_OnUpdate`'s forget (`:409-412`): a non-air cursor
-        // clears the remembered numbers every update; a non-air SLOT does the
-        // same at `:425` (before the live numbers print).
-        if self.mouse_item.count > 0 {
-            self.journey.remembered = (0, 0, 0);
-        } else if self.journey.sacrifice.count > 0 {
-            self.journey.remembered = (0, 0, 0);
+        // `descriptionText_OnUpdate`'s forget (`:409-412`): the text lives in
+        // `_containerSacrifice`, which is mounted only on the research page
+        // (`:520-527`), so the remember clears only there.
+        if research_page {
+            if self.mouse_item.count > 0 {
+                self.journey.remembered = (0, 0, 0);
+            } else if self.journey.sacrifice.count > 0 {
+                self.journey.remembered = (0, 0, 0);
+            }
         }
         // `UITextBox._frameCount++` while the ticker shows (`UITextBox.cs:95`).
         if self.journey.search_writing {
             self.journey.caret_frames = self.journey.caret_frames.wrapping_add(1);
+        }
+        // The search box's outside-click stop (`UIWrappedSearchBar.Update`,
+        // `UIWrappedSearchBar.cs:239-246`): while writing, the HELD left/right
+        // button outside the bar stops the input (level-triggered, so a
+        // drag-out with the button down also stops it). It is `Update`-driven,
+        // so it runs while blocked, and the bar exists only on the duplication
+        // page.
+        if self.journey.category == j::CATEGORY_DUPLICATION
+            && self.journey.search_writing
+            && (self.mine_down || self.place_down)
+            && !crate::ui::in_rect(self.hud_pointer(), j::search_bar_rect(&l))
+        {
+            self.journey.search_writing = false;
+        }
+        // `CreativeUI.Draw`'s `!Blocked` gate (`:98-117`): while blocked the
+        // powers UI is not drawn, so every Draw-driven hover cue (and the
+        // slider drags below) is suppressed. The `Update`-driven state above
+        // (the animation/caret/search stop) still ticks.
+        if !self.journey_available() {
+            return;
         }
         // `GroupOptionButton.DrawSelf`'s hover cue (`:212-223`): one latch —
         // the hovered button id changes → sound 12.
@@ -397,15 +444,6 @@ impl App {
                     );
                 }
             }
-        }
-        // The search box's outside-click stop (`UIWrappedSearchBar.Update`,
-        // `UIWrappedSearchBar.cs:239-246`): while writing, a press outside
-        // the bar stops the input.
-        if self.journey.search_writing
-            && (self.ui_left_press || self.ui_right_press)
-            && !crate::ui::in_rect(self.hud_pointer(), j::search_bar_rect(&l))
-        {
-            self.journey.search_writing = false;
         }
     }
 
@@ -692,7 +730,6 @@ impl App {
                 // `UIList.DrawSelf`'s SetView clamp: the new filter shrinks
                 // the list under a possibly large wheel scroll (K7-2).
                 self.journey_reclamp_duplication_scroll(l);
-                self.audio.play("Menu_Tick");
                 self.ui_left_press = false;
                 return true;
             }
@@ -1098,6 +1135,9 @@ impl App {
         if !self.journey.enabled
             || !self.inventory_open
             || self.journey.category != j::CATEGORY_DUPLICATION
+            // `CreativeUI.Draw`'s `!Blocked` gate (`:98-117`): the panel is
+            // not drawn while blocked, so its wheel does not scroll either.
+            || !self.journey_available()
         {
             return false;
         }
