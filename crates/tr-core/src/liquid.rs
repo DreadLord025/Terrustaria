@@ -353,11 +353,13 @@ impl LiquidSystem {
     /// `panicMode` and start the force-settle at the bottom row. The C#
     /// also pins `GenVars.waterLine = maxTilesY` (the gen-only settle
     /// re-type reads it); the port's runtime settle never re-types, so the
-    /// pin has no runtime consumer.
+    /// pin has no runtime consumer. The C# zeroes only the two LIST COUNTS
+    /// (`Liquid.numLiquid`/`LiquidBuffer.numLiquidBuffer`, `:971-972`); the
+    /// per-cell `checkingLiquid` bits are left set, so the port must not
+    /// clear them here.
     fn start_panic(&mut self) {
         if !self.panic_mode {
             self.active.clear();
-            self.checking.iter_mut().for_each(|w| *w = 0);
             self.buffer.clear();
             self.panic_counter = 0;
             self.panic_mode = true;
@@ -680,11 +682,13 @@ impl LiquidSystem {
     /// (worldgen completes before the loop starts).
     pub fn update_world_tick(&mut self, world: &mut World, rng: &mut crate::UnifiedRandom) -> bool {
         // `Main.cs:17799`: every 60 Hz tick re-arms `Main.tileSolid[379] =
-        // true` before `UpdateWorld_WorldGenAndInvasion`, NOT only on the
-        // 30 Hz liquid pass (`Liquid.cs:451`). `clear_bubble_for_entities`
-        // drops it at the tick head (`:17753`); without this arm the odd
-        // ticks would leave the bubble non-solid through the whole worldgen
-        // half of the frame.
+        // true` after `UpdateWorld_Time` and before
+        // `UpdateWorld_WorldGenAndInvasion`, so vanilla's whole entity half
+        // runs with the bubble non-solid (`:17753` cleared it) and the
+        // WorldGen half runs with it solid. The port re-arms HERE, at the
+        // liquid-phase head: the app's wiring/tile-entities/lunar phases run
+        // before this one (`app/frame/world.rs`), so they still observe the
+        // `:17753` cleared state where vanilla has already re-armed.
         self.bubble_solid = true;
         self.skip_count += 1;
         if self.skip_count > 1 {
@@ -901,9 +905,14 @@ impl LiquidSystem {
             world.mark_chunk(x, y);
             self.dirty = true;
             for nx in [x - 1, x + 1] {
-                // The C#'s `Main.tile[nx, y]` is null at the world edge;
-                // probe through `tile` before indexing (g45's edge fix,
-                // `2249cf59` — the port's `index` would wrap a negative nx).
+                // The C# indexes `Main.tile[nx, y]` directly (a `Tile[,]`
+                // of CLASS `Tile`, `Main.cs:1613`/`Tile.cs:6`): a negative
+                // `nx` throws, it does not read null. Vanilla never gets
+                // here — `AddWater` refuses `x < 5` (`Liquid.cs:1163`) — so
+                // the edge state only exists for a directly-seeded entry.
+                // The port's `tile()` returns None for an out-of-range
+                // column and skips it, so the seed cannot wrap a negative
+                // index (g45's edge fix, `2249cf59`).
                 let Some(t) = world.tile(nx, y).copied() else { continue };
                 if t.liquid < 2 {
                     let j = world.index(nx, y);
@@ -1898,8 +1907,9 @@ impl LiquidSystem {
     /// the `WorldGen.cs:15241` Shimmer-step write) before its `QuickWater`
     /// calls, so the `ShimmerRemoveWater` arms (`Liquid.cs:108`/`:138`)
     /// read the placed position. `None` = the C# `Vector2D.Zero` reset
-    /// (`WorldGen.cs:7039`) — a corner no-op. The runtime/load settle
-    /// never arms it (`generating_world` stays down regardless).
+    /// (`WorldGen.cs:7039`) — the `(0,0)` circle origin (the run clears the
+    /// in-world top-left quarter-disc). The runtime/load settle never arms
+    /// it (`generating_world` stays down regardless).
     pub fn set_gen_shimmer_position(&mut self, pos: Option<(i32, i32)>) {
         self.gen_shimmer_position = pos;
     }
@@ -2284,15 +2294,14 @@ impl LiquidSystem {
     /// [`Self::gen_shimmer_position`], the g36-A1 GenVars slot
     /// (`pipeline.rs` `gv.shimmer_position`, the `WorldGen.cs:15241`
     /// write); `None` mirrors the C# `Vector2D.Zero` reset
-    /// (`WorldGen.cs:7039`) — the circle sits at the top-left corner,
-    /// off-world for every real shimmer placement, a no-op.
+    /// (`WorldGen.cs:7039`), so the circle origin is `(0,0)` and the run
+    /// clears the in-world top-left quarter-disc — exactly what the C#
+    /// `ShimmerRemoveWater` does at the zeroed `GenVars.shimmerPosition`.
     fn shimmer_remove_water(&mut self, world: &mut World) {
         if !self.generating_world {
             return;
         }
-        let Some((sx, sy)) = self.gen_shimmer_position else {
-            return;
-        };
+        let (sx, sy) = self.gen_shimmer_position.unwrap_or((0, 0));
         let num = 150;
         for i in (sy - num)..=(sy + num / 2) {
             for j in (sx - num)..=(sx + num) {

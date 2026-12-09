@@ -20,6 +20,7 @@ pub use scanner::apply_tile_light;
 
 use crate::lighting::LightParams;
 use crate::tile::*;
+use crate::unified_random::UnifiedRandom;
 use crate::world::World;
 
 /// `TileLightScanner.ApplyWallLight` (`TileLightScanner.cs:164`) — glowing walls
@@ -161,6 +162,16 @@ pub fn tile_no_sun_light(kind: u16) -> bool {
 
 /// `TileLightScanner.ApplySurfaceLight` (`TileLightScanner.cs:3131`) — daylight
 /// through walls and gem walls. `inv` carries the tile's Echo bits.
+///
+/// The C# shimmer boost draws `Main.rand.NextFloat()` — the *global* `UnifiedRandom`
+/// (`TileLightScanner.cs:3162-3166`) — not the per-tile `FastRandom` that
+/// `ApplyWallLight`/`ApplyTileLight` share. Vanilla scans with `FastParallel.For`
+/// over that one unsynchronised global stream (`TileLightScanner.cs:22-43`), so the
+/// exact per-cell sequence is a data race no deterministic port can replay. The port
+/// therefore derives a stable per-tile [`UnifiedRandom`] (same Knuth algorithm and
+/// `NextFloat` mapping) from the scanner seed for this one draw, and deliberately
+/// does NOT advance the per-tile `FastRandom`: `ApplySurfaceLight` has no FastRandom
+/// parameter in C#, so the wall/tile draws that follow must keep vanilla's position.
 pub fn apply_surface_light(
     world: &World,
     tile: &Tile,
@@ -198,8 +209,13 @@ pub fn apply_surface_light(
                 l = p.sky;
             }
         } else if p.shimmer_alpha > 0.0 {
-            // `Main.liquidAlpha[13]` — shimmer brightens the blue channel.
-            l[2] = p.sky[2] * 0.175 * (1.0 + rng.next_float() * 0.13) * p.shimmer_alpha;
+            // `Main.liquidAlpha[13]` — shimmer brightens the blue channel with
+            // `Main.rand.NextFloat()` (`TileLightScanner.cs:3162-3166`). Draw it
+            // from a dedicated per-tile `UnifiedRandom` (the C# algorithm) instead
+            // of the shared per-tile `FastRandom`, whose next draw belongs to the
+            // wall/tile passes: `ApplySurfaceLight` takes no FastRandom in C#.
+            let mut main_rand = UnifiedRandom::new(rng.seed as i32);
+            l[2] = p.sky[2] * 0.175 * (1.0 + main_rand.next_float() * 0.13) * p.shimmer_alpha;
         }
     }
 
@@ -340,7 +356,7 @@ mod tests {
     #[test]
     fn shimmer_and_crystal_walls_flicker_with_mouse_text_color() {
         let mut p = LightParams::default();
-        p.mouse_text_color = 180; // (270 - 180) / 900 = 0.1
+        p.mouse_text_color = 180; // (270 - 180) / 1500 = 0.06
         let mut c = [0.0f32; 3];
         let mut rng = FastRandom::new(0).with_modifier(1, 1);
         let t = tile(0, 0, 0);
@@ -351,7 +367,7 @@ mod tests {
         wall.wall = 137;
         let mut c = [0.0f32; 3];
         apply_wall_light(&wall, 0, InvisibleBits::default(), &mut rng, &p, &mut c);
-        // `0.4 + delta * 0.6 + random * 0.0005`, times (1, 0.5, 0.1).
+        // `0.4 + (270 - mouse_text_color) / 1500 + random * 0.0005`, times (1, 0.5, 0.1).
         assert!((c[0] - 0.46).abs() < 0.03, "crystal wall {c:?}");
         assert!((c[1] - c[0] * 0.5).abs() < 1e-4, "crystal wall {c:?}");
     }

@@ -601,14 +601,22 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
     if matches!(door_kind, Some(386 | 387)) {
         let (player, npcs) = (&app.player, &app.npcs);
         let blocked = |x: i32, y: i32| cell_blocked_by_entity(player.as_ref(), npcs, x, y);
-        let above = app
-            .player
-            .as_ref()
-            .is_some_and(|p| (ty as f32 * TILE_PX) > p.center().1);
+        let center_y = app.player.as_ref().map(|p| p.center().1);
+        let tile_top = ty as f32 * TILE_PX;
+        let above = center_y.is_some_and(|cy| tile_top > cy);
+        // W5-10 (F2) — `Player.cs:32301`: the `19` direction byte is
+        // `num24 * Math.Sign((myY * 16) - base.Center.Y)`, i.e. the sign of
+        // the tile top relative to the player centre (0 on an exact hit),
+        // negated when only the mirrored retry shifted (`num24 = -1`, `:32297`).
+        let side_sign = match center_y {
+            Some(cy) if tile_top > cy => 1,
+            Some(cy) if tile_top < cy => -1,
+            _ => 0,
+        };
         let (res1, cue1) =
             edit::shift_trapdoor(&mut app.world, tx, ty, above, -1, &blocked);
-        let (res, cue) = if res1.shifted {
-            (res1, cue1)
+        let (res, cue, attempt) = if res1.shifted {
+            (res1, cue1, 1i32)
         } else {
             // `:32295-32298` — the mirror attempt with the flipped side.
             // The C# passes `myX, myY` (the ORIGINAL click) to both calls;
@@ -626,7 +634,7 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
                         app.rngs.stream(crate::app::RngKey::UpdatePlayers),
                     );
                 }
-                (res2, cue2)
+                (res2, cue2, -1)
             } else {
                 // Both refused: the C# plays the fall-through 9 inside EACH
                 // call (`:51594`) — two Door_Closed plays, in call order.
@@ -638,7 +646,7 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
                         app.rngs.stream(crate::app::RngKey::UpdatePlayers),
                     );
                 }
-                (res2, cue2)
+                (res2, cue2, 0)
             }
         };
         if let Some((cx, cy)) = cue {
@@ -657,6 +665,13 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
                 cy as f32,
                 app.rngs.stream(crate::app::RngKey::UpdatePlayers),
             );
+        }
+        // W5-10 (F2) — `Player.cs:32301`: the record uses `num24 != 0` (an
+        // attempt shifted) and action `2 + (!flag3)` — 3 for the closed 386,
+        // 2 for the open 387 — with the sign byte above.
+        if attempt != 0 {
+            let action = if door_kind == Some(387) { 2 } else { 3 };
+            app.send_door_toggle(action, tx, ty, attempt * side_sign);
         }
         spawn_shift_drops(app, &res.object_drops);
         app.world_key = None;
@@ -678,6 +693,13 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
                 app.rngs.stream(crate::app::RngKey::UpdatePlayers),
             );
         }
+        // W5-10 (F2) — `Player.cs:32310`: `if (WorldGen.ShiftTallGate(...))`
+        // sends action `4 + flag4` — 4 for the open 388, 5 for the closed
+        // 389 — and the message carries no direction byte.
+        if res.shifted {
+            let action = if closing { 5 } else { 4 };
+            app.send_door_toggle(action, tx, ty, 0);
+        }
         spawn_shift_drops(app, &res.object_drops);
         app.world_key = None;
         return true;
@@ -686,6 +708,13 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
     // `Main.tile[myX,myY].type != 10` condition after `OpenDoor`, not on the
     // open's success (`Player.cs:32841-32853`).
     let door_pre_kind = app.world.tile(tx, ty).map(|t| t.kind);
+    // W5-10 (F2) — the C# sends `OpenDoor(direction)` first and only retries
+    // with `-direction` while the cell is still a closed door
+    // (`Player.cs:32841-32852`). The read-only twin of `open_door`'s
+    // pre-write gates tells us whether the first attempt changed the cell —
+    // needed to tell the first-attempt byte from the mirrored one below.
+    let first_open_ok =
+        door_pre_kind == Some(10) && edit::open_door_would_succeed(&app.world, tx, ty, direction);
     // The entity half of `Collision.EmptyTile` (`Collision.cs:1359`): the
     // closing column must be free of the player and NPCs. Disjoint field
     // borrows - the world write happens inside `interact_at`.
@@ -1093,6 +1122,7 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
         }
         _ => {}
     }
+    let door_opened = matches!(result, edit::TileInteraction::DoorOpened { .. });
     let Some((cue, drops)) = interaction_events(result) else {
         return false;
     };
@@ -1103,7 +1133,12 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
     // the decision is recorded here.
     let door_post_kind = app.world.tile(tx, ty).map(|t| t.kind);
     if door_pre_kind == Some(10) && door_post_kind != Some(10) {
-        app.send_door_toggle(0, tx, ty, direction);
+        // W5-10 (F2) — `Player.cs:32844`/`:32851`: the byte is
+        // `base.direction` when the FIRST `OpenDoor` changed the cell
+        // (opened, or its validate-kill removed it, `:32842`) and
+        // `-base.direction` when only the mirrored retry did (`:32846-32852`).
+        let retried = door_opened && !first_open_ok;
+        app.send_door_toggle(0, tx, ty, if retried { -direction } else { direction });
     } else if door_pre_kind == Some(11) && door_post_kind == Some(10) {
         app.send_door_toggle(1, tx, ty, direction);
     }

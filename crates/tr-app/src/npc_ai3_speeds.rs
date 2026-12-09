@@ -486,8 +486,10 @@ pub fn apply_ladder(c: &mut LadderCtx) -> Option<((f32, f32), LadderFx)> {
             }
         }
         // `:58180-58188` — the airborne weight bump. `NPC.gravity` is the
-        // per-NPC static the gravity pass sets (`NPC.cs:90881` defaults
-        // 0.3f); the port passes the tick's effective gravity.
+        // per-NPC static the gravity pass sets (`NPC.cs:90878-90955`: the
+        // 0.3f base × the 0.25..1 depth factor, with the wet overrides);
+        // the port passes `Npc::depth_gravity` — that scaled value, not the
+        // raw 0.3f constant.
         if c.vy.abs() > c.gravity {
             let mult = if t == 582 { 2.0 } else { 3.0 };
             num99 *= mult;

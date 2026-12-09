@@ -3668,7 +3668,7 @@ fn stats_group_rows(
     }
     if state.known() && crate::bestiary::entry_has_stats(entry) {
         let stats = crate::bestiary::bestiary_stats(entry, expert);
-        g.push((InfoRow::Stats, stats_block_height(stats.value > 0.0)));
+        g.push((InfoRow::Stats, stats_block_height((stats.value as i32) > 0)));
     }
     g
 }
@@ -3822,10 +3822,25 @@ fn draw_info_page(
     expert: bool,
 ) {
     let page = info_page_rect(&panel_rect(screen));
-    // The panel body + border (`UIPanel.DrawSelf`, the ctor colours).
+    // The panel body + border (`UIPanel.DrawSelf`, the ctor colours): the
+    // default `Images/UI/PanelBackground` 9-slice for the body
+    // (`UIPanel.cs:30,70-73`) and `PanelBorder` for the border
+    // (`UIPanel.cs:26,74-77`), both at the 12/4 corner/bar sizes.
     let (border, bg) = info_page_colors();
-    r.push_ui_sprite([page[0], page[1]], [page[2], page[3]], r.white_uv(), super::color::tint(bg));
-    super::panel::draw_panel(r, lookups, lookups.ui_panel_border, page, super::color::tint(border));
+    super::panel::draw_panel(
+        r,
+        lookups,
+        lookups.ui_panel_bg,
+        page,
+        super::color::tint(bg),
+    );
+    super::panel::draw_panel(
+        r,
+        lookups,
+        lookups.ui_panel_border,
+        page,
+        super::color::tint(border),
+    );
     // The scrollbar box and its live handle alpha. The bestiary's
     // `UIScrollbar` is the default Blue theme (`UIBestiaryEntryInfoPage.cs:47`
     // — `new UIScrollbar()`), so the track is `Images/UI/Scrollbar`.
@@ -3855,6 +3870,16 @@ fn draw_info_page(
             false,
             lookups.ui_scrollbar_blue,
             alpha,
+        );
+        // `AppendBorderOverEverything` (`:56,67-78`): the ctor appends a
+        // transparent-background `UIPanel` last, so the page's border paints
+        // above the scrollbar.
+        super::panel::draw_panel(
+            r,
+            lookups,
+            lookups.ui_panel_border,
+            page,
+            super::color::tint(border),
         );
         return;
     };
@@ -3887,6 +3912,16 @@ fn draw_info_page(
         false,
         lookups.ui_scrollbar_blue,
         alpha,
+    );
+    // `AppendBorderOverEverything` (`:56,67-78`): a transparent-background
+    // `UIPanel` appended after the list, so the border repaints above the
+    // scrolled rows and the scrollbar.
+    super::panel::draw_panel(
+        r,
+        lookups,
+        lookups.ui_panel_border,
+        page,
+        super::color::tint(border),
     );
 }
 
@@ -3997,7 +4032,19 @@ fn draw_info_row(
             let lines = wrap_text(r, lookups, flavor, 0.8, panel_w - 8.0);
             let line_h = text::line_height(lookups) * 0.8;
             let h = lines.len() as f32 * line_h + 16.0;
-            r.push_ui_sprite([px, ty], [panel_w, h], r.white_uv(), super::color::tint([43, 56, 101, 255]));
+            // `new UIPanel(Stat_Panel, null, 12, 7)` (`:24-33`): the 12/7 9-slice
+            // with the `(43, 56, 101)` background and the transparent border.
+            uistate::draw_spliced_panel(
+                r,
+                lookups,
+                lookups.ui_bestiary_stat_panel,
+                [px, ty, panel_w, h],
+                12.0,
+                12.0,
+                7.0,
+                7.0,
+                super::color::tint([43, 56, 101, 255]),
+            );
             for (i, line) in lines.iter().enumerate() {
                 text::hud_text(
                     r,
@@ -4059,21 +4106,20 @@ fn draw_info_row(
                 }
             } else {
                 // `UIItemIcon` (`HAlign 0`, `Left 4`, 32x32) inside the row's
-                // 10 px padding; `DrawItemIcon` centres the item texture at
-                // scale 1 with the 32 px limit (`:57-63`).
+                // 10 px padding; `UIItemIcon.DrawSelf` (`:21-25`) calls
+                // `DrawItemIcon(item, 31, ..., Center(), item.scale, 32f,
+                // White)`, so the icon rides the item's own `scale` and
+                // `Main.itemAnimations` frame through the full
+                // `DrawItem_GetColorAndScale` / `GetItemLight` chain.
                 let icon_box = info_item_icon_rect(line);
                 let centre = (icon_box[0] + 16.0, icon_box[1] + 16.0);
-                if let Some((uv, iw, ih)) = lookups.item_icon(*item_id as u16) {
-                    let longest = iw.max(ih);
-                    let limit = if longest > 32.0 { 32.0 / longest } else { 1.0 };
-                    let (w, h) = (iw * limit, ih * limit);
-                    r.push_ui_sprite(
-                        [centre.0 - w * 0.5, centre.1 - h * 0.5],
-                        [w, h],
-                        uv,
-                        [1.0; 4],
-                    );
-                }
+                let icon = crate::item::ItemSlot {
+                    kind: *item_id as u16,
+                    name: crate::registry::name(*item_id as u16),
+                    count: 1,
+                    prefix: 0,
+                };
+                super::slot::draw_item_icon_32(r, lookups, &icon, centre);
                 // The rate column's `UITextPanel` has no drawn panel and the
                 // default 12 px padding; with the row's 10 px padding and
                 // `Top -4`, `TextDrawPosition` puts the text's right edge at
@@ -4121,7 +4167,19 @@ fn draw_info_row(
             // name (`ShowButtonName:105-112`).
             let def = &crate::bestiary_tags::TAGS[*tag as usize];
             let panel = [content[0] + 5.0, ty, content[2] - 14.0, 34.0];
-            r.push_ui_sprite([panel[0], panel[1]], [panel[2], panel[3]], r.white_uv(), super::color::tint([43, 56, 101, 255]));
+            // `new UIPanel(Stat_Panel, null, 12, 7)` (`:65-72`): the 12/7 9-slice,
+            // bg `(43, 56, 101)`, transparent border.
+            uistate::draw_spliced_panel(
+                r,
+                lookups,
+                lookups.ui_bestiary_stat_panel,
+                panel,
+                12.0,
+                12.0,
+                7.0,
+                7.0,
+                super::color::tint([43, 56, 101, 255]),
+            );
             if let Some(sheet) = lookups.ui_bestiary_tag_icons {
                 let (fw, fh) = (sheet.width as f32 / 16.0, sheet.height as f32 / 5.0);
                 let dst = [panel[0] + 5.0, panel[1] + (34.0 - fh) * 0.5, fw, fh];
@@ -4293,14 +4351,19 @@ fn draw_stats_block(
             hover = Some(hover_keys[i]);
         }
     }
-    if stats.value > 0.0 {
-        // The coin separator (`:168-174`): `Width (0, 1)` — the block's
-        // full width — at Top 70, the same `(89, 116, 213) * 0.9` the list
-        // separators use.
-        r.push_ui_sprite(
-            [origin[0], origin[1] + 70.0],
-            [block_w, 2.0],
-            r.white_uv(),
+    // `int num7 = (int)this.MonetaryValue; if (num7 > 0)` (`:99,166`): the
+    // gate truncates the float, so a sub-1 value draws no coin row.
+    if (stats.value as i32) > 0 {
+        // The coin separator (`:168-174`): a `UIHorizontalSeparator` at Top 70
+        // (`num6 + num2*2`), `Width (0, 1)` — the block's full width — the
+        // same `Separator1` 9-slice and `(89, 116, 213) * 0.9` the list
+        // separators use. `DrawSelf` floors the position (`:34`).
+        super::panel::draw_horizontal_separator(
+            r,
+            lookups,
+            origin[0].floor(),
+            (origin[1] + 70.0).floor(),
+            block_w,
             super::color::tint(super::color::mul([89, 116, 213, 255], 0.9)),
         );
         let coins = coin_strings(stats.value, known);

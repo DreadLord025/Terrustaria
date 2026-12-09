@@ -1223,7 +1223,13 @@ pub(crate) struct WalkEffectDust {
     pub(crate) misc_counter: u32,
     /// The wings-27 stealth glow (`:36023-36027`): `wings == 27 &&
     /// wingsLogic == wings` feeds `0.4 * stealth` centre light (no draws).
+    /// `wings` is the VISIBLE wing slot (`UpdateVisibleAccessories`
+    /// `:36782-36789`, `UpdateVisibleAccessory` `:36965-36968`, and the
+    /// wet-merman clear `:35928-35931`); `wings_logic` is the gameplay slot
+    /// (`wingsLogic`, `:15601`) — a hidden wing accessory or a vanity-only
+    /// wing leaves them unequal.
     pub(crate) wings: i32,
+    pub(crate) wings_logic: i32,
     pub(crate) stealth: f32,
 }
 
@@ -16461,7 +16467,8 @@ impl Player {
                 walking: self.vx.abs() + self.vy.abs() > 1.0,
                 rocket_frame: self.rocket_frame,
                 misc_counter: self.misc_counter,
-                wings: self.wings_logic,
+                wings: self.visible_wings(),
+                wings_logic: self.wings_logic,
                 stealth: self.stealth,
             });
         }
@@ -16868,6 +16875,62 @@ impl Player {
         {
             self.shield = 9;
         }
+    }
+
+    /// `UpdateVisibleAccessories`' wings arm (`Player.cs:36782-36789` +
+    /// `UpdateVisibleAccessory` `:36965-36968` + the wet-merman clear
+    /// `:35928-35931`): the VISIBLE wing slot. `ResetEffects` zeroes `wings`
+    /// each tick (`:16934`) and this pass re-derives it — a functional wing
+    /// (`:36783`) stays hidden while `hideVisibleAccessory` is set and the
+    /// player is grounded or mounted, while a vanity wing (`:36967`) always
+    /// shows. `wingsLogic` is set separately (`:15601`) and a vanity wing
+    /// never sets it, so a cosmetic-only wing differs. `GetEffectiveArmor`
+    /// (`:5690`) folds to the equipped slot (no loadout sharing, the rest of
+    /// the port's accessory passes).
+    fn visible_wings(&self) -> i32 {
+        let mut wings = 0;
+        // `:15595-15602` + `:36784`: a hidden functional wing still shows
+        // mid-air, and on the four `MountID.Sets.DoesNotOverrideWings`
+        // mounts (`MountID.cs:41` — the same 57-60 set as the leg-frames
+        // helper, which is all the port carries).
+        let mount_keeps_wings =
+            self.mount.is_active() && crate::mount::does_not_override_leg_frames(self.mount.kind());
+        for m in 3..10 {
+            if !self.is_item_slot_unlocked_and_usable(m) {
+                continue;
+            }
+            let slot = Self::wing_slot(self.equipped[m] as i32);
+            if slot > 0 {
+                // `:36784-36787`: the hidden functional wing hides on the
+                // ground and on the other mounts; it still shows mid-air.
+                if self.hide_visible_accessory[m]
+                    && (self.vy == 0.0 || (self.mount.is_active() && !mount_keeps_wings))
+                {
+                    continue;
+                }
+                wings = slot;
+            }
+        }
+        for n in 13..20 {
+            if !self.is_item_slot_unlocked_and_usable(n) {
+                continue;
+            }
+            let slot = Self::wing_slot(self.equipped[n] as i32);
+            if slot > 0 {
+                wings = slot;
+            }
+        }
+        // `:35928-35931`: `flag4` — wet and not lava-wet, off a slime mount —
+        // drops the wings outright (`forceMerman`, the vanity shell grant
+        // `:14224-14228`, has no port field).
+        if self.merman
+            && self.wet
+            && !self.lava_wet
+            && (!self.mount.is_active() || !self.mount.is_considered_a_slime_mount())
+        {
+            wings = 0;
+        }
+        wings
     }
 
     /// `ItemCheck_ApplyUseStyle`'s composite-arm assignments

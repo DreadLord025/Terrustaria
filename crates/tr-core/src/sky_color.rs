@@ -38,7 +38,10 @@ pub struct BackColorInputs {
     pub day: bool,
     /// `Main.moonPhase` (0 = full, `Enums/MoonPhase.cs`).
     pub moon_phase: u8,
-    /// `Main.bloodMoon || SceneMetrics.BloodMoonMonolith` (`Main.cs:61979`).
+    /// `info.BloodMoonActive` = `Main.bloodMoon || SceneMetrics.BloodMoonMonolith`
+    /// (`Main.cs:61979`). `DontStarveSeed.ModifyMinimumLightColorAtNight` reads
+    /// the bare `Main.bloodMoon` instead (`DontStarveSeed.cs:45`), so the live
+    /// snapshot is built as a [`WorldBackColorInputs`] that carries both.
     pub blood_moon: bool,
     pub eclipse: bool,
     /// The previous frame's `Main.eclipseLight`.
@@ -69,6 +72,53 @@ pub struct BackColorInputs {
     pub not_retro: bool,
 }
 
+/// The live snapshot: [`BackColorInputs`] plus `Main.bloodMoon`'s raw value.
+///
+/// `SetBackColor` receives the composite `info.BloodMoonActive`
+/// (`Main.cs:61979`) in [`BackColorInputs::blood_moon`], but
+/// `DontStarveSeed.ModifyMinimumLightColorAtNight` reads the bare
+/// `Main.bloodMoon` field (`DontStarveSeed.cs:45`), which is NOT ORed with
+/// `SceneMetrics.BloodMoonMonolith`. Carrying both keeps the two reads apart.
+#[derive(Clone, Copy, Debug)]
+pub struct WorldBackColorInputs {
+    /// The `InfoToSetBackColor` fields (`Main.cs:61971-61981`).
+    pub inputs: BackColorInputs,
+    /// `Main.bloodMoon` — the event itself, without the monolith term.
+    pub main_blood_moon: bool,
+}
+
+/// What [`set_back_color`] needs from a snapshot: the composite inputs and the
+/// raw `Main.bloodMoon` used by the Don't Starve floor.
+pub trait BackColorSource {
+    /// The `InfoToSetBackColor` snapshot (`Main.cs:61971-61981`).
+    fn back_color_inputs(&self) -> &BackColorInputs;
+    /// `Main.bloodMoon` (`DontStarveSeed.cs:45`).
+    fn main_blood_moon(&self) -> bool;
+}
+
+impl BackColorSource for BackColorInputs {
+    fn back_color_inputs(&self) -> &BackColorInputs {
+        self
+    }
+
+    /// A bare [`BackColorInputs`] has no separate raw value, so the composite
+    /// field is the best available stand-in (only the live
+    /// [`WorldBackColorInputs`] path can distinguish the monolith case).
+    fn main_blood_moon(&self) -> bool {
+        self.blood_moon
+    }
+}
+
+impl BackColorSource for WorldBackColorInputs {
+    fn back_color_inputs(&self) -> &BackColorInputs {
+        &self.inputs
+    }
+
+    fn main_blood_moon(&self) -> bool {
+        self.main_blood_moon
+    }
+}
+
 /// The `(byte)` cast of a float expression: C# converts via `(int)` first
 /// (truncate toward zero) and the byte cast wraps mod 256. Every ramp below
 /// stays inside 0..255 by construction, so the wrap never fires.
@@ -78,29 +128,37 @@ fn b(v: f32) -> u8 {
 }
 
 /// `Main.GetMoonPhase()`'s minimal-light grade (`Main.cs:63792-63813`):
-/// Full 19, three-quarters 17, half 15, quarter 13, new 11.
+/// Full 19, three-quarters 17, half 15, quarter 13, new 11. The C# seeds
+/// `minimalLight = 15` before the `switch` and has no `default` arm, so any
+/// out-of-range phase keeps 15 (the port must NOT mask with `& 7`, which would
+/// fold e.g. 8 onto Full's 19).
 fn minimal_light(moon_phase: u8) -> u8 {
-    match moon_phase & 7 {
+    match moon_phase {
         0 => 19,
         1 | 7 => 17,
         2 | 6 => 15,
         3 | 5 => 13,
-        _ => 11,
+        4 => 11,
+        _ => 15,
     }
 }
 
 /// `DontStarveSeed.ModifyMinimumLightColorAtNight` (`DontStarveSeed.cs:22-49`):
-/// every phase but full floors at 1, full at 45; a blood moon lifts to 35.
-fn dont_starve_minimal_light(moon_phase: u8, blood_moon: bool) -> u8 {
-    let m = if moon_phase & 7 == 0 { 45 } else { 1 };
-    if blood_moon { m.max(35) } else { m }
+/// every phase but full floors at 1, full at 45; `Main.bloodMoon` lifts to 35.
+/// The phase test is the raw `Main.GetMoonPhase() == MoonPhase.Full` (0), not a
+/// masked value.
+fn dont_starve_minimal_light(moon_phase: u8, main_blood_moon: bool) -> u8 {
+    let m = if moon_phase == 0 { 45 } else { 1 };
+    if main_blood_moon { m.max(35) } else { m }
 }
 
 /// `DontStarveSeed.ModifyNightColor` (`DontStarveSeed.cs:9-20`): off the full
 /// moon the night darkens to black at midnight and back — a double
 /// `Utils.Remap` lerp over the night fraction.
 fn dont_starve_night(bg: [u8; 3], moon_phase: u8, time: f64) -> [u8; 3] {
-    if moon_phase & 7 == 0 {
+    // `Main.GetMoonPhase() != MoonPhase.Full` (`DontStarveSeed.cs:11`): the raw
+    // cast, so only phase 0 skips the darkening.
+    if moon_phase == 0 {
         return bg;
     }
     let remap = |v: f32, lo: f32, hi: f32| ((v - lo) / (hi - lo)).clamp(0.0, 1.0);
@@ -130,7 +188,9 @@ fn fix_biome_darkness(orig: [u8; 3], rgb: [i32; 3], dont_starve: bool) -> [u8; 3
 /// `Main.SetBackColor` (`Main.cs:63452-63924`), verbatim in order. The horizon
 /// blend (`:63921`) runs AFTER this in the caller — it needs the gradient
 /// tables that live in `render::sky`.
-pub fn set_back_color(i: &BackColorInputs) -> BackColors {
+pub fn set_back_color<S: BackColorSource>(source: &S) -> BackColors {
+    let main_blood_moon = source.main_blood_moon();
+    let i = source.back_color_inputs();
     let num = i.time;
     let mut bg = [255u8; 3];
     let mut sun = [255u8; 3];
@@ -280,7 +340,9 @@ pub fn set_back_color(i: &BackColorInputs) -> BackColors {
     // --- the moon-phase floor (`:63792-63829`), then the blood-moon floor 25
     // (`:63830-63844`).
     let floor = if i.dont_starve {
-        dont_starve_minimal_light(i.moon_phase, i.blood_moon)
+        // `DontStarveSeed.cs:45` reads the bare `Main.bloodMoon`, not the
+        // composite `info.BloodMoonActive` used by the ramps above.
+        dont_starve_minimal_light(i.moon_phase, main_blood_moon)
     } else {
         minimal_light(i.moon_phase)
     };
@@ -376,6 +438,8 @@ pub fn atmo_dim_sky(bg: [u8; 3], atmo: f32) -> [u8; 3] {
 
 /// The `InfoToSetBackColor` snapshot from the live world/scene state
 /// (`Main.cs:61971-61981`). `time` is the caller's (quantised) clock.
+/// `blood_moon` is the composite `info.BloodMoonActive`; `main_blood_moon`
+/// keeps `Main.bloodMoon` for the Don't Starve floor (`DontStarveSeed.cs:45`).
 pub fn inputs_from(
     world: &World,
     metrics: &crate::scene::SceneMetrics,
@@ -388,25 +452,28 @@ pub fn inputs_from(
     time: f64,
     day: bool,
     not_retro: bool,
-) -> BackColorInputs {
-    BackColorInputs {
-        time,
-        day,
-        moon_phase: world.moon_phase,
-        blood_moon: world.blood_moon || metrics.blood_moon_monolith,
-        eclipse: world.eclipse,
-        eclipse_light,
-        cloud_alpha,
-        atmo,
-        graveyard,
-        corruption: metrics.evil_tile_count as f32 / 1000.0,
-        crimson: metrics.blood_tile_count as f32 / 1000.0,
-        jungle: metrics.jungle_tile_count as f32 / 700.0,
-        mushroom: mushroom_influence,
-        lightning,
-        remix: world.seeds.contains(crate::seeds::SeedFlags::REMIX),
-        dont_starve: world.seeds.contains(crate::seeds::SeedFlags::DONT_STARVE),
-        not_retro,
+) -> WorldBackColorInputs {
+    WorldBackColorInputs {
+        main_blood_moon: world.blood_moon,
+        inputs: BackColorInputs {
+            time,
+            day,
+            moon_phase: world.moon_phase,
+            blood_moon: world.blood_moon || metrics.blood_moon_monolith,
+            eclipse: world.eclipse,
+            eclipse_light,
+            cloud_alpha,
+            atmo,
+            graveyard,
+            corruption: metrics.evil_tile_count as f32 / 1000.0,
+            crimson: metrics.blood_tile_count as f32 / 1000.0,
+            jungle: metrics.jungle_tile_count as f32 / 700.0,
+            mushroom: mushroom_influence,
+            lightning,
+            remix: world.seeds.contains(crate::seeds::SeedFlags::REMIX),
+            dont_starve: world.seeds.contains(crate::seeds::SeedFlags::DONT_STARVE),
+            not_retro,
+        },
     }
 }
 

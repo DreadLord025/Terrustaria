@@ -39,10 +39,16 @@ pub(crate) fn covers(kind: u16) -> bool {
 /// gravity arm is unreachable, and the movement is the port's kill-on-tile
 /// stand-in (`HandleMovement`'s default arm, the slice-B/C `move_only`).
 pub(crate) fn step(p: &mut Projectile, world: &World) {
-    match p.kind {
+    // Each arm returns `true` when the C# block `return`s out of `AI()` (the
+    // 706 wet kill `:55771-55773`, the 709 age kill `:54722-54724`); those
+    // ticks exit before the shared tail, so no clamp and no movement happen.
+    let early = match p.kind {
         PHANTOM_PHOENIX => phoenix(p, world),
         SKY_DRAGONS_FURY_SHOT => sky_dragons_fury(p),
         _ => unreachable!("the dispatch gates on DD2_SHOT_KINDS"),
+    };
+    if early {
+        return;
     }
     // The shared tail: the +16 Y clamp (`flag8`, `:57753-57768`; `flag4` is
     // false — no slice kind sets it) then the kill-on-tile movement.
@@ -55,8 +61,9 @@ pub(crate) fn step(p: &mut Projectile, world: &World) {
 /// The Phantom Phoenix shot (706, `Projectile.cs:55767-55863`): the wet
 /// kill, the `localAI[1] == 0` one-shot play into `localAI[0]` + the
 /// per-tick follow, the 40-tick frame machine (`frame = frameCounter / 5`),
-/// the alpha fade 55 and the rotation tail (`:57597-57608`).
-fn phoenix(p: &mut Projectile, world: &World) {
+/// the alpha fade 55 and the rotation tail (`:57597-57608`). Returns `true`
+/// when the wet kill `return`s out of `AI()` (`:55771-55773`).
+fn phoenix(p: &mut Projectile, world: &World) -> bool {
     // `:55769-55773` — the wet kill (`base.wet` = WetCollision; the port's
     // centre-cell liquid stand-in, the `flail_in_liquid` idiom).
     let cx = (p.pos.x + p.w * 0.5) / 16.0;
@@ -67,7 +74,7 @@ fn phoenix(p: &mut Projectile, world: &World) {
     if wet {
         p.active = false;
         p.time_left = 0;
-        return;
+        return true;
     }
     // `:55774-55798` — the one-shot play (`DD2_PhantomPhoenixShot`) into
     // `localAI[0]` on the `localAI[1] == 0` tick, then the per-tick follow
@@ -110,13 +117,15 @@ fn phoenix(p: &mut Projectile, world: &World) {
     } else {
         p.vel.y.atan2(p.vel.x)
     };
+    false
 }
 
 /// The Sky Dragon's Fury shot (709, `Projectile.cs:54696-54725`): the alpha
 /// fade 30, the 3-tick frame machine (wrap 3), the `ai[1] == 0` one-shot
 /// (`DD2_SkyDragonsFuryShot`), the `ai[1]++` age and the >= 30 kill, then
-/// the rotation tail (`:57642-57649`).
-fn sky_dragons_fury(p: &mut Projectile) {
+/// the rotation tail (`:57642-57649`). Returns `true` when the age kill
+/// `return`s out of `AI()` (`:54722-54724`).
+fn sky_dragons_fury(p: &mut Projectile) -> bool {
     // `:54698-54702` — the alpha fade 30, clamped at 0.
     p.alpha -= 30;
     if p.alpha < 0 {
@@ -147,7 +156,7 @@ fn sky_dragons_fury(p: &mut Projectile) {
     if p.ai[1] >= 30.0 {
         p.active = false;
         p.time_left = 0;
-        return;
+        return true;
     }
     // `:57642-57649` — the rotation tail: the velocity angle, + π when
     // `direction == -1` (D4-#9: the pool's live `direction`, not the
@@ -156,6 +165,7 @@ fn sky_dragons_fury(p: &mut Projectile) {
     if p.direction == -1 {
         p.rot += std::f32::consts::PI;
     }
+    false
 }
 
 /// The movement stand-in — a verbatim replication of `ai_style1_flight`'s

@@ -371,7 +371,8 @@ pub fn santa_nk1_half_hp_gore(
 /// E17 — the loveStruck heart (`NPC.cs:91335-91343`,
 /// `UpdateNPC_BuffApplyVFX`): the `Next(5)==0` gate, then the direction
 /// `(Next(-10,11), Next(-10,11))` normalized (XNA's unconditional
-/// `1/sqrt` — a zero draw pair yields NaN, kept) with `X *= 0.66`; the
+/// `1/sqrt` — the sum in f32, `Math.Sqrt` in double, cast back to f32 —
+/// a zero draw pair yields NaN, kept) with `X *= 0.66`; the
 /// gore 331 spawns at `position + (Next(width+1), Next(height+1))` with
 /// velocity `dir * Next(3,6) * 0.33` and scale `Next(40,121) * 0.01` —
 /// the argument draws in that order BEFORE the kicks. Post-writes (no
@@ -388,12 +389,12 @@ pub fn love_struck_heart_gore(
     if rng.next_max(5) != 0 {
         return false;
     }
-    // `:91337-91339` — the direction draws, XNA Normalize, the X squash.
+    // `:91337-91339` — the direction draws, XNA Normalize (double sqrt), the X squash.
     let mut dir = Vec2::new(
         rng.next_range(-10, 11) as f32,
         rng.next_range(-10, 11) as f32,
     );
-    let n = 1.0 / (dir.x * dir.x + dir.y * dir.y).sqrt();
+    let n = 1.0f32 / ((dir.x * dir.x + dir.y * dir.y) as f64).sqrt() as f32;
     dir *= n;
     dir.x *= 0.66;
     let (w, h) = npc.size();

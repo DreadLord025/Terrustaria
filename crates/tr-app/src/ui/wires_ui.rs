@@ -283,7 +283,6 @@ impl WiresRadial {
         }
         let vector = inp.mouse;
         let vector2 = self.position;
-        let num2 = (vector - vector2).length();
         let cutter = *tool_mode & mode::CUTTER != 0;
         let mut any_hover = false;
         for i in 0..6usize {
@@ -297,14 +296,11 @@ impl WiresRadial {
                 on = *tool_mode & mode::ACTUATOR != 0;
             }
             let vector4 = vector2 + Self::petal_offset(i, allow_actuators);
-            // `:402-429` — the angle-cone test computes, then the
-            // non-gamepad distance test OVERRIDES it (verbatim: the
-            // cone is dead under the mouse). i==4: `num2 < 20`.
-            let mut hover = if i == 4 {
-                num2 < 20.0
-            } else {
-                (vector4 - vector).length() < 19.0
-            };
+            // `:402-429` — the angle-cone test and the `i == 4` `num2 < 20`
+            // arm only seed `flag3`; the non-gamepad distance test then
+            // OVERRIDES every petal, the centre included (`vector4 ==
+            // vector2` there), so the centre's radius is 19, not 20.
+            let mut hover = (vector4 - vector).length() < 19.0;
             if any_hover {
                 hover = false;
             }

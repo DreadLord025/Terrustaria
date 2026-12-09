@@ -131,9 +131,14 @@ fn lerp_from_white(c: [u8; 4], amount: f32) -> [u8; 4] {
 /// `LiquidRenderer.GetShimmerGlitterColor(top: true, x, y)`
 /// (`LiquidRenderer.cs:759-773`): the hsl swirl at half opacity, alpha 0.
 fn shimmer_glitter_color(x: i32, y: i32, time: f32) -> [u8; 4] {
-    // The C# evaluates the hue in double then casts to float before `% 1f`.
-    let hue = (((x as f64 + y as f64 / 6.0) + time as f64 / 30.0) / 6.0) % 1.0;
-    let c = crate::ui::color::hsl_to_rgb(hue, 1.0, 0.5, 255);
+    // `LiquidRenderer.cs:761`: `worldPositionY / 6f` and the `worldPositionX +`
+    // sum are f32; only the `+ time / 30.0` / `6.0` chain widens to f64, and
+    // the result narrows back to f32 for the final `% 1f` — reproduce that
+    // narrowing order (not one all-f64 expression).
+    let pos = x as f32 + y as f32 / 6.0;
+    let combined = (pos as f64 + time as f64 / 30.0) / 6.0;
+    let hue = (combined as f32) % 1.0;
+    let c = crate::ui::color::hsl_to_rgb(hue as f64, 1.0, 0.5, 255);
     // `GetShimmerGlitterOpacity(top: true)` = 0.5f, and the C# sets A = 0
     // BEFORE the scale — `new Color(ToVector4() * 0.5f)` multiplies alpha 0.
     [
@@ -310,6 +315,10 @@ pub(crate) fn glow_mask_plan(input: &GlowMaskInput) -> GlowMaskPlan {
     let mut color = [255u8, 255u8, 255u8, 255u8];
     // `flag3` (`:1287`/`:1262`): suppress the normal draw.
     let mut skip_normal = false;
+    // `rectangle` (`:1007`) is built BEFORE the colour switch, so it snapshots
+    // `addFrY` — the 429/445 arm's `addFrY = 18` (`:1256`) must not reach the
+    // half-brick arm (`:1299`). Every other ladder arm reads the live value.
+    let rect_add_fr_y = input.add_fr_y;
     let mut add_fr_y = input.add_fr_y;
 
     match input.kind {
@@ -446,11 +455,12 @@ pub(crate) fn glow_mask_plan(input: &GlowMaskInput) -> GlowMaskPlan {
             false,
         );
     } else if input.half_brick {
-        // `:1297-1300` — `rectangle`: the half-brick height trim.
+        // `:1297-1300` — `rectangle`: the half-brick height trim. This is the
+        // pre-switch snapshot (`:1007`), unlike the arms below.
         push(
             [
                 input.frame_x as i32 + input.add_fr_x as i32,
-                input.frame_y as i32 + add_fr_y as i32,
+                input.frame_y as i32 + rect_add_fr_y as i32,
                 input.width as i32,
                 input.height.saturating_sub(8) as i32,
             ],
