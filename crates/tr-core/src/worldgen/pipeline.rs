@@ -74,7 +74,7 @@ use super::wall_variety;
 use super::water_chests;
 use super::traps;
 use super::wavy;
-use super::{GenOptions, TILE_DIRT, TILE_STONE};
+use super::GenOptions;
 use crate::tiledata as td;
 use crate::tree;
 use crate::world::World;
@@ -516,6 +516,13 @@ pub(crate) struct GenVars {
     /// `step_liquids` → [`liquids::place_liquids`].
     pub(crate) tunnel_x: Vec<i32>,
     pub(crate) num_tunnels: i32,
+    /// `WorldGen.SavedOreTiers` (`WorldGen.cs:3283-3297`, rolled once in
+    /// `Reset` at `:11274-11297`): the four pre-hardmode metal ids the
+    /// `OresAndShinies` pass reads as `GenVars.copper`-style statics. Vanilla
+    /// draws the tiers before any pass runs, so the pass itself spends no
+    /// draws on them; the port replays the Reset roll here and publishes the
+    /// values to `World.ore_tiers` before the pass loop starts.
+    pub(crate) ore_tiers: crate::ores::SavedOreTiers,
     /// `GenVars.worldSurface` (`TerrainPass.cs:232`): the FINAL running
     /// surface value (`num3` at the end of the column walk), distinct from
     /// `Main.worldSurface` (`(int)(num6 + 25)`, `TerrainPass.cs:203`). The
@@ -610,6 +617,9 @@ impl Default for GenVars {
             m_cave_y: [0; 30],
             tunnel_x: Vec::new(),
             num_tunnels: 0,
+            // The Reset tier roll (`:11266-11297`); `reset_genvars`
+            // overwrites it with the drawn values.
+            ore_tiers: crate::ores::SavedOreTiers::new(),
             world_surface_running: 0.0,
             // The C# zeroes the snow origins in Reset
             // (`WorldGen.cs:11208-11209`) before drawing them; the arrays
@@ -2961,17 +2971,9 @@ fn step_stone_in_dirt(
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
-    let (width, height) = (world.width, world.height);
-    caves::blob_pass(
-        world,
-        &mut streams.pass_rng(),
-        width,
-        height,
-        TILE_STONE,
-        TILE_DIRT,
-        900,
-        10,
-    );
+    // The `RocksInDirt` pass body (`WorldGen.cs:11896-11925`): three
+    // TileRunner batches of stone (type 1) inside the dirt layer.
+    caves::rocks_in_dirt(world, &mut streams.pass_rng(), gv.layers());
 }
 
 fn step_dirt_in_stone(
@@ -2982,17 +2984,9 @@ fn step_dirt_in_stone(
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
-    let (width, height) = (world.width, world.height);
-    caves::blob_pass(
-        world,
-        &mut streams.pass_rng(),
-        width,
-        height,
-        TILE_DIRT,
-        TILE_STONE,
-        500,
-        6,
-    );
+    // The `DirtInRocks` pass body (`WorldGen.cs:11926-11958`): the rock-layer
+    // dirt batches plus the remix 0↔1 swap sweep.
+    caves::dirt_in_rocks(world, &mut streams.pass_rng(), gv.layers());
 }
 
 fn step_ash_blobs(
@@ -3003,9 +2997,9 @@ fn step_ash_blobs(
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
-    // C-1: the real Underworld body (`WorldGen.cs:13651-13806`) — the shell
-    // walk, lava fill, blob families and the hellstone loop, all on the step's
-    // one `Underworld` pass stream (the C# per-pass `Main.rand`).
+    // C-1: the real Underworld body (`WorldGen.cs:13651-13864`) — the shell
+    // walk, lava fill, blob families, hellstone loop and the ash tail, all on
+    // the step's one `Underworld` pass stream (the C# per-pass `Main.rand`).
     let (water_line, lava_line) = (gv.water_line, gv.lava_line);
     caves::underworld(world, &mut streams.pass_rng(), water_line, lava_line);
 }
@@ -5701,7 +5695,7 @@ fn reset_genvars(core: &StreamCore, opts: &GenOptions) -> GenVars {
     // `:11260` slime rain, `:11265` cloud background, `:11274-11296` the four
     // ore tiers, `:11305` the random-evil coin.
     super::slime_rain_and_cloud_bg(&mut reset_rng);
-    super::ore_tier_draws(&mut reset_rng, opts.flags);
+    gv.ore_tiers = super::ore_tier_draws(&mut reset_rng, opts.flags);
     let _ = super::reset_crimson_roll(&mut reset_rng);
     // `:11337` `Main.ActiveWorldFileData.WorldId = genRand.Next(int.MaxValue)`
     // — the port publishes the WorldId from its own identity roll
@@ -5880,6 +5874,9 @@ pub(crate) fn run(
     let mut gv = reset_genvars(&streams.core(), opts);
     // The Reset desert-hive High (`WorldGen.cs:11147`): maxTilesY.
     gv.desert_hive_high = world.height;
+    // The Reset ore-tier roll (`WorldGen.cs:11274-11297`) is world state for
+    // the save (`WorldFile.cs:1388-1391`); publish it before any pass reads it.
+    world.ore_tiers = gv.ore_tiers;
     if let Some(h) = streams.progress.as_mut() {
         h.begin_generation(total_weight(opts));
     }
@@ -5965,6 +5962,8 @@ impl GenerationRunner {
         let mut gv = reset_genvars(&core, opts);
         // The Reset desert-hive High (`WorldGen.cs:11147`): maxTilesY.
         gv.desert_hive_high = height;
+        // The Reset ore-tier roll is world state (`WorldFile.cs:1388-1391`).
+        world.ore_tiers = gv.ore_tiers;
         GenerationRunner {
             world,
             gv,
