@@ -381,6 +381,8 @@ pub(crate) fn tile_runner(
                         && was_active
                         && ((l as f64) < opts.water_line || (l as f64) > opts.lava_line)
                     {
+                        let (world_height, world_surface, world_rock_layer, world_width) =
+                            (world.height, world.world_surface, world.rock_layer, world.width);
                         if let Some(tile) = world.tile_mut(k, l) {
                             tile.liquid = u8::MAX;
                             // `liquidType(num3)` (`:76898`) — the lottery's
@@ -401,12 +403,12 @@ pub(crate) fn tile_runner(
                             if opts.flags.contains(SeedFlags::REMIX) {
                                 if (l as f64) > opts.lava_line
                                     && ((l as f64) < opts.rock_layer - 80.0
-                                        || l > world.height - 350)
+                                        || l > world_height - 350)
                                     && !crate::scene::ocean_depths(
-                                        world.world_surface,
-                                        world.rock_layer,
+                                        world_surface,
+                                        world_rock_layer,
                                         k,
-                                        world.width,
+                                        world_width,
                                         l,
                                     )
                                 {

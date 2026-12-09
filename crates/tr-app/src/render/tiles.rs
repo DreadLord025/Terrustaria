@@ -15,6 +15,7 @@ use crate::ui::text::{hud_text, hud_text_width};
 use glam::Vec2;
 use std::time::Instant;
 use tr_core::lighting::{LightMap, LightParams, LightStyle};
+use tr_core::tile::Tile;
 use tr_core::tiledata as td;
 use tr_core::{tree, World, TILE_PX};
 use tr_render::{Atlas, SpriteRenderer};
@@ -2592,7 +2593,7 @@ pub(crate) fn draw_tiles(
                     );
                     stats.quads += 1;
                 } else if style.sliced_blocks
-                    && solid
+                    && td::TILE_SOLID.has(tile.kind)
                     // W4-g80: `flag = !TileID.Sets.DontDrawTileSliced`
                     // (`TileDrawing.cs:1509`, the `:1630` sliced gate) —
                     // the set (TileID.cs:482) includes 160, so the

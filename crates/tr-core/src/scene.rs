@@ -94,6 +94,12 @@ pub struct SceneMetrics {
     pub zone_jungle: bool,
     /// `metrics.ZoneBeach` (`SceneMetrics.cs:691`, `WorldGen.oceanDepths`).
     pub zone_beach: bool,
+    /// `NPCSpawningFlagsForDualDungeons.ZoneGlowshroom`
+    /// (`NPCSpawningFlagsForDualDungeons.cs:12/:154`) — the dual-dungeon
+    /// glowshroom scan result, mirrored off the spawn-flags struct. The
+    /// player-facing `Zones::glowshroom` stays tile-derived
+    /// (`EnoughTilesForGlowingMushroom`, `SceneMetrics.cs:698-701`).
+    pub zone_glowshroom: bool,
     /// `metrics.ShimmerTileCount` = `_liquidCounts[LiquidID.Shimmer]`
     /// (`SceneMetrics.cs:594`): the type-3 liquid cells in the scan window.
     pub shimmer_tile_count: i32,
@@ -540,6 +546,7 @@ impl SceneMetrics {
             zone_hallow: false,
             zone_jungle: false,
             zone_beach: false,
+            zone_glowshroom: false,
             has_campfire: false,
             water_candle_count: 0,
             peace_candle_count: 0,

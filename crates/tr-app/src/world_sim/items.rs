@@ -169,7 +169,7 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
     let inventory = &mut app.inventory;
     // The coin rows only — the ammo rows stay reachable through `app.equip`
     // (the deposit walk borrows them; a whole-`equip` alias would collide).
-    let coin_rows = &mut app.equip.coins;
+    let (coin_rows, ammo_rows) = (&mut app.equip.coins, &mut app.equip.ammo);
     let audio = &mut app.audio;
     // The splash arms draw `Main.rand` under the `UpdateItems` swap, so
     // the RNG borrows stay per-call inside the step closure.
@@ -705,7 +705,7 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                     std::array::from_fn(|i| (inventory[i].kind, inventory[i].count));
                 let mut remaining = crate::item::deposit_pickup(
                     inventory,
-                    &mut app.equip.ammo,
+                    ammo_rows,
                     kind,
                     prefix,
                     count,
@@ -794,8 +794,8 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
             let vault = player.as_ref().unwrap();
             let status = crate::item::item_space_with_coins(
                 inventory,
-                &app.equip.ammo,
-                &app.equip.coins,
+                &*ammo_rows,
+                &*coin_rows,
                 kind,
                 items[i].prefix,
                 |idx| app.favorite_slots.contains(&idx),

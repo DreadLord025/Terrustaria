@@ -293,7 +293,7 @@ pub(crate) fn pass_cave_walls(
         || world.height - 220 < band1
         || lava_line < world_surface as i32
         || (remix
-            && (rock_layer as i32 < world_surface as i32 + 25
+            && ((rock_layer as i32) < world_surface as i32 + 25
                 || world.height - 350 < rock_layer as i32))
     {
         return;

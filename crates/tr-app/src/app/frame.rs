@@ -319,7 +319,7 @@ impl App {
         // its toon every 5 minutes (no world write); a host world-saves every
         // 10 minutes regardless of `autoSave`; single-player needs `autoSave`.
         if self.menu.is_none() && self.front.is_none() && !self.capture.is_capturing() {
-            let client = matches!(self.net, crate::app::NetRole::Client);
+            let client = matches!(self.net, crate::app::NetRole::Client(_));
             let host = matches!(self.net, crate::app::NetRole::Host(_));
             let interval: f32 = if client { 300.0 } else { 600.0 };
             if client || host || self.settings.auto_save {

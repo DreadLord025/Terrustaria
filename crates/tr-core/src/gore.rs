@@ -1959,7 +1959,7 @@ impl GorePool {
                 self.slots[num].rotation = to_rotation(vector3) + std::f32::consts::FRAC_PI_2;
             }
             vector3.x *= 0.94;
-            if !flag || (vector3.x as f64 > -0.01 && vector3.x as f64 < 0.01) {
+            if !flag || (vector3.x as f64 > -0.01 && (vector3.x as f64) < 0.01) {
                 vector3.x = 0.0;
             }
             if self.slots[num].time_left > 0 {
@@ -2052,7 +2052,7 @@ impl GorePool {
                 size as f32,
             );
             vector.x *= 0.97;
-            if vector.x as f64 > -0.01 && vector.x as f64 < 0.01 {
+            if vector.x as f64 > -0.01 && (vector.x as f64) < 0.01 {
                 vector.x = 0.0;
             }
             if self.slots[num].time_left > 0 {

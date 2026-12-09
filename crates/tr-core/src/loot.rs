@@ -3306,8 +3306,11 @@ mod tests {
         assert_eq!(db.rules_for_npc(1).len(), 2);
         assert_eq!(db.rules_for_npc(-3).len(), 1);
         assert_eq!(db.rules_for_npc(50).len(), 0);
-        db.remove_from_multiple(&[1]);
-        assert_eq!(db.rules_for_npc(1).len(), 1);
+        // `RemoveFromMultipleNPCs` is the C# `List.Remove(entry)` REFERENCE match
+        // (`ItemDropDatabase.cs:108-116`), so a value-equal rule is not removed.
+        let other = CommonDrop::new(23, 1, 1, 2);
+        db.remove_from_multiple(&[1], &*other);
+        assert_eq!(db.rules_for_npc(1).len(), 2);
     }
 
     #[test]
