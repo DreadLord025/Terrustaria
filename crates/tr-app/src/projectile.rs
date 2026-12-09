@@ -83822,10 +83822,12 @@ mod w4_g16_batch3_kill_gore_tests_extra {
         assert_eq!(pool.slots()[slot].ai[0], 0.0, "the latch never fired");
     }
 
-    /// The bomb-corner family (`:78329-78366`): the 22×22 recentre + the four
-    /// corner gores (magnitude 1.0) on the PASS's stream — the frozen
-    /// zero-rng Damage walk draws nothing on the pass stream (no NPC). The
-    /// grenade's damage is KEPT (PrepareBombToBlow sets none).
+    /// The bomb-corner family (`:78329-78366`): the 22×22 recentre, the
+    /// 40-dust burst (`:78338-78350`) and the four corner gores
+    /// (`:78351-78366`) all ride the SAME pass stream, in that order. The
+    /// dust lane is `bomb_family_dust`; the gores are the Kill-host's
+    /// `goblin_bomb_gores`. The grenade's damage is KEPT
+    /// (`PrepareBombToBlow` sets none).
     #[test]
     fn w4_g16_b5_the_bomb_corners_ride_the_pass_stream() {
         let mut pool = ProjectilePool::new();
@@ -83836,8 +83838,8 @@ mod w4_g16_batch3_kill_gore_tests_extra {
         pool.slots_mut()[slot].detonated = true;
         pool.set_gore_pool(Some(GorePool::new()));
         let mut w = world();
-        let mut rng = UnifiedRandom::new(73);
         let mut npcs: Vec<Npc> = Vec::new();
+        let mut rng = LogRng::new(73);
         pool.update(
             &mut w,
             &mut npcs,
@@ -83850,21 +83852,53 @@ mod w4_g16_batch3_kill_gore_tests_extra {
             0,
             true,
         );
-        let mut twin = UnifiedRandom::new(73);
-        for _ in 0..4 {
-            let _ = twin.next_range(61, 64);
-            let _ = twin.next_range(10, 31);
-            let _ = twin.next_range(-20, 21);
+        // C#-faithful twin. `Dust.NewDust`'s default block (`Dust.cs:170-175`)
+        // is Next(w-4), Next(h-4), Next(-20,21)×2, Next(3) — the 22×22 box
+        // gives Next(0,18); the scale roll `1 + Next(-20,21)*0.01`
+        // (`Dust.cs:191`) is the sixth. The type-6 arm (`Dust.cs:214-219`)
+        // then overrides velocity.Y with Next(-10,6). The 10×2 pair
+        // (`:78345-78349`) runs that per dust. After the 40 dust the four
+        // `Gore.NewGore(position, default, Next(61,64))` rows (`:78351-78366`)
+        // each draw the caller's type then NewGore's two kicks
+        // (`Gore.cs:1327-1328`). No NPC means the zero-rng `Damage()` walk
+        // adds nothing.
+        let mut twin = LogRng::new(73);
+        for _ in 0..20 {
+            // dust-31, scale 1.5 (`:78340-78341`).
+            twin.range(0, 18);
+            twin.range(0, 18);
+            twin.range(-20, 21);
+            twin.range(-20, 21);
+            twin.range(0, 3);
+            twin.range(-20, 21);
         }
-        assert_eq!(rng.peek(), twin.peek(), "the four corner rows on the pass stream");
+        for _ in 0..10 {
+            // the dust-6 pair, scales 2.5 then 1.5 (`:78345-78349`).
+            for _ in 0..2 {
+                twin.range(0, 18);
+                twin.range(0, 18);
+                twin.range(-20, 21);
+                twin.range(-20, 21);
+                twin.range(0, 3);
+                twin.range(-20, 21);
+                twin.range(-10, 6);
+            }
+        }
+        for _ in 0..4 {
+            // Gore.NewGore: type arg, then the Y/X kicks.
+            twin.range(61, 64);
+            twin.range(10, 31);
+            twin.range(-20, 21);
+        }
+        assert_eq!(rng.log, twin.log, "the C# bomb-burst stream, record for record");
         let gore = pool.take_gore_pool().unwrap();
         assert_eq!(gore.slots().iter().filter(|g| g.active).count(), 4, "four corners");
         assert!(!pool.slots()[slot].active, "the bomb died");
     }
 
-    /// The dynamite big-bomb (`:78384-78436`): the 200×200 recentre + the
-    /// eight boulder gores (the wave-I lava-boulder row ×2 — Next(61,64) +
-    /// kicks each, scale 1.5, ±1.5 signs) on the PASS's stream.
+    /// The dynamite big-bomb (`:78384-78436`): the 200×200 recentre, the
+    /// 210-dust burst (`:78405-78417`) and the eight boulder gores
+    /// (`:78418-78436`) on the PASS's stream, in that order.
     #[test]
     fn w4_g16_b5_the_dynamite_boulders_ride_the_pass_stream() {
         let mut pool = ProjectilePool::new();
@@ -83874,8 +83908,8 @@ mod w4_g16_batch3_kill_gore_tests_extra {
         pool.slots_mut()[slot].detonated = true;
         pool.set_gore_pool(Some(GorePool::new()));
         let mut w = world();
-        let mut rng = UnifiedRandom::new(75);
         let mut npcs: Vec<Npc> = Vec::new();
+        let mut rng = LogRng::new(75);
         pool.update(
             &mut w,
             &mut npcs,
@@ -83888,13 +83922,35 @@ mod w4_g16_batch3_kill_gore_tests_extra {
             0,
             true,
         );
-        let mut twin = UnifiedRandom::new(75);
-        for _ in 0..8 {
-            let _ = twin.next_range(61, 64);
-            let _ = twin.next_range(10, 31);
-            let _ = twin.next_range(-20, 21);
+        // C#-faithful twin: 50× dust-31 (50×6), then 80× the dust-6 pair
+        // (80×2×(6 default + the `Dust.cs:216` type-6 Next(-10,6))), then the
+        // 2×4 `Gore.NewGore` rows. The 200×200 box gives Next(0,196).
+        let mut twin = LogRng::new(75);
+        for _ in 0..50 {
+            twin.range(0, 196);
+            twin.range(0, 196);
+            twin.range(-20, 21);
+            twin.range(-20, 21);
+            twin.range(0, 3);
+            twin.range(-20, 21);
         }
-        assert_eq!(rng.peek(), twin.peek(), "the eight boulder rows on the pass stream");
+        for _ in 0..80 {
+            for _ in 0..2 {
+                twin.range(0, 196);
+                twin.range(0, 196);
+                twin.range(-20, 21);
+                twin.range(-20, 21);
+                twin.range(0, 3);
+                twin.range(-20, 21);
+                twin.range(-10, 6);
+            }
+        }
+        for _ in 0..8 {
+            twin.range(61, 64);
+            twin.range(10, 31);
+            twin.range(-20, 21);
+        }
+        assert_eq!(rng.log, twin.log, "the C# dynamite-burst stream, record for record");
         let gore = pool.take_gore_pool().unwrap();
         let active: Vec<&tr_core::gore::Gore> = gore.slots().iter().filter(|g| g.active).collect();
         assert_eq!(active.len(), 8, "eight boulders");

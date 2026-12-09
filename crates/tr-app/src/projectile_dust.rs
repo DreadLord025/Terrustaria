@@ -1325,11 +1325,11 @@ pub(crate) fn bomb_family_dust(p: &Projectile, world: &World, d: &mut ProjDust) 
         );
         d.pool.slot_mut(idx).velocity *= 3.0;
     }
-    // `:78351-78366` — the four corner gores' TYPE arguments (the bodies +
-    // kicks are g16 wave-O's `bomb_corner_gores`, the keep-one).
-    for _ in 0..4 {
-        let _ = d.rng.next_range(61, 64);
-    }
+    // `:78351-78366` — the four corner gores' TYPE + kick rows belong to
+    // `projectile_gore_f::goblin_bomb_gores`, which the Kill-host's
+    // `gore_death_arms` runs after this dust lane (same tick, same pass
+    // stream). Drawing them here too would double-consume the four
+    // `Next(61,64)` values, so the dust lane stops at the `:78350` pair.
 }
 
 /// `:78405-78417` — the big bomb's dust (the C# `:78384` kind list
@@ -1387,11 +1387,11 @@ pub(crate) fn big_bomb_dust(p: &Projectile, world: &World, d: &mut ProjDust) {
         );
         d.pool.slot_mut(idx).velocity *= 3.0;
     }
-    // `:78418-78436` — the 2×4 gores' TYPE arguments (g16 wave-O's
-    // `big_bomb_gores` = the wave-I boulder row ×2, the keep-one).
-    for _ in 0..8 {
-        let _ = d.rng.next_range(61, 64);
-    }
+    // `:78418-78436` — the 2×4 boulder gores' TYPE + kick rows belong to
+    // `projectile_gore_f::dynamite_boulder_gores`, which the Kill-host's
+    // `gore_death_arms` runs after this dust lane (same tick, same pass
+    // stream). Drawing the eight `Next(61,64)` values here too would
+    // double-consume them.
 }
 
 // ---------------------------------------------------------------------------
@@ -5645,10 +5645,10 @@ mod tests {
     }
 
     /// W4-e3 coverage phase — `:78338-78350`: the bomb family's 20× dust-31
-    /// (×1.4 velocity) + 10× the dust-6 pair (2.5 noGravity ×5 / 1.5 ×3),
-    /// then the four gore TYPE draws. The caller resized to 22×22. Mirrored
-    /// record-for-record on a twin stream; the stream after equals the
-    /// mirror's (the four `Next(61,64)` stay). WRITTEN NOT RUN.
+    /// (×1.4 velocity) + 10× the dust-6 pair (2.5 noGravity ×5 / 1.5 ×3).
+    /// The caller resized to 22×22. Mirrored record-for-record on a twin
+    /// stream; the four `Next(61,64)` gore rows are NOT part of this lane
+    /// (they run in `goblin_bomb_gores`), so the mirror stops at `:78350`.
     #[test]
     fn w4_e3_cov_bomb_family_dust_counts_and_gore_types() {
         let w = world();
@@ -5683,9 +5683,6 @@ mod tests {
             );
             mpool.slot_mut(idx).velocity *= 3.0;
         }
-        for _ in 0..4 {
-            let _ = mirror.next_range(61, 64);
-        }
         assert_eq!(active(&pool).len(), 40, "20 + 10×2");
         for i in 0..40 {
             assert_eq!(pool.slot(i).position, mpool.slot(i).position);
@@ -5703,10 +5700,11 @@ mod tests {
     }
 
     /// W4-e3 coverage phase — `:78405-78417`: the big bomb's 50× dust-31
-    /// (scale 2, ×1.4) + 80× the dust-6 pair (3 noGravity ×5 / 2 ×3), then
-    /// the eight gore TYPE draws. The caller resized to 200×200 (the
-    /// dynamite). Mirrored; the noGravity alternation pins (every pair's
-    /// FIRST dust). WRITTEN NOT RUN.
+    /// (scale 2, ×1.4) + 80× the dust-6 pair (3 noGravity ×5 / 2 ×3). The
+    /// caller resized to 200×200 (the dynamite). Mirrored; the noGravity
+    /// alternation pins (every pair's FIRST dust). The eight `Next(61,64)`
+    /// gore rows are NOT part of this lane (they run in
+    /// `dynamite_boulder_gores`), so the mirror stops at `:78417`.
     #[test]
     fn w4_e3_cov_big_bomb_dust_counts_and_pair_shape() {
         let w = world();
@@ -5740,9 +5738,6 @@ mod tests {
                 0.0, 0.0, 100, Color::default(), 2.0,
             );
             mpool.slot_mut(idx).velocity *= 3.0;
-        }
-        for _ in 0..8 {
-            let _ = mirror.next_range(61, 64);
         }
         assert_eq!(active(&pool).len(), 210, "50 + 80×2");
         for i in 0..210 {
