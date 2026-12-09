@@ -1118,7 +1118,7 @@ mod tests {
     // they touch. Re-measured on this tree (a == b in the same run, and the
     // dedicated `test_two_identical_seeds_generate_identical_worlds` witness is
     // green): 4252023261 -> 1712898788.
-    const SEED42_512: u32 = 3422696943;
+    const SEED42_512: u32 = 1734584670;
     // Re-pinned by WORLDGEN-CAVES (task/worldgen-caves): the `Surface Caves`
     // pass (`WorldGen.cs:12162-12270`, groups 1-4) now digs its
     // surface-opening tunnels before `Shinies`, so the default world's
@@ -1807,7 +1807,7 @@ mod tests {
     // the `SEED42_512` note — the A6-8/A6-7 order moves every full-size
     // world, the dungeon furniture/painting writes and the c-liquids settle
     // move this one too. Re-measured (a == b): 1697155197 -> 2542833179.
-    const DEFAULT_WORLD: u32 = 602988684;
+    const DEFAULT_WORLD: u32 = 575994316;
     // W4-d107 (2026-11-20, code-only): the special-seed branches land in
     // `caves.rs` (the drunk ore tier re-rolls + evil split + sky-band gate +
     // remix band table, `WorldGen.cs:13189-13602`; the SurfaceCaves noSurface
@@ -2017,6 +2017,17 @@ mod tests {
     // `DungeonCrawler.cs:520-553`). Re-pinned:
     // SEED42_512 2545402293 -> 3422696943,
     // DEFAULT_WORLD 1301549305 -> 602988684.
+    // GATE-MAHOGANY (2026-12-09, gate fix-forward): the Micro Biomes family
+    // (`WorldGen.cs:20901-21245` — dead man's chests, thin ice, campsites,
+    // sword shrines, mining explosives, mahogany) moves from the port's early
+    // grouped slot to the vanilla slot immediately before Settle Liquids
+    // Part 2 (`:21246`), so the Cave Walls sweep (`:17711`) runs first and no
+    // longer wipes the mahogany wall-78 interiors. Both generated worlds move
+    // BY DESIGN: the micro-biome terrain and the dead-man's-chest trapify
+    // pass now see the post-cave-walls/post-vegetation world state. Measured
+    // a == b twice (the in-test double generate + a repeat run):
+    // SEED42_512 3422696943 -> 1734584670,
+    // DEFAULT_WORLD 602988684 -> 575994316.
     #[test]
     fn the_512_seed_42_world_hashes_to_the_pinned_constant() {
         let opts = GenOptions {
