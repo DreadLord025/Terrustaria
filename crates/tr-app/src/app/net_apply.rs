@@ -180,6 +180,11 @@ fn wire_kill_dust(app: &mut App, x: i32, y: i32) {
 /// The relay (`:1277-1287`) is verbatim: the survive-flag answers a 5-square,
 /// the falling-kind placement that left the cell active sends nothing,
 /// everything else relays as `17` to the others.
+///
+/// `num152` arrives as a raw `i16` (`:1124`); the `u16`/`u8` casts in the
+/// arms below reproduce the C# unchecked `(ushort)`/`(byte)` conversions
+/// (`:1181`, `:1264`, `:1269`) - negative values wrap, they are never
+/// clamped to 0.
 pub(crate) fn host_tile_edit(app: &mut App, server: &net::Server, id: u32, e: net::TileEdit) {
     let (x, y) = (e.x as i32, e.y as i32);
     let mut fail = e.value == 1; // `flag15` (`:1126`)
@@ -218,7 +223,7 @@ pub(crate) fn host_tile_edit(app: &mut App, server: &net::Server, id: u32, e: ne
                 survived = true;
                 forced = false;
             }
-            let kind = e.value.max(0) as u16;
+            let kind = e.value as u16;
             if forced {
                 let _ = edit::place_item_tile(&mut app.world, x, y, kind, e.style as i32, 1);
             } else if place_tile_gate_open(app, x, y, kind) {
@@ -246,7 +251,7 @@ pub(crate) fn host_tile_edit(app: &mut App, server: &net::Server, id: u32, e: ne
         }
         3 => {
             // `WorldGen.PlaceWall(x, y, num152)` (`:1181`).
-            let _ = edit::place_wall(&mut app.world, x, y, e.value.max(0) as u16);
+            let _ = edit::place_wall(&mut app.world, x, y, e.value as u16);
             app.world_key = None;
         }
         4 => {
@@ -320,7 +325,7 @@ pub(crate) fn host_tile_edit(app: &mut App, server: &net::Server, id: u32, e: ne
         14 => {
             // `WorldGen.SlopeTile(x, y, num152)` (`:1225`).
             let holds = holds_items(&app.world_chests);
-            if edit::slope_tile(&mut app.world, x, y, e.value.max(0) as u8, false, holds, app.rngs.global()) {
+            if edit::slope_tile(&mut app.world, x, y, e.value as u8, false, holds, app.rngs.global()) {
                 app.audio
                     .play_at("Dig_1", x as f32 * TILE_PX, y as f32 * TILE_PX, 1.0);
                 app.world_key = None;
@@ -381,11 +386,11 @@ pub(crate) fn host_tile_edit(app: &mut App, server: &net::Server, id: u32, e: ne
             // `WorldGen.ReplaceTile(x, y, (ushort)num152, num153)` (`:1264`)
             // — the smart-cursor block swap (the `edit::replace` family,
             // W4-g48; the former `liquid.rs:709` cited skip is closed).
-            let _ = replace_tile_apply(app, Some(server), x, y, e.value.max(0) as u16, e.style as i32, true);
+            let _ = replace_tile_apply(app, Some(server), x, y, e.value as u16, e.style as i32, true);
         }
         22 => {
             // `WorldGen.ReplaceWall(x, y, (ushort)num152)` (`:1269`).
-            if let Some(old) = edit::replace_wall(&mut app.world, x, y, e.value.max(0) as u16) {
+            if let Some(old) = edit::replace_wall(&mut app.world, x, y, e.value as u16) {
                 app.audio.play_wall_break_sound(
                     edit::kill_wall_sound(old),
                     x as f32 * TILE_PX,
@@ -401,7 +406,7 @@ pub(crate) fn host_tile_edit(app: &mut App, server: &net::Server, id: u32, e: ne
             let holds = holds_items(&app.world_chests);
             if edit::can_pound_tile(&app.world, x, y, false, holds) {
                 if let Some(t) = app.world.tile_mut(x, y) {
-                    t.set_slope(e.value.max(0) as u8);
+                    t.set_slope(e.value as u8);
                 }
                 let holds = holds_items(&app.world_chests);
                 if edit::pound_tile(&mut app.world, x, y, false, holds, app.rngs.global()) {
@@ -420,7 +425,7 @@ pub(crate) fn host_tile_edit(app: &mut App, server: &net::Server, id: u32, e: ne
         server.broadcast(&S2c::SectionRange(Box::new(range)));
     } else {
         let falling_active = (e.kind == 1 || e.kind == 21)
-            && tr_core::falling::is_falling_kind(e.value.max(0) as u16)
+            && tr_core::falling::is_falling_kind(e.value as u16)
             && !app.world.tile_active(x, y);
         if !falling_active {
             server.broadcast_except(
@@ -438,6 +443,10 @@ pub(crate) fn host_tile_edit(app: &mut App, server: &net::Server, id: u32, e: ne
 /// `netMode == 1` path): the same kind dispatch WITHOUT the spam/section
 /// gates and the relay; kind 0 additionally clears the local crack book
 /// (`HitTile.ClearAllTilesAtThisLocation`, `:1160-1163`).
+///
+/// As in the host half, the `u16`/`u8` casts are the C# unchecked
+/// `(ushort)`/`(byte)` conversions of the raw `i16` `num152` (`:1124`),
+/// not clamps.
 pub(crate) fn client_tile_edit(app: &mut App, e: net::TileEdit) {
     let (x, y) = (e.x as i32, e.y as i32);
     let fail = e.value == 1;
@@ -468,7 +477,7 @@ pub(crate) fn client_tile_edit(app: &mut App, e: net::TileEdit) {
             // (`:1168`), but it early-returns `false` on `Main.netMode == 1`
             // (`WorldGen.cs:62489-62492`), so `forced` stays true and the
             // client force-places exactly as this arm does.
-            let kind = e.value.max(0) as u16;
+            let kind = e.value as u16;
             let _ = edit::place_item_tile(&mut app.world, x, y, kind, e.style as i32, 1);
             app.world_key = None;
         }
@@ -486,7 +495,7 @@ pub(crate) fn client_tile_edit(app: &mut App, e: net::TileEdit) {
             }
         }
         3 => {
-            let _ = edit::place_wall(&mut app.world, x, y, e.value.max(0) as u16);
+            let _ = edit::place_wall(&mut app.world, x, y, e.value as u16);
             app.world_key = None;
         }
         4 => {
@@ -549,7 +558,7 @@ pub(crate) fn client_tile_edit(app: &mut App, e: net::TileEdit) {
         }
         14 => {
             let holds = holds_items(&app.world_chests);
-            if edit::slope_tile(&mut app.world, x, y, e.value.max(0) as u8, false, holds, app.rngs.global()) {
+            if edit::slope_tile(&mut app.world, x, y, e.value as u8, false, holds, app.rngs.global()) {
                 app.audio
                     .play_at("Dig_1", x as f32 * TILE_PX, y as f32 * TILE_PX, 1.0);
                 app.world_key = None;
@@ -566,7 +575,7 @@ pub(crate) fn client_tile_edit(app: &mut App, e: net::TileEdit) {
             // The client runs the same `ReplaceTile` — the `netMode == 1`
             // gates inside skip the drops, the fossil chain and the rigged
             // switch (the loot arrives as `21`, the break relays as `17`).
-            let _ = replace_tile_apply(app, None, x, y, e.value.max(0) as u16, e.style as i32, false);
+            let _ = replace_tile_apply(app, None, x, y, e.value as u16, e.style as i32, false);
         }
         18 => {
             app.wiring.poke_logic_gate(&mut app.world, x, y);
@@ -585,7 +594,7 @@ pub(crate) fn client_tile_edit(app: &mut App, e: net::TileEdit) {
             }
         }
         22 => {
-            if let Some(old) = edit::replace_wall(&mut app.world, x, y, e.value.max(0) as u16) {
+            if let Some(old) = edit::replace_wall(&mut app.world, x, y, e.value as u16) {
                 app.audio.play_wall_break_sound(
                     edit::kill_wall_sound(old),
                     x as f32 * TILE_PX,
@@ -599,7 +608,7 @@ pub(crate) fn client_tile_edit(app: &mut App, e: net::TileEdit) {
             let holds = holds_items(&app.world_chests);
             if edit::can_pound_tile(&app.world, x, y, false, holds) {
                 if let Some(t) = app.world.tile_mut(x, y) {
-                    t.set_slope(e.value.max(0) as u8);
+                    t.set_slope(e.value as u8);
                 }
                 let holds = holds_items(&app.world_chests);
                 if edit::pound_tile(&mut app.world, x, y, false, holds, app.rngs.global()) {
