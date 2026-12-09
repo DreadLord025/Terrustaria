@@ -1167,6 +1167,12 @@ pub fn check_liquid_placement(kind: u16, style: i32, tile: &Tile) -> bool {
     }
 }
 
+/// Membership in [`TILE_CUT`] — read by the placement cut rule
+/// (`Player.cs:41303`) and the door sweep (`WorldGen.cs:37704-37717`).
+pub fn tile_cut(kind: u16) -> bool {
+    TILE_CUT.contains(&kind)
+}
+
 /// `Player.PlaceThing_IsReplaceableBlock` (`Player.cs:39753-39760`): a
 /// `tileCut` target is replaceable EXCEPT the two named exemptions (484,
 /// 711); the drip-tile band 373-375 plus 461/709 is always replaceable;
