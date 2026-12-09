@@ -2513,7 +2513,7 @@ impl ItemDrop {
 /// `Main.gFade`'s steady-state 100..150 triangle (`Main.cs:19571-19586`,
 /// ±0.1/tick with the byte cast). The port derives it from the app clock
 /// (the C# starts at 0 and ramps; that start-up tail is not reproduced).
-fn main_g_fade(anim_time: f32) -> u8 {
+pub(crate) fn main_g_fade(anim_time: f32) -> u8 {
     let ticks = (anim_time.max(0.0) * 60.0) as i64;
     let phase = ticks.rem_euclid(1020);
     let f = if phase < 510 {
