@@ -228,10 +228,11 @@ fn conditions_met(kind: NpcKind, free_cake: bool) -> bool {
 /// `FreeCakeDialogue.GetChatAndClearCondition`
 /// (`ConditionalDialogue.cs:58-66`): the text half —
 /// `PartyGirlSpecialText.Cake{Main.rand.Next(1, 4)}` (the draw rides the
-/// caller's `Main.rand` stream, the `GetChat` contract). The side effects
-/// (`NPC.freeCake = false`, the `SendData(51)` net sync, the
-/// `QuickSpawnItem(3750, GiftRecieved)` cake gift) ride the caller —
-/// `world_sim::npcs::talk_to_npc` drains them after the text.
+/// caller's `Main.rand` stream, the `GetChat` contract; it fires after the
+/// gift). The side effects (`NPC.freeCake = false`, the `SendData(51)` net
+/// sync, the `QuickSpawnItem(3750, GiftRecieved)` cake gift) ride the
+/// caller's `kind == PartyGirl && free_cake` arm in
+/// `world_sim::npcs::talk_to_npc`, which gifts BEFORE this text is drawn.
 fn cake_chat(ctx: &mut ChatContext) -> String {
     let n = ctx.next_range(1, 4);
     crate::lang::text(&format!("PartyGirlSpecialText.Cake{n}"))
@@ -1370,28 +1371,45 @@ pub fn chat_box_height(text_lines: usize, interaction_lines: usize) -> i32 {
 /// number the IME overflow guard uses (`:246`).
 pub const CHAT_TEXT_WRAP_WIDTH: i32 = 460;
 
+/// The C# `Utils.WordwrapString(…, 460, 10, …)` row ceiling
+/// (`TextDisplayCache.cs:27`): `lineAmount = Math.Min(rows, 10)`, so the
+/// panel never draws more than ten rows and the box height caps with it.
+const CHAT_MAX_LINES: usize = 10;
+
 /// The word wrap the panel's `TextDisplayCache` performs over the drawn
 /// rows (`NPCChatPanel.cs:26`'s cache, drawn line-by-line at `:221-235`):
-/// greedy, breaking on spaces, one word per row minimum. The C# measures
-/// the words with the `MouseText` font; the port has no metrics yet, so it
-/// wraps by characters at the same width — a recorded approximation.
+/// greedy, breaking on spaces, one word per row minimum, explicit `\n`
+/// starts a new row, and the C# `maxLines = 10` ceiling is applied. The C#
+/// measures the words with the `MouseText` font; the port has no metrics
+/// yet, so it wraps by characters at the same width — a recorded
+/// approximation (the width only; the newline and 10-row semantics match).
 pub fn format_chat_lines(line: &str, wrap_width: i32) -> Vec<String> {
     let limit = wrap_width.max(1) as usize;
     let mut rows: Vec<String> = Vec::new();
-    let mut cur = String::new();
-    for word in line.split(' ') {
-        if cur.is_empty() {
-            // A single word longer than the row still occupies one row.
-            cur.push_str(word);
-        } else if cur.chars().count() + 1 + word.chars().count() <= limit {
-            cur.push(' ');
-            cur.push_str(word);
-        } else {
-            rows.push(std::mem::take(&mut cur));
-            cur.push_str(word);
+    // `Utils.WordwrapString` -> `CreateWrappedText` honours explicit
+    // newlines before measuring each source line (`Utils.cs:860-867`).
+    for source in line.split('\n') {
+        let mut cur = String::new();
+        for word in source.split(' ') {
+            if cur.is_empty() {
+                // A single word longer than the row still occupies one row.
+                cur.push_str(word);
+            } else if cur.chars().count() + 1 + word.chars().count() <= limit {
+                cur.push(' ');
+                cur.push_str(word);
+            } else {
+                rows.push(std::mem::take(&mut cur));
+                cur.push_str(word);
+            }
+        }
+        rows.push(cur);
+        if rows.len() >= CHAT_MAX_LINES {
+            break;
         }
     }
-    rows.push(cur);
+    // `lineAmount = Math.Min(array.Length, 10)` into `new string[10]`: the
+    // extra rows are dropped.
+    rows.truncate(CHAT_MAX_LINES);
     rows
 }
 
