@@ -1908,9 +1908,12 @@ pub(crate) struct WorldFrameKey {
     pub(crate) herb_weather: u32,
     /// W4-g12: `DrawGoreBehind`'s drip slots draw inside the cached world
     /// range (the behind-tiles seam), so their state rides the key — a
-    /// hash of every `draws_in_back` slot's position/frame/alpha/scale/
-    /// rotation/type. Zero while no drip slot draws (the waterfall
-    /// convention: gore-free frames keep the pre-wiring cache behaviour).
+    /// hash of every back-eligible (`is_back_slot`) slot's position/frame/
+    /// alpha/scale/rotation/type. Zero while no drip slot draws (the
+    /// waterfall convention: gore-free frames keep the pre-wiring cache
+    /// behaviour). The pass latch `Main.drawBackGore` (`:21876`/
+    /// `:21883-21886`) is derived every frame from this same slot set
+    /// (render/gore.rs `draws_in_back`), so it needs no separate key bit.
     pub(crate) back_gore: u64,
     /// W4-d70: `MoonLordScreenShaderData.LatestFilterStrength` — the Moon Lord
     /// parts' `GetMoonLordColoring` tint (`Main.cs:26325`) rides the cached
@@ -1929,16 +1932,21 @@ pub(crate) struct WorldFrameKey {
 }
 
 impl WorldFrameKey {
-    /// The `back_gore` input: one hash over the drip slots the behind
-    /// pass draws (`Main.cs:21846-21854`'s gate), every field its quad
-    /// reads. Order is the pool walk order (slot index ascending).
+    /// The `back_gore` input: one hash over the back-eligible drip slots
+    /// (`Main.cs:21842-21854`'s per-slot gate), every field its quad
+    /// reads. Order is the pool walk order (slot index ascending). The
+    /// pass-level `Main.drawBackGore` latch (`:63417-63421`) is re-derived
+    /// from this same slot set by every `DrawGore` walk (`:21876`/
+    /// `:21883-21886`) and only trails the pool by one onboarding frame, on
+    /// which the pass draws nothing — so keying on the slot set over-keys
+    /// that frame (a redundant rebuild) but can never serve stale pixels.
     pub(crate) fn back_gore_key(pool: &tr_core::gore::GorePool) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
         let mut any = false;
         for i in 0..tr_core::gore::GORE_SLOTS {
             let g = pool.slot(i);
-            if !crate::render::gore::draws_in_back(g) {
+            if !crate::render::gore::is_back_slot(g) {
                 continue;
             }
             any = true;
@@ -10058,9 +10066,13 @@ mod s1_p_i44_tests {
 
     #[test]
     fn the_inventory_close_closes_the_shop() {
-        // `Main.cs:41784-41787`: `npcShop > 0 && !playerInventory` →
-        // `SetNPCShopIndex(0)`.
+        // `Main.cs:41784-41787`: `npcShop > 0 && (!playerInventory ||
+        // talkNPC == -1)` → `SetNPCShopIndex(0)`.
         let mut app = shop_app();
+        // A live talk: the close rule fires on either half, and the fixture
+        // opens a shop while the inventory is already up (`talkNPC == -1`
+        // alone closes — `:41786`).
+        app.talk_npc = Some(0);
         app.update_shop_close();
         assert!(app.shop_npc.is_some(), "the open inventory keeps the shop");
         app.inventory_open = false;

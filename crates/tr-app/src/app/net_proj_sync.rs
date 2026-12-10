@@ -651,10 +651,14 @@ mod tests {
         assert_eq!(sync.slots[0].net_spam, 0);
     }
 
-    /// The block sits inside the sub-step `while` (`Projectile.cs:16676`):
-    /// a slot with `extraUpdates = 1` runs the budget body twice per tick —
-    /// two sends while dirty, spam `5-1 + 5-1 = 8`, not `4`. The Musket
-    /// Ball (14) carries `extraUpdates = 1` in its data row.
+    /// The block sits inside the sub-step `while` (`Projectile.cs:16676`),
+    /// but the C# clears `netUpdate` at the HEAD of every sub-step
+    /// (`:16772`), so a single dirty flag pays once — not once per
+    /// sub-step. The Musket Ball (14) carries `extraUpdates = 1` in its
+    /// data row, yet the second sub-step starts clean. (The port's AI pass
+    /// ran once before this loop, so the equivalent head-clear is the
+    /// per-sub-step clear in `update_cadence`; only an AI that re-arms per
+    /// sub-step would send twice.)
     #[test]
     fn the_update_cadence_runs_per_sub_step() {
         let mut pool = ProjectilePool::new();
@@ -673,16 +677,16 @@ mod tests {
         .expect("a free slot");
         assert_eq!(pool.slots()[0].extra_updates, 1);
         let mut sync = ProjSync::default();
-        // The flag stays set across the sub-steps (the tail clear is
-        // outside the loop), so both send — the double-cost arithmetic.
+        // `:16772` clears the flag at each sub-step head, so the one dirty
+        // mark only spends budget on the first.
         sync.mark_dirty(0);
         let sends = sync.update_cadence(&pool, 0, 2);
-        assert_eq!(sends.len(), 2, "both sub-steps send while dirty");
-        assert_eq!(sync.slots[0].net_spam, 5 - 1 + 5 - 1);
+        assert_eq!(sends.len(), 1, "the head-clear spends the flag once");
+        assert_eq!(sync.slots[0].net_spam, 5 - 1 - 1);
         assert!(!sync.slots[0].net_update, "the tail clear runs once");
         // The next clean tick pays only the two refills.
         assert!(sync.update_cadence(&pool, 0, 2).is_empty());
-        assert_eq!(sync.slots[0].net_spam, 6);
+        assert_eq!(sync.slots[0].net_spam, 1);
     }
 
     /// The `case 27` field snapshot (`NetMessage.cs:776-841`): the non-zero

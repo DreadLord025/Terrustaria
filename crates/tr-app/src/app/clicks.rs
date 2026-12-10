@@ -9211,6 +9211,10 @@ mod tests {
     #[test]
     fn team_cooldown_decays_per_frame() {
         let mut app = pvp_app();
+        // The in-world frame ticks the growth walker (`WorldGen.cs:71619`),
+        // whose pick range the 8x8 flow stub inverts; use a real-scale world.
+        crate::app::flow::front_flow_tests::install_frame_world(&mut app);
+        app.player = Some(crate::player::Player::spawn(&app.world));
         app.team_cooldown = 2;
         app.frame();
         assert_eq!(app.team_cooldown, 1);
@@ -11600,6 +11604,11 @@ mod w4_f35_boss_bag_open_tests {
         }
         // The Void Bag 4131 must be CARRIED (`useVoidBag`).
         app.inventory[8] = ItemSlot { kind: 4131, name: registry::name(4131), count: 1, prefix: 0 };
+        // `Player.FindItem(type, bank4.item)` matches only while the INVENTORY
+        // slot at the same index is non-empty (`Player.cs:56008-56017`:
+        // `inventory[i].stack > 0 && type == collection[i].type`), so park a
+        // filler opposite the vault key at index 4.
+        app.inventory[4] = ItemSlot { kind: 1, name: registry::name(1), count: 1, prefix: 0 };
         app.ui_right_press = true;
         app.place_down = true;
         app.handle_inventory_clicks();
@@ -11618,18 +11627,20 @@ mod w4_f35_boss_bag_open_tests {
         app2.handle_inventory_clicks();
         assert_eq!(app2.inventory[5].count, 0, "the shadow box opened via the vault key");
         assert_eq!(app2.player.as_ref().unwrap().banks[3][6].count, 1, "the shadow key stays");
-        // The DISABLED vault refuses both.
+        // The vault is shut when no Void Bag 4131 is carried: `useVoidBag()`
+        // (`Player.cs:23171-23181`) is the live scan the open reads, not the
+        // per-tick `void_vault_enabled` copy (`Player.cs:24552`), so a
+        // `void_vault_enabled = false` with a carried 4131 would still open.
         let mut app3 = bag_app(3085, 1);
         {
             let p = app3.player.as_mut().unwrap();
             p.void_vault_enabled = false;
             p.banks[3][4] = ItemSlot { kind: 327, name: registry::name(327), count: 2, prefix: 0 };
         }
-        app3.inventory[8] = ItemSlot { kind: 4131, name: registry::name(4131), count: 1, prefix: 0 };
         app3.ui_right_press = true;
         app3.place_down = true;
         app3.handle_inventory_clicks();
-        assert_eq!(app3.inventory[5].count, 1, "the disabled vault refused");
+        assert_eq!(app3.inventory[5].count, 1, "the shut vault refused");
     }
 
     #[test]

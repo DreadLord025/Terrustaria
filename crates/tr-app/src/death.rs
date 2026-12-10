@@ -844,11 +844,16 @@ mod tests {
 
     #[test]
     fn tombstone_x_scatter_clears_two_pixels() {
-        // Player.cs:39093-39095: the X velocity repeats Next(-30,31)*0.1
-        // until it clears the 2 px dead zone.
+        // Player.cs:39113: `num < 2f && num > -2f` — the loop exits when the
+        // magnitude reaches the dead zone's EDGES, so an exact -2.0 / +2.0 sum
+        // is a valid landing (no extra draw).
         for seed in 1..100i32 {
             let t = roll_tombstone(&mut UnifiedRandom::new(seed), 50);
-            assert!(t.vel.x < -2.0 || t.vel.x > 2.0, "vx {}", t.vel.x);
+            assert!(
+                t.vel.x <= -2.0 || t.vel.x >= 2.0,
+                "vx {}",
+                t.vel.x
+            );
         }
     }
 
@@ -1049,7 +1054,8 @@ mod revenge_tests {
     /// (`DropItems(gemsOnly: false)`, `Player.cs:54319-54361`): the starter
     /// tools vanish without dropping, everything else drops, the equipment
     /// arrays follow, and the starter tools return into slots 0/1/2. The
-    /// purse stays whole (`KillMe` `:38925`'s difficulty gate).
+    /// purse is swept with the carry (`DropItems` walks the coin rows);
+    /// `lostCoins` books the pre-drop total (`KillMe` `:38852`).
     #[test]
     fn mediumcore_death_drops_the_whole_carry_and_regrants_the_tools() {
         let mut app = flow_app(None, vec![], vec![]);
@@ -1120,9 +1126,10 @@ mod revenge_tests {
         assert!(kinds.contains(&40), "the ammo row stack dropped");
         assert!(kinds.contains(&3), "the cursor stack dropped");
         assert!(!kinds.contains(&3507), "the starter tool vanished, not dropped");
-        // The purse stays whole; lostCoins books the whole purse for the
-        // death screen (`:38849-38853`).
-        assert_eq!(app.coins, 500, "mediumcore keeps the purse");
+        // The whole carry is swept (`Player.cs:54319-54329` walks every
+        // inventory slot, coin rows included), so the aggregate purse mirror
+        // ends at 0; `lostCoins` still books the PRE-drop total (`:38852`).
+        assert_eq!(app.coins, 0, "mediumcore sweeps the purse with the carry");
         assert_eq!(app.lost_coins, 500);
         // The starter re-grant: shortsword/pickaxe/axe into 0/1/2 with the
         // NATURAL `Prefix(-1)` rolls (`:54356-54361` — the tools sit in the

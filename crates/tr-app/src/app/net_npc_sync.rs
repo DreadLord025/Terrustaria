@@ -1246,6 +1246,10 @@ mod tests {
         v.life = 0;
         let mut out = Vec::new();
         server_relay_strike(&mut st, &v, 5, None, &p, &mut out);
+        // Order: the priority 28 to BOTH clients (life <= 0 bypasses the
+        // section gate, NetMessage.cs:1751-1761), then the server's death
+        // `23` to every client (`ignoreClient == -1` skips nobody,
+        // MessageBuffer.cs:1808-1811).
         assert_eq!(
             out,
             vec![
@@ -1254,6 +1258,14 @@ mod tests {
                     to: Some(0)
                 },
                 NpcSend::Strike {
+                    slot: 5,
+                    to: Some(1)
+                },
+                NpcSend::State {
+                    slot: 5,
+                    to: Some(0)
+                },
+                NpcSend::State {
                     slot: 5,
                     to: Some(1)
                 },

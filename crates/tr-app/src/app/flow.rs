@@ -5957,6 +5957,23 @@ pub(crate) mod front_flow_tests {
     /// does not read stays at its cheap default. `screen_size()` falls back
     /// to the deterministic 1280x720, so the tests aim the pointer through
     /// the same layout the click handler builds.
+    /// Swap the flow fixture's 8x8 stub world for a vanilla-scale 220x220 one
+    /// (plus its dependent liquid/map-section state) before a test runs the
+    /// in-world frame branch. `WorldGen.UpdateWorld`'s growth picks draw
+    /// `Next(10, maxTilesX - 10)` and `Next((int)worldSurface - 1,
+    /// maxTilesY - 20)` (`WorldGen.cs:71619-71629`); on an 8x8 stub that
+    /// range inverts (`min > max`) and `UnifiedRandom::next_range`'s
+    /// `UnifiedRandom.cs:120-132` parity assert fires, while every real
+    /// Terraria world is at least 200 tiles tall.
+    pub(crate) fn install_frame_world(app: &mut App) {
+        app.world = World::new("frame".into(), 220, 220);
+        app.liquids = tr_core::liquid::LiquidSystem::new(&app.world);
+        app.section_manager = crate::map_sections::MapSections::new(220, 220);
+        if app.player.is_some() {
+            app.player = Some(crate::player::Player::spawn(&app.world));
+        }
+    }
+
     pub(crate) fn flow_app(
         front: Option<FrontScreen>,
         players: Vec<ui::save_list::PlayerEntry>,
@@ -8595,6 +8612,9 @@ pub(crate) mod front_flow_tests {
     #[test]
     fn w4_g57_the_world_step_ticks_the_reveal() {
         let mut app = reforge_app();
+        // The frame ticks the growth walker (`WorldGen.cs:71619`), whose pick
+        // range the 8x8 flow stub inverts; run on a vanilla-scale world.
+        install_frame_world(&mut app);
         app.player = Some(crate::player::Player::spawn(&app.world));
         // Pin dt to 1/60 (the TR_SHOT convention) so exactly one world step
         // runs — the wall-clock dt would make the tick count nondeterministic.
@@ -8617,6 +8637,9 @@ pub(crate) mod front_flow_tests {
         // with the inventory closed, `InReforgeMenu = false` and the slot
         // item returns through `dropItemCheck`. The frame head runs it.
         let mut app = reforge_app();
+        // The frame ticks the growth walker (`WorldGen.cs:71619`), whose pick
+        // range the 8x8 flow stub inverts; run on a vanilla-scale world.
+        install_frame_world(&mut app);
         app.player = Some(crate::player::Player::spawn(&app.world));
         app.inventory_open = false;
         app.frame();

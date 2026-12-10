@@ -968,6 +968,10 @@ mod tests {
     /// `frame()` takes the `menu.is_none() && front.is_none()` branch.
     fn in_world_app() -> App {
         let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        // The flow fixture's 8x8 stub inverts the growth walker's
+        // `worldSurface - 1 .. maxTilesY - 20` pick range; use a vanilla-scale
+        // world so the in-world branch is representable (`WorldGen.cs:71619`).
+        crate::app::flow::front_flow_tests::install_frame_world(&mut app);
         app.player = Some(crate::player::Player::spawn(&app.world));
         app
     }
@@ -985,6 +989,20 @@ mod tests {
             out.push(&rest[..end]);
             rest = &rest[end..];
         }
+        // A phase may appear at two mutually exclusive source sites: the
+        // `ScreenExtras` and fused `All` tile-filter paths each host the
+        // behind-tiles NPC pass (`Main.cs:63279` vs `:63293`), and only one
+        // path runs per frame. Keep each name's first appearance so the
+        // probe describes the per-frame order, not the source census.
+        let mut seen: Vec<&str> = Vec::new();
+        out.retain(|name| {
+            if seen.contains(name) {
+                false
+            } else {
+                seen.push(name);
+                true
+            }
+        });
         out
     }
 
@@ -1207,6 +1225,12 @@ mod tests {
                 "animate_tiles",
                 "event_skies",
                 "windy_day",
+                // Gate-4 D1 / B2-F4: the map half lives in `Main.DoDraw`
+                // (`Main.cs:61818-61821`, `:61862`), which keeps running
+                // under an auto-pause (and a focus pause only returns from
+                // `Update`, `Main.cs:17128-17141`), so `map` is the one
+                // post-gate phase a paused frame still emits.
+                "map",
             ]
         );
         // The overlay's close route (`loop.rs`'s Escape arm).
@@ -1239,6 +1263,12 @@ mod tests {
                 "animate_tiles",
                 "event_skies",
                 "windy_day",
+                // Gate-4 D1 / B2-F4: the map half lives in `Main.DoDraw`
+                // (`Main.cs:61818-61821`, `:61862`), which keeps running
+                // under an auto-pause (and a focus pause only returns from
+                // `Update`, `Main.cs:17128-17141`), so `map` is the one
+                // post-gate phase a paused frame still emits.
+                "map",
             ],
             "a paused frame keeps only the pre-gate Animate cluster alive"
         );
@@ -1330,6 +1360,12 @@ mod tests {
                 "animate_tiles",
                 "event_skies",
                 "windy_day",
+                // Gate-4 D1 / B2-F4: the map half lives in `Main.DoDraw`
+                // (`Main.cs:61818-61821`, `:61862`), which keeps running
+                // under an auto-pause (and a focus pause only returns from
+                // `Update`, `Main.cs:17128-17141`), so `map` is the one
+                // post-gate phase a paused frame still emits.
+                "map",
             ]
         );
         // The positive control: the same frames unpaused move everything.
@@ -2418,6 +2454,9 @@ mod tests {
                 // F-02: UpdateWorld_FloatingText between Dust and Time.
                 "floating_text_phase",
                 "time_phase",
+                // `UpdateWorld_WorldGenAndInvasion` returns on a client
+                // (`Main.cs:18101-18104`): the orchestrator's role guard.
+                "is_client",
                 "wiring_phase",
                 "tile_entities_phase",
                 // F-15: UpdateLunarApocalypse after TileEntity.PerformUpdates.
@@ -2479,9 +2518,19 @@ mod tests {
                     < orch.find("self.world_step_head();").unwrap(),
             "ambience + weather under !paused before the step"
         );
+        // Gate-4 D1 / B2-F4: the map countdown + queue live in `DoDraw`
+        // (`Main.cs:61818-61821`, `:61862`), so they also run on paused
+        // frames; the phase stays top-level, after the step gate, not inside
+        // the `!paused`/`step_allowed` arms.
         assert!(
-            orch.contains(&arm("if !paused", "map_phase(dt)")),
-            "map under !paused"
+            orch.contains("self.map_phase(dt);")
+                && orch.find("self.in_world_step_gate(paused);").unwrap()
+                    < orch.find("self.map_phase(dt);").unwrap(),
+            "map follows the step gate and is not pause-gated"
+        );
+        assert!(
+            !orch.contains(&arm("if !paused", "map_phase(dt)")),
+            "map is not back under !paused"
         );
         assert!(
             orch.contains("self.players_phase(dt, screen);")
@@ -2621,9 +2670,12 @@ mod tests {
             .next()
             .expect("the phase ends before the weather cluster");
         let tiles = body.find("animator.animate_tiles(wind, rng, false)").expect("the tile tick");
+        // The lighting-only `cage_anim` ticks on a CLONE of the stream so the
+        // shared `Main.rand` walk stays in step with `cages`
+        // (`Main.cs:19303`'s single `AnimateTiles_CritterCages`).
         let cages = body
-            .find("cage_anim.animate(critter_cage, rng)")
-            .expect("the cage tick");
+            .find("cage_anim.animate(critter_cage, &mut cage_light_rng)")
+            .expect("the cage lighting tick");
         let tick = body.find("step.tick(dt, |_|").expect("the shared stepper");
         assert!(tick < tiles && tiles < cages, "the cage call is the AnimateTiles tail");
         // One stepper, one stream — no separate accumulator or rng.
@@ -2667,20 +2719,24 @@ mod tests {
     #[test]
     fn the_cage_key_is_view_gated_and_the_draw_takes_the_animator() {
         let draw = include_str!("frame/draw.rs").replace("\r\n", "\n");
+        // The cage arm is its own `cage_anim:` key now (the pre-merge
+        // `tile_anim` form this test was written against is gone); the key
+        // hashes the table-driven animator `self.cages`, not the lighting
+        // `self.cage_anim`.
         let key_block = draw
-            .split("tile_anim: {")
+            .split("cage_anim: {")
             .nth(1)
-            .expect("the tile_anim key arm")
-            .split("chest_frames: {")
+            .expect("the cage key arm")
+            .split("net_key: {")
             .next()
-            .expect("the chest key follows");
+            .expect("the net key follows");
         assert!(
-            key_block.contains("tr_core::drawdata_furniture::is_cage_kind("),
+            key_block.contains("tr_core::drawdata_furniture::is_cage_kind(t.kind)"),
             "the gate probes ALL cage kinds (the union)"
         );
         assert!(key_block.contains("t.active()"), "inactive cells stay out");
-        assert!(key_block.contains("self.cage_anim.anim_key()"));
-        assert_eq!(key_block.matches("anim_key()").count(), 2, "tile + cage keys");
+        assert!(key_block.contains("self.cages.anim_key()"));
+        assert_eq!(key_block.matches("anim_key()").count(), 1, "the cage key");
         let gated = key_block
             .split("if any_cage {")
             .nth(1)
@@ -2711,7 +2767,9 @@ mod tests {
             "the gate probes the cage kinds"
         );
         assert!(key_block.contains("t.active()"), "inactive cells stay out");
-        assert!(key_block.contains("self.cage_anim.anim_key()"));
+        // The table-driven cage animator that the draw reads is `self.cages`
+        // (the f14 rename); `cage_anim` is the lighting-only table.
+        assert!(key_block.contains("self.cages.anim_key()"));
         let gated = key_block
             .split("if any_cage {")
             .nth(1)

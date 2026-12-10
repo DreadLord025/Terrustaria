@@ -803,8 +803,16 @@ mod tests {
         assert_eq!(hair_style_screen_cue(0, false), Some(12));
         // Back cycle (selectedMenu2 == 0) plays 12 (:49254).
         assert_eq!(hair_style_screen_cue(1, true), Some(12));
-        // Back row 2 plays 11 (:49265).
-        assert_eq!(hair_style_screen_cue(2, false), Some(11));
+        // Back row 2 plays 11 — from the INDEPENDENT `if (selectedMenu == 2
+        // | flag5)` below the cycle else-if (`:49261-49266`), i.e. the back
+        // cue, not the cycle cue (which is None on row 2).
+        assert_eq!(hair_style_screen_cue(2, false), None);
+        assert_eq!(hair_style_screen_back_cue(2, false), Some(11));
+        // A `selectedMenu == 2 && selectedMenu2 == 0` frame yields BOTH cues.
+        assert_eq!(
+            hair_style_screen_ticks(2, true, false),
+            [Some(12), Some(11)]
+        );
         // The forward row wins over the back-cycle read (the C# else-if).
         assert_eq!(hair_style_screen_cue(0, true), Some(12));
         assert_eq!(hair_style_screen_cue(1, false), None);
@@ -830,13 +838,16 @@ mod tests {
 
     #[test]
     fn g22_the_world_evil_rows_cue_ten_and_back_eleven() {
-        // Corruption/Crimson/Random (rows 0/1/2) play 10 (:49558/:49566/:49574).
-        for row in 0..3 {
-            assert_eq!(world_evil_row_cue(row), Some(10));
+        // `num16` starts on the title row 0 (`:49551-49553`), so the three
+        // evil rows are selectedMenu 1/2/3 and play 10
+        // (`:49558`/`:49566`/`:49574`).
+        for row in 1..4 {
+            assert_eq!(world_evil_row_cue(row), Some(10), "evil row {row}");
         }
-        // Back (row 3) plays 11 (:49582).
-        assert_eq!(world_evil_row_cue(3), Some(11));
-        assert_eq!(world_evil_row_cue(4), None);
+        // Back (row 4) plays 11 (:49582).
+        assert_eq!(world_evil_row_cue(4), Some(11));
+        assert_eq!(world_evil_row_cue(0), None, "the title row never cues");
+        assert_eq!(world_evil_row_cue(5), None);
     }
 
     // ---- world-select scroll + settings rows (166-180) -------------------

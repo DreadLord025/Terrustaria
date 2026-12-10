@@ -2095,7 +2095,13 @@ mod tests {
     /// copy, RGBA order (the FNA arm).
     #[test]
     fn s1_e_17_draw_bytes_to_buffer_copies_the_subrect() {
-        // A 4x4 source, copy the 2x2 rect at (1,1) into a 3x3 dest.
+        // A 4x4 source, copy the 2x2 rect into a 3x3 dest at (1,1). The C#
+        // starts `ptr3` at the SOURCE ORIGIN (`CaptureCamera.cs:244`) —
+        // `area`'s X/Y only offset the DESTINATION (`:245`) — because the
+        // source buffer is the chunk's own framebuffer (`:202`, read from
+        // 0,0) while `ScaledArea` is the chunk's offset in the output image
+        // (`:173`). So the copied pixels are source (0,0)..(1,1), not
+        // source (1,1)..(2,2).
         let mut source = vec![0u8; 4 * 4 * 4];
         for y in 0..4 {
             for x in 0..4 {
@@ -2108,7 +2114,8 @@ mod tests {
         for y in 1..3 {
             for x in 1..3 {
                 let off = (y * 3 + x) * 4;
-                assert_eq!(dest[off], (y * 4 + x) as u8);
+                let src = ((y - 1) * 4 + (x - 1)) as u8;
+                assert_eq!(dest[off], src, "dest ({x},{y}) reads source origin");
             }
         }
         // Outside the rect stays zero.

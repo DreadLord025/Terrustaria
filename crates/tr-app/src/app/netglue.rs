@@ -11966,9 +11966,10 @@ mod handshake_tests {
     }
 
     /// W4-g51 `153 NPCDebuffDamage`: the client's `GetHurtByDebuff` drains hp
-    /// directly (no i-frames), the immortal gate skips, and a life тЙд 0 takes
-    /// the no-interaction kill (`MessageBuffer.cs:4408-4417`,
-    /// `NPC.cs:91864-91888`).
+    /// directly (no i-frames) and the immortal gate skips. A lethal tick is
+    /// floored to 1 hp on a CLIENT, which waits for the server's `23`; the
+    /// `StrikeNPCNoInteraction(9999)` half is `netMode != 1`
+    /// (`MessageBuffer.cs:4408-4417`, `NPC.cs:91864-91888`).
     #[test]
     fn the_npc_debuff_damage_drains_hp_and_kills_at_zero() {
         let (mut host_app, mut client_app) = in_world_pair();
@@ -11988,7 +11989,8 @@ mod handshake_tests {
         }
         client_app.net = role;
         assert_eq!(client_app.npcs[0].hp, 20, "the DoT drained 10");
-        // A lethal tick floors to the no-interaction kill (hp = 0).
+        // A lethal tick floors to 1 hp on a client (`:91881-91887`); the
+        // server's `23` applies the actual death.
         let role = std::mem::replace(&mut client_app.net, NetRole::Off);
         if let NetRole::Client(client) = &role {
             client_app.client_event(
@@ -12000,7 +12002,10 @@ mod handshake_tests {
             );
         }
         client_app.net = role;
-        assert_eq!(client_app.npcs[0].hp, 0, "the lethal tick took the kill");
+        assert_eq!(
+            client_app.npcs[0].hp, 1,
+            "a client floors the lethal tick to 1 (the server's 23 owns the death)"
+        );
     }
 
     /// W4-g51 `157 TeamChangeFromUI`: the host forces the subject, sets the
@@ -12826,7 +12831,18 @@ mod handshake_tests {
             }
             *host_app.rngs.global() = rng;
             host_app.ambience = amb;
-            assert_eq!(*host_app.rngs.global(), pre, "the forced spawn drew nothing");
+            // `SpawnForcedEntities` routes `targetPlayer == -1` through
+            // `FindPlayerThatCanSeeBackgroundAmbience` (`:153-161`), whose
+            // `Next(num)` visible-player pick is the ONE draw this step
+            // pays (`:170-178`). The relay seed itself is pinned, not
+            // drawn (`NetAmbienceModule.cs:13`), so exactly one draw.
+            let mut expected = pre;
+            let _ = expected.next_max(1);
+            assert_eq!(
+                *host_app.rngs.global(),
+                expected,
+                "the forced spawn pays only the visible-player pick"
+            );
         }
         let client_pre = client_app.rngs.global().clone();
         pump(&mut host_app, &mut client_app, 25);

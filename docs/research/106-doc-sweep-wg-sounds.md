@@ -240,4 +240,4 @@ g73's closeout `4e7e3f58` wired the same `:6704` quit stop as this lane's
 onto g73; the merger keeps ONE fn + ONE call site (g73's folded copies,
 identical semantics). The stale fifteen-rows witness g73 caught on this
 branch is fixed here (`s1_e_29_the_world_tab_keeps_its_sixteen_rows`,
-16/16 + the Quit tail row). Full verdict: ANALYSIS lane-26 §6.
+16/16 + the Quit tail row). Full verdict: ANALYSIS lane-26 ï¿½6.

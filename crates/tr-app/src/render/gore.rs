@@ -170,11 +170,12 @@ fn set_draw_back_gore(on: bool) {
 }
 
 /// `Main.cs:21846-21854` (`DrawGoreBehind`'s per-slot walk gate): the drip
-/// rows OUTSIDE the fall frames 7..=9 — exactly the slots `DrawGore` skips
+/// rows OUTSIDE the fall frames 7..=9 - exactly the slots `DrawGore` skips
 /// while latching `Main.drawBackGore` (`:21883-21886`). This is the
-/// pool-state half only; the pass itself is gated by the one-frame-late
-/// latch in [`draws_in_back`]. W4-g12 doc-sweep.
-fn is_back_slot(g: &Gore) -> bool {
+/// pool-state half; the pass itself is gated by the one-frame-late
+/// latch in [`draws_in_back`]. `WorldFrameKey::back_gore_key` keys on this
+/// (the latch is re-derived from it every frame). W4-g12 doc-sweep.
+pub(crate) fn is_back_slot(g: &Gore) -> bool {
     // `:21846-21849`.
     if !g.active || g.gore_type <= 0 {
         return false;
@@ -188,8 +189,9 @@ fn is_back_slot(g: &Gore) -> bool {
 /// Whether the behind pass draws `g` on THIS frame: the latched
 /// `Main.drawBackGore` (`:63417-63421`, set by the previous frame's
 /// `DrawGore` walk) AND `DrawGoreBehind`'s per-slot gate
-/// (`:21846-21854`). `WorldFrameKey::back_gore_key` reads this same
-/// predicate, so the one-frame gate rides the cached world range.
+/// (`:21846-21854`). `WorldFrameKey::back_gore_key` keys on the per-slot
+/// half alone ([`is_back_slot`]): the latch is re-derived from that same
+/// slot set every frame and only trails it by one onboarding frame.
 pub(crate) fn draws_in_back(g: &Gore) -> bool {
     draw_back_gore() && is_back_slot(g)
 }
