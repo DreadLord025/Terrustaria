@@ -7,8 +7,8 @@
 //! multiply together, clamped to 0.75..1.5 and rounded to the cents
 //! (banker's). batch-L merge (research/68 §2-4 + research/240/241): f37's
 //! faithful `process_mood` core + g58's full NPCID-keyed DATA tables, the
-//! report builder and the `ShoppingSettings` latch; one capture, two
-//! consumers (`shop_mood` mirror + `shopping_settings`), zero re-scans.
+//! report builder and the `ShoppingSettings` latch; one capture per talk
+//! feeds the latch, the `shop_mood` mirror rides the same value, no re-scan.
 
 use crate::npc::NpcKind;
 use tr_core::World;
