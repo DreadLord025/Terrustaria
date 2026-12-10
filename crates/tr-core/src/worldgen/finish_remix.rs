@@ -2,9 +2,10 @@
 //! `WorldGen.FinishRemixWorld` (`WorldGen.cs:26350-26770`), dispatched from
 //! `GenerateWorld`'s tail LAST of the classic tails (`:22444-22447`, after
 //! `FinishGetGoodWorld`). Seam: `pipeline.rs::step_seed_finish`'s remix
-//! slot; the pass draws from its own `pass_rng("FinishRemixWorld")`
-//! stream, so a classic world's pipeline is untouched (the
-//! `finish_seeds.rs` contract). d107's pushed ANALYSIS defers this host
+//! slot; the pass continues the ONE shared FinalCleanup stream
+//! (`gv.final_cleanup_rng`, `WorldGen.cs:22141-22490`), so a classic
+//! world's pipeline is untouched only because the seed gate returns before
+//! any draw (the `finish_seeds.rs` contract). d107's pushed ANALYSIS defers this host
 //! ("`FinishRemixWorld`'s cloud/wall conversions) is deferred") — the
 //! ~211-site inverted-terrain family stays deferred with that note; this
 //! port is the Finish tail only (census

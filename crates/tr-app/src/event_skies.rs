@@ -113,7 +113,10 @@ impl EventSkies {
                 count
             ];
         }
-        let num = (ctx.screen_position_y * 0.7 - ctx.screen_height) as i32;
+        // `PartySky.cs:103-104`: both truncations run in `double`
+        // (`(int)((double)Main.screenPosition.Y * 0.7 - (double)Main.screenHeight)`,
+        // then `(int)((double)num - Main.worldSurface * 16.0)`), not f32 (B6).
+        let num = (ctx.screen_position_y as f64 * 0.7 - ctx.screen_height as f64) as i32;
         let min_value = (num as f64 - ctx.world_surface * 16.0) as i32;
         for i in 0..self.balloons.len() {
             if !only_missing || !self.balloons[i].active {
@@ -184,6 +187,17 @@ impl EventSkies {
             self.party_active = false;
         }
         self.party_active = true;
+    }
+
+    /// `Main.cs:16841`: `PartySky.MultipleSkyWorkaroundFix = true` is assigned
+    /// every `DoUpdate` frame. `PartySky.Update` (`:127-131`) only skips on
+    /// `dayRate == 0` when the flag is already `false`, so the per-frame re-arm
+    /// is what lets a `dayRate == 0` tick (creative FreezeTime / `TR_DAY`) still
+    /// advance the sky once. Without re-arming the flag the port froze the
+    /// balloons on every frozen-time tick (B8/F6). Call this at the
+    /// `SkyManager.Update` slot, before the update loop.
+    pub(crate) fn arm_party_workaround(&mut self) {
+        self.party_workaround = true;
     }
 
     /// `SceneState.cs:106`'s `MoveTowards` on the party sky's `Opacity`:
@@ -366,10 +380,14 @@ pub(crate) fn draw_balloons_band(
             (rect.x + (col + 1) * frame_w) as f32 / aw,
             (rect.y + (row + 1) * frame_h) as f32 / ah,
         ];
-        // `scale: vector2.X * 2`, `origin: Vector2.Zero` (top-left anchor) —
-        // the zoom-scaled screen push (`push_screen`, the bg convention).
+        // `scale: vector2.X * 2`, `origin: Vector2.Zero` (top-left anchor). The
+        // bg sky batch is 1:1 (`BackgroundViewMatrix.Zoom = ForcedMinimumZoom`,
+        // `Main.cs:61998`), so the source size IS the final pixel size — the
+        // game zoom must NOT be applied here (the `slime_sky` draw has the same
+        // 1:1 shape). `push_screen` cancels its own zoom divide; the earlier
+        // `size * zoom` inflated the balloons by the game zoom at zoom != 1 (F4).
         let scale = par.x * 2.0;
-        let size = [frame_w as f32 * scale * zoom, frame_h as f32 * scale * zoom];
+        let size = [frame_w as f32 * scale, frame_h as f32 * scale];
         crate::render::bg::push_screen(r, camera, zoom, screen, [pos.x, pos.y], size, uv, color);
     }
 }

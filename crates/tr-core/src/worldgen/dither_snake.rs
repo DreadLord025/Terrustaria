@@ -32,6 +32,7 @@ use super::dungeon::DungeonColor;
 use super::snake_math::Vec2;
 use super::Rng;
 use crate::tile::{Tile, FLAG_ACTIVE};
+use crate::wiring::WireColor;
 use crate::world::World;
 
 /// `DitherSnakePass._bayerDither` (`DitherSnakePass.cs:135-144`) тАФ the 4x4
@@ -514,6 +515,13 @@ impl ControlLine {
             ..Default::default()
         };
         world.set_extras_at(i, 0);
+        // `ClearEverything` also zeroes the `sTileHeader` wire bits
+        // (`Tile.cs:623-672`); the port keeps those in the sparse `World.wires`
+        // (`world.rs`), so strip all four colours at this cell.
+        world.wires.set(x, y, WireColor::Red, false);
+        world.wires.set(x, y, WireColor::Blue, false);
+        world.wires.set(x, y, WireColor::Green, false);
+        world.wires.set(x, y, WireColor::Yellow, false);
         if style.tier <= wall_tiers::EARLY_GAME {
             return;
         }
@@ -529,11 +537,14 @@ impl ControlLine {
         }
     }
 
-    /// `Paint(Rectangle)` (`:217-233`) тАФ CacheNormals, the start/end point
+    /// `Paint(Rectangle)` (`:217-233`) — CacheNormals, the start/end point
     /// union inflated by `(int)max(radius)`, intersected with the bounds,
     /// then the column-major tile walk. `bounds` is the outer potential
-    /// dungeon hitbox; `None` = `Rectangle.Empty` (no hitbox тАФ the C#
-    /// intersect empties and the loops never run).
+    /// dungeon hitbox as its half-open `(left, top, right, bottom)` (the C#
+    /// `Hitbox` `Right`/`Bottom` are exclusive yet the paint loop walks
+    /// `<= Right`/`<= Bottom`); `None` = no hitbox (the C# intersect with
+    /// `Rectangle.Empty` would still paint the single (0,0) cell, unreachable
+    /// here because the producer always sets the bounds).
     #[allow(clippy::too_many_arguments)]
     fn paint_rect(
         &self,
@@ -552,14 +563,16 @@ impl ControlLine {
         let num = self.start_radius.max(self.end_radius);
         let (sx, sy) = self.start.to_point();
         let (ex, ey) = self.end.to_point();
-        // `Rectangle.Union` of the two 1x1 point rects, `Inflate((int)num)`.
-        let (mut l, mut t) = (sx.min(ex) - num as i32, sy.min(ey) - num as i32);
-        let (mut r, mut b) = (sx.max(ex) + num as i32, sy.max(ey) + num as i32);
-        // `Rectangle.Intersect` тАФ the empty case leaves the loops vacuous.
-        l = l.max(bl);
-        t = t.max(bt);
-        r = r.min(br);
-        b = b.min(bb);
+        // `Rectangle.Union` of the two 1×1 point rects puts the right/bottom
+        // edge at `max + 1`; `Inflate((int)num)` then subtracts `num` from the
+        // left/top and adds it to the right/bottom (`DungeonControlLine.cs:223`).
+        let l = (sx.min(ex) - num as i32).max(bl);
+        let t = (sy.min(ey) - num as i32).max(bt);
+        let r = (sx.max(ex) + 1 + num as i32).min(br);
+        let b = (sy.max(ey) + 1 + num as i32).min(bb);
+        // `Rectangle.Intersect` — an empty overlap leaves the inclusive loops
+        // vacuous (the C# walks `i <= Right`, `j <= Bottom`,
+        // `DungeonControlLine.cs:227-231`).
         for i in l..=r {
             for j in t..=b {
                 self.paint_tile(world, rng, i, j, index > 0, index + 1 < len, prev, next, safe);
@@ -568,12 +581,13 @@ impl ControlLine {
     }
 }
 
-/// `DungeonControlLine.SkipPaintForEdge` (`:173-215`) тАФ the edge fade:
+/// `DungeonControlLine.SkipPaintForEdge` (`:173-215`) — the edge fade:
 /// inside the safe band nothing skips; outside it the non-dither styles
 /// hard-cut at 0.25, the dither styles Bayer-skip, then the four RNG
-/// frays (`NextFloat тЙд 0.95┬╖(1тИТnum)`, `Next(3) != 0` under 3/32,
-/// `Next(2) == 0` under 1/8, `Next(4) == 0` under 5/32). `NextFloat`'s
-/// port convention is `next_f64` (the recorded fraction stand-in).
+/// frays (`NextFloat ≤ 0.95·(1−num)`, `Next(3) != 0` under 3/32,
+/// `Next(2) == 0` under 1/8, `Next(4) == 0` under 5/32). `NextFloat` is
+/// `(float)NextDouble` (`Utils.cs:1198-1201`), so the drawn fraction is
+/// rounded through f32 before the `<= num2` comparison.
 fn skip_paint_for_edge(
     world: &World,
     rng: &mut Rng,
@@ -601,7 +615,7 @@ fn skip_paint_for_edge(
         return true;
     }
     let num2 = lerp(0.0, 0.949999988079071, 1.0 - num);
-    if rng.next_f64() <= num2 {
+    if (rng.next_f64() as f32) as f64 <= num2 {
         return true;
     }
     if num <= 3.0 / 32.0 && rng.range(0, 3) != 0 {
@@ -1085,15 +1099,18 @@ pub(crate) fn roll_dungeon_location(
 
 /// `DungeonUtils.CreatePotentialDungeonBounds` (`DungeonUtils.cs:2067-2087`)
 /// with the crawler's call args (`DungeonCrawler.cs:109`: percentInMiddle
-/// 0.1f, percentOnEdges 0.05f) тАФ the outer bounds only (the inner bounds
-/// have no snake consumer). `percentOnTop` defaults to
-/// `(worldSurface + 10)/maxTilesY` (no `DungeonEntranceIsUnderground` seed
-/// in the port), `percentOnBottom` to `(UnderworldLayer тИТ 10)/maxTilesY`
-/// (`Main.cs:2790`: maxTilesY тИТ 200). Returns the bounds as the C#
-/// `DungeonBounds` exposes them тАФ (X, Y, Width, Height) with
-/// Width = Right тИТ Left, Height = Bottom тИТ Top (`DungeonBounds.cs:33-39`) тАФ
-/// plus the hitbox the `CalculateHitbox` degenerate-expand produces
-/// (`DungeonBounds.cs:310-322`), as inclusive (left, top, right, bottom).
+/// 0.1f, percentOnEdges 0.05f) — the outer bounds only (the inner bounds
+/// have no snake consumer). This is the no-`DungeonEntranceIsUnderground`
+/// variant (`percentOnTop = (worldSurface + 10)/maxTilesY`); the live
+/// pipeline consumes `dungeon_genvars::create_potential_dungeon_bounds`
+/// (entrance-aware, `worldSurfaceHigh` on drunk/noSurface) through
+/// `gv.dual_dungeons`, so this helper survives only for the unit witness.
+/// `percentOnBottom` is `(UnderworldLayer − 10)/maxTilesY` (`Main.cs:2790`:
+/// maxTilesY − 200). Returns the bounds as the C# `DungeonBounds` exposes
+/// them — (X, Y, Width, Height) with Width = Right − Left, Height =
+/// Bottom − Top (`DungeonBounds.cs:33-39`) — plus the `CalculateHitbox`
+/// rectangle (`DungeonBounds.cs:310-322`) as its half-open
+/// (left, top, right, bottom); the paint loop walks `<= right/bottom`.
 pub(crate) fn create_potential_dungeon_bounds(
     max_tiles_x: i32,
     max_tiles_y: i32,
@@ -1134,8 +1151,9 @@ pub(crate) fn create_potential_dungeon_bounds(
     }
     // The stored bounds' X/Y/Width/Height accessors (`:33-39`) feed
     // `CalculateDungeonDitherSnake`; the hitbox rectangle's exclusive
-    // Right/Bottom become the inclusive loop ends the paint walk uses.
-    ((l, t, r - l, b - t), Some((l, t, r - 1, b - 1)))
+    // Right/Bottom (`:310-322`) are returned as the half-open end, and the
+    // paint loop walks `i <= Right`/`j <= Bottom` inclusively.
+    ((l, t, r - l, b - t), Some((l, t, r, b)))
 }
 
 /// `DitherSnakePass.ApplyPass` (`DitherSnakePass.cs:22-31`) тАФ dungeon 0

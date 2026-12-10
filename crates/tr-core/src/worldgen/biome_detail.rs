@@ -271,13 +271,16 @@ pub(crate) fn empty_tile_check(
 /// on the anchor tile, so the sweep reaches only where 60 exists). The
 /// `Main.tileSolid[379] = true` toggle (`:17844`, Bubble, `TileID.cs:1387`)
 /// has no port consumer and no mutable tileSolid table — skipped (the plan's
-/// toggle-model note; ANALYSIS row in Phase 7). The `drunkWorldGen` arm is a
-/// secret-seed branch (out of scope). Vanilla re-seeds every pass
-/// (`WorldGenerator.cs:497`); the port draws from `pass_rng("Jungle Trees")`.
+/// toggle-model note; ANALYSIS row in Phase 7). A drunk world short-circuits
+/// the roll (`:17851` `Next(10) == 0 || drunkWorldGen`): it grows a tree on
+/// every tile and draws nothing, so the gate must test the flag first.
+/// Vanilla re-seeds every pass (`WorldGenerator.cs:497`); the port draws from
+/// `pass_rng("Jungle Trees")`.
 pub(crate) fn pass_underground_jungle_trees(world: &mut World, world_surface: f64, rng: &mut Rng) {
+    let drunk = world.seeds.contains(crate::seeds::SeedFlags::DRUNK);
     for i in 0..world.width {
         for j in (world_surface as i32 - 1)..(world.height - 350) {
-            if rng.range(0, 10) != 0 {
+            if !drunk && rng.range(0, 10) != 0 {
                 continue;
             }
             grow_underground_tree(world, i, j, rng, 0);
@@ -739,10 +742,11 @@ pub(crate) fn pass_jungle_plants_part2(world: &mut World, rng: &mut Rng) {
 /// scan (active tiles allowed only in the plant set {61, 703, 62, 655, 69,
 /// 74} plus pile 185 at frameY 0; the styleY>0 branch's `type != 236/702/238`
 /// clauses all hold for 233), the solid-jungle-grass ground check under the
-/// box, then the frame write — 3×2 at `54·styleX` (styleY 0) or 2×2 at
-/// `36·styleX` with the +36 row (styleY > 0). `KillTile` collapses into the
-/// overwrite (the box is fully rewritten on success) and
-/// `CopyPaintAndCoating` is a no-op (paint is always 0 during generation).
+/// box, the `KillTile(noItem)` sweep over the active box cells, then the
+/// frame write — 3×2 at `54·styleX` (styleY 0) or 2×2 at `36·styleX` with
+/// the +36 row (styleY > 0) — and `CopyPaintAndCoating` from the soil cell
+/// under the centre column (`:47824-47833` / `:47856-47863`,
+/// `:47898-47905` / `:47933-47942`).
 fn place_jungle_plant_detritus(
     world: &mut World,
     x: i32,
@@ -804,6 +808,22 @@ fn place_jungle_plant_detritus(
         t.flags |= FLAG_ACTIVE;
     }
 
+    /// `Tile.CopyPaintAndCoating(Main.tile[x, y + 1])` (`:47856-47863` /
+    /// `:47933-47942`): every box cell inherits the soil's paint + coating.
+    fn copy_soil_paint(world: &mut World, x: i32, y: i32, cells: &[(i32, i32)]) {
+        let paint = match world.tile(x, y) {
+            Some(t) => t.paint(),
+            None => return,
+        };
+        let src = world.index(x, y);
+        let extras = world.extras_at(src);
+        for &(cx, cy) in cells {
+            let dst = world.index(cx, cy);
+            world.tiles[dst].set_paint(paint);
+            world.set_extras_at(dst, extras);
+        }
+    }
+
     if style_y > 0 || kind == 236 || kind == 238 || kind == 702 {
         // The 2×2 branch (`:47781-47864`); `num = Y2` for 233 (the 95/126
         // shift does not apply).
@@ -813,11 +833,26 @@ fn place_jungle_plant_detritus(
         if !scan_2x2(world, x, y) {
             return;
         }
+        // `:47824-47833`: the `KillTile(noItem)` sweep over the active box
+        // cells (frames/attachment/wall side effects included).
+        for cx in (x - 1)..(x + 1) {
+            for cy in (y - 1)..(y + 1) {
+                if world.tile(cx, cy).is_some_and(|t| t.active()) {
+                    let _ = crate::edit::kill_tile_legacy(world, cx, cy, true);
+                }
+            }
+        }
         let fx = (36 * style_x) as i16;
         write(world, x - 1, y - 1, kind, fx, 36);
         write(world, x, y - 1, kind, fx + 18, 36);
         write(world, x - 1, y, kind, fx, 54);
         write(world, x, y, kind, fx + 18, 54);
+        copy_soil_paint(
+            world,
+            x,
+            y + 1,
+            &[(x - 1, y - 1), (x, y - 1), (x - 1, y), (x, y)],
+        );
     } else {
         // The 3×2 branch (`:47865-47943`).
         if x < 5 || x > world.width - 5 || y < 5 || y > world.height - 5 {
@@ -826,6 +861,15 @@ fn place_jungle_plant_detritus(
         if !scan_3x2(world, x, y) {
             return;
         }
+        // `:47898-47905`: the `KillTile(noItem)` sweep over the active box
+        // cells (frames/attachment/wall side effects included).
+        for cx in (x - 1)..(x + 2) {
+            for cy in (y - 1)..(y + 1) {
+                if world.tile(cx, cy).is_some_and(|t| t.active()) {
+                    let _ = crate::edit::kill_tile_legacy(world, cx, cy, true);
+                }
+            }
+        }
         let fx = (54 * style_x) as i16;
         write(world, x - 1, y - 1, kind, fx, 0);
         write(world, x, y - 1, kind, fx + 18, 0);
@@ -833,15 +877,31 @@ fn place_jungle_plant_detritus(
         write(world, x - 1, y, kind, fx, 18);
         write(world, x, y, kind, fx + 18, 18);
         write(world, x + 1, y, kind, fx + 36, 18);
+        copy_soil_paint(
+            world,
+            x,
+            y + 1,
+            &[
+                (x - 1, y - 1),
+                (x, y - 1),
+                (x + 1, y - 1),
+                (x - 1, y),
+                (x, y),
+                (x + 1, y),
+            ],
+        );
     }
 }
 
-/// `WorldGen.SolidTile` (`WorldGen.cs:70111-70131`) — no RNG; an
-/// out-of-bounds tile reads as solid (`Main.tile[i, j] == null → true`).
+/// `WorldGen.SolidTile` (`WorldGen.cs:70111-70131`) — no RNG. An in-range
+/// `null` slot returns `true`, but an out-of-range index throws and the
+/// C# `catch` falls through to `false` (`Main.tile` is a fixed
+/// `[maxTilesX, maxTilesY]` array, `Main.cs:1613`); the port has no in-range
+/// `null` tiles, so `None` (out of bounds) reads as non-solid.
 /// Shared with the Grass Wall pass (W4-d106 R1, `surface.rs`).
 pub(crate) fn solid_tile(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
-        return true;
+        return false;
     };
     t.active()
         && TILE_SOLID.has(t.kind)

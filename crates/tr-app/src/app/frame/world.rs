@@ -976,14 +976,34 @@ impl App {
                 .get(455)
                 .is_some_and(|&count| count > 0);
         let sh = self.screen_size().1;
+        // `GenerateBalloons` reads `Main.screenPosition.Y` (`PartySky.cs:103`),
+        // which is the UNSCALED view top — `Camera.UnscaledSize` is
+        // `(Main.screenWidth, Main.screenHeight)` (`Graphics/Camera.cs:8-10`),
+        // i.e. `camera.y - screenHeight/2` with no zoom divide (`Main.cs:62569`).
+        // The slime-sky feed below uses the same unscaled shape; the earlier
+        // `/ zoom` shifted the spawn band at zoom != 1 (B6).
         let ctx = crate::event_skies::SkyCtx {
-            screen_position_y: self.camera.y - sh * 0.5 / self.zoom,
+            screen_position_y: self.camera.y - sh * 0.5,
             screen_height: sh,
             max_tiles_x: self.world.width,
             max_tiles_y: self.world.height,
             world_surface: self.world.world_surface,
         };
-        self.event_skies.ramp_party_opacity(town_present);
+        // `SceneState.cs:106` -> `MoveTowards` (`:479-491`): on the first frame
+        // after a load `skipTransitions` is true and the opacity SNAPS to the
+        // target; otherwise it walks 0.01/tick. `event_skies_phase` runs before
+        // this frame's `camera_scene_tail` -> `update_scene`, which clears the
+        // flag at the end of `SceneState::update` (`SceneState.cs:61`), so the
+        // pre-update value read here is exactly the C# one (F5).
+        if self.scene_state.skip_transitions {
+            self.event_skies.party_opacity = if town_present { 1.0 } else { 0.0 };
+        } else {
+            self.event_skies.ramp_party_opacity(town_present);
+        }
+        // `Main.cs:16841`: re-arm `PartySky.MultipleSkyWorkaroundFix` every
+        // frame so a `dayRate == 0` tick still advances the sky once
+        // (`PartySky.cs:127-131`) instead of freezing it (B8/F6).
+        self.event_skies.arm_party_workaround();
         // `FocusHelper.PauseSkies` (`:25,33`) = `!GameplayActive` =
         // `!(IsSelectedApplication && !Main.gamePaused)`: `PartySky.Update`
         // returns early while the window is unfocused or the game is paused

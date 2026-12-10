@@ -98,9 +98,16 @@
 //! [`Style75Out::sounds`] — the audio seam resolves each audible play's
 //! ONE `Next(-6,7)` pitch draw through `sound::item_use_case2`
 //! (`LegacySoundPlayer.cs:632`, the style10 `play_item8_sound`
-//! precedent); the wiring caller must drain them on the NPC stage's
-//! stream at the C# call position. `TargetClosest` is the deterministic
-//! Manhattan scan (`npc_target::target_closest`, S1-D-3p) — no draws.
+//! precedent). RECORDED DEVIATION: the pooled caller drains the cues on
+//! the `UpdateNPCs` stream as soon as `style75_step` returns
+//! (`world_sim/npcs.rs`'s aiStyle-75 arm), so the pitch draw lands after
+//! this arm's own dust draws instead of between the C# emitter and dust
+//! blocks (`NPC.cs:35987/35998/36013/36024` precede `:36027-36054`); the
+//! solo `update_rng` path queues them on `wants_item_sounds` and defers
+//! them further, to the sim's post-tick drain. The draw COUNT is exact
+//! (one per audible play, `Item12`'s pitch variance is 0) — only the
+//! order moves. `TargetClosest` is the deterministic Manhattan scan
+//! (`npc_target::target_closest`, S1-D-3p) — no draws.
 //! `NewNPC`/`Transform`/`DiscourageDespawn` draw nothing.
 //!
 //! ## Wiring seams (WIRED — `task/S1-D-3-wire-saucer`, code-only)

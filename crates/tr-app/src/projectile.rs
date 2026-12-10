@@ -43403,14 +43403,31 @@ impl ProjectilePool {
                         }
                         // W4-d21 -- aiStyle 208: the Glacier Fang shot (1115).
                         208 => {
-                            crate::projectile_ai_201_210::ai_glacier_fang_shot(
-                                &mut self.slots[i],
-                                i,
-                                world,
-                                owner,
-                                player.as_deref_mut(),
-                                rng,
-                            );
+                            let dummy_item_time =
+                                crate::projectile_ai_201_210::ai_glacier_fang_shot(
+                                    &mut self.slots[i],
+                                    i,
+                                    world,
+                                    owner,
+                                    player.as_deref_mut(),
+                                    rng,
+                                );
+                            // `:36948` — `SetDummyItemTime(slowMagicUseTime)`:
+                            // the charge re-arms the use animation every tick
+                            // through the App's swing/item timers (the golf
+                            // `PlayerWrites` write-back; the pool cannot write
+                            // them directly).
+                            if let Some(frames) = dummy_item_time {
+                                self.golf_effects.push(
+                                    crate::projectile_ai_golf::GolfEffect::PlayerWrites {
+                                        facing: None,
+                                        held_proj: None,
+                                        dummy_item_time: Some(frames),
+                                        cancel_use: false,
+                                        item_animation_max: None,
+                                    },
+                                );
+                            }
                             self.slots[i].kill_step(world);
                         }
                         // W4-d21 -- aiStyle 209: the Chlorophyte Claymore
