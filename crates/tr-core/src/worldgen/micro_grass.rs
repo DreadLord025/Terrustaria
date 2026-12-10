@@ -1,11 +1,14 @@
 //! M5-SEED-2: the `SecretSeed` bodies the C# runs from the **Grass pass**
-//! slot (`WorldGen.cs:12423` — `DoDigExtraHoles` `:12427-12430`, the
-//! `roundLandmasses` host otherwise): the flag-gated extra-cave body.
+//! slot (`WorldGen.cs:12423`): `DoDigExtraHoles` (`:12427-12430`, flag-gated),
+//! `DoRoundLandMasses` (`:12431-12434`, flag-gated) and the unconditional
+//! `0.002·W·H` grass scatter (`:12435-12461`).
 //!
 //! Seam: `pipeline.rs`'s `step_micro_grass` at the vanilla Grass slot,
-//! before `jungle` (`:12466`). A classic world's step draws nothing.
+//! before `jungle` (`:12466`). A classic world draws the scatter (as the C#
+//! does); only the two micro-seed bodies are flag-gated.
 
 use super::pipeline::Streams;
+use super::noise::Rng;
 use super::tile_runner::{tile_runner, TileRunnerOpts};
 use crate::seeds::MicroSeedFlags;
 use crate::world::World;
@@ -35,14 +38,57 @@ use super::GenOptions;
 /// [`tile_runner`] takes `strength: f64` / `steps: i32`, which is the C#'s
 /// `(double)num2` / `Next(30, 201)` pair, and `kind: -1` is the air carve.
 ///
-/// The stream is the pass's own (`pass_rng("DigExtraHoles")` — the port's
-/// model of vanilla's per-pass re-seed), so the call shifts no other pass's
-/// draws; a classic world takes no draw at all.
+/// The stream is the pass's own (`pass_rng` — the port's model of vanilla's
+/// per-pass re-seed), so the call shifts no other pass's draws.
 pub(crate) fn run(world: &mut World, streams: &mut Streams, opts: &GenOptions) {
+    // Test / standalone entry (no `GenVars` in scope): the scatter bands fall
+    // back to the published `Main.worldSurface`/`Main.rockLayer` anchors.
+    run_core(world, streams, opts, None);
+}
+
+/// The pipeline entry: the Grass pass body with the real `GenVars` layer
+/// anchors and the `landmassData` ledger.
+pub(crate) fn run_with_genvars(
+    world: &mut World,
+    streams: &mut Streams,
+    opts: &GenOptions,
+    gv: &mut super::pipeline::GenVars,
+) {
+    run_core(world, streams, opts, Some(gv));
+}
+
+fn run_core(
+    world: &mut World,
+    streams: &mut Streams,
+    opts: &GenOptions,
+    mut gv: Option<&mut super::pipeline::GenVars>,
+) {
+    let mut rng = streams.pass_rng();
     // `WorldGen.cs:12427`: `if (SecretSeed.digExtraHoles.Enabled)`.
-    if !opts.micro_flags.contains(MicroSeedFlags::DIG_EXTRA_HOLES) {
-        return;
+    if opts.micro_flags.contains(MicroSeedFlags::DIG_EXTRA_HOLES) {
+        dig_extra_holes(world, &mut rng);
     }
+    // `WorldGen.cs:12431-12434`: `if (SecretSeed.roundLandmasses.Enabled)`
+    // `SecretSeed.DoRoundLandMasses()`.
+    if opts.micro_flags.contains(MicroSeedFlags::ROUND_LANDMASSES) {
+        if let Some(g) = gv.as_deref_mut() {
+            do_round_land_masses(world, &mut rng, g);
+        }
+    }
+    // `WorldGen.cs:12435-12461`: the unconditional `0.002·W·H` grass scatter.
+    let (surface_low, surface_high) = match gv.as_deref() {
+        Some(g) => {
+            let l = g.layers();
+            (l.surface_low as i32, l.surface_high as i32)
+        }
+        None => (world.world_surface as i32, world.rock_layer as i32),
+    };
+    grass_scatter(world, &mut rng, surface_low, surface_high);
+}
+
+/// `SecretSeed.DoDigExtraHoles` (`WorldGen.cs:2845-2859`) — see the module
+/// doc for the draw order.
+fn dig_extra_holes(world: &mut World, rng: &mut Rng) {
     // `TileRunnerOpts::for_world` copies the world's classic seed flags
     // (vanilla's drunk/remix/for-the-worthy runner modifiers fire on EVERY
     // `TileRunner` call, `WorldGen.cs:76772-76788`), which needs the
@@ -50,7 +96,6 @@ pub(crate) fn run(world: &mut World, streams: &mut Streams, opts: &GenOptions) {
     let runner_opts = TileRunnerOpts::for_world(world);
     let world_surface = world.world_surface;
     let count = (world.width as f64 * 0.1) as i32;
-    let mut rng = streams.pass_rng();
     for _ in 0..count {
         let i = rng.range(50, world.width - 50);
         let j = rng.range(50, world.height - 50);
@@ -63,7 +108,7 @@ pub(crate) fn run(world: &mut World, streams: &mut Streams, opts: &GenOptions) {
         let speed_y = rng.range(10, 26) as f64 * 0.1;
         tile_runner(
             world,
-            &mut rng,
+            rng,
             i,
             j,
             strength as f64,
@@ -78,6 +123,176 @@ pub(crate) fn run(world: &mut World, streams: &mut Streams, opts: &GenOptions) {
                 ..runner_opts
             },
         );
+    }
+}
+
+/// Marks one cell `fullbrightBlock` (`:2869-2871`).
+fn set_fullbright(world: &mut World, x: i32, y: i32) {
+    if let Some(t) = world.tile_mut(x, y) {
+        t.flags |= crate::tile::FLAG_FULLBRIGHT;
+    }
+}
+
+/// `SecretSeed.DoRoundLandMasses` (`WorldGen.cs:2861-2953`): the three big
+/// round masses + the `W·10` small ones, each painted `fullbrightBlock`, the
+/// non-masked interior cleared, then the mask cleared world-wide.
+fn do_round_land_masses(
+    world: &mut World,
+    rng: &mut Rng,
+    gv: &mut super::pipeline::GenVars,
+) {
+    const FLAG_FULLBRIGHT: u8 = crate::tile::FLAG_FULLBRIGHT;
+    let (width, height) = (world.width, world.height);
+    let count = width * 10;
+    let edge = 25;
+    gv.landmass_data.clear();
+    for i in 0..3 {
+        let mut radius = rng.range(235, 266);
+        let (cx, cy);
+        match i {
+            0 => {
+                cx = 115 + rng.range(0, 20);
+                cy = world.world_surface as i32 - 100 + rng.range(-20, 21);
+            }
+            1 => {
+                cx = width - 115 - rng.range(0, 20);
+                cy = world.world_surface as i32 - 100 + rng.range(-20, 21);
+            }
+            _ => {
+                cx = width / 2 + rng.range(-50, 51);
+                cy = world.world_surface as i32 - rng.range(0, 101);
+                radius = rng.range(100, 201);
+            }
+        }
+        gv.landmass_data.push(super::skyblock::LandmassData {
+            position: (cx as f32, cy as f32),
+            radius_or_half_size: radius,
+            style: 0,
+            extra_data: 0,
+        });
+        let mut j = cx - radius;
+        while (j as f64) <= cx as f64 + radius as f64 {
+            let mut k = cy - radius;
+            while (k as f64) <= cy as f64 + radius as f64 {
+                if world.tile(j, k).is_some()
+                    && (((j - cx) as f64).powi(2) + ((k - cy) as f64).powi(2)).sqrt()
+                        < radius as f64
+                {
+                    set_fullbright(world, j, k);
+                }
+                k += 1;
+            }
+            j += 1;
+        }
+    }
+    for l in 0..count {
+        let mut num4 = 10;
+        let mut num5 = rng.range(30, 170);
+        if l > count / 2 {
+            num5 /= 2;
+            num4 /= 2;
+        }
+        let vx = rng.range(50, width - 50);
+        let vy = rng.range(50, height - 50);
+        let mut flag = false;
+        let span = num5 + num4;
+        let mut m = vx - span;
+        while (m as f64) <= vx as f64 + span as f64 {
+            let mut n = vy - span;
+            while (n as f64) <= vy as f64 + span as f64 {
+                if world.tile(m, n).is_some()
+                    && (((m - vx) as f64).powi(2) + ((n - vy) as f64).powi(2)).sqrt()
+                        < span as f64
+                    && world.tile(m, n).is_some_and(|t| t.fullbright_block())
+                {
+                    flag = true;
+                    break;
+                }
+                n += 1;
+            }
+            if flag {
+                break;
+            }
+            m += 1;
+        }
+        if flag {
+            continue;
+        }
+        gv.landmass_data.push(super::skyblock::LandmassData {
+            position: (vx as f32, vy as f32),
+            radius_or_half_size: num5,
+            style: 0,
+            extra_data: 0,
+        });
+        let mut num6 = vx - num5;
+        while (num6 as f64) <= vx as f64 + num5 as f64 {
+            let mut num7 = vy - num5;
+            while (num7 as f64) <= vy as f64 + num5 as f64 {
+                if world.tile(num6, num7).is_some()
+                    && (((num6 - vx) as f64).powi(2) + ((num7 - vy) as f64).powi(2)).sqrt()
+                        < num5 as f64
+                {
+                    set_fullbright(world, num6, num7);
+                }
+                num7 += 1;
+            }
+            num6 += 1;
+        }
+    }
+    for x in edge..width - edge {
+        for y in edge..height - 100 {
+            if !world.tile(x, y).is_some_and(|t| t.fullbright_block()) {
+                if let Some(t) = world.tile_mut(x, y) {
+                    t.flags &= !crate::tile::FLAG_ACTIVE;
+                    t.wall = 0;
+                }
+            }
+        }
+    }
+    for x in 0..width {
+        for y in 0..height {
+            if let Some(t) = world.tile_mut(x, y) {
+                t.flags &= !FLAG_FULLBRIGHT;
+            }
+        }
+    }
+}
+
+/// `WorldGen.cs:12435-12461`: the `0.002·W·H` two-anchor grass scatter.
+fn grass_scatter(world: &mut World, rng: &mut Rng, surface_low: i32, surface_high: i32) {
+    const TILE_DIRT: u16 = 0;
+    const TILE_GRASS: u16 = 2;
+    let (width, height) = (world.width, world.height);
+    let num = (width * height) as f64 * 0.002;
+    let mut i = 0i32;
+    while (i as f64) < num {
+        i += 1;
+        let x = rng.range(1, width - 1);
+        let mut y = rng.range(surface_low, surface_high);
+        if y >= height {
+            y = height - 2;
+        }
+        try_grass(world, x, y, TILE_DIRT, TILE_GRASS);
+        let x = rng.range(1, width - 1);
+        let mut y = rng.range(5, surface_low);
+        if y >= height {
+            y = height - 2;
+        }
+        try_grass(world, x, y, TILE_DIRT, TILE_GRASS);
+    }
+}
+
+fn try_grass(world: &mut World, x: i32, y: i32, dirt: u16, grass: u16) {
+    let dirt_at = |dx: i32, dy: i32| {
+        world
+            .tile(x + dx, y + dy)
+            .is_some_and(|t| t.active() && t.kind == dirt)
+    };
+    if dirt_at(-1, 0) && dirt_at(1, 0) && dirt_at(0, -1) && dirt_at(0, 1) {
+        if let Some(t) = world.tile_mut(x, y) {
+            t.kind = grass;
+            t.flags |= crate::tile::FLAG_ACTIVE;
+        }
     }
 }
 

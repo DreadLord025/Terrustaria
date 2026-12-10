@@ -808,6 +808,112 @@ fn paint_the_pyramids(world: &mut World, tile_paint: u8, wall_paint: u8) {
     }
 }
 
+/// `WorldGen.FinishTenthAnniversaryWorldPaintTreesAndMushrooms`
+/// (`WorldGen.cs:24231-24235`): `PaintTheTrees()` then `PaintTheMushrooms()`,
+/// called between `FinalizeSecretSeeds` and `ShimmerCleanUp` on the shared
+/// FinalCleanup stream.
+pub(crate) fn finish_tenth_anniversary_world_paint_trees_and_mushrooms(
+    world: &mut World,
+    rng: &mut Rng,
+) {
+    paint_the_trees(world, rng);
+    paint_the_mushrooms(world, rng);
+}
+
+/// `WorldGen.PaintTheTrees` (`WorldGen.cs:24350-24383`).
+fn paint_the_trees(world: &mut World, rng: &mut Rng) {
+    let remix = world.seeds.contains(SeedFlags::REMIX);
+    let start = if remix { world.world_surface as i32 } else { 20 };
+    let (width, height) = (world.width, world.height);
+    let mut b = rng.range(1, 13) as u8;
+    let mut flag = false;
+    for x in 20..width - 20 {
+        let mut flag2 = false;
+        for y in start..height - 20 {
+            if let Some(t) = world.tile_mut(x, y) {
+                if t.active() && matches!(t.kind, 5 | 323 | 596 | 616) {
+                    t.set_paint(b);
+                    flag2 = true;
+                    flag = true;
+                }
+            }
+        }
+        if flag && !flag2 {
+            flag = false;
+            b += 1;
+            if b > 12 {
+                b = 1;
+            }
+        }
+    }
+}
+
+/// `WorldGen.PaintTheMushrooms` (`WorldGen.cs:24286-24348`).
+fn paint_the_mushrooms(world: &mut World, rng: &mut Rng) {
+    let (width, height) = (world.width, world.height);
+    let mut num = height - 20;
+    let mut b = rng.range(1, 13) as u8;
+    if world.seeds.contains(SeedFlags::REMIX) {
+        b = 2;
+        num = height - 500;
+        let mut num2 = rng.range(5, 31);
+        if rng.range(0, 2) == 0 {
+            num2 = rng.range(5, 16);
+        }
+        for i in 20..width - 20 {
+            if num2 > 0 && i % num2 == 0 {
+                b += 1;
+                if b > 12 {
+                    b = 1;
+                }
+            }
+            for j in (height - 450).max(0)..height - 20 {
+                paint_mushroom_cell(world, i, j, b);
+            }
+        }
+    }
+    b = rng.range(1, 13) as u8;
+    let mut num3 = 0i32;
+    for k in 20..width - 20 {
+        for l in 20..num {
+            if paint_mushroom_cell(world, k, l, b) {
+                num3 = 10;
+            }
+        }
+        num3 -= 1;
+        if num3 == 0 {
+            b += rng.range(1, 3) as u8;
+            if b > 12 {
+                b = 1;
+            }
+        }
+    }
+}
+
+/// One cell of `PaintTheMushrooms`: the six mushroom kinds (plus the
+/// `519`/`frameY == 90` arm) take the tile paint; walls 80/74 take the wall
+/// paint. Returns whether anything was painted.
+fn paint_mushroom_cell(world: &mut World, x: i32, y: i32, b: u8) -> bool {
+    let (is_mushroom, is_wall) = match world.tile(x, y) {
+        Some(t) => (
+            t.active()
+                && (matches!(t.kind, 70 | 578 | 190 | 71 | 528)
+                    || (t.kind == 519 && t.frame_y == 90)),
+            t.wall == 80 || t.wall == 74,
+        ),
+        None => return false,
+    };
+    if is_mushroom {
+        if let Some(t) = world.tile_mut(x, y) {
+            t.set_paint(b);
+        }
+    }
+    if is_wall {
+        world.set_wall_paint(x, y, b);
+    }
+    is_mushroom || is_wall
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

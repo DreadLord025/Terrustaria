@@ -49,6 +49,7 @@
 //!   (documented at the dispatch site).
 
 use crate::edit::{kill_tile, kill_tile_legacy};
+#[cfg(test)]
 use crate::liquid::LiquidSystem;
 use crate::seeds::{MicroSeedFlags, SeedFlags};
 use crate::tile::{Tile, FLAG_ACTIVE, FLAG_HALF_BRICK, LiquidKind};
@@ -1379,11 +1380,10 @@ pub(crate) fn final_cleanup(world: &mut World, gv: &mut GenVars, streams: &mut S
     // scatter's draw sequence (the C# genRand is ONE per-pass instance; a
     // fresh `pass_rng("Final Cleanup")` would replay the scatter's draws).
     // A1-1: the merge sweep at `:22473-22483` is part of the same FinalCleanup
-    // pass, so it continues the post-scatter stream (the C# cascade rolls draw
-    // from the one `genRand`, `WorldGen.cs:22473-22483`). Snapshot the
-    // continuation before the stash below moves `fc_rng` into `gv` for
-    // `step_seed_finish`.
-    let mut merge_rng = fc_rng.clone();
+    // pass, but the C# runs it AFTER `ShimmerCleanUp`; the port therefore
+    // executes it once, at the tail of `step_seed_finish`, continuing the
+    // stream stashed below (`WorldGen.cs:22473-22483`). Snapshotting the
+    // continuation into `gv` lets that step resume the same stream.
     gv.final_cleanup_rng = Some(fc_rng);
     // `:22423-22447` — the seed `Finish*` dispatch (FinishNoTraps / anniversary /
     // drunk / NotTheBees+FinishNotTheBees / FinishGetGoodWorld / FinishRemixWorld)
@@ -1406,19 +1406,9 @@ pub(crate) fn final_cleanup(world: &mut World, gv: &mut GenVars, streams: &mut S
     // dropped here; the call re-lands with the compose-hunk (the stream-trap
     // fix — ONE `pass_rng("Final Cleanup")` through scatter → cleanup — is
     // published in research-312 §2.2 and pinned by the retire witness).
-    // `:22473-22483` — the final whole-world LiquidCheck merge sweep
-    // (y-outer / x-inner, createMergeTilesDuringGen: true).
-    let mut sys = LiquidSystem::new(world);
-    sys.set_generating(opts.flags.contains(SeedFlags::REMIX));
-    for num21 in 0..world.height {
-        for num22 in 0..world.width {
-            if let Some(t) = world.tile(num22, num21).copied() {
-                if t.liquid > 0 {
-                    sys.liquid_check(world, num22, num21, liquid_code(t.liquid_kind()), true, &mut merge_rng.0);
-                }
-            }
-        }
-    }
+    // `:22473-22483` — the final whole-world LiquidCheck merge sweep is
+    // executed once, in `pipeline.rs::step_seed_finish`, after this pass's
+    // `Finish*` tails and `ShimmerCleanUp` (the C# order).
     // `:22484-22488` — ExtraSpawnPointManager / TownNPCPositionsCleanup /
     // AnglerQuestSwap are no-port-state no-ops; the `notTheBees = false` /
     // `getGoodWorldGen = false` static resets do not map onto immutable opts.
