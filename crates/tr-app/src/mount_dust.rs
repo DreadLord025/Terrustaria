@@ -2895,6 +2895,11 @@ pub(crate) enum MountDustRequest {
     PirateRunPuff { bottom: Vec2, width: i32, run_speed: f32, vx: f32 },
     /// `Mount.cs:4023` — the Spooky dash body.
     SpookyBody { center: Vec2, vel: Vec2 },
+    /// `Mount.cs:3903-3915` — the WoF Goat's (47) tile-gated flames. The
+    /// animator has no `&World`, so the drain probes `tile[tx, ty+1]`
+    /// (active && liquid == 0 && SolidTileAllowBottomSlope) before spawning
+    /// at `position`.
+    WofGoatFlames { tx: i32, ty: i32, position: Vec2 },
     /// `Mount.cs:4103`/`:4123` — the Basilisk run pair + charge dust.
     Basilisk {
         charge: f32, center: Vec2, bottom_left: Vec2, width: i32,
@@ -2996,6 +3001,24 @@ pub(crate) fn drain_mount_dust(
             }
             MountDustRequest::SpookyBody { center, vel } => {
                 spooky_dash_body(center, vel, rng, dust, ctx, world);
+            }
+            MountDustRequest::WofGoatFlames { tx, ty, position } => {
+                // `Mount.cs:3907-3910` — active, dry,
+                // SolidTileAllowBottomSlope at the tile below the mount.
+                let pass = world.tile(tx, ty + 1).is_some_and(|t| {
+                    t.active()
+                        && t.liquid == 0
+                        && crate::projectile_ai026_c::solid_tile_allow_bottom_slope(world, tx, ty + 1)
+                });
+                if pass {
+                    let s = crate::orchestrator_dust::OrchestraSettings {
+                        position,
+                        movement: Vec2::ZERO,
+                        info: 0,
+                        invoker: 0,
+                    };
+                    crate::orchestrator_dust::wof_goat_mount_flames(&s, rng, dust, ctx, world);
+                }
             }
             MountDustRequest::Basilisk {
                 charge, center, bottom_left, width, facing, vel, vx, vy, run_speed,

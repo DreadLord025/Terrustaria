@@ -16234,10 +16234,13 @@ impl Player {
             basilisk_charge: self.basilisk_charge,
         };
         let mut reqs = Vec::new();
-        let state = self.mount.frame_extras(state, self.vx, self.vy, &snap, &mut reqs);
+        let branch = self.mount.frame_extras(state, self.vx, self.vy, &snap, &mut reqs);
         self.pending_mount_dust.extend(reqs);
-        self.mount.update_frame(
+        // `Mount.cs:3589` stores the incoming state; the extras rewrite only
+        // the local branch (`:3646`, `:3855`).
+        self.mount.update_frame_with_state(
             state,
+            branch,
             self.vx,
             self.vy,
             self.just_jumped,
@@ -16246,6 +16249,8 @@ impl Player {
             self.dash,
             self.dash_delay,
             self.grappling_active,
+            self.wet,
+            false, // no display-doll/mannequin player path in the port
         );
     }
 
@@ -20254,10 +20259,15 @@ impl Player {
             self.run_acceleration = self.mount.acceleration();
         }
         // `:26655-26659`: the Cute Fishron runs at half acceleration/top
-        // speed unless `MountFishronSpecial` is true.
-        if self.mount.kind() == 12 && !self.mount_fishron_special(world, raining, wind) {
-            self.run_acceleration /= 2.0;
-            self.max_run_speed /= 2.0;
+        // speed unless `MountFishronSpecial` is true. Cache the special state
+        // on the mount for the hover multiplier (`:3384-3387`).
+        if self.mount.kind() == 12 {
+            let special = self.mount_fishron_special(world, raining, wind);
+            self.mount.set_fishron_special(special);
+            if !special {
+                self.run_acceleration /= 2.0;
+                self.max_run_speed /= 2.0;
+            }
         }
         // `Mount.UpdateEffects`'s Drill (8) case (`Mount.cs:5010-5015`,
         // W4-d8 FINAL-PHASE (1)): no live 453 crosshair → the mining flag
@@ -21145,12 +21155,14 @@ impl Player {
             // — the branch carries the vertical move itself, so it is
             // consumed like the vanilla `else if` chain.
             if self.mount.can_hover() {
-                self.vy = self.mount.hover_integrate(
+                self.vy = self.mount.hover_integrate_ex(
                     self.vy,
                     false, // no `controlUp` key ported (M2-MOUNT-4)
                     self.control_jump,
                     self.control_down,
                     gravity,
+                    self.slow_fall,
+                    false, // the tick's `MountFishronSpecial` is cached on the mount
                 );
                 // `Mount.cs:3479`: the fall origin refreshes every hover tick
                 // (no fall damage accrues while hovering).
