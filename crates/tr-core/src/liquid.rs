@@ -393,6 +393,9 @@ impl LiquidSystem {
     /// (`:188`) inert. The gen-only context (strict flag / dungeon / shimmer
     /// position) is reset explicitly here (`re_init` leaves the C# statics
     /// alone), so a re-used instance cannot leak a generation pass into load.
+    /// `WorldGen.remixWorldGen` is the exception: `LoadWorld` never resets it
+    /// (its only assignment is the generation entry, `WorldGen.cs:11121`), so
+    /// a same-session load keeps the remix re-type band live.
     ///
     /// RNG: the settle draws the caller-pinned `world.frame_rng` (the port's
     /// `genRand` stand-in) ONLY through the `SquareTileFrame` reset rolls
@@ -413,7 +416,11 @@ impl LiquidSystem {
         // re-arm otherwise).
         self.generating = true;
         self.generating_world = false;
-        self.remix_world_gen = false;
+        // `WorldGen.remixWorldGen` is NOT reset: `WorldFile.LoadWorld`
+        // (`:733-764`) never touches it (its only assignment is
+        // `WorldGen.cs:11121`), so a same-session post-generation load keeps
+        // the flag and `SettleWaterAt`'s remix band (`Liquid.cs:182`) stays
+        // live exactly as in the C# load.
         self.gen_dungeon = None;
         self.gen_shimmer_position = None;
         self.gen_water_line = self.height;
@@ -474,11 +481,15 @@ impl LiquidSystem {
             remix_world_gen: false,
             merge_events: Vec::new(),
             edit_kills: Vec::new(),
-            // The stock solidity: the grate and the boulders are solid and
-            // the bubble is not (`Main.cs:10124`, `Main.cs:17753`).
+            // `Main.cs:9468` — the stock solid table has the grate 546, the
+            // boulders and the bubble 379 all solid. Starting at the stock
+            // value keeps the `FinalCleanup` merge sweep on it
+            // (`WorldGen.cs:22473-22483`); the runtime tick head lowers 379
+            // for the entity half (`Main.cs:17753`) and `QuickWater`/`Update`
+            // re-arm it (`Liquid.cs:114`, `:451`).
             ignore_solids: false,
             gen_ignore_water: false,
-            bubble_solid: false,
+            bubble_solid: true,
             // `Main.UnderworldLayer = maxTilesY - 200` (`Main.cs:2790`).
             underworld_layer: world.height - 200,
             surface_rng: crate::unified_random::UnifiedRandom::new(world.seed as i32),
@@ -3071,10 +3082,14 @@ mod tests {
 
     #[test]
     fn a_short_active_list_is_walked_in_full_every_update() {
-        // `Liquid.cs:1077-1082`: when `numLiquid <= curMaxLiquid/cycles` the end of
-        // the window is clamped to `numLiquid` and `wetCounter` jumps to `cycles`,
-        // so a short list is simulated — and its dead entries retired — on *every*
-        // call, not once per ten as the old `ceil(len/10)` slice did.
+        // `Liquid.cs:1072-1082`: the end-of-window clamp (`num6 = numLiquid;
+        // wetCounter = cycles`) fires only when the computed end
+        // (`num4 * wetCounter`) is *greater* than `numLiquid`, i.e. only a
+        // list strictly shorter than one stride (`numLiquid <
+        // curMaxLiquid/cycles`) re-walks in full every call; at equality the
+        // first stride covers the list but does not jump the counter. Such a
+        // short list is simulated — and its dead entries retired — on *every*
+        // call, not once per ten.
         let (mut w, mut sys) = static_row(12);
         assert_eq!(sys.active_len(), 12);
         run(&mut sys, &mut w, 8);

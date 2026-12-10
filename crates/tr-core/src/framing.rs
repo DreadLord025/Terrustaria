@@ -1934,9 +1934,20 @@ pub fn wall_frame_of(world: &World, x: i32, y: i32) -> Option<(u8, u8)> {
 /// with the stored variants (the `TileFrame`/`WallFrame` calls at `:80180-80208`
 /// default to `resetFrame: false`). The square stays a superset of the C#
 /// 3×3 ring; the edit callers pass radius 1-4, while the desert `CleanupArea`
-/// pass passes the whole hive radius (the C# loops the full rectangle).
+/// pass uses [`reframe_rect`] for its non-square hive rectangle.
 pub fn reframe_area(world: &mut World, cx: i32, cy: i32, radius: i32, reset: bool) -> Vec<crate::torch::TorchKill> {
-    reframe_area_inner(world, cx, cy, radius, reset, true, true)
+    let r = radius.max(1);
+    reframe_area_inner(
+        world,
+        cx - r,
+        cy - r,
+        cx + r,
+        cy + r,
+        Some((cx, cy)),
+        reset,
+        true,
+        true,
+    )
 }
 
 /// The `WorldGen.SquareTileFrame`-only half (`:80185-80196`): it walks
@@ -1947,7 +1958,18 @@ pub fn reframe_area(world: &mut World, cx: i32, cy: i32, radius: i32, reset: boo
 /// [`reframe_area`] stays the combined tile+wall helper the wall-edit
 /// callers (`edit/wall.rs`) use for `SquareWallFrame`.
 pub fn reframe_tiles_area(world: &mut World, cx: i32, cy: i32, radius: i32, reset: bool) -> Vec<crate::torch::TorchKill> {
-    reframe_area_inner(world, cx, cy, radius, reset, true, false)
+    let r = radius.max(1);
+    reframe_area_inner(
+        world,
+        cx - r,
+        cy - r,
+        cx + r,
+        cy + r,
+        Some((cx, cy)),
+        reset,
+        true,
+        false,
+    )
 }
 
 /// The `WorldGen.SquareWallFrame`-only half (`:80198-80209`): it walks
@@ -1955,7 +1977,39 @@ pub fn reframe_tiles_area(world: &mut World, cx: i32, cy: i32, radius: i32, rese
 /// edit/refusal tails of `WorldGen.KillWall` use it (`:60396` success,
 /// `:60397` fail). B3-14: the failed hammer tick still reframes the wall.
 pub fn reframe_walls_area(world: &mut World, cx: i32, cy: i32, radius: i32, reset: bool) -> Vec<crate::torch::TorchKill> {
-    reframe_area_inner(world, cx, cy, radius, reset, false, true)
+    let r = radius.max(1);
+    reframe_area_inner(
+        world,
+        cx - r,
+        cy - r,
+        cx + r,
+        cy + r,
+        Some((cx, cy)),
+        reset,
+        false,
+        true,
+    )
+}
+
+/// Re-frames an inclusive rectangle after a bulk edit (`DesertBiome.CleanupArea`,
+/// `DesertBiome.cs:55-70`): the C# loops `[left-20, right+20) × [top-20,
+/// bottom+20)` calling `WorldGen.SquareWallFrame(i, j)` +
+/// `WorldUtils.TileFrame(i, j, frameNeighbors: true)` on every cell. The band is
+/// not square (`Hive.Height` ≈ 2·`Hive.Width`), so a single radius cannot cover
+/// it — this entry walks the explicit rectangle with the same per-cell mechanics
+/// as [`reframe_area`]. As with `reframe_area`, the variant reset happens once at
+/// the rectangle's centre; the C# resets every cell, the per-cell approximation
+/// `reframe_area` already carries.
+pub fn reframe_rect(
+    world: &mut World,
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+    reset: bool,
+) -> Vec<crate::torch::TorchKill> {
+    let centre = ((x0 + x1) / 2, (y0 + y1) / 2);
+    reframe_area_inner(world, x0, y0, x1, y1, Some(centre), reset, true, true)
 }
 
 /// `WorldGen.TileFrame`'s five-tile edge guard (`WorldGen.cs:81330`): no
@@ -1979,19 +2033,20 @@ fn clear_inactive_tile_frame(world: &mut World, idx: usize, x: i32, y: i32) {
 
 fn reframe_area_inner(
     world: &mut World,
-    cx: i32,
-    cy: i32,
-    radius: i32,
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+    centre: Option<(i32, i32)>,
     reset: bool,
     with_tiles: bool,
     with_walls: bool,
 ) -> Vec<crate::torch::TorchKill> {
-    let r = radius.max(1);
     let important = world.frame_important.clone();
     let mut walls = Vec::new();
     let mut torches = Vec::new();
-    for y in (cy - r).max(1)..=(cy + r).min(world.height - 2) {
-        for x in (cx - r).max(1)..=(cx + r).min(world.width - 2) {
+    for y in y0.max(1)..=y1.min(world.height - 2) {
+        for x in x0.max(1)..=x1.min(world.width - 2) {
             let Some(t) = world.tile(x, y) else {
                 continue;
             };
@@ -2000,7 +2055,7 @@ fn reframe_area_inner(
             // `SquareTileFrame`'s centre-only reset: the roll happens where the
             // C# passes `resetFrame` — the centre tile/wall — and is consumed
             // from `world.frame_rng` (the port's `genRand` stand-in).
-            let centre = x == cx && y == cy;
+            let is_centre = centre == Some((x, y));
             // `:81330` — `TileFrame` returns inside the five-tile edge: no
             // frame, no inactive clear, no torch check. The wall half
             // (`SquareWallFrame`) has no such guard and still runs below.
@@ -2011,7 +2066,7 @@ fn reframe_area_inner(
                     // coating/slope of an empty cell BEFORE the active return.
                     clear_inactive_tile_frame(world, idx, x, y);
                 } else if !important.get(kind as usize).copied().unwrap_or(false) {
-                    let variant = if centre && reset {
+                    let variant = if is_centre && reset {
                         let rolled = world.frame_rng.next_range(0, 3) as usize;
                         world.set_frame_number(idx, rolled as u8);
                         rolled
@@ -2042,7 +2097,7 @@ fn reframe_area_inner(
                 let has_wall = wall_frame_head(world, x, y);
                 if has_wall {
                     let wall = world.tiles[idx].wall;
-                    let variant = if centre && reset {
+                    let variant = if is_centre && reset {
                         wall_reset_variant(&mut world.frame_rng, wall)
                     } else {
                         world.wall_frame_number(idx) as usize

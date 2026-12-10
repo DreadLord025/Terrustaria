@@ -79,8 +79,9 @@ pub struct DestroyerCtx {
     /// (the C# decrements it in `UpdateNPC`, `NPC.cs:90381-90383`, before
     /// the AI runs).
     pub sound_delay: i32,
-    /// `NPC.justHit` (`NPC.cs:50225`) — the wiring's stand-in is
-    /// `hurt_cd > 0.0` (the port's recoil convention, `npc.rs`).
+    /// `NPC.justHit` (`NPC.cs:50225`) — the one-tick strike flag
+    /// (`NPC.cs:81274`), not the `hurt_cd` cooldown. The deferred family
+    /// pass consumes it before `update_destroyers` clears it.
     pub just_hit: bool,
     /// `NPC.IsMechQueenUp` (`NPC.cs:6868`) — no Mech Queen in the port
     /// (S1-D-3j) → false; the chain-walk and the ride stay constants-off.
@@ -216,7 +217,12 @@ pub fn probe_launch_on_hit(
         n.net_update = true;
         let (w, h) = n.size();
         // `:89278` — the NewNPC bottom-centre anchor (the integer casts).
-        return Some(((n.x + w * 0.5) as i32 as f32, (n.y + h) as i32 as f32));
+        // `base.width / 2` is INTEGER division (47/2 = 23); the Bottom
+        // setter then subtracts the FLOAT half again (`Entity.cs:130`).
+        return Some((
+            (n.x + (w as i32 / 2) as f32) as i32 as f32,
+            (n.y + h) as i32 as f32,
+        ));
     }
     None
 }
@@ -289,12 +295,33 @@ fn rects_intersect(a: (i32, i32, i32, i32), b: (i32, i32, i32, i32)) -> bool {
     a.0 < b.0 + b.2 && b.0 < a.0 + a.2 && a.1 < b.1 + b.3 && b.1 < a.1 + a.3
 }
 
+/// `NPC.AI_GlobalFiringDistanceCheck` (`NPC.cs:55835-55841`):
+/// `Utils.CenteredRectangle(targetPos.ToPoint(), Main.MaxWorldViewSize)`
+/// (`:55838`, `MaxWorldViewSize = (1920, 1200)` at `Main.cs:66714`), then
+/// `Inflate(-50, -50)`, then `Rectangle.Contains(shootPos.ToPoint())`.
+/// `ToPoint()` truncates toward zero; `Contains` is half-open (left/top
+/// inclusive, right/bottom exclusive). Used by the Probe's fire gate
+/// (`:50300`).
+fn firing_distance_check(shooter: (f32, f32), target: (f32, f32)) -> bool {
+    let cx = target.0 as i32;
+    let cy = target.1 as i32;
+    let sx = shooter.0 as i32;
+    let sy = shooter.1 as i32;
+    // `Utils.CenteredRectangle(target.ToPoint(), MaxWorldViewSize)` →
+    // `[cx-960, cx+960)`; `Rectangle.Inflate(-50, -50)` shrinks it by 100 per
+    // axis while moving the origin INWARD (`X += 50`, `Width -= 100`), so the
+    // window is `[cx-910, cx+910)` — not the outward `[cx-1010, cx+810)`.
+    let left = cx - 1920 / 2 + 50;
+    let top = cy - 1200 / 2 + 50;
+    sx >= left && sx < left + (1920 - 2 * 50) && sy >= top && sy < top + (1200 - 2 * 50)
+}
+
 /// The tile-overlap scan (`NPC.cs:49884-49924`): the NPC's box expanded by
 /// one tile left/up and two right/down, clamped to the world; a tile counts
 /// when `(nactive() && (tileSolid[type] || (tileSolidTop[type] &&
-/// frameY == 0))) || liquid > 64` (`:49912` — note: NO `inActive()` test
-/// here, unlike `Collision`'s solid gates) and its 16×16 box strictly
-/// overlaps the NPC's (`:49916`).
+/// frameY == 0))) || liquid > 64` (`:49912`) and its 16×16 box strictly
+/// overlaps the NPC's (`:49916`). `nactive()` is `active() && !inactive()`
+/// (`Tile.cs:240-246`): an actuated-off solid is NOT counted.
 fn overlaps_solid_or_liquid(world: &World, n: &Npc) -> bool {
     let (w, h) = n.size();
     // `:49884-49887` — the C# `(int)` cast truncates toward zero (kept
@@ -325,6 +352,7 @@ fn overlaps_solid_or_liquid(world: &World, n: &Npc) -> bool {
             // `WorldGen.cs:15715`: `tileSolid[192] = false` after the
             // Living Trees pass (the port's table convention, collision.rs).
             let solid = t.active()
+                && !t.inactive()
                 && ((td::TILE_SOLID.has(t.kind) && t.kind != 192)
                     || (td::TILE_SOLID_TOP.has(t.kind) && t.frame_y == 0));
             if solid || t.liquid > 64 {
@@ -886,12 +914,19 @@ pub struct ProbeShot {
 /// * `:50250-50252` — the target re-pick runs EVERY tick (the C#'s
 ///   `target <= 255` middle term is always true — the port's
 ///   `target_closest`, aiStyle 5).
+/// * `:50296-50301` — `GetTargetData()` (via `HasValidTarget`,
+///   `:6657-6671`) rejects an inactive/dead/ghost player: the data is the
+///   struct default (`Type None`, zero Position/Size → aim origin) and the
+///   fire gate's `Type != None` term fails.
 /// * `:50294-50295` — `num = 6`, `num2 = 0.05` (the default row; 139's own
 ///   `num = 3` branch is zenithWorld-only, `:50414-50417`).
 /// * `:50418-50444` — the 8-px snapped aim at speed `num`.
 /// * `:50445-50479` — the `num8` wobble: 139 IS in the `num8` set, so while
 ///   the raw distance > 100 the `ai[0]` counter drives the ±0.023 drifts
 ///   (the same family block the Eater of Souls rides).
+/// * `:50480-50484` — the `flag` flee vector is dead code: `flag` is read
+///   only when `targetData.Type == Player`, and a dead player already fails
+///   `HasValidTarget`, so the arm is never reached.
 /// * `:50489-50545` — the `ai[3] != 0` Mech-Queen ride is constants-off;
 ///   the else arm clears `dontTakeDamage` (`:50546-50549`) and runs the
 ///   plain approach (`flag5` false for 139 — no double-add, `:50447`).
@@ -906,11 +941,21 @@ pub struct ProbeShot {
 ///   trail dust excludes 139 (`:50695`), so NO rand draws ride it.
 /// * `:50813-50831` — the far-chase boost: when the snapped distance > 600
 ///   and the velocity aligns with the aim, `vx *= 1.05` below 12; else
-///   `vx *= 0.9`.
+///   `vx *= 0.9`. The C# mutates velocity here and the framework integrates
+///   afterwards (`:90498`), so the boost affects THIS tick's move.
+/// * `:50906-50910` — the day sink: 139 is not in the exclusion list, so at
+///   dawn it sinks `num2 * 2` and `EncourageDespawn(10)`s.
+/// * `:50911-50914` — the velocity-reversal resync (kept; never arms here
+///   because `oldVelocity` is refreshed only by `UpdateCollision`
+///   (`:92538`), which `noTileCollide` skips, `:90490-90498`).
 ///
 /// RNG: the type-139 path draws NOTHING from `Main.rand` (the wobble is a
 /// counter, the dust arms exclude 139) — the function takes no rng, so the
 /// `UpdateNPCs` stream is untouched BY CONSTRUCTION.
+///
+/// The production caller uses [`probe_step_with_difficulty`]; this classic
+/// (difficulty 1.0) form is the in-file witness seam.
+#[allow(dead_code)]
 pub fn probe_step(
     n: &mut Npc,
     world: &World,
@@ -918,20 +963,44 @@ pub fn probe_step(
     just_hit: bool,
     ticker: u64,
 ) -> Option<ProbeShot> {
+    probe_step_with_difficulty(n, world, players, just_hit, ticker, 1.0)
+}
+
+/// [`probe_step`] with `Main.Difficulty` (`Main.cs:2702-2727`) threaded for
+/// the shot's `GetAttackDamage_ForProjectiles(25f, 22f)` (`NPC.cs:50614`,
+/// `:7052-7055`): 25 on Classic, 22 on Expert. The classic caller keeps
+/// [`probe_step`]'s 1.0.
+pub fn probe_step_with_difficulty(
+    n: &mut Npc,
+    world: &World,
+    players: &[TargetCandidate],
+    just_hit: bool,
+    ticker: u64,
+    difficulty: f32,
+) -> Option<ProbeShot> {
     // `:50250-50252` — `target < 0 || target <= 255 || dead`: the middle
     // term is ALWAYS true (the 255-slot array), so AI_005 re-picks the
     // target EVERY tick — unlike AI_037's `== 255` sentinel gate.
     target_closest(n, world, players, true, 5, ticker);
     let p = *target_player(players, n.target);
+    // `:50296-50301` + `GetTargetData` (`:6901-6912`): `HasValidTarget`
+    // (`:6657-6671`) rejects an inactive/dead/ghost player, returning the
+    // struct default (Type None, zero Position and Size → centre origin).
+    let target_valid = p.active && !p.dead && !p.ghost;
+    let (tp_x, tp_y, tp_w, tp_h) = if target_valid {
+        (p.x, p.y, p.width, p.height)
+    } else {
+        (0.0f32, 0.0f32, 0i32, 0i32)
+    };
     // `:50294-50295` — the default speed pair.
     let num = 6.0f32;
     let num2 = 0.05f32;
     let (w, h) = n.size();
-    // `:50418-50426` — the 8-px snap on both centres (the player's halves
+    // `:50418-50426` — the 8-px snap on both centres (the target's halves
     // are INTEGER divisions, `:50419-50420`).
     let mut vector = (n.x + w * 0.5, n.y + h * 0.5);
-    let mut num4 = p.x + (p.width / 2) as f32;
-    let mut num5 = p.y + (p.height / 2) as f32;
+    let mut num4 = tp_x + (tp_w / 2) as f32;
+    let mut num5 = tp_y + (tp_h / 2) as f32;
     num4 = (num4 / 8.0).trunc() * 8.0;
     num5 = (num5 / 8.0).trunc() * 8.0;
     vector.0 = (vector.0 / 8.0).trunc() * 8.0;
@@ -970,11 +1039,9 @@ pub fn probe_step(
             n.ai[0] = -200.0;
         }
     }
-    // `:50480-50484` — the dead-target flee vector.
-    if p.dead {
-        num4 = n.facing as f32 * num / 2.0;
-        num5 = (0.0 - num) / 2.0;
-    }
+    // `:50480-50484` — the `flag` flee vector is unreachable (a dead player
+    // fails `GetTargetData`'s `HasValidTarget`); the aim above already used
+    // the default (origin) target centre.
     // `:50489-50549` — the Mech Queen ride is constants-off; the else arm
     // clears the shield (`:50546-50548`) and approaches (`flag5` false).
     n.dont_take_damage = false;
@@ -992,8 +1059,8 @@ pub fn probe_step(
     let mut shot = None;
     n.local_ai[0] += 1.0;
     // `:50596-50598` — the +2 ride bonus is Mech-Queen-only (off).
-    // `:50599-50602` — `justHit` resets the counter (the port's `hurt_cd`
-    // stand-in rides the caller's flag).
+    // `:50599-50602` — `justHit` resets the counter (the one-tick flag the
+    // caller now supplies; NOT the `hurt_cd` window).
     if just_hit {
         n.local_ai[0] = 0.0;
     }
@@ -1001,18 +1068,25 @@ pub fn probe_step(
     if n.local_ai[0] >= 120.0 {
         n.local_ai[0] = 0.0;
         // `:50611` — `(targetData.Type != None) & flag2` then `CanHit`.
-        // A dead player is still a Player target (the C# gate does not
-        // read `dead` — the flee vector only bends the aim).
         // The firing-distance rect (`AI_GlobalFiringDistanceCheck`,
-        // `NPC.cs:55835-55842`): the target centre's 1920×1200 view rect
-        // deflated 50, containing the probe's centre.
-        let pcx = p.x + p.width as f32 * 0.5;
-        let pcy = p.y + p.height as f32 * 0.5;
-        let in_range = (vector.0 - pcx).abs() <= 1920.0 / 2.0 - 50.0
-            && (vector.1 - pcy).abs() <= 1200.0 / 2.0 - 50.0;
+        // `NPC.cs:55835-55841`): the target centre's 1920×1200 view rect
+        // deflated 50, containing the probe's `base.Center`.
+        let in_range = target_valid
+            && firing_distance_check(
+                (n.x + w * 0.5, n.y + h * 0.5),
+                (p.x + p.width as f32 * 0.5, p.y + p.height as f32 * 0.5),
+            );
         if in_range
             && crate::projectile::can_hit(
-                world, n.x, n.y, w, h, p.x, p.y, p.width as f32, p.height as f32,
+                world,
+                n.x,
+                n.y,
+                w,
+                h,
+                p.x,
+                p.y,
+                p.width as f32,
+                p.height as f32,
             )
         {
             // `:50618-50625` — damage 25/22, type 84, the SNAPPED centre
@@ -1023,7 +1097,7 @@ pub fn probe_step(
                 y: vector.1,
                 vx: num4,
                 vy: num5,
-                damage: attack_damage_for_projectiles(1.0, 25.0, 22.0),
+                damage: attack_damage_for_projectiles(difficulty, 25.0, 22.0),
                 proj_type: 84,
             });
         }
@@ -1043,10 +1117,9 @@ pub fn probe_step(
     // `:50656-50707` — the bounce block: `noTileCollide` (`:10733`) means
     // the direct integration (the collideX/Y flags never arm); the dust
     // arm excludes 139 (`:50695`) — no draws.
-    n.x += n.vx;
-    n.y += n.vy;
     // `:50813-50831` — the far-chase boost (the non-short-circuit `&` is
-    // two plain bools).
+    // two plain bools). The C# boosts the velocity BEFORE the framework's
+    // integration, so this tick's move uses it.
     if flag3 {
         if (n.vx > 0.0 && num4 > 0.0) || (n.vx < 0.0 && num4 < 0.0) {
             // `num25 = 12` (5 with the Queen, off).
@@ -1057,6 +1130,31 @@ pub fn probe_step(
             n.vx *= 0.9;
         }
     }
+    // `:50906-50910` — the day/dead despawn sink. `flag` (`player.dead`) is
+    // unreachable (see `GetTargetData`), and 139 is not in the C#
+    // exclusion list, so a daytime Probe sinks and starts its 10-tick
+    // despawn window.
+    if world.day_time {
+        n.vy -= num2 * 2.0;
+        n.encourage_despawn(10);
+    }
+    // `:50911-50914` — the velocity-reversal resync. Kept verbatim, but it
+    // cannot fire: the C# `oldVelocity` is only written inside
+    // `UpdateCollision` (`:92538`), which `noTileCollide` skips
+    // (`:90490-90498`), so the comparison runs against the stale/zero
+    // value.
+    if ((n.vx > 0.0 && n.old_vx < 0.0)
+        || (n.vx < 0.0 && n.old_vx > 0.0)
+        || (n.vy > 0.0 && n.old_vy < 0.0)
+        || (n.vy < 0.0 && n.old_vy > 0.0))
+        && !just_hit
+    {
+        n.net_update = true;
+    }
+    // `:90495-90498` — the `noTileCollide` framework integration, AFTER the
+    // AI's velocity writes (the C# `UpdateNPC` position += velocity).
+    n.x += n.vx;
+    n.y += n.vy;
     // The off-world guard (the framework shape, `worm_head_step`).
     if n.y > world.height as f32 * 16.0 + 200.0 {
         n.hp = 0;
@@ -1114,8 +1212,9 @@ pub fn destroyer_family_step(
         // the port's pool index stands in for the slot).
         npcs[head].ai[3] = head as f32;
         let (hw, hh) = npcs[head].size();
-        // `:49847` — the bottom-centre anchor (the integer casts).
-        let spawn_x = (npcs[head].x + hw * 0.5) as i32 as f32;
+        // `:49847` — the bottom-centre anchor (the integer casts;
+        // `base.width / 2` is INTEGER division).
+        let spawn_x = (npcs[head].x + (hw as i32 / 2) as f32) as i32 as f32;
         let spawn_y = (npcs[head].y + hh) as i32 as f32;
         let wid = npcs[head].worm_id;
         for j in 0..=count {
@@ -1139,8 +1238,10 @@ pub fn destroyer_family_step(
         // (any non-zero value; the port stores the first child's index+1).
         npcs[head].ai[0] = (head + 1) as f32;
     }
-    // 2. The realLife pool (`NPC.cs:81374-81378`): parked damage pays the
-    // carrier, then every link mirrors the head's life/lifeMax.
+    // 2. The realLife pool (`NPC.cs:81374-81380`): a parked strike pays the
+    // carrier and then mirrors the carrier's life/lifeMax onto ONLY the
+    // segment that was actually struck (`this.life = realLife.life`). The
+    // other links keep their own (spawn-time) values, as in the C#.
     let mut carrier_of = std::collections::HashMap::new();
     for (i, n) in npcs.iter().enumerate() {
         if is_destroyer_family(n.kind) && n.seg_index == 0 && n.worm_id != 0 {
@@ -1156,16 +1257,9 @@ pub fn destroyer_family_step(
             npcs[i].pending_pool_damage = 0;
             if let Some(&c) = carrier_of.get(&npcs[i].worm_id) {
                 npcs[c].hp -= dmg;
+                npcs[i].hp = npcs[c].hp;
+                npcs[i].max_hp = npcs[c].max_hp;
             }
-        }
-    }
-    for i in 0..npcs.len() {
-        if !is_destroyer_family(npcs[i].kind) || npcs[i].seg_index == 0 {
-            continue;
-        }
-        if let Some(&c) = carrier_of.get(&npcs[i].worm_id) {
-            npcs[i].hp = npcs[c].hp;
-            npcs[i].max_hp = npcs[c].max_hp;
         }
     }
     // 3. The machine pass over the scratch pool (dummy slot 0).
@@ -1195,11 +1289,12 @@ pub fn destroyer_family_step(
     let mut out = Vec::with_capacity(family.len());
     for &i in &family {
         let me = slot_of[&i];
-        // `NPC.cs:92538` — `oldVelocity = velocity` right before the
-        // position integration (the port's no-collision machines stamp it
-        // at the AI tail, the poltergeist/style10 precedent).
-        scratch[me].old_vx = scratch[me].vx;
-        scratch[me].old_vy = scratch[me].vy;
+        // `NPC.cs:92538`'s `oldVelocity = velocity` lives inside
+        // `UpdateCollision`, which `noTileCollide` SKIPS (`:90490-90498`):
+        // the family never refreshes `oldVelocity`, so the sign-flip
+        // `netUpdate` gate below reads the stale/zero value and cannot arm.
+        // (The driver must NOT stamp it here; the old comment cited the
+        // wrong line.)
         let seg = scratch[me].seg_index;
         scratch[me].ai[1] = if seg == 0 {
             0.0
@@ -1211,7 +1306,9 @@ pub fn destroyer_family_step(
         };
         let mut ctx = DestroyerCtx::head(me as i32);
         ctx.npc_type = family_npc_type(scratch[me].kind);
-        ctx.just_hit = scratch[me].hurt_cd > 0.0;
+        // `NPC.justHit` (`NPC.cs:81274`, cleared at `:90516`) — the
+        // one-tick strike flag, NOT the `hurt_cd` cooldown.
+        ctx.just_hit = scratch[me].just_hit;
         // `NPC.cs:90381-90383` — `soundDelay--` once per update, BEFORE
         // the AI runs (the roar's cooldown decay).
         scratch[me].sound_delay = (scratch[me].sound_delay - 1).max(0);

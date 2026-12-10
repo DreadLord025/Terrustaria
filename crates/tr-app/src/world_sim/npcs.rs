@@ -4173,6 +4173,13 @@ pub(crate) fn update_destroyers(app: &mut App) {
     let has_probe = app.npcs.iter().any(|n| n.kind == NpcKind::Probe && n.hp > 0);
     let has_probe_req = app.npcs.iter().any(|n| n.wants_probe.is_some());
     if !has_family && !has_probe && !has_probe_req {
+        // Nothing in this deferred pass runs; release any one-tick `justHit`
+        // a dead/despawning family member or Probe still carries.
+        for n in app.npcs.iter_mut() {
+            if crate::npc_ai_style37::is_destroyer_family(n.kind) || n.kind == NpcKind::Probe {
+                n.just_hit = false;
+            }
+        }
         return;
     }
     // The target candidate (the `npc_target` convention, single-player).
@@ -4207,8 +4214,37 @@ pub(crate) fn update_destroyers(app: &mut App) {
         app.npcs.push(probe);
     }
     if players.is_empty() {
+        // The deferred family/Probe AI never runs this tick, so release the
+        // one-tick `justHit` flags the per-slot clear preserved for it.
+        for n in app.npcs.iter_mut() {
+            if crate::npc_ai_style37::is_destroyer_family(n.kind) || n.kind == NpcKind::Probe {
+                n.just_hit = false;
+            }
+        }
         return;
     }
+    // `Main.Difficulty` (`Main.cs:2702-2727`): the creative override, else
+    // GameMode 1 = Expert (2) / 2 = Master (3), default Classic (1), plus
+    // the For-the-Worthy bump. The Probe's shot damage reads it
+    // (`NPC.cs:50614`).
+    let difficulty = {
+        let base = app
+            .game_mode_difficulty_override
+            .unwrap_or(match app.world.game_mode {
+                1 => 2.0,
+                2 => 3.0,
+                _ => 1.0,
+            });
+        base + if app
+            .world
+            .seeds
+            .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
+        {
+            1.0
+        } else {
+            0.0
+        }
+    };
     // The family machine (the chain spawn + the per-slot AI_037 ticks).
     // W4-f4: the fade-in dust (site 49801) rolls the live pool on the
     // UpdateNPCs stream — the permissive ctx (the whole world on-screen)
@@ -4285,11 +4321,13 @@ pub(crate) fn update_destroyers(app: &mut App) {
             if n.kind != NpcKind::Probe || n.hp <= 0 {
                 continue;
             }
-            n.old_vx = n.vx;
-            n.old_vy = n.vy;
-            let just_hit = n.hurt_cd > 0.0;
-            if let Some(shot) = crate::npc_ai_style37::probe_step(
-                n, world, &players, just_hit, 0,
+            // `NPC.cs:92538`'s `oldVelocity = velocity` is inside
+            // `UpdateCollision`, which `noTileCollide` skips
+            // (`:90490-90498`): do NOT stamp it here (the reversal gate in
+            // `probe_step` therefore cannot arm, matching the C#).
+            let just_hit = n.just_hit;
+            if let Some(shot) = crate::npc_ai_style37::probe_step_with_difficulty(
+                n, world, &players, just_hit, 0, difficulty,
             ) {
                 // `NPC.cs:50625` — type 84, the snapped aim velocity, no
                 // timeLeft override (the SetDefaults 600 rides).
@@ -4302,6 +4340,13 @@ pub(crate) fn update_destroyers(app: &mut App) {
                     shot.damage,
                 ));
             }
+        }
+    }
+    // `NPC.cs:90516` — release the one-tick `justHit` flags the per-slot
+    // clear preserved for this deferred family/Probe pass.
+    for n in app.npcs.iter_mut() {
+        if crate::npc_ai_style37::is_destroyer_family(n.kind) || n.kind == NpcKind::Probe {
+            n.just_hit = false;
         }
     }
 }
@@ -9720,8 +9765,16 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                     }
                     // `NPC.UpdateNPC`'s tail (`NPC.cs:90516`): `justHit`
                     // clears at the update's end — the strike tick only
-                    // (S1-D-3 W-1: the Hungry's recoil arm reads it).
-                    n.just_hit = false;
+                    // (S1-D-3 W-1: the Hungry's recoil arm reads it). The
+                    // Destroyer family + Probe AI run in the deferred
+                    // `update_destroyers` pass below (the C# interleaves
+                    // them in this slot turn), so their flag is kept until
+                    // that pass consumes and clears it.
+                    if !crate::npc_ai_style37::is_destroyer_family(n.kind)
+                        && n.kind != NpcKind::Probe
+                    {
+                        n.just_hit = false;
+                    }
                     // (The merge fold, research/94 §4.4/§9b.8: e9's
                     // npc_water_collision wiring DROPPED — f2's
                     // water_collision_sounds pass below is the superset
@@ -17784,8 +17837,9 @@ mod tests {
             dot_death_text(None, "Belsin", &mut UnifiedRandom::new(1)),
             "Belsin was slain..."
         );
-        // Poison is a single-variant row (no draw); Burned's two variants —
-        // seed 1's first `Next(2)` is 0 → variant 1.
+        // Poison is a single-variant row (no draw); Burned has FOUR variants —
+        // seed 1's first `Next(4)` is 0 → variant 1 (`Lang.cs:1080-1081`,
+        // `death.rs` `death_text_key` Burned = 4).
         assert_eq!(
             dot_death_text(Some(DotDeath::Poison), "Belsin", &mut UnifiedRandom::new(1)),
             "Belsin couldn't find the antidote."

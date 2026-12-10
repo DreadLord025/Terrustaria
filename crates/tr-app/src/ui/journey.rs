@@ -107,7 +107,9 @@ pub struct JourneyMenu {
     pub hovered_button: i32,
     /// `ModifyTimeRate._sliderCurrentValueCache` (`CreativePowers.cs:873`):
     /// the raw [0,1] slider value; the derived 1..24 rate lives in
-    /// `CreativePowers` (`PowerId::TimeRate`).
+    /// `CreativePowers` (`PowerId::TimeRate`). The `-1.0` default marks "not
+    /// dragged yet": the draw reconstructs the cache from the loaded derived
+    /// rate until the first drag (I10-5), then tracks the pointer value here.
     pub time_rate_cache: f32,
     /// `ModifyWindDirectionAndStrength._sliderCurrentValueCache` — the port
     /// keeps no cache: `GetSliderValueInner` reads the LIVE wind target
@@ -120,7 +122,9 @@ pub struct JourneyMenu {
     /// `DifficultySliderPower._sliderCurrentValueCache` (`:1014`): the raw
     /// [0,1] cache; the derived strength lives in `CreativePowers`
     /// (`PowerId::Difficulty`). The C# reads the cache back (`GetSliderValue
-    /// Inner` is not overridden), so the port keeps it.
+    /// Inner` is not overridden); the `-1.0` default marks "not dragged yet",
+    /// so the draw reconstructs it from the loaded strength until the first
+    /// drag, then tracks the pointer value here.
     pub difficulty_cache: f32,
     /// `SpawnRateSliderPerPlayerPower._sliderCurrentValueCache` (`:1580`'s
     /// default 0.5): the raw [0,1] cache, mirrored in `CreativePowers`
@@ -180,8 +184,8 @@ impl Default for JourneyMenu {
             scroll_drag: None,
             toggle_hovered: false,
             hovered_button: -1,
-            time_rate_cache: 0.0,
-            difficulty_cache: 0.0,
+            time_rate_cache: -1.0,
+            difficulty_cache: -1.0,
             spawn_rate_cache: 0.5,
             search: String::new(),
             search_writing: false,
@@ -509,9 +513,10 @@ pub fn progress_text(
     remembered: (u16, u32, u32),
     tracker: &ResearchTracker,
 ) -> String {
-    if sacrifice.count == 0 || sacrifice.kind == 0 {
-        // `:413-423`: the empty slot shows the remembered partial numbers,
-        // else "???".
+    if sacrifice.kind == 0 {
+        // `:413-423`: the empty slot (`itemIdChecked == 0`, set from
+        // `item.IsAir`'s type only — not the stack) shows the remembered
+        // partial numbers, else "???".
         let (id, had, needed) = remembered;
         if id != 0 && needed != had {
             return format!("({had}/{needed})");
@@ -657,6 +662,13 @@ pub fn stop_animation(m: &mut JourneyMenu) {
     m.remembered = (0, 0, 0);
     m.anim_left = 0;
     m.sparks.clear();
+    // `UpdateVisualFrame()`'s tail (`:460-466`): at `timeLeft == 0` it still
+    // advances the cog trio once (`:330-340`: `GetSacrificeAnimationProgress`
+    // is 1, so `GetLerpValue(1, 0.7, 1)` is 0 and `num` is the base 0.05).
+    let step = cog_step(0);
+    for i in 0..3 {
+        m.cog_rot[i] += step[i];
+    }
 }
 
 /// `CreativeUI.SacrificeItem`'s amount maths (`CreativeUI.cs:288-329`), pure:
@@ -1234,6 +1246,13 @@ pub fn grid_items(
         rank(a)
             .cmp(&rank(b))
             .then_with(|| creative_group_order(a).cmp(&creative_group_order(b)))
+            // `Alphabetical.Compare` (`SortingSteps.cs:143-146`) is
+            // `x.Name.CompareTo(y.Name)` — culture-sensitive collation. The
+            // port compares ordinal `str` order: std carries no locale
+            // collation and the crate has no ICU dependency, so this is the
+            // same deliberate deviation as `save_list::sort_players` /
+            // `workshop_publish` (only same-cell ties with mixed-case or
+            // non-ASCII localised names can order differently).
             .then_with(|| crate::lang::item_name(a).cmp(&crate::lang::item_name(b)))
     });
     items
@@ -1282,11 +1301,28 @@ pub fn search_fits(
             ..Default::default()
         },
     );
-    let needle = search.to_lowercase();
     lines
         .iter()
         .take(30) // `_tooltipMaxLines` (`:18`)
-        .any(|(text, _)| text.to_lowercase().contains(&needle))
+        .any(|(text, _)| contains_ordinal_ignore_case(text, search))
+}
+
+/// `string.IndexOf(needle, StringComparison.OrdinalIgnoreCase) != -1`
+/// (`ItemFilters.cs:42`): ordinal, one-to-one invariant-uppercase folding.
+/// This differs from `str::to_lowercase` (used by the previous port), whose
+/// Unicode expansions are not the relation `OrdinalIgnoreCase` defines.
+fn contains_ordinal_ignore_case(haystack: &str, needle: &str) -> bool {
+    let needle: Vec<char> = needle.chars().map(fold_invariant).collect();
+    if needle.is_empty() {
+        return true;
+    }
+    let hay: Vec<char> = haystack.chars().map(fold_invariant).collect();
+    hay.windows(needle.len()).any(|w| w == needle.as_slice())
+}
+
+/// `char.ToUpperInvariant` (`OrdinalIgnoreCase`'s per-char fold).
+fn fold_invariant(c: char) -> char {
+    c.to_uppercase().next().unwrap_or(c)
 }
 
 /// `UIDynamicItemCollection.UpdateSize` (`UIDynamicItemCollection.cs:160-165`):
@@ -1596,6 +1632,7 @@ fn draw_research_page(
     m: &JourneyMenu,
     tracker: &ResearchTracker,
     mouse: Vec2,
+    hover: &mut Hover,
 ) {
     // The panel (`CreateBasicPanel`, `:149-156`): the default blue at *0.8.
     let bg = color::tint(color::mul(color::mul([63, 82, 151, 255], 0.7), 0.8));
@@ -1636,6 +1673,15 @@ fn draw_research_page(
         true,
         false,
     );
+    // `UIItemSlot.DrawSelf` → `HandleItemSlotLogic` → `ItemSlot.Handle`
+    // (`UIItemSlot.cs:24-37`, `ItemSlot.cs:588-597`): a hovered non-air slot
+    // becomes `Main.HoverItem` with its `tooltipContext` (30 —
+    // `CreativeUI.ProvideItemSlotElement`'s argument, `CreativeUI.cs:120-126`),
+    // so the HUD's tooltip layer draws the item tooltip.
+    if m.sacrifice.kind != 0 && in_rect(mouse, l.slot) {
+        hover.item = Some(m.sacrifice);
+        hover.context = 30;
+    }
     // The piston strip (`:229-239`): Frame(1, 9, 0, frameY) at its OWN frame
     // box (centred in the panel inner rect, Top -20).
     if let Some(s) = lookups.ui_research_pistons {
@@ -1770,6 +1816,7 @@ fn draw_duplication_page(
         lookups,
         0.8,
     );
+    let placeholder = crate::lang::text("UI.PlayerNameSlot");
     if shown.is_empty() {
         // The empty placeholder (`UI.PlayerNameSlot`, Gray at 0.8 scale).
         ui_text(
@@ -1779,7 +1826,7 @@ fn draw_duplication_page(
             search_box[1] + 5.6,
             0.8,
             color::tint([128, 128, 128, 255]),
-            &crate::lang::text("UI.PlayerNameSlot"),
+            &placeholder,
         );
     } else {
         // The contents (`UISearchBar.SetContents`'s white arm, `:79-81`).
@@ -1796,10 +1843,19 @@ fn draw_duplication_page(
     if m.search_writing {
         // `UITextBox.DrawSelf` (`UITextBox.cs:88-107`): the blinking caret at
         // `_frameCount % 40 <= 20`, offset by the measured prefix + 6 - 4*scale.
+        // On an empty box the C# `base.Text` is the placeholder
+        // (`UISearchBar.SetContents:72-75` replaces it with the Gray
+        // `_textToShowWhenEmpty`), so the caret sits after "Name:" and takes
+        // that text colour (`base.TextColor`), not at the field's left in white.
         if m.caret_frames % 40 <= 20 {
-            let w = hud_text_width(r, lookups, &shown, 0.8);
+            let (displayed, caret_color): (&str, [f32; 4]) = if shown.is_empty() {
+                (placeholder.as_str(), color::tint([128, 128, 128, 255]))
+            } else {
+                (shown.as_str(), [1.0; 4])
+            };
+            let w = hud_text_width(r, lookups, displayed, 0.8);
             let x = search_box[0] + 12.0 + w + 6.0 - 4.0 * 0.8;
-            ui_text(r, lookups, x, search_box[1] + 5.6, 0.8, [1.0; 4], "|");
+            ui_text(r, lookups, x, search_box[1] + 5.6, 0.8, caret_color, "|");
         }
     }
     let cancel = search_cancel_rect(l);
@@ -1934,12 +1990,14 @@ fn draw_duplication_page(
 /// What the draw pass hovered — the HUD's tooltip layer reads it (the C#
 /// `Main.HoverItem` / `MouseTextNoOverride` interplay).
 pub struct Hover {
-    /// The grid cell's item (`ItemSlot.Handle` on hover,
-    /// `UICreativeItemGrid.cs:22-29`).
+    /// The hovered item — a duplication grid cell (`ItemSlot.Handle` on hover,
+    /// `UICreativeItemGrid.cs:22-29`) or the research page's sacrifice slot
+    /// (`UIItemSlot.cs:24-37`).
     pub item: Option<ItemSlot>,
-    /// The grid cell's `ItemSlot.Draw` context (`UICreativeItemGrid.cs:21`):
-    /// 29 fully researched, 34 partial — the tooltip's Journey sacrifice
-    /// row reads it (`Main.cs:21318`'s whitelist).
+    /// The slot's `ItemSlot.Draw`/`MouseHover` context: 29 fully researched /
+    /// 34 partial from the grid (`UICreativeItemGrid.cs:21`), 30 from the
+    /// research sacrifice slot (`CreativeUI.cs:120-126`). The tooltip's
+    /// Journey sacrifice row reads it (`Main.cs:21318`'s whitelist).
     pub context: i32,
     /// A `MouseTextNoOverride` line was drawn — the HUD's own item tooltip
     /// stands down (`Main.mouseText` already set).
@@ -2019,7 +2077,7 @@ pub fn draw(
     // The open category's window / strips.
     match m.category {
         CATEGORY_RESEARCH => {
-            draw_research_page(r, lookups, &l, m, tracker, mouse);
+            draw_research_page(r, lookups, &l, m, tracker, mouse, &mut hover);
             if in_rect(mouse, l.confirm) {
                 // `research_OnUpdate` (`:289-295`).
                 super::tooltip::draw_mouse_text(
@@ -2063,12 +2121,21 @@ pub fn draw(
             // `RefreshElementsOrder` (`UICreativePowersMenu.cs:432-435`):
             // the difficulty slider (option 5) appends its slider element.
             if m.category == 5 {
-                draw_difficulty_slider(r, lookups, &l, powers.difficulty_strength(), mouse);
+                draw_difficulty_slider(
+                    r,
+                    lookups,
+                    &l,
+                    m.difficulty_cache,
+                    powers.difficulty_strength(),
+                    mouse,
+                );
                 // The slider's hover text (`UpdateSliderColorAndShowMultiplier
                 // MouseOver`, `CreativePowers.cs:1142-1149`): "x" + strength F2.
+                // `affectedElement.IsMouseHovering` is the 12 px slider
+                // element's own rect, not the drag rect (`:107`).
                 let bar = slider_bar(difficulty_slider_panel(&l));
-                if in_rect(mouse, slider_hit_rect(bar)) {
-                    let text = format!("x{:.2}", powers.difficulty_strength());
+                if in_rect(mouse, bar) {
+                    let text = format!("x{}", format_f2(powers.difficulty_strength()));
                     super::tooltip::draw_mouse_text(r, lookups, mouse, &text, screen, pulse);
                     hover.text_drawn = true;
                 }
@@ -2254,6 +2321,25 @@ pub fn difficulty_cache_from_strength(strength: f32) -> f32 {
         0.33 + 0.67 * ((strength - 1.0) / 2.0).clamp(0.0, 1.0)
     };
     cache.clamp(0.0, 1.0)
+}
+
+/// `value.ToString("F2")` (`CreativePowers.cs:1146`, `:1702`) under the
+/// thread culture Terraria sets (`LanguageManager.cs:95`): two decimals with
+/// that culture's `NumberDecimalSeparator` (`,` on the shipped it/de/fr/es/
+/// ru/pt/pl cultures, `.` elsewhere).
+fn format_f2(value: f32) -> String {
+    use tr_core::localization::GameCulture;
+    let text = format!("{value:.2}");
+    match crate::lang::active_culture() {
+        GameCulture::German
+        | GameCulture::Italian
+        | GameCulture::French
+        | GameCulture::Spanish
+        | GameCulture::Russian
+        | GameCulture::Portuguese
+        | GameCulture::Polish => text.replace('.', ","),
+        _ => text,
+    }
 }
 
 /// The x24/x12/x1 labels' rects (`ProvideSlider`, `:893-922`): HAlign 1,
@@ -2542,11 +2628,14 @@ fn draw_spawn_slider(
 /// the port is single-difficulty classic, so the strength < 1 arm answers
 /// `Main.creativeModeColor` (`uistate::CREATIVE_MODE_COLOR`, the pinned
 /// XNA-truncated Lerp(HotPink, White, 0.1)); the EmptyColor is Black
-/// (`:1152`).
+/// (`:1152`). `cache` is the tracked raw `_sliderCurrentValueCache`; the -1
+/// sentinel means "not dragged yet" and falls back to the inverse of the
+/// loaded strength (I10-5).
 fn draw_difficulty_slider(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
     l: &Layout,
+    cache: f32,
     strength: f32,
     mouse: Vec2,
 ) {
@@ -2556,7 +2645,12 @@ fn draw_difficulty_slider(
     } else {
         [255, 255, 255, 255]
     };
-    draw_slider_chrome(r, lookups, panel, difficulty_cache_from_strength(strength), [0, 0, 0, 255], filled);
+    let fill_cache = if cache < 0.0 {
+        difficulty_cache_from_strength(strength)
+    } else {
+        cache
+    };
+    draw_slider_chrome(r, lookups, panel, fill_cache, [0, 0, 0, 255], filled);
     // The indication icons (`AddIndication`, `:1073-1094`): the world-
     // creation difficulty sheets, top to bottom Master/Expert/Normal/
     // Journey — the `wc_difficulty_icons` table is Creative/Normal/Expert/
@@ -2617,16 +2711,23 @@ fn draw_time_strip(
         }
     }
     if m.time_sub == 1 {
-        // I10-5: read the LIVE saved power value (`ModifyTimeRate.Load`'s
-        // `UpdateInfoFromSliderValueCache`, `CreativePowers.cs:969-975`)
-        // through the inverse cache instead of the UI-only drag cache, so a
-        // loaded x12/x2 world shows the right slider before the first drag.
-        let cache = time_rate_cache_from_rate(powers.slider(crate::creative::PowerId::TimeRate));
+        // I10-5: a loaded x12/x2 world has no persisted raw cache, so before
+        // the first drag (`time_rate_cache` still at the -1 sentinel) the fill
+        // is reconstructed from the loaded derived rate. After a drag the
+        // tracked raw cache follows the pointer (F2), instead of the quantised
+        // inverse that snapped to the 24 rate steps.
+        let cache = if m.time_rate_cache < 0.0 {
+            time_rate_cache_from_rate(powers.slider(crate::creative::PowerId::TimeRate))
+        } else {
+            m.time_rate_cache
+        };
         draw_time_slider(r, lookups, l, cache, mouse);
         // The rate bar's hover text (`UpdateSliderAndShowMultiplierMouseOver`,
-        // `CreativePowers.cs:991-998`): "x" + TargetTimeRate.
+        // `CreativePowers.cs:991-998`): "x" + TargetTimeRate. The tooltip's
+        // `IsMouseHovering` is the 12 px slider element (`UIVerticalSlider
+        // .cs:100-107`'s drag rect is only the `_isReallyMouseOvered` test).
         let bar = slider_bar(time_slider_panel(l));
-        if in_rect(mouse, slider_hit_rect(bar)) {
+        if in_rect(mouse, bar) {
             let text = format!("x{}", time_rate_from_cache(cache) as i32);
             super::tooltip::draw_mouse_text(r, lookups, mouse, &text, screen, pulse);
             hover.text_drawn = true;
@@ -2688,7 +2789,8 @@ fn draw_weather_strip(
             // `CreativePowers.cs:1291-1308`): `(int)(windSpeedCurrent * 50f)`
             // mph, East when negative / West when positive, nothing at 0.
             let bar = slider_bar(weather_slider_panel(l));
-            if in_rect(mouse, slider_hit_rect(bar)) {
+            // `affectedElement.IsMouseHovering` is the 12 px slider element.
+            if in_rect(mouse, bar) {
                 // The C# reads `Main.windSpeedCurrent` (the lagging value),
                 // while the fill above reads the target (`:1295`/`:1196`).
                 let num = (wind_current * 50.0) as i32;
@@ -2709,7 +2811,8 @@ fn draw_weather_strip(
             // with no decimals; the C# reads `Main.maxRaining` (the ramp
             // target), NOT the cloudAlpha the fill reads.
             let bar = slider_bar(weather_slider_panel(l));
-            if in_rect(mouse, slider_hit_rect(bar)) {
+            // `affectedElement.IsMouseHovering` is the 12 px slider element.
+            if in_rect(mouse, bar) {
                 let pct = (max_raining * 100.0).round_ties_even() as i32;
                 // `NumberFormatInfo.PercentPositivePattern` of the ACTIVE
                 // culture (Terraria sets `Thread.CurrentCulture`,
@@ -2775,11 +2878,15 @@ fn draw_personal_strip(
         // `CreativePowers.cs:1698-1710`): "x" + the remapped factor at F2,
         // or the Disabled key at the exact-zero cache.
         let bar = slider_bar(spawn_slider_panel(l));
-        if in_rect(mouse, slider_hit_rect(bar)) {
+        // `affectedElement.IsMouseHovering` is the 12 px slider element.
+        if in_rect(mouse, bar) {
             let text = if powers.spawn_rate_disabled() {
                 crate::lang::text("CreativePowers.NPCSpawnRateSliderEnemySpawnsDisabled")
             } else {
-                format!("x{:.2}", crate::creative::spawn_rate_multiplier(m.spawn_rate_cache))
+                format!(
+                    "x{}",
+                    format_f2(crate::creative::spawn_rate_multiplier(m.spawn_rate_cache))
+                )
             };
             super::tooltip::draw_mouse_text(r, lookups, mouse, &text, screen, pulse);
             hover.text_drawn = true;

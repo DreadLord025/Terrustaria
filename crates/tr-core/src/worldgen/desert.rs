@@ -30,12 +30,12 @@
 //! `PostPlacementEffect.Smooth` flags) IS carried since the W4-g40 hive-smooth
 //! slice (`DesertHive.cs:210-221` — the post-carve walk on the
 //! `biomes::tile_smooth_slope_one` seam, RNG-free); `CleanupArea`'s
-//! `SquareWallFrame`/`TileFrame`
-//! pair runs through [`crate::framing::reframe_area`]; the
+//! `SquareWallFrame`/`TileFrame` pair runs over the C# hive rectangle through
+//! [`crate::framing::reframe_rect`]; the
 //! `Main.tileSolid[484] = false` poke is a load-order detail the port's tile
 //! data does not model.
 
-use crate::framing::{reframe_area, reframe_walls_area};
+use crate::framing::{reframe_rect, reframe_walls_area};
 use crate::seeds::{MicroSeedFlags, SeedFlags};
 use crate::tile::{FLAG_ACTIVE, FLAG_HALF_BRICK, FLAG_LIQUID_HONEY, FLAG_LIQUID_LAVA, FLAG_LIQUID_SHIMMER};
 use crate::tile_light::FastRandom;
@@ -688,6 +688,7 @@ fn place_clusters_area_gen(
                     t.frame_x = 0;
                     t.frame_y = 0;
                     t.wall = 0; // `Tile.ClearEverything` resets the wall (`Tile.cs:110-121`)
+                    t.wall_frame = 0; // `bTileHeader3` = the wall autotile cell (`Tile.cs:118`)
                 }
                 if remix_gate(j, rng) {
                     if let Some(t) = world.tile_mut(i, j) {
@@ -931,7 +932,20 @@ fn place_tile(world: &mut World, x: i32, y: i32, kind: u16, style: i32) {
 
 /// `CleanupArea` (`DesertBiome.cs:55-71`): the hive ±20 wall/tile reframe.
 fn cleanup_area(world: &mut World, hive: Rect) {
-    reframe_area(world, hive.center_x(), hive.y + hive.h / 2, hive.w / 2 + 20, true);
+    // The C# loops `[Hive.Left-20, Hive.Right+20) × [Hive.Top-20, Hive.Bottom+20)`
+    // (`DesertBiome.cs:59-70`), not a square. A single radius of `Width/2 + 20`
+    // spans only `Width + 40` rows, so the hive's upper/lower quarters (Height ≈
+    // 2·Width) kept stale wall/tile frames (F4). `reframe_rect` walks the exact
+    // inclusive rectangle (last cell = Right+19 / Bottom+19 for the C# half-open
+    // bound).
+    reframe_rect(
+        world,
+        hive.left() - 20,
+        hive.top() - 20,
+        hive.right() + 19,
+        hive.bottom() + 19,
+        true,
+    );
 }
 
 /// `Full Desert` (`WorldGen.cs:12500-12543` + `DesertBiome.Place`): one

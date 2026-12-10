@@ -374,23 +374,21 @@ pub fn drop_coins(app: &mut App, x: f32, y: f32) -> u64 {
     let kept_residual = if expert { residual / 4 } else { residual / 2 };
     let dropped_residual = residual - kept_residual;
     let mut rest = dropped_residual;
-    for (coin_item, denom, cap) in [
-        (74u16, 1_000_000u64, 999u64),
-        (73, 10_000, 999),
-        (72, 100, 999),
-        (71, 1, 999),
-    ] {
-        let count = (rest / denom).min(cap);
-        if count == 0 {
-            continue;
+    // The greedy platinum/gold/silver/copper split, each stack capped at the
+    // item's real max stack (`registry::max_stack`: 999 platinum, 100 the
+    // lower coins) and split across as many stacks as needed — never one
+    // oversized stack, and the count stays inside `u32` (the cap is ≤ 999).
+    // The 1-copper tier absorbs the exact remainder, so no truncating
+    // `rest as u32` tail is needed.
+    for (coin_item, denom) in [(74u16, 1_000_000u64), (73, 10_000), (72, 100), (71, 1)] {
+        let mut total = rest / denom;
+        rest -= total * denom;
+        let cap = crate::registry::max_stack(coin_item) as u64;
+        while total > 0 && cap > 0 {
+            let count = total.min(cap);
+            total -= count;
+            try_drop_single_item(app, coin_item, count as u32, 0, x, y);
         }
-        rest -= count * denom;
-        try_drop_single_item(app, coin_item, count as u32, 0, x, y);
-    }
-    // The vanilla split drops the exact remainder (no denomination cap on the
-    // last tier beyond the stack limit; the ported coin totals stay under it).
-    if rest > 0 {
-        try_drop_single_item(app, 71, rest as u32, 0, x, y);
     }
     dropped += dropped_residual;
     app.coins = stack_after + kept_residual;
@@ -479,8 +477,12 @@ pub fn hardcore_death_penalty(app: &mut App) -> (bool, bool) {
 
 /// `Player.KillMeForGood` (`Player.cs:38789-38805`): the character file and
 /// its `.bak` delete (`Main.ActivePlayerFileData.ServerSideCharacter` is
-/// false in the port's single-player / host sessions), then the active
-/// player data resets. The port resolves the file the same way the vanilla
+/// false in the port's single-player / host sessions, so the C# `!ServerSideCharacter`
+/// gate always opens — `player_file::kill_player_files` documents it), then the
+/// active player data resets. The C# deletes only `Main.playerPathName` and
+/// `+".bak"` (`:38795-38802`) — NOT the map sidecar folder — so the port uses
+/// the same two-file helper, not the `Main.ErasePlayer` list-delete superset.
+/// The port resolves the file the same way the vanilla
 /// does — `Main.ActivePlayerFileData.Path`, the parked `App::play_player`
 /// (a created character's suffixed `Zealot2.plr` included); a session
 /// stand-in with no parked file falls back to the unsuffixed name path
@@ -508,13 +510,10 @@ pub fn kill_me_for_good(app: &mut App) {
             .clone()
             .or_else(|| tr_core::save::player_path_for_name(&name));
         if let Some(path) = path {
-            // `FileUtilities.Exists` + `Delete` (`:38795-38802`) — the port's
-            // erase helper deletes the `.plr`, the `.bak` and the folder side
-            // (`Main.ErasePlayer`'s shape, a superset of the two files the C#
-            // removes here; the folder is the map sidecar dir).
-            if let Err(e) = crate::ui::save_list::erase_player(Some(&path)) {
-                log::warn!("hardcore permadeath: character erase failed: {e}");
-            }
+            // `FileUtilities.Exists` + `Delete` (`:38795-38802`): ONLY the
+            // `.plr` then `<path>.bak` — `player_file::kill_player_files` is
+            // the C#-exact pair (`Main.cs:2857`'s `playerPathName`).
+            crate::player_file::kill_player_files(&path);
         }
     }
     // `:38803` — `Main.ActivePlayerFileData = new PlayerFileData()`: the
@@ -719,7 +718,12 @@ fn death_pipeline(
     // the aiStyle-17 arm (`projectile_ai_tombstone::tombstone_step`) — there
     // is no separate non-tile grave object.
     let get_good = app.world.seeds.contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
-    let hit_direction = 1i32; // the port's death path carries no hitDirection; the C# default arm
+    // `Player.KillMe`'s `hitDirection` (`Player.cs:38807`, -> `DropTombstone`
+    // `:39127`): the sign latched by the killing blow in `hurt_inner`
+    // (`Player.cs:38519`'s pattern: the player centre vs the impact X); 0 for
+    // a self/fall death (the C# passes 0 there, e.g. `:25370`). The old hard
+    // `+1` mirrored every gravestone right.
+    let hit_direction = app.player.as_ref().map_or(0, |p| p.death_hit_dir);
     let (vx, vy, damage, kb) = {
         let rng = app.rngs.stream(RngKey::UpdatePlayers);
         let launch_x = rng.next_range(10, 30) as f32 * 0.1 * hit_direction as f32;
@@ -754,30 +758,17 @@ fn death_pipeline(
 /// `Player.DropTombstone`'s date line (`Player.cs:39128-39133`):
 /// `DateTime.Now.ToString("MMMM d, yyy")` under the English culture (the
 /// port's `GameCulture` is English; the `"D"` long-date arm is the non-English
-/// fallback). The civil-from-days conversion is the `world_select` precedent
-/// (no date library); the clock is the host's UTC now.
+/// fallback). `DateTime.Now` is LOCAL — the season module's `GetLocalTime`
+/// seam (`season::now_year_month_day`) is the same clock; its non-Windows
+/// target is the documented UTC stand-in (ANALYSIS "World metadata stand-ins"),
+/// which can be one calendar day off near local midnight.
 fn tombstone_date() -> String {
     const MONTHS: [&str; 12] = [
         "January", "February", "March", "April", "May", "June",
         "July", "August", "September", "October", "November", "December",
     ];
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let days = (secs / 86_400) as i64;
-    // Hinnant's civil_from_days (the `world_select::civil_from_days` twin).
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = y + (m <= 2) as i64;
-    format!("{} {}, {}", MONTHS[(m - 1) as usize], d, year)
+    let (year, month, day) = tr_core::season::now_year_month_day();
+    format!("{} {}, {}", MONTHS[(month - 1) as usize], day, year)
 }
 
 #[cfg(test)]

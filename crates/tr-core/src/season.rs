@@ -115,32 +115,41 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
 /// it. Returns `(month, day)`; an unreadable clock falls back to the Unix
 /// epoch (1970-01-01, no season).
 pub fn now_month_day() -> (u32, u32) {
+    let (_, month, day) = now_year_month_day();
+    (month, day)
+}
+
+/// The runtime wall-clock **date** with its year — the same LOCAL `DateTime.Now`
+/// seam as [`now_month_day`], for the callers that need the full civil date
+/// (the hardcore tombstone engraves `"MMMM d, yyy"`, `Player.DropTombstone`
+/// `Player.cs:39128-39132`). Windows asks `GetLocalTime`; other targets fall
+/// back to UTC per [`now_month_day`]. Returns `(year, month, day)`.
+pub fn now_year_month_day() -> (i64, u32, u32) {
     #[cfg(windows)]
     {
-        if let Some(month_day) = local_month_day() {
-            return month_day;
+        if let Some(year_month_day) = local_year_month_day() {
+            return year_month_day;
         }
     }
-    utc_month_day()
+    utc_year_month_day()
 }
 
 /// The UTC calendar date from `SystemTime` (Hinnant `civil_from_days`): the
-/// portable fallback for [`now_month_day`] and the conversion the tests pin.
-fn utc_month_day() -> (u32, u32) {
+/// portable fallback for [`now_year_month_day`] and the conversion the tests pin.
+fn utc_year_month_day() -> (i64, u32, u32) {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
-    let (_, month, day) = civil_from_days(secs / 86_400);
-    (month, day)
+    civil_from_days(secs / 86_400)
 }
 
 /// The LOCAL calendar date via Win32 `GetLocalTime` — the `DateTime.Now` the C#
-/// season checks read (`Main.cs:13120`, `:13143`). `None` only if the OS left
-/// the month zeroed, which the call's contract rules out (it has no failure
-/// path); the caller then falls back to UTC.
+/// season and tombstone reads use (`Main.cs:13120`, `:13143`; `Player.cs:39128`).
+/// `None` only if the OS left the month zeroed, which the call's contract rules
+/// out (it has no failure path); the caller then falls back to UTC.
 #[cfg(windows)]
-fn local_month_day() -> Option<(u32, u32)> {
+fn local_year_month_day() -> Option<(i64, u32, u32)> {
     /// `SYSTEMTIME` (`minwinbase.h`): eight consecutive `WORD`s — year, month,
     /// day-of-week, day, hour, minute, second, millisecond.
     type SystemTime = [u16; 8];
@@ -159,7 +168,7 @@ fn local_month_day() -> Option<(u32, u32)> {
     if st[1] == 0 {
         return None;
     }
-    Some((u32::from(st[1]), u32::from(st[3])))
+    Some((i64::from(st[0]), u32::from(st[1]), u32::from(st[3])))
 }
 
 #[cfg(test)]

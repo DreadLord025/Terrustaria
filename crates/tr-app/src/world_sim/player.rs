@@ -1046,8 +1046,8 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 // `Player.UpdateDead`'s tail (`Player.cs:17079`): the dead
                 // tick still ramps the sun-scorch counter down (−2/tick,
                 // `UpdateSunScorchValues` `:28583-28587` — the dead branch
-                // clears the burn flag first). W4-f30.
-                crate::sun_scorch::update_sun_scorch_values(p);
+                // clears the burn flag first). W4-f30. The tick already ran
+                // inside `update_dead_seeded`; do not run it twice.
                 p.reset_projectile_caches();
                 p.update_projectile_caches(&app.projectiles);
             });

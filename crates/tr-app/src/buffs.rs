@@ -56,6 +56,16 @@ pub fn is_no_time_display(buff_type: i32) -> bool {
     in_set(&BUFF_NO_TIME_DISPLAY, buff_type)
 }
 
+/// `Main.persistentBuff[b]` (`Main.cs:9094-9101`): the eight rows vanilla
+/// marks persistent (71 and 73..79). The dead tick keeps only these buffs;
+/// every other slot is wiped (`Player.cs:16993-17001`).
+const PERSISTENT_BUFF_IDS: [i32; 8] = [71, 73, 74, 75, 76, 77, 78, 79];
+
+/// `Main.persistentBuff[b]` — see [`PERSISTENT_BUFF_IDS`].
+pub fn is_persistent_buff(buff_type: i32) -> bool {
+    in_set(&PERSISTENT_BUFF_IDS, buff_type)
+}
+
 /// `BuffID.Sets.NurseCannotRemoveDebuff` (`BuffID.cs:52`): the debuffs the
 /// Nurse refuses to remove — they neither clear at the heal nor count in
 /// `GetNurseHealCost`'s price (`Main.cs:40061-40064`/`:40147`).

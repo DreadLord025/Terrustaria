@@ -306,10 +306,18 @@ fn place_curved_line(
             for i in (p.1 - 10)..p.1 {
                 if let Some(t) = world.tile(p.0, i) {
                     if t.active() && t.kind != TILE_SAND {
+                        // `GenBase._tiles[..].ClearEverything()` (`DunesBiome.cs:130`,
+                        // `Tile.cs:110-121`): type, wall, liquid, every header bit,
+                        // both frames and `bTileHeader3` (the wall autotile cell).
                         if let Some(t) = world.tile_mut(p.0, i) {
                             t.kind = 0;
                             t.flags = 0;
+                            t.meta = 0;
+                            t.liquid = 0;
+                            t.frame_x = 0;
+                            t.frame_y = 0;
                             t.wall = 0;
+                            t.wall_frame = 0;
                         }
                     }
                 }
