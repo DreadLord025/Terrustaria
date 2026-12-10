@@ -23761,6 +23761,7 @@ impl Player {
                 body_h,
                 &mut self.step_speed,
                 &mut self.gfx_off_y,
+                self.water_walk,
             );
         }
         // W4-f3 — `Player.cs:28066`/`:23537`: the carpet glide (`carpetFrame
@@ -23783,7 +23784,7 @@ impl Player {
                 body_h,
                 &mut self.step_speed,
                 &mut self.gfx_off_y,
-                false,
+                self.control_up,
             );
         }
         // `Player.TileCollision` (`Player.cs:23596-23603`): the collision body
@@ -23908,6 +23909,7 @@ impl Player {
                             body_h,
                             &mut self.step_speed,
                             &mut self.gfx_off_y,
+                            self.water_walk,
                         );
                     }
                     if mount_flag
@@ -23923,7 +23925,7 @@ impl Player {
                             body_h,
                             &mut self.step_speed,
                             &mut self.gfx_off_y,
-                            false,
+                            self.control_up,
                         );
                     }
                     // `:23541-23545`.

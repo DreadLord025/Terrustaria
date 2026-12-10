@@ -1429,7 +1429,7 @@ pub(crate) fn step_down(world: &World, npc: &mut Npc) {
     let (w, h) = npc.size();
     let mut pos = [npc.x, npc.y];
     let mut vel = [npc.vx, npc.vy];
-    crate::collision::step_down(world, &mut pos, &mut vel, w, h, &mut npc.step_speed, &mut npc.gfx_off_y);
+    crate::collision::step_down(world, &mut pos, &mut vel, w, h, &mut npc.step_speed, &mut npc.gfx_off_y, false);
     npc.x = pos[0];
     npc.y = pos[1];
     npc.vx = vel[0];
