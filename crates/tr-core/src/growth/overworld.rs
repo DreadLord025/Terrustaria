@@ -310,7 +310,7 @@ pub(super) fn write_plant(world: &mut World, i: i32, j: i32, kind: u16, frame_x:
 /// `WorldGen.IsFitToPlaceFlowerIn` (`WorldGen.cs:58231-58251`): the soil
 /// below must be active, flat and of the flower's own family (the planter
 /// boxes count for the plain flower 3); the ash soil 633 accepts only 637.
-pub(super) fn is_fit_to_place_flower_in(world: &World, x: i32, y: i32, num: u16) -> bool {
+pub fn is_fit_to_place_flower_in(world: &World, x: i32, y: i32, num: u16) -> bool {
     if y < 1 || y > world.height as i32 - 1 {
         return false;
     }

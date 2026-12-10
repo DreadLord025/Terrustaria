@@ -297,6 +297,17 @@ fn unlock_temple_door(app: &mut App, tx: i32, ty: i32) {
 // (the core `edit::unlock_door` + tail) is the single implementation.
 
 pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
+    // `Player.cs:32120-32123`: `if (WiresUI.Open ||
+    // ownedProjectileCounts[651] > 0) return;` — no tile interaction while
+    // the wire radial is open or a Wire Kite is out.
+    if app.wires_radial.active
+        || app
+            .player
+            .as_ref()
+            .is_some_and(|p| p.owned_projectile_counts[651] > 0)
+    {
+        return false;
+    }
     // `Player.TileInteractionsUse`'s Eternia Crystal Stand arm
     // (`Player.cs:32401-32422`): a click on tile 466 always consumes the
     // press (`flag2 = true`); while the Old One's Army runs it asks to skip
