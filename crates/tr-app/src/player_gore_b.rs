@@ -3,15 +3,14 @@
 //! (`Player.cs:21034-24294`). W4-g17 wiring wave: the dash==1 tail is
 //! LIVE — the `player.rs` dash start queues `pending_dash_gores` and
 //! `world_sim::player`'s drain runs [`dash_launch_gores`] on the
-//! `UpdatePlayers` stream. The hair-dye arms are NOT live: the tick-tail
-//! drain runs `player_dust2::hair_dye_puff`, which consumes every draw of
-//! `UpdateHairDyeDust` (`:24268-24294`, the two `NewGore` kicks included)
-//! but spawns no gore — the live call site hands it no `GorePool`. The twin
-//! bodies here ([`hair_dye_dust_arm`] + [`hair_dye_gore_arm`]) are test-only
-//! and must not run beside `hair_dye_puff` (the stream would double-draw);
-//! wiring the spawn means passing `app.gore` at
-//! `world_sim/player.rs`'s hair-dye drain AND deleting `hair_dye_puff`'s
-//! draw-only gore block. The sandstorm hold
+//! `UpdatePlayers` stream. The hair-dye GORE arm is LIVE too:
+//! `UpdateHairDyeDust`'s `:24283-24293` half runs through
+//! [`hair_dye_gore_arm`] from the same tick-tail drain that calls
+//! `player_dust2::hair_dye_puff` (which owns only the `:24272-24282` dust
+//! half) — gate, argument draws, `NewGore` kicks and post rolls fire exactly
+//! once, in C# order, on the shared stream. [`hair_dye_dust_arm`] is the
+//! unwired twin of that dust half (test-only; never run it beside
+//! `hair_dye_puff` — the `Next(45)` gate would draw twice). The sandstorm hold
 //! ([`sandstorm_jump_gore`]) is the UNWIRED twin of f42's live drain
 //! (`origin/task/W4-f42-sandstorm-2` `4bf7b2e88`: `pending_sandstorm_jump`
 //! + the `world_sim/player.rs` drain) — keep-one at merge, f42's survives
@@ -64,12 +63,13 @@
 //! * Hair dye: the `netMode != 2 && !gamePaused && !dead && !ghost &&
 //!   !stoned && !frozen && hairDye == TeamDyeShaderIndex` gate
 //!   (`:24270`) is the caller's — the team-dye shader id resolves
-//!   from item 1984 (`ID/ContentSamples.cs:19`). The pair here is the
-//!   unwired twin of the live `player_dust2::hair_dye_puff`; run it
-//!   only if that module's draw-only gore block is deleted first.
+//!   from item 1984 (`ID/ContentSamples.cs:19`). The GORE arm here is the
+//!   live body (`world_sim` runs it after the puff's dust half); the DUST
+//!   arm is the unwired twin of `player_dust2::hair_dye_puff` — never run it
+//!   beside the puff (the `Next(45)` gate would draw twice).
 //!
 //! See docs/ANALYSIS.md "The player gore sites (W4-g17, wave B)".
-#![allow(dead_code)] // the dash arm is live; sandstorm (f42 keep-one) + hair-dye are unwired twins
+#![allow(dead_code)] // dash tail + hair-dye gore arm are live; sandstorm (f42 keep-one) + the hair-dye dust arm are unwired twins
 
 use glam::Vec2;
 use tr_core::gore::GorePool;
@@ -205,8 +205,9 @@ pub struct HairDyeGoreState {
 
 /// `Player.UpdateHairDyeDust`'s DUST arm (`Player.cs:24272-24282`):
 /// the `Next(45)` gate ALWAYS draws; when it hits, one type
-/// `Next(139,143)` dust + the six post rolls. Runs FIRST so the gore
-/// arm's gate draw lands after it in C# order.
+/// `Next(139,143)` dust + the six post rolls. Test-only twin of the live
+/// `player_dust2::hair_dye_puff` dust half; it must run FIRST in C# order
+/// (the gore arm's `Next(225)` gate follows it).
 pub fn hair_dye_dust_arm(
     state: &HairDyeGoreState,
     dust: &mut DustPool,
@@ -237,10 +238,9 @@ pub fn hair_dye_dust_arm(
 /// `Player.UpdateHairDyeDust`'s GORE arm (`Player.cs:24283-24293`,
 /// site 4): the `Next(225)` gate ALWAYS draws; when it hits, type
 /// `Next(276,283)` at `(x + Next(width), y + Next(8))`, the player
-/// velocity, then the six post rolls. Unwired (test-only): the live
-/// stream belongs to `player_dust2::hair_dye_puff`, whose draw-only gore
-/// block must be deleted before this arm is hooked up, or the gate +
-/// argument draws fire twice.
+/// velocity, then the six post rolls. LIVE: `world_sim::player`'s hair-dye
+/// drain calls this right after `player_dust2::hair_dye_puff` (the dust
+/// half) on the same `UpdatePlayers` stream, so the gate + spawn fire once.
 pub fn hair_dye_gore_arm(
     state: &HairDyeGoreState,
     gore: &mut GorePool,

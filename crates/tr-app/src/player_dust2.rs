@@ -24,7 +24,10 @@
 //! `gravDir` is the vanilla `1f` (the port has no gravity flip, the
 //! `sticky_movement` convention), so the `gravDir == -1` height/offset folds
 //! collapse to their `+1` arms. `shader`/`customData` are dropped fields (the
-//! pool contract, `particles.rs`). Gore siblings stay W4-d55's lane.
+//! pool contract, `particles.rs`). Gore siblings stay W4-d55's lane — the
+//! hair-dye gore half is `player_gore_b::hair_dye_gore_arm`, which the
+//! `world_sim` hair-dye drain runs right after this module's dust half on the
+//! same `UpdatePlayers` stream.
 //!
 //! WRITTEN NOT RUN (code-only mode): the witnesses below are compiled by the
 //! merge-verify wave, not executed here.
@@ -531,13 +534,12 @@ pub(crate) fn mow_lawn_puff(
 
 /// The hair-dye puff snapshot: the box/velocity at the C# read moment. The
 /// host gates the team-dye state (hairDye == TeamDyeShaderIndex, alive, not
-/// stoned/frozen/ghost); the drain rolls the Next(45) gate + the type roll +
-/// the velocity jitter chain. The gore sibling (`:24285`) is W4-d55's — every
-/// draw it would make (gate, type/position arguments, the two `NewGore` kicks,
-/// the five post rolls) is consumed here so the stream is C#-exact; the spawn
-/// itself is `player_gore_b::hair_dye_gore_arm`'s, which no caller runs (a
-/// `GorePool` is not a parameter of this drain — wiring it is a `world_sim`
-/// change outside this module).
+/// stoned/frozen/ghost); the drain rolls the `Next(45)` dust gate + the type
+/// roll + the velocity jitter chain. The gore sibling (`:24283-24293`) is
+/// drained by the SAME caller right after this half, through
+/// `player_gore_b::hair_dye_gore_arm` (the complete C# body: the `Next(225)`
+/// gate, the type/position argument draws, `Gore.NewGore`'s two velocity kicks
+/// and the five post rolls), so the order stays C#-exact.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct HairDyeDust {
     pub x: f32,
@@ -547,12 +549,12 @@ pub(crate) struct HairDyeDust {
     pub vy: f32,
 }
 
-/// `:24272-24293` — the Next(45) gate, then one type Next(139,143) puff (the
-/// argument draw BEFORE the internals), box width×8, scale 1.2; then the
-/// velocity jitter chain (×(1+Next(-50,51)*0.01) per axis, +Next(-50,51)*0.01
-/// per axis, Y−1, scale×(0.7+Next(-30,31)*0.01), +velocity*0.2). The gore
-/// sibling's Next(225) gate + all ten of its draws ride after (d55's body
-/// spawns it; this drain only advances the stream).
+/// `:24272-24282` — the dust half only: the `Next(45)` gate, then one type
+/// `Next(139,143)` puff (the argument draw BEFORE the internals), box width×8,
+/// scale 1.2; then the velocity jitter chain (×(1+Next(-50,51)*0.01) per axis,
+/// +Next(-50,51)*0.01 per axis, Y−1, scale×(0.7+Next(-30,31)*0.01),
+/// +velocity*0.2). The `Next(225)` gore gate and its whole body are
+/// `player_gore_b::hair_dye_gore_arm`'s, run by the caller next.
 pub(crate) fn hair_dye_puff(
     rng: &mut UnifiedRandom,
     dust: &mut DustPool,
@@ -574,29 +576,6 @@ pub(crate) fn hair_dye_puff(
         d.velocity.y -= 1.0;
         d.scale *= 0.7 + rng.next_range(-30, 31) as f32 * 0.01;
         d.velocity += Vec2::new(b.vx, b.vy) * 0.2;
-    }
-    // `:24283-24293` — the gore sibling: the Next(225) gate always rolls; when
-    // it fires, the argument draws (Next(276,283) type, Next(width) X,
-    // Next(8) Y), then `Gore.NewGore`'s two velocity kicks (`Gore.cs:1327-1328`
-    // — 276-282 are in `ChildSafety`'s safe set, so no re-type draw), then the
-    // five post-write rolls. The C# order: type, position-X, position-Y,
-    // kicks, jitter. The spawn body is `player_gore_b::hair_dye_gore_arm`'s;
-    // this drain keeps the stream (never run both draws). One edge the
-    // pool-less drain cannot model: a FULL pool makes `NewGore` return at
-    // `Gore.cs:1317-1320` before the kicks, so C# would skip those two there.
-    if rng.next_max(225) == 0 {
-        let _ = rng.next_range(276, 283); // gore type argument
-        let _ = rng.next_max(b.width as i32); // position X argument
-        let _ = rng.next_max(8); // position Y argument
-        let _ = rng.next_range(10, 31); // NewGore velocity.Y kick (`Gore.cs:1327`)
-        let _ = rng.next_range(-20, 21); // NewGore velocity.X kick (`Gore.cs:1328`)
-        // The gore post-write draws (`:24286-24292`): ×(1+Next(-50,51)*0.01)
-        // per axis, scale×(1+Next(-20,21)*0.01), +Next(-50,51)*0.01 per axis.
-        let _ = rng.next_range(-50, 51);
-        let _ = rng.next_range(-50, 51);
-        let _ = rng.next_range(-20, 21);
-        let _ = rng.next_range(-50, 51);
-        let _ = rng.next_range(-50, 51);
     }
 }
 
