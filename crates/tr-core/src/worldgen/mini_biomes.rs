@@ -676,12 +676,13 @@ pub(crate) fn pass_cave_houses(
     placed
 }
 
-/// `CampsiteBiome.Place` (`CampsiteBiome.cs:9-69`): the desert campsite — the
+/// `CampsiteBiome.Place` (`CampsiteBiome.cs:9-116`): the desert campsite — the
 /// `Circle(10)` total/solid gate, `Next(6,10)` radius + `Next(1,5)` blotch
 /// scale, the 9-tile container/dungeon veto, the biome-dependent wall `type`,
 /// the `Slime`+`Blotches` body (sand 53 → sandstone 397, walls), the downward
-/// find and the tent/plant/chest frame tail. The pass-level origin loop is the
-/// A6 candidate model; the body below is the A4-14 port.
+/// find and the tent/plant/campfire tail (the 3×2 `Place3x2` fire with the
+/// `rainbowStuff` style-5 sheet and the `frameY +36` variant). The pass-level
+/// origin loop is the A6 candidate model; the body below is the A4-14 port.
 pub(crate) fn pass_campsites(world: &mut World, rng: &mut super::Rng) -> u32 {
     let count = 4 + rng.range(0, 4) as i32;
     let mut placed = 0u32;
@@ -831,7 +832,39 @@ fn place_campsite(world: &mut World, ox: i32, oy: i32, rng: &mut super::Rng) -> 
         put(world, ox + num8, num4, 186);
     }
     if rng.next() % 10 != 0 {
-        put(world, ox, num4, 215);
+        // `:94-103`: `PlaceTile(origin.X, num4, 215, ...)` → `Place3x2`, with
+        // `SecretSeed.rainbowStuff` selecting the style-5 sheet.
+        let style = if world
+            .micro_seeds
+            .contains(crate::seeds::MicroSeedFlags::RAINBOW_STUFF)
+        {
+            5
+        } else {
+            0
+        };
+        // `Main.tileFrameImportant[215] = true` (`Main.cs:7409`) — like the
+        // other worldgen sites (cactus, temple), the save-backed mirror must
+        // carry the bit or the load-time framer autotiles the fire and drops
+        // the stored frames.
+        if world.frame_important.len() <= 215 {
+            world
+                .frame_important
+                .resize(crate::tiledata::TILE_COUNT, false);
+        }
+        world.frame_important[215] = true;
+        super::place_helpers::place_3x2(world, ox, num4, 215, style);
+        // `:104-112`: once the fire placed, shift the whole 3×2 footprint to
+        // the `frameY +36` variant (`frameY` 36/54 instead of 0/18).
+        if world
+            .tile(ox, num4)
+            .is_some_and(|t| t.active() && t.kind == 215)
+        {
+            for (dx, dy) in [(0, 0), (-1, 0), (1, 0), (0, -1), (-1, -1), (1, -1)] {
+                if let Some(t) = world.tile_mut(ox + dx, num4 + dy) {
+                    t.frame_y += 36;
+                }
+            }
+        }
     }
     true
 }
