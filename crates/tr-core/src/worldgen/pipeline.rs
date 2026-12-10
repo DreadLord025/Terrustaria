@@ -2244,8 +2244,9 @@ fn step_seed_finish(
     }
 }
 
-/// The vanilla Grass slot (`WorldGen.cs:12423`): the M5-SEED-2
-/// `DoDigExtraHoles` body the C# runs there (`:12427-12430`).
+/// The vanilla Grass slot (`WorldGen.cs:12423`): `DoDigExtraHoles` (`:12427`),
+/// `DoRoundLandMasses` (`:12431`) and the unconditional `0.002·W·H` scatter
+/// (`:12435-12461`) — `micro_grass`'s port.
 fn step_micro_grass(
     world: &mut World,
     gv: &mut GenVars,
