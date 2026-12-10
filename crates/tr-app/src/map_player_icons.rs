@@ -710,15 +710,19 @@ mod tests {
     }
 
     /// `Utils.cs:947-950` + XNA `Rectangle.Contains`: the truncations and
-    /// the half-open edge.
+    /// the half-open edge. `(int)(center - size/2)` truncates toward zero:
+    /// 10.9 - 2.95 = 7.95 -> 7, 20.9 - 3.95 = 16.95 -> 16. XNA keeps the
+    /// rect half-open: [x, x+w) x [y, y+h); the point cast also truncates.
     #[test]
     fn w4_e17_centered_rect_truncates_and_contains_is_half_open() {
         let r = centered_rect([10.9, 20.9], [5.9, 7.9]);
-        assert_eq!(r, [8.0, 17.0, 5.0, 7.0]);
+        assert_eq!(r, [7.0, 16.0, 5.0, 7.0]);
         assert!(rect_contains_point(r, [8.0, 17.0]));
-        assert!(rect_contains_point(r, [12.9, 23.9]));
-        assert!(!rect_contains_point(r, [13.0, 23.0]), "x+w is outside");
-        assert!(!rect_contains_point(r, [7.9, 17.0]));
+        // 7.9 truncates to 7 — still inside on the low edge.
+        assert!(rect_contains_point(r, [7.9, 22.9]));
+        assert!(!rect_contains_point(r, [12.0, 17.0]), "x+w is outside");
+        assert!(!rect_contains_point(r, [11.0, 23.0]), "y+h is outside");
+        assert!(!rect_contains_point(r, [6.9, 17.0]));
     }
 
     /// W4-f29 fix F5 — `Main.cs:56455-56462` (`DrawPlayerDeathMarker`, read

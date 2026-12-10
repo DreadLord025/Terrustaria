@@ -932,15 +932,19 @@ mod tests {
 
     #[test]
     fn the_35_gravity_wet_arm_replay() {
-        // Gravity 35, wet probe true, alpha 0: num73 = (scale-0.01)*0.3+0.4 cap 1.
-        let mut d = dust(35, 1.0, Vec2::ZERO);
+        // Gravity 35, wet probe true, alpha 0: the type chain already ran
+        // `alpha++` / `scale -= 0.01` (`Dust.cs:1973-1974`), so the record
+        // holds the POST-wet scale and the light's `num73 =
+        // scale*0.3 + 0.4` (`:1994`) reads it verbatim.
+        let mut d = dust(35, 0.99, Vec2::ZERO);
         d.no_gravity = false;
-        let n = (1.0f32 - 0.01) * 0.3 + 0.4;
+        let n = 0.99f32 * 0.3 + 0.4;
         assert_eq!(light(&d).unwrap().2, [n, n * 0.5, n * 0.3]);
-        // alpha > 255: the draw-independent kill zeroes the scale -> num73 =
-        // (0-0.01)*0.3+0.4 = 0.397.
+        // alpha > 255: the kill zeroes the scale in d50's physics column, so
+        // the record is 0 -> num73 = 0*0.3 + 0.4 = 0.4.
         d.alpha = 256;
-        let n = (0.0f32 - 0.01) * 0.3 + 0.4;
+        d.scale = 0.0;
+        let n = 0.0f32 * 0.3 + 0.4;
         assert_eq!(light(&d).unwrap().2, [n, n * 0.5, n * 0.3]);
         // Dry probe: `:1955-1957` sets scale = 0 (the `-0.01` shrink only runs
         // in the WET else-arm at `:1974`) -> num73 = 0*0.3+0.4 = 0.4.

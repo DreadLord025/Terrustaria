@@ -1225,13 +1225,15 @@ mod tests {
     /// (`TILE_SHEET_GLOW`, the array sentinel the draw pass maps back to
     /// `TextureAssets.Tile`), framed rect on the post-first-switch metrics
     /// (18 wide on later columns, 20 tall), colour stays the init
-    /// `Color.Transparent` (`:4538`).
+    /// `Color.Transparent` (`:4538`). XNA/FNA define `Color.Transparent` as
+    /// `new Color(0)` — all four bytes 0 (see the FNA/MonoGame Color ctor;
+    /// the RGB bytes are not white).
     #[test]
     fn test_TD2_glow_711_first_switch_record() {
         let (d, g) = dd(711, 0, 0, 0, 0);
         assert_eq!(d.width, 16);
         let g = g.unwrap();
-        assert_eq!((g.mask, g.color), (TILE_SHEET_GLOW, [255, 255, 255, 0]));
+        assert_eq!((g.mask, g.color), (TILE_SHEET_GLOW, [0, 0, 0, 0]));
         assert_eq!(g.src, [0, 0, 16, 20]);
         let (_, g) = dd(711, 0, 0, 18, 36);
         let g = g.unwrap();
@@ -1242,12 +1244,13 @@ mod tests {
     fn test_DW_d62_rainbow_boulder_first_switch_glow() {
         // case 711 (TileDrawing.cs:4931-4939): the glow texture is the
         // boulder's own sheet (TILE_SHEET_GLOW), the rect is the framed
-        // spelling, glowColor stays Color.Transparent (255,255,255,0).
+        // spelling, glowColor stays Color.Transparent = (0,0,0,0)
+        // (`:4538` — XNA/FNA `new Color(0)`, all bytes zero).
         let (d, g) = dd(711, 0, 0, 0, 0);
         let g = g.unwrap();
         assert_eq!(g.mask, TILE_SHEET_GLOW);
         assert_eq!(g.src, [0, 0, 16, 20]); // fx 0 keeps width 16
-        assert_eq!(g.color, [255, 255, 255, 0]);
+        assert_eq!(g.color, [0, 0, 0, 0]);
         assert_eq!((d.width, d.height), (16, 20));
         // Later frame columns: width 18 rides the glow rect too (:4938
         // reads the post-`tileWidth = 18` local).
@@ -1292,14 +1295,19 @@ mod tests {
     /// W4-g34 deviation-fix witness (WRITTEN NOT RUN — code-only mode):
     /// `solid_tile` is the FULL `WorldGen.SolidTile` (`WorldGen.cs:70111-
     /// 70132`) — the case-4 probe now feeds from it (`render/tiles.rs`), so
-    /// the half-brick / slope / inactive / null clauses all veto. Kind 1
+    /// the half-brick / slope / inactive clauses all veto. Kind 1
     /// (StoneBlock) is solid and not solid-top.
     #[test]
     fn solid_tile_is_the_full_worldgen_predicate() {
         use tr_core::tile::FLAG_INACTIVE;
         let mut w = World::new("t".into(), 64, 64);
-        // A null tile (outside the array) is true (:70115-70118).
-        assert!(solid_tile(&w, -1, -1));
+        // Out-of-array is the C# `catch` path, NOT the null-tile path:
+        // `Main.tile[i, j]` throws for an out-of-range index and the catch
+        // returns false (`WorldGen.cs:70128-70131`). Only an in-bounds NULL
+        // tile returns true (:70115-70118); the port's dense `World::tiles`
+        // grid has no null elements, so `World::tile` `None` (out of range)
+        // is the false case.
+        assert!(!solid_tile(&w, -1, -1));
         // An inactive (air) cell is false.
         assert!(!solid_tile(&w, 10, 10));
         // A plain solid block is true.

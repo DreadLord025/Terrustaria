@@ -254,7 +254,7 @@ pub fn map_full_quad(pos: [f32; 2], scale: f32, screen: Vec2, world: &World) -> 
 /// `transformMatrix = Matrix.Identity` for `mapStyle != 1` (`:55318-55321`).
 pub fn map_overlay_quad(center_tile: [f32; 2], scale: f32, screen: Vec2, world: &World) -> MapQuad {
     // `:55571-55576`: `num = -(viewCentre.x * scale) + screenWidth/2` (+ the
-    // `num6 * num5` 10-tile inset at `:55577-55578`) — `map_origin`'s shape.
+    // `num6 * num5` 10-tile inset at `:55577-55578`) - `map_origin`'s shape.
     let origin = map_origin(center_tile, scale, screen);
     let x0 = 10.0;
     let y0 = 10.0;
@@ -268,6 +268,33 @@ pub fn map_overlay_quad(center_tile: [f32; 2], scale: f32, screen: Vec2, world: 
             x1 / world.width as f32,
             y1 / world.height as f32,
         ],
+    }
+}
+
+/// The style-2 overlay quad in the port's **scaled logical** batch: the C#
+/// quad is physical (`Matrix.Identity`, `Main.cs:55318-55321`), so the
+/// logical one is the finished physical quad divided by `Main.UIScale`
+/// (the renderer multiplies the whole map batch by it). Dividing the INPUTS
+/// instead (`screen / S` fed into [`map_origin`]) re-truncates the C#
+/// integer `screenWidth / 2` (`:55575-55576`) and drifts the origin by up
+/// to `S / 2` px from the physical quad (W4-e18 P1 witness).
+pub fn map_overlay_quad_scaled(
+    center_tile: [f32; 2],
+    scale: f32,
+    screen: Vec2,
+    ui_scale: f32,
+    world: &World,
+) -> MapQuad {
+    let MapQuad { dest, uv } = map_overlay_quad(center_tile, scale, screen, world);
+    let inv = 1.0 / ui_scale.max(1e-6);
+    MapQuad {
+        dest: [
+            dest[0] * inv,
+            dest[1] * inv,
+            dest[2] * inv,
+            dest[3] * inv,
+        ],
+        uv,
     }
 }
 
@@ -1497,12 +1524,14 @@ impl WorldMap {
     ) -> ([f32; 2], f32, f32) {
         // The style-2 overlay is a physical (`Matrix.Identity` + `SetZoom_World`)
         // pass in C# (`Main.cs:55318-55321`, `:62228-62235`), but this branch
-        // now draws inside the scaled logical `map` batch. Dividing the stored
-        // physical px/tile scale by `Main.UIScale` makes the batch's `*S`
-        // reproduce the exact physical quad; the icons consume the same
-        // logical `scale` and keep their `num37` physical sizing.
-        let scale = self.overlay_scale / ui_scale.max(1e-6);
-        let q = map_overlay_quad(center_tile, scale, screen, world);
+        // now draws inside the scaled logical `map` batch. `screen` is the
+        // PHYSICAL screen: build the C# physical quad, then divide the
+        // finished quad by `Main.UIScale` so the batch's `*S` reproduces it
+        // exactly. (Dividing `screen` before `map_origin`'s integer
+        // `screenWidth / 2` truncation would drift the origin up to `S/2` px.)
+        let inv = 1.0 / ui_scale.max(1e-6);
+        let q = map_overlay_quad_scaled(center_tile, self.overlay_scale, screen, ui_scale, world);
+        let scale = self.overlay_scale * inv;
         // `:55568`: the `(byte)` cast truncates — the port's `as u32`
         // matches (post-clamp `0.01..1` keeps the product inside `2..255`).
         let b = (255.0 * self.overlay_alpha) as u32;
@@ -1516,10 +1545,14 @@ impl WorldMap {
         // `:55625`: `new Vector2(num - 10f * num5, num2 - 10f * num5)` with
         // `mapPosition = Vector2.Zero`. `num` carries the `+num6*num5`
         // 10-tile inset (`:55577`, inside `map_origin`), so the icon offset
-        // is the inset-free map origin: subtract the inset ONCE.
-        let origin = map_origin(center_tile, scale, screen);
+        // is the inset-free map origin: subtract the inset ONCE, in the same
+        // physical-then-divide space as the quad.
+        let origin = map_origin(center_tile, self.overlay_scale, screen);
         (
-            [origin[0] - 10.0 * scale, origin[1] - 10.0 * scale],
+            [
+                (origin[0] - 10.0 * self.overlay_scale) * inv,
+                (origin[1] - 10.0 * self.overlay_scale) * inv,
+            ],
             scale,
             a,
         )
@@ -2311,7 +2344,12 @@ mod tests {
     }
 
     /// S1-L-3 — `mapTime`/`mapTimeMax` (`Main.cs:801-803`, `:61818-61821`):
-    /// the export is gated on the countdown, which re-arms from the budget.
+    /// the LEGACY engine's export gate (`LegacyLighting.cs:349-373`). The
+    /// modern `LightingEngine.ProcessArea` never reads or re-arms it (its
+    /// `MinimapUpdate` state is the 4-state cadence below); `Main.mapTime`
+    /// is only ticked by `Main.Update` (`:61818-61821`) and re-armed by
+    /// `LegacyLighting.TryUpdatingMapWithLight` (`:373`), which the port
+    /// drives through [`WorldMap::legacy_light_export`]/[`WorldMap::tick_map_time`].
     #[test]
     fn s1_l_3_the_map_time_countdown_gates_the_export() {
         let world = ground_world();
@@ -2328,28 +2366,45 @@ mod tests {
             py + 30,
             &LightParams::default(),
         );
-        // The C# starts `mapTime == 0` (`Main.cs:803`), so the first frame
-        // exports and re-arms from the budget (`LegacyLighting.cs:349-373`).
-        // The `mapDelay` first-frames skip (`LightingEngine.cs:82-89`, W4-e18
-        // final sweep) is a separate gate — this witness pins `mapTime`, so
-        // the delay starts drained (its own witness below pins the skip).
+        // The modern engine exports on its `MinimapUpdate` state regardless
+        // of `mapTime`. `mapDelay` starts armed, so drain it first (`:82-89`,
+        // its own witness below pins the skip).
         m.map_time_max = 3;
         m.map_delay = 0;
         m.update(&world, Some(&p), &light, true, 0.016);
         assert!(m.tiles.iter().any(|t| t.light > 0), "the first frame exports");
         let _ = m.take_dirty();
-        // The next three frames only count down.
+        // The next three calls advance the 4-state cycle without exporting.
         for _ in 0..3 {
             m.update(&world, Some(&p), &light, true, 0.016);
         }
-        assert!(m.take_dirty().is_empty(), "nothing exports mid-countdown");
-        // The fourth frame hits zero, exports (no new pixels — the map is
-        // already fully revealed) and re-arms from the budget.
+        assert!(m.take_dirty().is_empty(), "nothing exports mid-cycle");
+        // The fifth call is the next `MinimapUpdate`: it exports again.
         m.update(&world, Some(&p), &light, true, 0.016);
+        assert!(m.take_dirty().is_empty(), "the map is already fully revealed");
+        assert_eq!(
+            m.map_time(),
+            0,
+            "the modern export does not touch the legacy mapTime counter"
+        );
+        // The legacy counter itself rides its own seam: the countdown floors
+        // at 0 and the engine re-arms it from `mapTimeMax` (`:373`).
+        {
+            let mut e = m.legacy_light_export(true);
+            *e.map_time = 2;
+        }
+        m.tick_map_time();
+        m.tick_map_time();
+        m.tick_map_time();
+        assert_eq!(m.map_time(), 0, "the countdown floors at 0");
+        {
+            let mut e = m.legacy_light_export(true);
+            *e.map_time = e.map_time_max;
+        }
         assert_eq!(
             m.map_time(),
             3,
-            "the export re-arms `mapTime` from `mapTimeMax` (`LegacyLighting.cs:373`)"
+            "the legacy export re-arms `mapTime` from `mapTimeMax` (`LegacyLighting.cs:373`)"
         );
     }
 
@@ -2621,8 +2676,8 @@ mod tests {
 
     /// W4-e18 witness (written, not run — code-only): the `Main.mapEnabled`
     /// gate (`LightingEngine.cs:248`) refuses the export even on the export
-    /// frame; the countdown still re-arms (`Main.cs:61818-61821` runs before
-    /// the engine's gate).
+    /// frame. The modern engine does NOT touch the legacy `mapTime` counter
+    /// (`LegacyLighting.cs:373` owns the re-arm); the counter stays 0.
     #[test]
     fn w4_e18_map_disabled_refuses_the_export() {
         let world = ground_world();
@@ -2644,8 +2699,12 @@ mod tests {
         m.update(&world, Some(&p), &light, false, 0.016);
         assert!(m.tiles.iter().all(|t| t.light == 0), "the gate refuses");
         assert!(m.take_dirty().is_empty());
-        assert_eq!(m.map_time(), 2, "the countdown re-arms regardless");
-        // Enabling on the next export frame reveals.
+        // The modern `ExportToMiniMap` path has no `mapTime` arm (the legacy
+        // counter is `LegacyLighting.cs:373`, not `LightingEngine.cs`).
+        assert_eq!(m.map_time(), 0, "the modern export leaves mapTime alone");
+        // The next `MinimapUpdate` slot (4 calls later) with the gate open
+        // reveals.
+        m.update(&world, Some(&p), &light, false, 0.016);
         m.update(&world, Some(&p), &light, false, 0.016);
         m.update(&world, Some(&p), &light, false, 0.016);
         m.update(&world, Some(&p), &light, true, 0.016);
@@ -2655,9 +2714,11 @@ mod tests {
     /// W4-e18 final sweep (written, not run - code-only): the modern
     /// engine's first-frames skip (`LightingEngine.cs:82-89`) — while
     /// `Main.mapDelay > 0` the `MinimapUpdate` state decrements it INSTEAD
-    /// of exporting; the static ctor arms 2 (`Main.cs:66504`) and the
-    /// world-load reset re-arms it (`WorldGen.cs:6947`). The port's
-    /// `WorldMap::update` gates on the same counter.
+    /// of exporting. `ProcessArea` runs once per state, so the decrement is
+    /// once per FOUR calls, not every frame; the static ctor arms 2
+    /// (`Main.cs:66504`) and the world-load reset re-arms it
+    /// (`WorldGen.cs:6947`). The port's `WorldMap::update` gates on the same
+    /// counter at the same cadence.
     #[test]
     fn w4_e18_the_map_delay_skips_the_first_two_exports() {
         let world = ground_world();
@@ -2675,23 +2736,32 @@ mod tests {
         );
         let mut m = WorldMap::new(&world);
         assert_eq!(m.map_delay(), 2, "the Main.cs:66504 ctor value");
-        // The first two updates only count the delay down — no export, no
-        // updateMap arming, the mapTime countdown untouched.
+        // The first `MinimapUpdate` (call 1) decrements to 1 and skips. The
+        // calls between it and the next `MinimapUpdate` leave the counter
+        // alone (`ProcessArea` switches on the state).
         m.update(&world, Some(&p), &light, true, 0.016);
         assert_eq!(m.map_delay(), 1);
         assert!(m.tiles.iter().all(|t| t.light == 0), "skip 1");
         assert!(m.update_map.is_none(), "no slot arming during the skip");
+        for _ in 0..3 {
+            m.update(&world, Some(&p), &light, true, 0.016);
+        }
+        assert_eq!(m.map_delay(), 1, "no decrement outside MinimapUpdate");
+        assert!(m.tiles.iter().all(|t| t.light == 0), "still skipped");
+        // The second `MinimapUpdate` (call 5) decrements to 0 and still skips.
         m.update(&world, Some(&p), &light, true, 0.016);
         assert_eq!(m.map_delay(), 0);
         assert!(m.tiles.iter().all(|t| t.light == 0), "skip 2");
-        // The third update exports.
+        for _ in 0..3 {
+            m.update(&world, Some(&p), &light, true, 0.016);
+        }
+        // The third `MinimapUpdate` (call 9) exports.
         m.update(&world, Some(&p), &light, true, 0.016);
         assert!(m.tiles[world.index(px, py)].light > 0, "the export runs");
         assert!(m.update_map.is_some(), "the slot arms");
         // The world-load re-arm (`WorldGen.cs:6947`) skips two again.
+        let mut m = WorldMap::new(&world);
         m.reset_map_delay();
-        m.map_time = 0;
-        m.update_map = None;
         m.update(&world, Some(&p), &light, true, 0.016);
         assert!(m.update_map.is_none(), "the re-armed delay skips");
         assert_eq!(m.map_delay(), 1);
@@ -2807,10 +2877,13 @@ mod tests {
         let x1 = (px + 40).min(world.width - 40).min(cx - zw / 2 + zw);
         let y1 = (py + 30).min(world.height - 40).min(cy - zh / 2 + zh);
         assert_eq!(rect, [x0, y0, x1 - x0, y1 - y0]);
-        // The consume nulls the slot; the next export re-arms.
+        // The consume nulls the slot; the next `MinimapUpdate` (4 calls:
+        // states 1, 2, 3, then the export state 0) re-arms.
         m.update_map = None;
         m.map_time = 0;
-        m.update(&world, Some(&p), &light, true, 0.016);
+        for _ in 0..4 {
+            m.update(&world, Some(&p), &light, true, 0.016);
+        }
         assert!(m.update_map.is_some(), "the next export re-arms");
     }
 
@@ -3078,8 +3151,10 @@ mod tests {
 
     /// Confirm P1 witness: the style-2 overlay is a physical `Matrix.Identity`
     /// pass in C# (`Main.cs:55318-55321`) but the port draws it in the scaled
-    /// logical `map` batch. `overlay_scale / S` at the logical screen must
-    /// reproduce the physical quad exactly (`*S`), or the overlay grows by S.
+    /// logical `map` batch. The logical quad must be the FINISHED physical
+    /// quad divided by `S`, so `*S` reproduces it exactly. Dividing the
+    /// inputs instead re-truncates `map_origin`'s integer `screenWidth / 2`
+    /// and drifts the origin by up to `S/2` px (the old bug this pins).
     #[test]
     fn w4_e18_the_scaled_style2_quad_reproduces_the_physical_quad() {
         let w = test_world();
@@ -3087,7 +3162,7 @@ mod tests {
         let screen = Vec2::new(1280.0, 720.0);
         let (scale, s) = (2.5f32, 1.2f32);
         let physical = map_overlay_quad(center, scale, screen, &w);
-        let logical = map_overlay_quad(center, scale / s, screen / s, &w);
+        let logical = map_overlay_quad_scaled(center, scale, screen, s, &w);
         for i in 0..4 {
             assert!(
                 (logical.dest[i] * s - physical.dest[i]).abs() < 1e-3,
@@ -3097,6 +3172,13 @@ mod tests {
             );
         }
         assert_eq!(logical.uv, physical.uv);
+        // The old input-dividing spelling is what must NOT be used: it is
+        // the same map_overlay_quad with a divided screen/scale.
+        let divided = map_overlay_quad(center, scale / s, screen / s, &w);
+        assert!(
+            (divided.dest[0] * s - physical.dest[0]).abs() > 1e-3,
+            "input division must drift on the integer screen half"
+        );
         // Logo scale: C# takes the PHYSICAL `mapOverlayScale` then `*S`. The
         // port's logical base must be `base(physical)`; using the divided
         // `num5=scale/S` would shrink the icons (~8% at 1.2, ~22% at 1.8).

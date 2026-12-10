@@ -3872,7 +3872,7 @@ impl App {
                             // in the prepare block above; the tile pass tints
                             // `(byte)(255*mapOverlayAlpha)` (`:55568`).
                             let (overlay_offset, num5, alpha) =
-                                m.draw_overlay(renderer, world, ui_screen, view_center, ui_scale);
+                                m.draw_overlay(renderer, world, screen, view_center, ui_scale);
                             // `Main.cs:55619-55624`: `num37` is computed from
                             // the PHYSICAL `mapOverlayScale` then `*= UIScale`.
                             // In this logical/scaled batch the `*S` is the

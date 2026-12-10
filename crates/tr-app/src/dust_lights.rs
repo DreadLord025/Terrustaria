@@ -767,27 +767,34 @@ mod tests {
     #[test]
     fn w4_d50_the_261_recovers_the_pre_drift_scale() {
         // `:684-704`: the light precedes the noGravity grow (+0.0025 when
-        // fadeIn == 0) and the −0.0025 shrink. POST-update records:
-        // (a) noGravity + fadeIn 0: net drift 0 — read the record directly.
-        let mut d = dust(261, 1.0, Vec2::ZERO);
+        // fadeIn == 0), the −0.0025 shrink and the `:2083-2128` tail.
+        // The pool record is POST-update; `dust_physics`'s
+        // `w4_d50_the_261_ancient_light_drift_and_damp` pins the post values
+        // from a pre-light 1.0, so feed those records (pre = post + undo):
+        // (a) noGravity + fadeIn 0: grow/shrink cancel, then the burn-out
+        // −0.01 → post 0.99, pre = post + 0.01.
+        let mut d = dust(261, 0.99, Vec2::ZERO);
         d.no_gravity = true;
         d.fade_in = 0.0;
-        let n = 1.0f32 * 0.3;
+        let n = (0.99f32 + 0.01) * 0.3;
         assert_eq!(
             dust_light(&d, &params()).unwrap().2,
             [0.4 * n, 0.6 * n, 0.7 * n]
         );
-        // (b) gravity: the record lost 0.0025 — recover 0.9975 + 0.0025 = 1.
-        let d = dust(261, 0.9975, Vec2::ZERO);
-        let n = (0.9975f32 + 0.0025) * 0.3;
+        // (b) gravity: no grow, the −0.0025 shrink, then the burn-out
+        // −0.01 → post 0.9875; pre = post + 0.0125.
+        let d = dust(261, 0.9875, Vec2::ZERO);
+        let n = (0.9875f32 + 0.0025 + 0.01) * 0.3;
         assert_eq!(
             dust_light(&d, &params()).unwrap().2,
             [0.4 * n, 0.6 * n, 0.7 * n]
         );
-        // (c) noGravity + live fadeIn: no grow, only the shrink — same undo.
-        let mut d = dust(261, 0.9975, Vec2::ZERO);
+        // (c) noGravity + live fadeIn: no grow, only the shrink, then the
+        // ramp's +0.03 → post 1.0275; pre = post + 0.03 − 0.0025.
+        let mut d = dust(261, 1.0275, Vec2::ZERO);
         d.no_gravity = true;
         d.fade_in = 5.0;
+        let n = (1.0275f32 - 0.03 + 0.0025) * 0.3;
         assert_eq!(
             dust_light(&d, &params()).unwrap().2,
             [0.4 * n, 0.6 * n, 0.7 * n]
