@@ -96,15 +96,28 @@ impl App {
         }
     }
 
-    /// `Main.cs:62466-62473` — the stack-split decay after the interface's
+    /// `Main.cs:62466-62477` — the stack-split decay after the interface's
     /// MouseUI pass: no mouse button held resets the split, then one tick
-    /// comes off.
+    /// comes off, and the split's reaching zero clears the carried
+    /// quick-craft flag.
     pub(crate) fn decay_stack_split(&mut self) {
-        if !self.mine_down && !self.place_down {
+        // `Main.cs:62466`: the reset test keeps the cooldown armed while the
+        // gamepad quick-craft carry is live and the Grapple trigger is held
+        // (`!quickCraftStackSplit || !Triggers.Current.Grapple`). The port has
+        // no gamepad trigger set, so "Grapple held" is the Hook action's bound
+        // key (the `controlHook` source, `Player.cs` / `TriggersSet.cs`).
+        let grapple_held = self.keys.iter().any(|k| {
+            crate::input_map::is_bound(&self.keybinds, crate::input_map::Action::Hook, *k)
+        }) || self.keys.contains(&winit::keyboard::KeyCode::KeyG);
+        if !self.mine_down && !self.place_down && (!self.quick_craft_stack_split || !grapple_held) {
             self.stack_split = 0;
         }
         if self.stack_split > 0 {
             self.stack_split -= 1;
+        }
+        // `Main.cs:62474-62476`: the carry clears the moment the split hits 0.
+        if self.stack_split == 0 {
+            self.quick_craft_stack_split = false;
         }
     }
 
@@ -147,8 +160,11 @@ impl App {
         self.last_frame = now;
         self.frame_count += 1;
         // Main.cs:16801-16815,18376 — view zoom keys (S1-B-5). The capture
-        // gate returns before the update in C# (`Main.cs:16886-16890`).
-        if !self.capture.is_capturing() {
+        // gate returns before the update in C# (`Main.cs:16886-16890`), and
+        // the focus-pause return (`:17127-17138`) sits before
+        // `DoUpdate_HandleInput` (`:17158` → `:18376`), so neither state may
+        // step the zoom.
+        if !self.capture.is_capturing() && !self.focus_paused_now() {
             self.update_view_zoom_keys();
         }
         // The adaptive fps loop's counter (`Main.cs:16961-16964`, S1-B-6):
@@ -161,16 +177,19 @@ impl App {
         // S1-B-3 — the step keys' snapshot pair (`WorldUpdateStepper.cs:39-43`):
         // `down` reads live (the frame's events have landed), then the
         // previous-frame pin shifts — the `Main.oldKeyState = Main.keyState`
-        // analog (`Main.cs:18381-18382`, the same per-Update region the port
-        // already runs unconditionally at the frame head). Every frame shifts
-        // it — menus, pauses included — exactly like the C# snapshot.
-        self.step_input_was = std::mem::replace(
-            &mut self.step_input_down,
-            crate::world_stepper::WorldUpdateStepper::get_step_key_state(
-                &self.keys,
-                self.mouse_back_held,
-            ),
-        );
+        // analog (`Main.cs:18381-18382`, inside `DoUpdate_HandleInput`). Every
+        // frame shifts it — menus and focus pauses included — exactly like the
+        // C# snapshot; only the capture gate freezes it (`Main.cs:16886-16890`
+        // returns before `:18381`).
+        if !self.capture.is_capturing() {
+            self.step_input_was = std::mem::replace(
+                &mut self.step_input_down,
+                crate::world_stepper::WorldUpdateStepper::get_step_key_state(
+                    &self.keys,
+                    self.mouse_back_held,
+                ),
+            );
+        }
         // W4-d10 — `PlayerInput.UpdateMainMouse` (`PlayerInput.cs:911-917`,
         // called from `UpdateInput` `:901` inside `DoUpdate_HandleInput`
         // `Main.cs:17158`/`:18375`): `lastMouseX = mouseX` then the fresh
@@ -211,15 +230,19 @@ impl App {
         }
         // `Main.cs:17048-17051`: the PVP/team-change lockout counts down once per
         // update, beside the UI-state tick (`UpdateAudio`/`ItemSlot.UpdateInterface`
-        // neighbours) — not on the fixed world step.
-        if self.team_cooldown > 0 {
+        // neighbours) — not on the fixed world step. Both sit after the capture
+        // gate (`Main.cs:16886-16890`), so a capturing frame freezes them.
+        if !self.capture.is_capturing() && self.team_cooldown > 0 {
             self.team_cooldown -= 1;
         }
         // W4-g56 — `ItemSlot.UpdateInterface()` (`Main.cs:17046`): the slot
         // glow decay runs once per game update beside the team cooldown (the
         // same pre-`gameMenu`-return region, menus included). The chest pair
         // also honours `forceClearGlowsOnChest` (`Player.ChestChangeEvents`).
-        self.slot_glow.update_interface();
+        // The capture gate freezes it with the team cooldown.
+        if !self.capture.is_capturing() {
+            self.slot_glow.update_interface();
+        }
         // `Main.DrawInventory`'s reforge head (`Main.cs:41557-41578`): the
         // button's hover-scale animation, the unhovered cooldown clear and
         // the force-close gate. Runs every frame the menu is open (the C#
@@ -298,13 +321,16 @@ impl App {
         // `DrawInterface_38_MouseCarriedObject`'s per-frame head lifecycle
         // (`Main.cs:45185-45211`) + the closed-inventory clear (`:45666`).
         self.refresh_mouse_npc();
-        // `Main.DoUpdate_AnimateDiscoRGB`: the disco-ball colour cycle. The
-        // capture gate freezes it (`Main.cs:17146` sits after the return).
-        if !self.capture.is_capturing() {
+        // `Main.DoUpdate_AnimateDiscoRGB` (`Main.cs:17146`): the disco-ball
+        // colour cycle. It sits after the focus-pause return (`:17127-17138`)
+        // and after the capture gate (`:16886-16890`), so both freeze it.
+        if !self.capture.is_capturing() && !self.focus_paused_now() {
             self.advance_disco();
         }
         let anim_time = self.anim_time;
-        if !self.follow_player && !self.capture.is_capturing() {
+        // The debug free-camera pan is player input, so it never runs on a
+        // focus-paused (unfocused) or capturing frame.
+        if !self.follow_player && !self.capture.is_capturing() && !self.focus_paused_now() {
             self.pan_camera(dt);
         }
         // `Main.UpdateWorld_Time` (`Main.cs:18083-18097`, the `Main.UpdateTime`
@@ -419,30 +445,39 @@ impl App {
         }
 
         // `Main.Camera.Center` + the volume sliders for `LegacySoundPlayer.PlaySound`.
-        self.audio.set_listener(sound::Listener {
-            camera_center: (self.camera.x, self.camera.y),
-            sound_volume: self.settings.sound_volume,
-            ambient_volume: self.settings.ambient_volume,
-            quiet_ambient_sounds: false,
-            game_menu: self.menu.is_some() || self.front.is_some(),
-            // The worldgen worker never plays (the port's generation runs to
-            // completion before the frame loop starts); `netMode == 2` is the
-            // `NetRole::Host` server role (`LegacySoundPlayer.cs:382-388`,
-            // S1-E-24).
-            generating_or_loading: false,
-            server: matches!(self.net, crate::app::NetRole::Host(_)),
-        });
+        // `Main.UpdateAudio` (`Main.cs:17044`) sits after the capture gate
+        // (`:16886-16890`), so a capturing frame freezes the listener + pool.
+        if !self.capture.is_capturing() {
+            self.audio.set_listener(sound::Listener {
+                camera_center: (self.camera.x, self.camera.y),
+                sound_volume: self.settings.sound_volume,
+                ambient_volume: self.settings.ambient_volume,
+                // `FocusHelper.QuietAmbientSounds => !IsSelectedApplication`
+                // (`FocusHelper.cs:109`): with "play when unfocused" on, every
+                // ambient-volume cue is scaled by zero while the window is
+                // unfocused (`LegacySoundPlayer.cs:415-423`). `window_focused`
+                // is the port's `IsSelectedApplication` (`Focused` event).
+                quiet_ambient_sounds: !self.window_focused,
+                game_menu: self.menu.is_some() || self.front.is_some(),
+                // The worldgen worker never plays (the port's generation runs to
+                // completion before the frame loop starts); `netMode == 2` is the
+                // `NetRole::Host` server role (`LegacySoundPlayer.cs:382-388`,
+                // S1-E-24).
+                generating_or_loading: false,
+                server: matches!(self.net, crate::app::NetRole::Host(_)),
+            });
 
-        // `SoundEngine.Update` (`SoundEngine.cs:48-68`, S1-E-23): the pause
-        // edge (`FocusHelper.PauseSounds` = `!GameplayActive && netMode == 0`,
-        // where `GameplayActive = IsSelectedApplication && !gamePaused` —
-        // `FocusHelper.cs:11-20`/`:97-105`) rides the window-focus and the
-        // S1-B-3 pause gate, then the pool's per-frame update re-volumes
-        // every tracked `ActiveSound` against the fresh listener and reaps
-        // the dead.
-        let pause_sounds = (!self.window_focused || self.game_paused)
-            && matches!(self.net, crate::app::NetRole::Off);
-        self.audio.update_tracked(pause_sounds);
+            // `SoundEngine.Update` (`SoundEngine.cs:48-68`, S1-E-23): the pause
+            // edge (`FocusHelper.PauseSounds` = `!GameplayActive && netMode == 0`,
+            // where `GameplayActive = IsSelectedApplication && !gamePaused` —
+            // `FocusHelper.cs:11-20`/`:97-105`) rides the window-focus and the
+            // S1-B-3 pause gate, then the pool's per-frame update re-volumes
+            // every tracked `ActiveSound` against the fresh listener and reaps
+            // the dead.
+            let pause_sounds = (!self.window_focused || self.game_paused)
+                && matches!(self.net, crate::app::NetRole::Off);
+            self.audio.update_tracked(pause_sounds);
+        }
 
         // `Main.Ambience` (`Main.cs:13466-13509`): every 15 ticks (¼ s) the
         // waterfall/lavafall loops re-volume from the strength scans; the
@@ -464,6 +499,7 @@ impl App {
         let amb_world_live = self.menu.is_none()
             && self.front.is_none()
             && !self.capture.is_capturing()
+            && !self.focus_paused_now()
             && !self.game_paused
             && !self.can_pause_game();
         if amb_world_live {
@@ -492,7 +528,11 @@ impl App {
                     centre,
                     (self.camera.x, self.camera.y),
                     self.settings.ambient_volume,
-                    self.menu.is_some() || self.front.is_some(),
+                    // `LegacySoundPlayer.cs:419-423`: the case-34/35 volume is
+                    // zeroed in a menu AND while `QuietAmbientSounds`
+                    // (`!IsSelectedApplication`, `FocusHelper.cs:109`) — the
+                    // two live in the one `quiet_or_menu` multiplier.
+                    self.menu.is_some() || self.front.is_some() || !self.window_focused,
                     self.audio.liquid_loop_playing(channel),
                     self.scene_state.shimmer_alpha,
                 );
@@ -508,11 +548,12 @@ impl App {
         }
 
         // `Main.UpdateAudio` runs on every frame, in the menus as well as in
-        // the world (`Main.cs:17816`); the `Main.gameMenu` arm of
-        // `UpdateAudio_DecideOnNewMusic` (`:12455`) picks the title track.
-        // The port's audio clock was wired to the world step only, so the
-        // front-end screens were silent (BUG-01).
-        if self.menu.is_some() || self.front.is_some() {
+        // the world (`Main.cs:17044`, and the splash path `:16835`); the
+        // `Main.gameMenu` arm of `UpdateAudio_DecideOnNewMusic` (`:12455`)
+        // picks the title track. The port's audio clock was wired to the world
+        // step only, so the front-end screens were silent (BUG-01). The call
+        // sits after the capture gate, so a capturing frame freezes it.
+        if !self.capture.is_capturing() && (self.menu.is_some() || self.front.is_some()) {
             self.update_menu_music();
         }
 
@@ -592,6 +633,17 @@ impl App {
         (screen, m_h)
     }
 
+    /// `FocusHelper.UpdateFocus`'s `wantsToPause` half (`FocusHelper.cs:140-141`,
+    /// `Main.cs:17125-17138`): `(!IsActive && netMode == 0) && !SettingPlayWhenUnfocused`.
+    /// Exposed as a pure predicate so the pre-gate head ticks (`frame_head`) can
+    /// skip exactly the work the C#'s early `return` never reaches without
+    /// duplicating the condition at every site.
+    fn focus_paused_now(&self) -> bool {
+        !self.window_focused
+            && !self.settings.play_when_unfocused
+            && matches!(self.net, crate::app::NetRole::Off)
+    }
+
     /// The focus pause arm (S1-B-3), named by S1-B-8. Returns whether this frame
     /// is focus-paused; the caller gates the in-world branch on the flag, which
     /// is how the port's fused frame reproduces the C#'s early `return` from
@@ -605,9 +657,7 @@ impl App {
         // `gameMenu` (the menu/front path keeps flowing) and returns from
         // *Update* — Draw keeps running, so the port's fused `frame()` gates the
         // world branch instead of returning.
-        let focus_paused = !self.window_focused
-            && !self.settings.play_when_unfocused
-            && matches!(self.net, crate::app::NetRole::Off);
+        let focus_paused = self.focus_paused_now();
         if focus_paused {
             // `Main.cs:17129-17134`: the mouse release edges clear every
             // focus-paused frame, so no edge accumulated while unfocused fires
@@ -704,8 +754,9 @@ impl App {
             // S1-E-17: `DoUpdate`'s capture gate (`Main.cs:16886-16890`):
             // `if (CaptureManager.Instance.IsCapturing) { FocusHelper.UpdateFocus;
             // return; }` — the world branch sits after this return. The port
-            // also freezes the head clocks it can (anim_time/disco/zoom/fps/
-            // pointer/autosave); the audio pool and the draw half still run.
+            // also freezes every update-side tick it can (anim_time, disco,
+            // zoom, fps, pointer clock, autosave, the team-cooldown/slot-glow
+            // pair and the audio listener + pool); the Draw half still runs.
             if !self.capture.is_capturing() {
                 self.update_world_frame(dt, screen);
             }
@@ -745,13 +796,12 @@ impl App {
             None => return,
         };
         // `WorldUpdateStepper.DrawnThisUpdate = true` (`Main.cs:62478`): the
-        // END-of-Draw mark, after the passes ran. The W4-g13 dust emitters read
-        // `FocusHelper.Allow*` (= `!DrawnThisUpdate`) DURING `draw_region`, so
-        // the flag stays clear through the draw and is set here — the C#
-        // position (it was at the draw-half head, which pre-marked the draw).
-        if self.menu.is_none() && self.front.is_none() {
-            self.stepper.drawn_this_update = true;
-        }
+        // END-of-Draw mark, after the passes ran — on every Draw, menus and
+        // front screens included (the C# set is in `DoDraw`'s tail, which both
+        // paths reach). The W4-g13 dust emitters read `FocusHelper.Allow*`
+        // (= `!DrawnThisUpdate`) DURING `draw_region`, so the flag stays clear
+        // through the draw and is set here.
+        self.stepper.drawn_this_update = true;
         self.tile_stats = tile_stats;
         if self.stats_on {
             self.stats_acc.add(&tile_stats);
