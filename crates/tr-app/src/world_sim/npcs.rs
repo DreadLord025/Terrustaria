@@ -8882,12 +8882,18 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                             // attenuation BEFORE any case draw (the E21e
                             // convention), on the UpdateNPCs stream.
                             let npc_type = n.kind.cs_id() as i32;
+                            // B1 — the C# gate reads `Main.IsItDay()`, which
+                            // is FALSE on a remix world regardless of the
+                            // clock (`Main.cs:62825-62832`); raw `day_time`
+                            // would suppress the remix-day fighter moans.
+                            let is_it_day = world.day_time
+                                && !world.seeds.contains(tr_core::seeds::SeedFlags::REMIX);
                             let not_discouraged = crate::ambient_sound::fighter_not_discouraged(
                                 npc_type,
                                 n.y as f64,
                                 world.world_surface * 16.0,
                                 world.eclipse,
-                                world.day_time,
+                                is_it_day,
                                 n.spawned_from_statue,
                                 zone_graveyard,
                                 world.snow_moon,
@@ -9629,6 +9635,35 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                                 npcs[i].just_hit = false;
                             }
                         }
+                        // B2 — the type-620 exit jump's target centre
+                        // (`GetTargetData().Center.Y`, `NPC.cs:6901-6912`):
+                        // the Player arm when the target slot is a live/
+                        // not-dead/non-ghost player, else the NPC arm
+                        // (`target - 300`), else the `NPCAimedTarget`
+                        // default (0,0). 620 supports NPC targets
+                        // (`NPCID.Sets.UsesNewTargeting`); its aiStyle-107
+                        // machine is unported, so the slot is normally 255
+                        // (the default), exactly the C# invalid case.
+                        let target_center_y = if npcs[i].kind == NpcKind::GoblinShark {
+                            let t = npcs[i].target;
+                            // The port carries one session Player (slot 0);
+                            // C#'s `Main.player[target]` with target 1+ is an
+                            // inactive slot for this build (the style-111
+                            // target_center convention).
+                            if t == 0 && !session_player.dead && !session_player.ghost {
+                                session_player.y + session_player.height * 0.5
+                            } else if t >= 300 {
+                                npcs.get((t - 300) as usize)
+                                    .filter(|o| o.hp > 0)
+                                    .map_or(0.0, |o| o.center().1)
+                            } else {
+                                0.0
+                            }
+                        } else {
+                            0.0
+                        };
+                        let center_y = npcs[i].center().1;
+                        let was_wet = wstate.wet;
                         let (nx, ny) = (npcs[i].x, npcs[i].y);
                         crate::ambient_sound::water_collision_sounds(
                             npcs[i].kind.cs_id() as i32,
@@ -9645,6 +9680,18 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                             },
                         );
                         crate::ambient_sound::water_collision_tail(&mut wstate);
+                        // `:93181-93184` — the GoblinShark's water-exit leap
+                        // sits AFTER the velocity.X halving + wet clear and
+                        // BEFORE the wetCount arms; the jump write is
+                        // independent of those arms, so applying it here is
+                        // equivalent and keeps the pure pass field-free.
+                        if was_wet && !wstate.wet {
+                            npcs[i].vy += crate::ambient_sound::water_exit_jump(
+                                npcs[i].kind.cs_id() as i32,
+                                target_center_y,
+                                center_y,
+                            );
+                        }
                         npcs[i].wet = wstate.wet;
                         // `:93175`/`:93180` — stamp the edge latch with the
                         // same write (e9b's `wet_prev`, research/94 §9).
@@ -9675,10 +9722,13 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                     // draws; the old sim-tail position put the graveyard
                     // bash Next(60) ahead of the moan Next(1000) — the
                     // documented remainder, now closed).
-                    // `NPC.UpdateNPC`'s tail (`NPC.cs:90323`): the critter
-                    // sounds ride the same per-NPC stream after the AI's
-                    // draws — the table's rolls, then the legacy family's
-                    // slot/pitch draws. The C#'s `Main.netMode == 2` gate
+                    // `NPC.UpdateNPC_CritterSounds` (`NPC.cs:90323`): the C#
+                    // calls this BEFORE `AI()` (`:90423`), but the port runs
+                    // it here at the sim tail AFTER the machine's draws — a
+                    // latent RNG-order inversion once a critter kind lands
+                    // (none matches the table today). The table's rolls then
+                    // the legacy family's slot/pitch draws ride the same
+                    // per-NPC stream. The C#'s `Main.netMode == 2` gate
                     // (`NPC.cs:92245`) is the dedicated server's; the port
                     // has none. W4-c10 roster tail: the table's members
                     // are now ported (442's chirp ladder, 445's croak,

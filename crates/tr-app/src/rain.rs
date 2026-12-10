@@ -693,10 +693,29 @@ impl Rain {
     /// stream like the vanilla's `Main.rand` draws. `is_playing(slot)` is
     /// the engine's `SoundInstanceThunder[slot].State == Playing` — the
     /// case-43 re-roll loop reads it live (`LegacySoundPlayer.cs:456-464`).
+    ///
+    /// This zero-argument-gate wrapper keeps the historical signature for
+    /// the unit witnesses; production uses [`Self::thunder_step_gated`].
+    #[cfg(test)]
     pub(crate) fn thunder_step(
         &mut self,
         weather: ThunderInputs,
         is_playing: &dyn Fn(u32) -> bool,
+    ) -> Option<ThunderStrike> {
+        self.thunder_step_gated(weather, is_playing, &|_, _| true)
+    }
+
+    /// B8 — [`Self::thunder_step`] with the `PlaySound` audibility prologue
+    /// (`LegacySoundPlayer.cs:369-436`). Case 43's slot/pitch draws sit
+    /// AFTER that prologue, so a muted / out-of-range strike consumes the
+    /// flip draw (`Main.cs:58746`, before `PlaySound` at `:58761`) but none
+    /// of the cue draws; `audible(x, y)` reports whether the prologue keeps
+    /// the strike audible at its computed position.
+    pub(crate) fn thunder_step_gated(
+        &mut self,
+        weather: ThunderInputs,
+        is_playing: &dyn Fn(u32) -> bool,
+        audible: &dyn Fn(f32, f32) -> bool,
     ) -> Option<ThunderStrike> {
         let mut strike = None;
         if self.thunder_delay > 0 {
@@ -716,7 +735,8 @@ impl Rain {
                 if crate::ambient_sound::thunder_plays_when_focused(
                     true,
                     weather.thunder_skip_sound,
-                ) {
+                ) && audible(x, y)
+                {
                     let mut cue_roll = |lo: i32, hi: i32| self.range_signed(lo, hi);
                     let (cue, slot, pitch) =
                         crate::ambient_sound::thunder_cue_pick(&mut cue_roll, is_playing);
