@@ -1230,12 +1230,16 @@ impl Settings {
 
     /// One `Key*` row of [`Settings::parse`]. The row index comes from the
     /// `config.json` name, so the two tables cannot drift.
+    ///
+    /// The value is accepted when the input map knows the name ([`crate::input_map::is_bind_name`],
+    /// which includes the keyboard names and the `Mouse1`-`Mouse5` capture names),
+    /// so a rebind made in the settings screen survives the reload. A name the
+    /// port does not know (a hand edit) would bind nothing, so the row keeps its
+    /// default instead of going dead.
     fn set_keybind(&mut self, key: &str, value: String) {
         for (i, name) in crate::input_map::Action::CONFIG_KEYS.iter().enumerate() {
             if *name == key {
-                // An unknown key name (a hand edit) would bind nothing, so the
-                // row keeps its default instead of going dead.
-                if crate::input_map::parse_key(&value.trim()).is_some() {
+                if crate::input_map::is_bind_name(&value.trim()) {
                     self.keybinds[i] = value.trim().to_string();
                 }
                 return;
@@ -1246,7 +1250,7 @@ impl Settings {
     fn set_map_bind(&mut self, key: &str, value: String) {
         for (i, name) in crate::input_map::MapAction::CONFIG_KEYS.iter().enumerate() {
             if *name == key {
-                if crate::input_map::parse_key(&value.trim()).is_some() {
+                if crate::input_map::is_bind_name(&value.trim()) {
                     self.map_binds[i] = value.trim().to_string();
                 }
                 return;

@@ -181,10 +181,122 @@ pub fn default_map_binds() -> [String; MAP_BIND_COUNT] {
     ["Tab", "M", "Add", "Subtract", "PageUp", "PageDown"].map(String::from)
 }
 
-/// The XNA `Keys` name of a winit `KeyCode`, or `None` for a key the vanilla
-/// has no name for. Only the names the settings screen can print are covered;
-/// the rest fall back to the winit debug spelling so a rebind still round-trips
-/// through [`parse_key`].
+/// The XNA `Keys` spellings for a winit `KeyCode` that [`key_name`]'s compact
+/// match omits (letters, digits, `F1`-`F12` and the common punctuation are in
+/// that match; `F13`-`F35` fall through to the debug fallback). [`key_name`] and
+/// [`parse_key`] both read this one list, so every row round-trips in both
+/// directions.
+///
+/// The name is the XNA `Keys` member when the framework has a distinct key for
+/// it — vanilla persists `Keys.ToString()` (`string.Concat(pressedKeys[0])`,
+/// `Main.cs:50574`), so a `config.json` written by the C# is read back verbatim.
+/// A winit-only key with no `Keys` member keeps its winit spelling.
+const EXTRA_KEY_NAMES: &[(KeyCode, &str)] = &[
+    // The OEM keys XNA names but the compact match omits.
+    (KeyCode::IntlBackslash, "OemBackslash"),
+    (KeyCode::IntlRo, "OemCopy"),
+    (KeyCode::IntlYen, "Oem8"),
+    // Locks, the Windows/Apps keys, and the other named navigation keys.
+    (KeyCode::CapsLock, "CapsLock"),
+    (KeyCode::PrintScreen, "PrintScreen"),
+    (KeyCode::ScrollLock, "Scroll"),
+    (KeyCode::Pause, "Pause"),
+    (KeyCode::NumLock, "NumLock"),
+    (KeyCode::ContextMenu, "Apps"),
+    (KeyCode::SuperLeft, "LeftWindows"),
+    (KeyCode::SuperRight, "RightWindows"),
+    (KeyCode::Help, "Help"),
+    // The numpad keys XNA names with a dedicated member.
+    (KeyCode::NumpadDecimal, "Decimal"),
+    (KeyCode::NumpadComma, "Separator"),
+    (KeyCode::NumpadClear, "OemClear"),
+    // Numpad keys with no XNA member — the winit spelling is the port's name.
+    (KeyCode::NumpadBackspace, "NumpadBackspace"),
+    (KeyCode::NumpadClearEntry, "NumpadClearEntry"),
+    (KeyCode::NumpadEqual, "NumpadEqual"),
+    (KeyCode::NumpadHash, "NumpadHash"),
+    (KeyCode::NumpadMemoryAdd, "NumpadMemoryAdd"),
+    (KeyCode::NumpadMemoryClear, "NumpadMemoryClear"),
+    (KeyCode::NumpadMemoryRecall, "NumpadMemoryRecall"),
+    (KeyCode::NumpadMemoryStore, "NumpadMemoryStore"),
+    (KeyCode::NumpadMemorySubtract, "NumpadMemorySubtract"),
+    (KeyCode::NumpadParenLeft, "NumpadParenLeft"),
+    (KeyCode::NumpadParenRight, "NumpadParenRight"),
+    (KeyCode::NumpadStar, "NumpadStar"),
+    // The IME / Japanese / Sun keys.
+    (KeyCode::Convert, "ImeConvert"),
+    (KeyCode::NonConvert, "ImeNoConvert"),
+    (KeyCode::KanaMode, "Kana"),
+    (KeyCode::Lang1, "Lang1"),
+    (KeyCode::Lang2, "Lang2"),
+    (KeyCode::Lang3, "Lang3"),
+    (KeyCode::Lang4, "Lang4"),
+    (KeyCode::Lang5, "Lang5"),
+    (KeyCode::Hiragana, "Hiragana"),
+    (KeyCode::Katakana, "Katakana"),
+    (KeyCode::Fn, "Fn"),
+    (KeyCode::FnLock, "FnLock"),
+    (KeyCode::Again, "Again"),
+    (KeyCode::Copy, "Copy"),
+    (KeyCode::Cut, "Cut"),
+    (KeyCode::Find, "Find"),
+    (KeyCode::Open, "Open"),
+    (KeyCode::Paste, "Paste"),
+    (KeyCode::Props, "Props"),
+    (KeyCode::Select, "Select"),
+    (KeyCode::Undo, "Undo"),
+    (KeyCode::Meta, "Meta"),
+    (KeyCode::Hyper, "Hyper"),
+    (KeyCode::Turbo, "Turbo"),
+    (KeyCode::Abort, "Abort"),
+    (KeyCode::Resume, "Resume"),
+    (KeyCode::Suspend, "Suspend"),
+    // Browser / media / launch keys.
+    (KeyCode::BrowserBack, "BrowserBack"),
+    (KeyCode::BrowserForward, "BrowserForward"),
+    (KeyCode::BrowserRefresh, "BrowserRefresh"),
+    (KeyCode::BrowserStop, "BrowserStop"),
+    (KeyCode::BrowserSearch, "BrowserSearch"),
+    (KeyCode::BrowserFavorites, "BrowserFavorites"),
+    (KeyCode::BrowserHome, "BrowserHome"),
+    (KeyCode::Eject, "Eject"),
+    (KeyCode::LaunchApp1, "LaunchApplication1"),
+    (KeyCode::LaunchApp2, "LaunchApplication2"),
+    (KeyCode::LaunchMail, "LaunchMail"),
+    (KeyCode::MediaPlayPause, "MediaPlayPause"),
+    (KeyCode::MediaSelect, "SelectMedia"),
+    (KeyCode::MediaStop, "MediaStop"),
+    (KeyCode::MediaTrackNext, "MediaNextTrack"),
+    (KeyCode::MediaTrackPrevious, "MediaPreviousTrack"),
+    (KeyCode::Power, "Power"),
+    (KeyCode::Sleep, "Sleep"),
+    (KeyCode::WakeUp, "WakeUp"),
+    (KeyCode::AudioVolumeDown, "VolumeDown"),
+    (KeyCode::AudioVolumeMute, "VolumeMute"),
+    (KeyCode::AudioVolumeUp, "VolumeUp"),
+];
+
+/// [`key_name`]'s fallback for a key outside its compact match.
+fn extra_key_name(code: KeyCode) -> String {
+    EXTRA_KEY_NAMES
+        .iter()
+        .find(|(c, _)| *c == code)
+        .map(|(_, name)| (*name).to_string())
+        .unwrap_or_else(|| format!("{code:?}"))
+}
+
+/// [`parse_key`]'s fallback for a name outside its compact match.
+fn extra_key_code(name: &str) -> Option<KeyCode> {
+    EXTRA_KEY_NAMES
+        .iter()
+        .find(|(_, n)| *n == name)
+        .map(|(code, _)| *code)
+}
+
+/// The XNA `Keys` name of a winit `KeyCode`. The compact match covers the flags,
+/// letters, digits, `F1`-`F12` and the common punctuation; the remaining keys
+/// come from [`EXTRA_KEY_NAMES`], which [`parse_key`] reads back. `F13`-`F35`
+/// fall through to the winit spelling (the same text XNA uses for `F13`-`F24`).
 pub fn key_name(code: KeyCode) -> String {
     use KeyCode::*;
     let s = match code {
@@ -283,14 +395,17 @@ pub fn key_name(code: KeyCode) -> String {
         Backslash => "OemPipe",
         BracketRight => "OemCloseBrackets",
         Quote => "OemQuotes",
-        _ => return format!("{code:?}"),
+        _ => return extra_key_name(code),
     };
     s.to_string()
 }
 
-/// The inverse of [`key_name`]. Unknown names return `None`, which the settings
-/// parser treats as "keep the default" (the vanilla's `Get` leaves the field
-/// untouched when the key is absent, `Main.cs:4582`).
+/// The inverse of [`key_name`]. It accepts every spelling [`key_name`] produces
+/// — including the [`EXTRA_KEY_NAMES`] table — so a rebind captured by the
+/// settings screen survives the `config.json` round trip (`Main.cs:4582`).
+/// A name the port does not know returns `None`, which the settings parser
+/// treats as "keep the default" (the vanilla's `Get` leaves the field untouched
+/// when the key is absent).
 pub fn parse_key(name: &str) -> Option<KeyCode> {
     use KeyCode::*;
     let n = name.trim();
@@ -358,6 +473,29 @@ pub fn parse_key(name: &str) -> Option<KeyCode> {
             10 => F10,
             11 => F11,
             12 => F12,
+            13 => F13,
+            14 => F14,
+            15 => F15,
+            16 => F16,
+            17 => F17,
+            18 => F18,
+            19 => F19,
+            20 => F20,
+            21 => F21,
+            22 => F22,
+            23 => F23,
+            24 => F24,
+            25 => F25,
+            26 => F26,
+            27 => F27,
+            28 => F28,
+            29 => F29,
+            30 => F30,
+            31 => F31,
+            32 => F32,
+            33 => F33,
+            34 => F34,
+            35 => F35,
             _ => return None,
         });
     }
@@ -408,8 +546,19 @@ pub fn parse_key(name: &str) -> Option<KeyCode> {
         "OemPipe" => Backslash,
         "OemCloseBrackets" => BracketRight,
         "OemQuotes" => Quote,
-        _ => return None,
+        _ => return extra_key_code(n),
     })
+}
+
+/// Is `name` a bind string the input map can hold? A keyboard name that
+/// [`parse_key`] reads back, or one of the mouse names `PlayerInput.MouseKeys`
+/// pushes into the rebind capture (`PlayerInput.cs:1416-1436`: `Mouse1`-`Mouse5`).
+/// The settings parser gates on this so a manage-controls mouse rebind survives
+/// the `config.json` load instead of reverting to the default — `Mouse1`/`Mouse2`
+/// are written by the port's own capture (`app/loop.rs:1036`, `:1285`).
+pub fn is_bind_name(name: &str) -> bool {
+    let n = name.trim();
+    parse_key(n).is_some() || matches!(n, "Mouse1" | "Mouse2" | "Mouse3" | "Mouse4" | "Mouse5")
 }
 
 /// The gameplay action bound to `code`, if any. A row whose string does not
