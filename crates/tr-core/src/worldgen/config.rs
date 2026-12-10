@@ -286,14 +286,16 @@ mod tests {
     fn the_embedded_copy_is_unmodified() {
         // Pins the copy against accidental hand edits (the provenance
         // sha256 check against the decompile lives in the task's execution
-        // log; here the FNV-1a-64 + length catch any byte change).
-        let raw = include_str!("worldgen_configuration.json");
-        assert_eq!(raw.len(), 5843);
+        // log; here the FNV-1a-64 + length catch any byte change). The
+        // content is compared with CRLF normalised to LF so a CRLF checkout
+        // (core.autocrlf) does not trip the canary.
+        let raw = include_str!("worldgen_configuration.json").replace("\r\n", "\n");
+        assert_eq!(raw.len(), 5583);
         let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
         for b in raw.bytes() {
             hash ^= b as u64;
             hash = hash.wrapping_mul(0x0000_0100_0000_01B3);
         }
-        assert_eq!(hash, 0x8da9_6e85_d7d8_dd3b);
+        assert_eq!(hash, 0xfad0_b73d_1b96_e12b);
     }
 }
