@@ -94,9 +94,32 @@ pub fn outgoing_command(raw: &str) -> (String, String) {
         "alldeath" => "AllDeath",
         "allpvpdeath" => "AllPVPDeath",
         "bossdamage" => "BossDamage",
-        _ => return ("Say".to_string(), raw.to_string()),
+        _ => {
+            // `EmojiCommand.PrepareAliases` (`EmojiCommand.cs:33-40`):
+            // every emote registers `ChatCommand.Emoji_1 + " " +
+            // EmojiName.<const>` under the localized `EmojiCommand.<const>`
+            // alias (`/heart`, `/angry`, …; `en-US.Game.json:243-272`). The
+            // alias value is `/` + the localized `EmojiName`, so the same
+            // resolver the `/e` argument uses recognises it. A numeric token
+            // is not an alias (`/4` falls through to Say).
+            if name.chars().any(|c| c.is_alphabetic()) {
+                if let Some(id) = crate::emotes::resolve(name) {
+                    return ("Emoji".to_string(), crate::lang::emoji_name(id));
+                }
+            }
+            return ("Say".to_string(), raw.to_string());
+        }
     };
     (command_name.to_string(), rest.to_string())
+}
+
+/// `ChatCommandProcessor.CreateOutgoingMessage`'s `ProcessOutgoingMessage`
+/// (`ChatCommandProcessor.cs:82-90`) vs `ProcessIncomingMessage` (`:99-111`):
+/// `RPS` and `Emoji` act **only** on the sending side; their incoming arm is
+/// empty (`RockPaperScissorsCommand.cs:8-10`, `EmojiCommand.cs:42-44`). The
+/// client must therefore run them locally instead of relaying them.
+pub fn command_runs_on_outgoing_side(command: &str) -> bool {
+    matches!(command, "RPS" | "Emoji")
 }
 
 /// `RemadeChatMonitor.cs:13` — the log keeps 500 lines.
@@ -144,9 +167,10 @@ const COLOR_RARITY_CYAN: [u8; 3] = [5, 200, 255];
 pub const COLOR_ACHIEVEMENT: [u8; 3] = [173, 216, 230];
 
 /// `ItemRarity.GetColor` (`ItemRarity.cs:27-35`): the rarity palette with
-/// the C# `new Color(mouseTextColor,...)` fallback. The port has no mouse
-/// pulse here, so the fallback is White (the pre-wave value).
-fn item_rarity_color(rarity: i32) -> [u8; 3] {
+/// the C# `new Color(mouseTextColor,...)` fallback — a rarity the table does
+/// not carry (0 included) draws in the 190..255 breathing grey. `mouse` is
+/// `Main.mouseTextColor`; the 0 derive-default sentinel reads as 255.
+fn item_rarity_color(rarity: i32, mouse: u8) -> [u8; 3] {
     match rarity {
         -11 => COLOR_RARITY_AMBER,
         -1 => COLOR_RARITY_TRASH,
@@ -159,7 +183,10 @@ fn item_rarity_color(rarity: i32) -> [u8; 3] {
         7 => COLOR_RARITY_LIME,
         8 => COLOR_RARITY_YELLOW,
         9 => COLOR_RARITY_CYAN,
-        _ => [255, 255, 255],
+        _ => {
+            let m = if mouse == 0 { 255 } else { mouse };
+            [m, m, m]
+        }
     }
 }
 
@@ -177,7 +204,7 @@ pub enum ChatSnippetKind {
     /// `ItemTagHandler.ItemSnippet` (`ItemTagHandler.cs:12-56`).
     Item,
     /// `GlyphTagHandler.GlyphSnippet` (`GlyphTagHandler.cs:53-105`).
-    Glyph(u8),
+    Glyph(i32),
 }
 
 /// A drawable snippet: the text the C# `TextSnippet.Text` carries, its
@@ -297,14 +324,39 @@ fn parse_hex_rgb(options: &str) -> Option<[u8; 3]> {
     ])
 }
 
-/// `ItemTagHandler.ITagHandler.Parse` (`ItemTagHandler.cs:58-108`).
-fn item_span(text: &str, options: &str, original: &str) -> ChatSpan {
-    let id = match text.parse::<u16>() {
-        Ok(id) => id,
-        Err(_) => return ChatSpan::plain(text, [255, 255, 255]),
+/// `int.TryParse(text, out result)` with the invariant `NumberStyles.Integer`
+/// (`ItemTagHandler.cs:57/80/88`, `GlyphTagHandler.cs:158`): optional
+/// leading/trailing whitespace, one optional sign, decimal digits, 32-bit
+/// range. Rust's `FromStr` rejects the whitespace and the negative glyph
+/// index, so the tag parsers need this shape.
+fn try_parse_int(text: &str) -> Option<i32> {
+    let t = text.trim();
+    let (negative, digits) = match t.as_bytes().first().copied() {
+        Some(b'-') => (true, &t[1..]),
+        Some(b'+') => (false, &t[1..]),
+        _ => (false, t),
     };
-    let Some(def) = crate::itemdata::ITEMS.get(id as usize).filter(|_| id > 0) else {
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let magnitude: i64 = digits.parse().ok()?;
+    let signed = if negative { -magnitude } else { magnitude };
+    (i32::MIN as i64..=i32::MAX as i64)
+        .contains(&signed)
+        .then_some(signed as i32)
+}
+
+/// `ItemTagHandler.ITagHandler.Parse` (`ItemTagHandler.cs:58-108`).
+fn item_span(text: &str, options: &str, original: &str, mouse_text_color: u8) -> ChatSpan {
+    let Some(id) = try_parse_int(text) else {
+        return ChatSpan::plain(text, [255, 255, 255]);
+    };
+    if id <= 0 || id > u16::MAX as i32 {
         // `if (item.type <= 0) return new TextSnippet(text);` (`:63-66`).
+        return ChatSpan::plain(text, [255, 255, 255]);
+    }
+    let id = id as u16;
+    let Some(def) = crate::itemdata::ITEMS.get(id as usize) else {
         return ChatSpan::plain(text, [255, 255, 255]);
     };
     let mut stack = 1u32;
@@ -323,17 +375,17 @@ fn item_span(text: &str, options: &str, original: &str) -> ChatSpan {
         let value = chars.as_str();
         match kind {
             's' | 'x' => {
-                if let Ok(v) = value.parse::<i64>() {
+                if let Some(v) = try_parse_int(value) {
                     // `Utils.Clamp(result3, 1, item.maxStack)` (`:85-88`).
-                    stack = v.clamp(1, def.max_stack.max(1) as i64) as u32;
+                    stack = (v as i64).clamp(1, def.max_stack.max(1) as i64) as u32;
                 }
             }
             'p' => {
-                if let Ok(v) = value.parse::<i64>() {
+                if let Some(v) = try_parse_int(value) {
                     // `Utils.Clamp(result2, 0, PrefixID.Count)` (`:95-98`);
                     // the C# accepts Count itself, so the setter's byte cast
                     // clamps back to the last valid prefix.
-                    prefix = v.clamp(0, crate::prefix_id::PREFIX_COUNT as i64) as u16;
+                    prefix = (v as i64).clamp(0, crate::prefix_id::PREFIX_COUNT as i64) as u16;
                 }
             }
             _ => {}
@@ -346,21 +398,25 @@ fn item_span(text: &str, options: &str, original: &str) -> ChatSpan {
     } else {
         format!("[{name}]")
     };
+    // `ItemSnippet` reads `item.rare` AFTER `Item.Prefix` applied the stat
+    // shifts (`Item.cs:587-613`): the rarity multiplier moves the colour.
+    let rare = crate::prefix::prefixed_stats_of(def, prefix).rare;
     ChatSpan {
         text,
-        color: item_rarity_color(def.rare),
+        color: item_rarity_color(rare, mouse_text_color),
         kind: ChatSnippetKind::Item,
         delete_whole: true,
         text_original: original.to_string(),
     }
 }
 
-/// `GlyphTagHandler.Parse` (`GlyphTagHandler.cs:115-127`) / the gx/gp/gn
-/// variants (`:20-50`): a numeric glyph index below 26, else the raw text.
+/// `GlyphTagHandler.Parse` (`GlyphTagHandler.cs:156-167`) / the gx/gp/gn
+/// variants (`:17-61`): a numeric glyph index below 26, else the raw text.
+/// `int.TryParse` accepts a negative index (`:158` rejects only `>= 26`).
 /// The port has no `TextureAssets.TextGlyph` sheet, so the span is empty
 /// with the C# `size = 26 * scale` layout reserve.
 fn glyph_span(text: &str, original: &str) -> ChatSpan {
-    if let Ok(v) = text.parse::<u8>() {
+    if let Some(v) = try_parse_int(text) {
         if v < 26 {
             return ChatSpan {
                 text: String::new(),
@@ -379,6 +435,13 @@ fn glyph_span(text: &str, original: &str) -> ChatSpan {
 /// `ChatInitializer.Load` (`:11-18`) are `c/color`, `i/item`, `n/name`,
 /// `a/achievement`, `g/glyph` (+ `gx`/`gp`/`gn`).
 pub fn parse_message(text: &str, base_color: [u8; 3]) -> Vec<ChatSpan> {
+    parse_message_with(text, base_color, 255)
+}
+
+/// [`parse_message`] with `Main.mouseTextColor` for the rarity fallback
+/// (`ItemRarity.GetColor`, `ItemRarity.cs:29`). The measurement-only callers
+/// pass the 255 default; the log append passes the live pulse.
+fn parse_message_with(text: &str, base_color: [u8; 3], mouse_text_color: u8) -> Vec<ChatSpan> {
     // `text = text.Replace("\r", "")` (`:86`).
     let text: String = text.chars().filter(|&c| c != '\r').collect();
     let chars: Vec<char> = text.chars().collect();
@@ -428,7 +491,7 @@ pub fn parse_message(text: &str, base_color: [u8; 3]) -> Vec<ChatSpan> {
                     }
                 }
             }
-            "i" | "item" => item_span(&m.text, &m.options, &original),
+            "i" | "item" => item_span(&m.text, &m.options, &original, mouse_text_color),
             "g" | "glyph" | "gx" | "gp" | "gn" => glyph_span(&m.text, &original),
             // `ChatManager.cs:106-109`: an unregistered tag keeps the text,
             // in the message's base colour.
@@ -443,6 +506,22 @@ pub fn parse_message(text: &str, base_color: [u8; 3]) -> Vec<ChatSpan> {
         spans.push(ChatSpan::plain(plain, base_color));
     }
     spans
+}
+
+/// `ChatManager.GetStringSize`'s per-snippet width (`ChatManager.cs:118-128`,
+/// used by the input trim at `Main.cs:18341` and `AddChatText`): an item
+/// `[i:…]` is the `UniqueDraw` icon box `32 * 0.75 = 24` px
+/// (`ItemTagHandler.cs:41-49`), a glyph is `26 * scale`
+/// (`GlyphTagHandler.cs:132`), and every other snippet measures its text.
+fn measured_snippet_width(text: &str, measure: &impl Fn(&str) -> f32) -> f32 {
+    parse_message(text, [255, 255, 255])
+        .iter()
+        .map(|span| match span.kind {
+            ChatSnippetKind::Item => 24.0,
+            ChatSnippetKind::Glyph(_) => 26.0,
+            _ => measure(&span.text),
+        })
+        .sum()
 }
 
 /// `ItemTagHandler.GenerateTag` (`ItemTagHandler.cs:100-115`): `[i/p{prefix},
@@ -549,8 +628,9 @@ pub struct ChatLine {
     /// snippets `[c/HEX:]`, `[a:]`, `[i:]`, `[n:]` and `[g:]` become.
     pub spans: Vec<ChatSpan>,
     /// The wrapped rows as flat text (the pre-snippet tests and the net
-    /// relay read these). Empty until [`ChatMonitor::prepare_wrap`] runs —
-    /// the C# `_prepared` latch keeps `Refresh` lazy (`:62-77`).
+    /// relay read these). [`ChatMonitor::push_text`] pre-fills them once a
+    /// width limit is known (the C# `SetContents` → `Refresh`); until then
+    /// the unprepared container falls back to its flat text.
     lines: Vec<String>,
     /// The wrapped rows as spans — what the draw walks (`:83`).
     span_lines: Vec<Vec<ChatSpan>>,
@@ -561,6 +641,11 @@ pub struct ChatLine {
     /// `ChatMessageContainer._widthLimitInPixels` (`:17`): the width the
     /// rows were wrapped at; `i32::MIN` = still unprepared.
     wrap_width: i32,
+    /// Whether the last wrap used the real `MouseText` font (`prepare_wrap`)
+    /// or the append-time bitmap fallback. A message appended between two
+    /// draws wraps immediately to keep `LineCount`/`total_lines` fresh, then
+    /// re-wraps with the font on the next draw.
+    prepared_with_font: bool,
     /// `ChatMessageContainer._widthLimitInPixels`'s fixed override (`-1` =
     /// follow the live `Main.ChatLineWidthLimit`). `NewTextMultiline`'s
     /// callers pass 460/other fixed widths (`Wiring.cs:1204/1215`,
@@ -745,6 +830,13 @@ pub struct ChatMonitor {
     /// records the cue, the frame loop plays it). The C# plays inline at
     /// the append; the port's drain preserves the per-line count and order.
     pending_cues: Vec<u32>,
+    /// The last live width limit seen by [`Self::prepare_wrap`] (the draw
+    /// computes `Main.ChatLineWidthLimit`). A message appended after the
+    /// first draw wraps immediately at this width (`ChatMessageContainer.
+    /// SetContents` → `Refresh`, `ChatMessageContainer.cs:27-35`) so the
+    /// same tick's `total_lines`/offset clamp is not stale. `None` before the
+    /// first draw (no width is known yet).
+    last_width_limit: Option<i32>,
     /// `Main.cs:18322-18330` — the chat scroll polls the **key state** once
     /// per game update: Up wins over Down (`else if`), and `Offset(0)` runs
     /// on every tick. The event loop writes the held flags; [`Self::update`]
@@ -762,6 +854,17 @@ pub struct ChatMonitor {
 }
 
 impl ChatMonitor {
+    /// `Main.mouseTextColor` with the derive-default 0 sentinel read as 255
+    /// (`ItemRarity.GetColor`'s `new Color(mouseTextColor,...)`,
+    /// `ItemRarity.cs:29`).
+    fn mouse_text_color(&self) -> u8 {
+        if self.wave_color == 0 {
+            255
+        } else {
+            self.wave_color
+        }
+    }
+
     /// `RemadeChatMonitor.AddNewMessage` (`:40-52`): insert at the head,
     /// trim past the 500-line cap. The container's `SetContents`
     /// (`ChatMessageContainer.cs:27-35`) arms the 600-tick visibility
@@ -823,8 +926,31 @@ impl ChatMonitor {
         // the headless tests/draw fallback.
         let raw = text.into();
         let original = original.into();
-        let spans = parse_message(&raw, color);
+        let spans = parse_message_with(&raw, color, self.mouse_text_color());
         let text: String = spans.iter().map(|s| s.text.as_str()).collect();
+        // `ChatMessageContainer.SetContents` arms `_timeLeft` then calls
+        // `Refresh` (`:33-34`), so the `LineCount` the offset clamp walks is
+        // already the wrapped count. The monitor knows the live width once a
+        // draw ran; wrap now at it with the bitmap fallback metric, and let
+        // the next draw re-wrap with the real `MouseText` font.
+        let (lines, span_lines, wrap_width) = match self.last_width_limit {
+            Some(limit) => {
+                let limit = if width_limit < 0 { limit } else { width_limit };
+                let span_lines = layout_snippets(
+                    None,
+                    &spans,
+                    limit as f32,
+                    MAX_CHAT_LINES,
+                    crate::lang::active_culture(),
+                );
+                let lines: Vec<String> = span_lines
+                    .iter()
+                    .map(|row| row.iter().map(|s| s.text.as_str()).collect())
+                    .collect();
+                (lines, span_lines, limit)
+            }
+            None => (Vec::new(), Vec::new(), i32::MIN),
+        };
         self.messages.insert(
             0,
             ChatLine {
@@ -834,9 +960,10 @@ impl ChatMonitor {
                 time_left: MESSAGE_SHOW_TIME,
                 spans,
                 broadcast,
-                lines: Vec::new(),
-                span_lines: Vec::new(),
-                wrap_width: i32::MIN,
+                lines,
+                span_lines,
+                wrap_width,
+                prepared_with_font: false,
                 width_limit,
             },
         );
@@ -886,6 +1013,7 @@ impl ChatMonitor {
         width_limit: i32,
     ) {
         let culture = crate::lang::active_culture();
+        self.last_width_limit = Some(width_limit);
         for line in &mut self.messages {
             // `OnWidthLimitChanged` invalidates only the `-1` containers
             // (`ChatMessageContainer.cs:39-43`); a fixed-width line keeps its
@@ -895,7 +1023,10 @@ impl ChatMonitor {
             } else {
                 line.width_limit
             };
-            if line.wrap_width != limit {
+            // A line appended between two draws was pre-wrapped with the
+            // bitmap metric ([`Self::push_text`]); re-wrap it once with the
+            // real font. After that the width comparison alone invalidates.
+            if line.wrap_width != limit || (font.is_some() && !line.prepared_with_font) {
                 line.span_lines =
                     layout_snippets(font, &line.spans, limit as f32, MAX_CHAT_LINES, culture);
                 line.lines = line
@@ -904,6 +1035,7 @@ impl ChatMonitor {
                     .map(|row| row.iter().map(|s| s.text.as_str()).collect())
                     .collect();
                 line.wrap_width = limit;
+                line.prepared_with_font = font.is_some();
             }
         }
     }
@@ -924,22 +1056,10 @@ impl ChatMonitor {
         let max = (width_limit - 10) as f32;
         // `ChatManager.GetStringSize` measures the PARSED snippets
         // (`:18341`), not the raw markup; the glyph's `UniqueDraw` is
-        // 26*scale (`ChatManager.cs:138-148`).
-        let measure_spans = |text: &str| -> f32 {
-            parse_message(text, [255, 255, 255])
-                .iter()
-                .map(|span| {
-                    if matches!(span.kind, ChatSnippetKind::Glyph(_)) {
-                        26.0
-                    } else {
-                        measure(&span.text)
-                    }
-                })
-                .sum()
-        };
-        let mut trimmed = false;
+        // 26*scale and the item's is 32*0.75 = 24 px (`ChatManager.cs:
+        // 138-148`, `ItemTagHandler.cs:41-49`).
         loop {
-            let x = measure_spans(&self.text);
+            let x = measured_snippet_width(&self.text, &measure);
             if x <= max {
                 break;
             }
@@ -952,17 +1072,13 @@ impl ChatMonitor {
                 break; // no progress (empty/measure constant) — never spin
             }
             self.text = crate::ui::search_bar::trim_user_string(&self.text, keep);
-            trimmed = true;
             if self.text.is_empty() {
                 break;
             }
         }
-        if trimmed && !self.pending_cues.contains(&12) {
-            // `Main.cs:18347-18350`: the trim counts as a change → sound 12;
-            // the same update's typed change already queued one, so don't
-            // double it.
-            self.pending_cues.push(12);
-        }
+        // The single sound 12 for this change is played by the change path
+        // (`Main.cs:18347-18350` fires once per `text != Main.chatText`
+        // update); the trim must not queue a second one.
     }
 
     /// `ChatManager.AddChatText` (`ChatManager.cs:118-128`): append `tag`
@@ -979,12 +1095,9 @@ impl ChatMonitor {
         let max = (width_limit - 10) as f32;
         let mut candidate = self.text.clone();
         candidate.push_str(tag);
-        // `GetStringSize` parses the markup; measure the visible snippets.
-        let visible: String = parse_message(&candidate, [255, 255, 255])
-            .iter()
-            .map(|span| span.text.as_str())
-            .collect();
-        if measure(&visible) > max {
+        // `GetStringSize` parses the markup and measures each snippet's box
+        // (an `[i:…]` is a 24 px icon, not its name text; `:120-122`).
+        if measured_snippet_width(&candidate, &measure) > max {
             return false;
         }
         self.text = candidate;
@@ -1033,7 +1146,10 @@ impl ChatMonitor {
         if self.backspace_repeat.step(self.backspace_held, self.backspace_held_old) {
             if !self.text.is_empty() {
                 delete_last_token(&mut self.text);
-                // `Main.cs:18347-18350`: any change plays 12.
+                // A Backspace change re-runs the width trim (`Main.cs:
+                // 18336-18345` gates on `text != Main.chatText`) and plays
+                // one sound 12.
+                self.text_dirty = true;
                 self.pending_cues.push(12);
             }
         }
@@ -1069,6 +1185,9 @@ impl ChatMonitor {
         let changed = !self.text.is_empty();
         if changed {
             delete_last_token(&mut self.text);
+            // A Backspace change re-runs the width trim (F12) — the C# trims
+            // on `text != Main.chatText` (`Main.cs:18336-18345`).
+            self.text_dirty = true;
         }
         self.backspace_held = true;
         self.backspace_held_old = true;
@@ -1084,9 +1203,16 @@ impl ChatMonitor {
         if lines_offset > 0 {
             self.start_line = self.start_line.saturating_add(lines_offset as usize);
         } else {
-            self.start_line = self.start_line.saturating_sub((-lines_offset) as usize);
+            // `_startChatLine += linesOffset` (`RemadeChatMonitor.cs:133`)
+            // wraps unchecked; `unsigned_abs` avoids the debug panic on
+            // negating `i32::MIN` (whose wrapped net result is 0 anyway).
+            self.start_line = self
+                .start_line
+                .saturating_sub(lines_offset.unsigned_abs() as usize);
         }
-        self.start_line = self.start_line.min(self.total_lines().saturating_sub(SHOW_COUNT));
+        self.start_line = self
+            .start_line
+            .min(self.total_lines().saturating_sub(SHOW_COUNT));
     }
 
     /// `RemadeChatMonitor._messages`' line sum — the `LineCount` the offset

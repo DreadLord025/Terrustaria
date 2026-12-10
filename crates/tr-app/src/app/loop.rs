@@ -1750,7 +1750,25 @@ impl App {
                             // client and ships the real command name (F2).
                             let (command, command_text) =
                                 crate::chat::outgoing_command(&text);
-                            self.send_chat_message(&command, &command_text);
+                            if crate::chat::command_runs_on_outgoing_side(&command) {
+                                // `RPS`/`Emoji` act only in
+                                // `ProcessOutgoingMessage`
+                                // (`RockPaperScissorsCommand.cs:12-30`,
+                                // `EmojiCommand.cs:46-89`); their incoming arm
+                                // is empty, so the sender runs the bubble
+                                // locally instead of relaying it (F4).
+                                let name = self.player_name.clone();
+                                self.chat.execute_command(
+                                    &command,
+                                    &command_text,
+                                    &name,
+                                    self.rngs.global(),
+                                    &mut self.emotes,
+                                    self.player.as_ref(),
+                                );
+                            } else {
+                                self.send_chat_message(&command, &command_text);
+                            }
                         } else {
                             let name = self.player_name.clone();
                             // The chat commands draw the bare `Main.rand`
