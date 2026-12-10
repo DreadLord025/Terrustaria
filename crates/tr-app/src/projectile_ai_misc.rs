@@ -68,9 +68,9 @@ use tr_core::loot::DropRng;
 use crate::npc::Npc;
 use crate::projectile::{
     Projectile, alpha_of, can_hit, can_hit_line, chaseable, chaseable_held, csign,
-    get_lerp_value, npc_center, remap, rotate, rotation_vector, safe_normalize, solid_tiles,
-    wrap_angle, BUBBLE, DRILL_MOUNT_CROSSHAIR, FLAIRON_BUBBLE, SCUTLIX_LASER_CROSSHAIR,
-    SCUTLIX_LASER_FRIENDLY,
+    get_lerp_value, npc_center, opacity_of, remap, rotate, rotation_vector, safe_normalize,
+    solid_tiles, wrap_angle, BUBBLE, DRILL_MOUNT_CROSSHAIR, FLAIRON_BUBBLE,
+    SCUTLIX_LASER_CROSSHAIR, SCUTLIX_LASER_FRIENDLY,
 };
 
 /// `AI()`'s aiStyle-31 arm (`Projectile.cs:26786-26886`) тАФ the Clentaminator
@@ -2875,11 +2875,13 @@ pub(crate) fn ai_petal(
         p.vel = (p.vel * num5 + vector3) / (num5 + 1.0);
     } else if flag2 {
         // `Lerp(vel.X, Sin(ai[0] * 0.1) * 1.5, 0.1)` / `Lerp(vel.Y, 0.3, 0.1)`.
-        let tx = (p.ai[0] * 0.1).sin() * 1.5;
+        // `Math.Sin` takes a double: the float product widens before the sin
+        // and the result narrows (`Projectile.cs:40552`).
+        let tx = ((p.ai[0] * 0.1) as f64).sin() as f32 * 1.5;
         p.vel.x += (tx - p.vel.x) * 0.1;
         p.vel.y += (0.3 - p.vel.y) * 0.1;
     } else {
-        let tx = p.ai[0].sin() * 2.5;
+        let tx = (p.ai[0] as f64).sin() as f32 * 2.5;
         p.vel.x += (tx - p.vel.x) * 0.1;
         p.vel.y += (0.3 - p.vel.y) * 0.1;
     }
@@ -3221,23 +3223,40 @@ pub(crate) fn ai_jims_drone(
 }
 
 /// The 1020 drone's blocked-move arm (`HandleMovement`
-/// `Projectile.cs:18057-18067`): the blocked axis reverses at ├Ч0.25 of the
-/// pre-collision velocity, but ONLY when |last axis| > 1 (the speed gate the
-/// 1116 petal lacks). The port's per-axis destination-box probe stands in for
-/// the swept `TileCollision` (the `ai_music_note` precedent).
+/// `Projectile.cs:17888`, `:18057-18067`). The swept `TileCollision` has
+/// already zeroed a blocked axis and resolved `position` before the type
+/// arm reads `velocity`; the arm only rewrites the velocity for the NEXT
+/// tick (reversed at ├Ч0.25, but ONLY when |last axis| > 1). The port's
+/// per-axis destination-box probe stands in for the sweep: a hit axis
+/// contributes nothing to the step, and keeps the resolved zero when the
+/// speed gate does not fire.
 pub(crate) fn drone_move(p: &mut Projectile, world: &World) {
     let last = p.vel;
     let nx = p.pos.x + p.vel.x;
     let ny = p.pos.y + p.vel.y;
     let hit_x = crate::player::collides_rect(world, nx, p.pos.y, p.w, p.h);
     let hit_y = crate::player::collides_rect(world, p.pos.x, ny, p.w, p.h);
+    // `:17888` — position advances by the collision-RESOLVED velocity
+    // (0 on a blocked axis), not by the pre-collision `last`.
+    let mut step = last;
+    if hit_x {
+        step.x = 0.0;
+    }
+    if hit_y {
+        step.y = 0.0;
+    }
+    p.pos += step;
     if hit_x && last.x.abs() > 1.0 {
         p.vel.x = -last.x * 0.25;
+    } else if hit_x {
+        // `:18059` — the arm is skipped, so the resolved 0 survives.
+        p.vel.x = 0.0;
     }
     if hit_y && last.y.abs() > 1.0 {
         p.vel.y = -last.y * 0.25;
+    } else if hit_y {
+        p.vel.y = 0.0;
     }
-    p.pos += p.vel;
 }
 
 /// `WorldGen.SolidTile` (`WorldGen.cs:70111-70132`) тАФ the full solid block
@@ -3299,16 +3318,130 @@ fn find_block_ceiling(world: &World, x: i32, y: &mut i32, up_max: i32, down_max:
     }
 }
 
+/// `Framing.GetTileSafely`'s frame-important flag for the flint particle
+/// gate (`ParticleOrchestrator.cs:1814`): the world's mirror, falling back
+/// to the boot truth for a kind the mirror never touched (the
+/// `tr-core/src/spread.rs:1963` precedent).
+fn tile_frame_important(world: &World, kind: u16) -> bool {
+    world
+        .frame_important
+        .get(kind as usize)
+        .copied()
+        .unwrap_or_else(|| tr_core::tileobject::frame_important(kind))
+}
+
+/// `ParticleOrchestrator.Spawn_DeadCellsFlint`
+/// (`ParticleOrchestrator.cs:1781-1889`) тАФ the charged release's ground
+/// particle burst, reached through `RequestParticleSpawn` тЖТ
+/// `SpawnParticlesDirect` (`:52-64`, synchronous). The port keeps the whole
+/// world walk and EVERY `Main.rand` draw тАФ the per-tile
+/// `KillTile_MakeTileDust` type picks ([`kill_tile_make_tile_dust_draws`]),
+/// the per-dust velocity floats (`:1833`, `:1843`), the gore/sparkle rolls
+/// (`:1847-1860`) and the 30-dust ring (`:1879-1887`) тАФ so the shared
+/// `UpdateProjectiles` stream stays in step. Only the particle / dust /
+/// sound BODIES are skipped (no particle layer); `gravDir = 1` folds
+/// `MovementVector.Y` to 1 and `Directions` to `(direction, 1)`.
+fn dead_cells_flint_particles(
+    world: &World,
+    start: Vec2,
+    direction: i32,
+    rng: &mut dyn DropRng,
+) {
+    // `:1783-1789` тАФ the settings decode. `PositionInWorld` =
+    // `start + (16, 16) * (direction, gravDir)`; `MovementVector` =
+    // `(32, gravDir)`, so `x = 32`, `num = 1`.
+    let position = start + Vec2::new(16.0 * direction as f32, 16.0);
+    let x = 32.0f32;
+    // `:1791-1799` тАФ the fluffed tile box and the radius (`num2 = 3`,
+    // `num4 = (int)x/2 + 8*num2 = 40`).
+    let mut px0 = ((position.x - x) / 16.0) as i32;
+    let mut py0 = ((position.y - 160.0) / 16.0) as i32;
+    let mut px1 = ((position.x + x) / 16.0) as i32;
+    let mut py1 = ((position.y + 160.0) / 16.0) as i32;
+    px0 -= 3;
+    py0 -= 3;
+    px1 += 3;
+    py1 += 3;
+    let num4 = (x as i32) / 2 + 8 * 3;
+    let mut flag = false;
+    for i in px0..=px1 {
+        for j in py0..=py1 {
+            // `:1809` тАФ the radial gate.
+            let tile_pos = Vec2::new(i as f32 * 16.0, j as f32 * 16.0);
+            if position.distance(tile_pos) > num4 as f32 {
+                continue;
+            }
+            // `:1813-1817` тАФ the exposed solid block gate.
+            let Some(tile) = world.tile(i, j) else {
+                continue;
+            };
+            let kind = tile.kind;
+            if !tile.active()
+                || !tr_core::tiledata::TILE_SOLID.has(kind)
+                || tr_core::tiledata::TILE_SOLID_TOP.has(kind)
+                || tile_frame_important(world, kind)
+            {
+                continue;
+            }
+            let Some(above) = world.tile(i, j - 1) else {
+                continue;
+            };
+            if above.active()
+                && tr_core::tiledata::TILE_SOLID.has(above.kind)
+                && !tr_core::tiledata::TILE_SOLID_TOP.has(above.kind)
+            {
+                continue;
+            }
+            flag = true;
+            // `:1824` тАФ the inner-centre skip (`j` uses the FAR corner).
+            if i <= px0 + 3 && i >= px0 - 3 && j <= py0 + 3 && j >= py1 - 3 {
+                continue;
+            }
+            // `:1828-1846` тАФ the two dust passes; each `MakeTileDust` call
+            // spends its type draws, then the explicit velocity float.
+            let num9 = kill_tile_dust_amount_fail(kind, tile.frame_x);
+            for _ in 0..num9 {
+                kill_tile_make_tile_dust_draws(kind, rng);
+                let _ = rng.next_float(); // `:1833`
+            }
+            for _ in 0..(num9 - 1) {
+                kill_tile_make_tile_dust_draws(kind, rng);
+                let _ = rng.next_float(); // `:1843`
+            }
+            // `:1847-1870` тАФ the gore gate and its sparkle rolls.
+            if num9 > 0 && rng.next_range(0, 2) != 0 {
+                let _ = rng.next_range(0, 3); // `:1850` 61 + Next(3)
+                let _ = rng.next_float(); // `:1852` the gore-Y scale
+                let _ = rng.next_range(20, 40); // `:1856` the sparkle life
+                let _ = rng.next_float(); // `:1860` sparkle scale.X
+                let _ = rng.next_float(); // `:1860` sparkle scale.Y
+            }
+        }
+    }
+    // `:1874-1877` тАФ no exposed block found: the sound + ring are skipped.
+    if !flag {
+        return;
+    }
+    // `:1879-1887` тАФ the 30-dust release ring: `NextVector2Circular(5,3)`,
+    // the position `NextVector2Circular(7,0)` and the scale float.
+    for _ in 0..30 {
+        let _ = (rng.next_float(), rng.next_float()); // NextVector2Circular(5, 3)
+        let _ = (rng.next_float(), rng.next_float()); // NextVector2Circular(7, 0)
+        let _ = rng.next_float(); // `:1886` the scale
+    }
+}
+
 /// `AI_198_Flint_EmitSpikes` (`Projectile.cs:52317-52359`) тАФ the charged
 /// release's ground-spike wave: up to 13 spikes (num3 = 0..12) stepping 2
 /// tiles along `direction`, each on the first walkable surface/ceiling tile.
 /// The port keeps `gravDir = 1` (flag false тЖТ the surface walk).
 ///
-/// RNG: per spawned spike one `NextFloat` (the ai1 scale, `:52346`) then one
-/// `NextFloatDirection` (the velocity rotation, `:52352`). The
-/// `ParticleOrchestrator` request (`:52322`) is a particle-system spawn тАФ
-/// skipped (no particle layer). The returned vec is the `(x, y, vx, vy,
-/// ai0, ai1)` spike payloads the pool resolves into 1041 spawns.
+/// RNG: the leading `ParticleOrchestrator` request (`:52322`, the
+/// `DeadCellsFlint` burst тАФ [`dead_cells_flint_particles`]) spends its
+/// world-dependent draws first; then per spawned spike one `NextFloat` (the
+/// ai1 scale, `:52346`) then one `NextFloatDirection` (the velocity
+/// rotation, `:52352`). The returned vec is the `(x, y, vx, vy, ai0, ai1)`
+/// spike payloads the pool resolves into 1041 spawns.
 fn flint_emit_spikes(
     p: &Projectile,
     world: &World,
@@ -3318,6 +3451,8 @@ fn flint_emit_spikes(
 ) -> Vec<(f32, f32, f32, f32, f32, f32)> {
     let mut out = Vec::new();
     let start = start + Vec2::new(direction as f32 * 30.0, 0.0);
+    // `:52322` тАФ the synchronous particle request, BEFORE the surface walk.
+    dead_cells_flint_particles(world, start, direction, rng);
     let mut tx = (start.x / 16.0) as i32;
     let mut ty = (start.y / 16.0) as i32;
     // gravDir = 1 тЖТ flag false (the surface walk).
@@ -3441,8 +3576,15 @@ pub(crate) fn ai_flint(
             let dx = mouse_world.x - player.mounted_center.x;
             p.direction = if dx >= 0.0 { 1 } else { -1 };
             tick.facing = Some(p.direction);
+        } else {
+            // `:52286-52288` — the owner's `player.ChangeDir(base.direction)`
+            // runs inside the block, so its `player.direction` read-back is
+            // the value just set; the port defers that facing write to the
+            // pool, so an unconditional read would restore the previous
+            // tick's direction. A remote owner has no mouse block and takes
+            // the live player direction (`:52288`).
+            p.direction = player.direction;
         }
-        p.direction = player.direction;
         tick.writes_held_proj = true;
         let use_animation = player.use_animation;
         let num3 = 3;
@@ -3503,10 +3645,12 @@ pub(crate) struct FlintTick {
 /// RNG (973): one `NextFloatDirection` (the dust angle, `:41711`), one
 /// `Next(5)` gate (`:41713`), then per opacity-dust iteration a `NextFloat`
 /// (the 75/27 type pick, `:41721`). (985): one `NextFloatDirection`
-/// (`:41770`), then THREE iterations each a `NextFloat` gate (`:41778`); the
+/// (`:41770`), then THREE iterations each a `NextFloat` gate (`:41778`) plus
+/// — on the taken branch only — the colour lerp's `NextFloat` (`:41780`); the
 /// damage==0 / early-out window adds four iterations each a
-/// `NextFloatDirection` + `NextFloat` + `NextFloat` (`:41798-41805`). The dust
-/// bodies / colour lerps skip; `Lighting.AddLight` (`:41775`) skips.
+/// `NextFloatDirection` + colour `NextFloat` + `NextFloat` + `NextFloat`
+/// (`:41798-41805`). The dust bodies skip; `Lighting.AddLight` (`:41775`)
+/// skips.
 ///
 /// The 973 row keeps `tileCollide = false` (free integrate); the 985 keeps
 /// stock true and its blocked-move arm (`:18104-18110`) steps once, restores
@@ -3546,6 +3690,11 @@ pub(crate) fn ai_true_nights_edge(
     let opacity = remap(p.local_ai[0], 0.0, p.ai[1], 0.0, 1.0)
         * remap(p.local_ai[0], num3, num4, 1.0, 0.0);
     p.alpha = alpha_of(opacity);
+    // The `Opacity` setter stores the int `alpha`; every later C# read
+    // (`:41709`, `:41718`, `:41721`) goes back through the getter
+    // `1 - alpha/255` (`Projectile.cs:540-549`), so those maths see the
+    // QUANTIZED value, not the float assigned above.
+    let opacity = opacity_of(p.alpha);
     // `:41668-41673` тАФ the kill at num4.
     if p.local_ai[0] >= num4 {
         p.local_ai[1] = 1.0;
@@ -3630,6 +3779,8 @@ pub(crate) fn ai_true_nights_edge(
     let opacity2 = remap(p.local_ai[0], 0.0, p.ai[1] * 0.5, 0.0, 1.0)
         * remap(p.local_ai[0], num4 - 12.0, num4, 1.0, 0.0);
     p.alpha = alpha_of(opacity2);
+    // `:41778` reads `this.Opacity` back through the int `alpha` setter.
+    let opacity2 = opacity_of(p.alpha);
     // `:41740-41769` тАФ the >8 speed drag ladder.
     if p.vel.length() > 8.0 {
         p.vel *= 0.94;
@@ -3660,11 +3811,14 @@ pub(crate) fn ai_true_nights_edge(
             p.vel *= 0.88;
         }
     }
-    // `:41770-41786` тАФ the dust angle draw and the three-gate dust loop.
+    // `:41770-41786` тАФ the dust angle draw and the three-gate dust loop. A
+    // taken iteration spends TWO floats in C#: the gate (`:41778`) and the
+    // colour lerp's `NextFloat() * 0.3f` (`:41780`); the Dust body itself
+    // draws nothing.
     let _num13 = p.rot + (rng.next_float() * 2.0 - 1.0) * std::f32::consts::FRAC_PI_2 * 0.9;
     for _ in 0..3 {
         if rng.next_float() < opacity2 + 0.1 {
-            // The dust-107 body (colour lerp + velocity blends) тАФ SKIPPED.
+            let _ = rng.next_float(); // `:41780` the colour lerp
         }
     }
     // `:41787-41791` тАФ the damage==0 fast-forward + drag.
@@ -3677,17 +3831,21 @@ pub(crate) fn ai_true_nights_edge(
         p.local_ai[0] += 1.0;
         p.vel *= 0.85;
         for _ in 0..4 {
-            let _ = rng.next_float(); // NextFloatDirection
-            let _ = rng.next_float(); // the velocity rotation's NextFloat
-            let _ = rng.next_float(); // the position pull's NextFloat
+            let _ = rng.next_float(); // `:41798` NextFloatDirection
+            let _ = rng.next_float(); // `:41802` the colour lerp
+            let _ = rng.next_float(); // `:41803` the velocity rotation's NextFloat
+            let _ = rng.next_float(); // `:41805` the position pull's NextFloat
         }
     }
 }
 
 /// The 985 TerraBlade2Shot's blocked-move arm (`HandleMovement`
-/// `Projectile.cs:18104-18110`): step once into the tile, restore
-/// `lastVelocity * 0.01` and set the `localAI[1]` retract latch. The port's
-/// per-axis destination-box probe stands in for the swept `TileCollision`.
+/// `Projectile.cs:17888`, `:18104-18110`). The swept `TileCollision` has
+/// already resolved `position` and zeroed a blocked axis before the type
+/// arm adds `velocity` (`:18106`) — so a hit advances only along the free
+/// axes and stops at the surface; the arm then restores
+/// `lastVelocity * 0.01` and sets the `localAI[1]` retract latch. The
+/// port's per-axis destination-box probe stands in for the sweep.
 pub(crate) fn terra_blade_move(p: &mut Projectile, world: &World) {
     if !p.tile_collide {
         p.pos += p.vel;
@@ -3699,7 +3857,16 @@ pub(crate) fn terra_blade_move(p: &mut Projectile, world: &World) {
     let hit_x = crate::player::collides_rect(world, nx, p.pos.y, p.w, p.h);
     let hit_y = crate::player::collides_rect(world, p.pos.x, ny, p.w, p.h);
     if hit_x || hit_y {
-        p.pos += p.vel;
+        // `:17888` — the resolved step is 0 on a blocked axis, so the shot
+        // does not penetrate the tile it just hit.
+        let mut step = last;
+        if hit_x {
+            step.x = 0.0;
+        }
+        if hit_y {
+            step.y = 0.0;
+        }
+        p.pos += step;
         p.vel = last * 0.01;
         p.local_ai[1] = 1.0;
     } else {
