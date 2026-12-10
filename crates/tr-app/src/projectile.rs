@@ -13729,10 +13729,17 @@ impl Projectile {
             }
         }
         // `Main.DrawProj`'s sprite: the kind's own sheet at
-        // `Frame(1, projFrames[type], 0, frame)` (`Main.cs:27929-27943`), or the
-        // shuriken stand-in when the sheet is not packed.
+        // `Frame(1, projFrames[type], 0, frame)` with the generic emit's
+        // `num474 - 1` source height (`Main.cs:34385-34387`, `:34480`), or the
+        // shuriken stand-in when the sheet is not packed. `proj_frame` keeps
+        // the full frame for the map icon's `Frame()` draw, so trim the one
+        // pixel here.
         let (uv, sprite_w, sprite_h) = match lookups.proj_frame(self.kind, self.frame.max(0) as u32) {
-            Some((uv, w, h)) => (uv, w, h),
+            Some((mut uv, w, h)) => {
+                let h = (h - 1.0).max(1.0);
+                uv[3] = uv[1] + h / lookups.atlas_size.1 as f32;
+                (uv, w, h)
+            }
             None => match lookups.shuriken_uv() {
                 Some(uv) => (uv, SIZE, SIZE),
                 None => return,
