@@ -1184,8 +1184,19 @@ fn world_click(app: &mut App, row: usize) {
             } else {
                 let remix_world = app.wind.remix_world;
                 let player_luck = app.player.as_ref().map(|p| p.luck()).unwrap_or(0.0);
-                app.rain
-                    .start_rain(&mut app.world, remix_world, player_luck);
+                // The live `Main.cloudBGActive`/`numClouds` the `ChangeRain`
+                // band ladder reads (`Main.cs:64730`) — the same values the
+                // weather tick passes, not the stale `cloudBGAlpha` stand-in
+                // (F10/B7).
+                let cloud_bg_active = app.cloud_field.cloud_bg_active;
+                let num_clouds = app.cloud_field.num_clouds;
+                app.rain.start_rain_live(
+                    &mut app.world,
+                    remix_world,
+                    player_luck,
+                    cloud_bg_active,
+                    num_clouds,
+                );
             }
         }
         15 => {

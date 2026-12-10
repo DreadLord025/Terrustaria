@@ -58,11 +58,15 @@ pub struct WaterfallDraw {
 
 /// A `WaterfallManager.TrySparkling` spawn: the `Dust.NewDust` position in world
 /// pixels (`x*16 - direction*7, y*16 + 6`, `WaterfallManager.cs:1061`). The dust
-/// has zero velocity and `DustID.Sparkle`'s frame 43.
+/// has zero velocity and `DustID.Sparkle`'s frame 43. `frame_y` is the
+/// `Dust.NewDust` row (`10 * Next(3)`, `Dust.cs:175`) and `scale` the initial
+/// `Dust.scale` (`(1 + Next(-20,21)*0.01) * 0.5`, `Dust.cs:190-191`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SparkleSpawn {
     pub x: f32,
     pub y: f32,
+    pub frame_y: u8,
+    pub scale: f32,
 }
 
 /// One `Main.ambient*fallX/Y/Strength` triple `DrawWaterfall` leaves behind —
