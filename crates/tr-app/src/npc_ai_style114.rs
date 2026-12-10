@@ -386,7 +386,7 @@ pub fn style114_step(npc: &mut Npc, env: &mut Style114Env<'_>) {
             if d <= 150.0 {
                 count += 1.0;
                 let their_center =
-                    Vec2::new(p.x + (p.width / 2) as f32, p.y + (p.height / 2) as f32);
+                    Vec2::new(p.x + p.width as f32 / 2.0, p.y + p.height as f32 / 2.0);
                 let away = center - their_center;
                 let len = 1.0 / ((away.x * away.x + away.y * away.y) as f64).sqrt() as f32;
                 flee += Vec2::new(away.x * len, away.y * len);

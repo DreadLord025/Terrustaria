@@ -24140,24 +24140,47 @@ impl Npc {
         } else {
             1.0
         };
+        // `GetTileCollisionParameters`'s type-594 arm (`NPC.cs:92812-92820`):
+        // the balloon's tile probe is the string-extended box (down over
+        // the string, narrowed), not the plain body, so `collideX`/
+        // `collideY` match the C# `ApplyTileCollision` probe.
+        let balloon = self.kind.cs_id() == 594;
         let nx = self.x + self.vx * slow;
-        self.collide_x = collides_rect(world, nx, self.y, w, h);
+        self.collide_x = if balloon {
+            let (cx, cy, cw, ch) =
+                crate::npc_ai_style113::balloon_collision_box(nx, self.y, w as i32, h as i32, self.ai[1]);
+            collides_rect(world, cx, cy, cw as f32, ch as f32)
+        } else {
+            collides_rect(world, nx, self.y, w, h)
+        };
         if self.collide_x {
             self.vx = 0.0;
         } else {
             self.x = nx;
         }
         let ny = self.y + self.vy * slow;
-        self.collide_y = collides_rect(world, self.x, ny, w, h);
+        self.collide_y = if balloon {
+            let (cx, cy, cw, ch) =
+                crate::npc_ai_style113::balloon_collision_box(self.x, ny, w as i32, h as i32, self.ai[1]);
+            collides_rect(world, cx, cy, cw as f32, ch as f32)
+        } else {
+            collides_rect(world, self.x, ny, w, h)
+        };
         if self.collide_y {
-            if self.vy > 0.0 {
-                let ty = ((ny + h) / TILE_PX).floor() as i32;
-                self.y = ty as f32 * TILE_PX - h;
-                self.on_ground = true;
-            } else if self.vy < 0.0 {
-                let ty = (ny / TILE_PX).floor() as i32;
-                self.y = (ty + 1) as f32 * TILE_PX;
+            if !balloon {
+                // The body snap is the port's `Collision.TileCollision`
+                // stand-in and only valid when the probe IS the body.
+                if self.vy > 0.0 {
+                    let ty = ((ny + h) / TILE_PX).floor() as i32;
+                    self.y = ty as f32 * TILE_PX - h;
+                    self.on_ground = true;
+                } else if self.vy < 0.0 {
+                    let ty = (ny / TILE_PX).floor() as i32;
+                    self.y = (ty + 1) as f32 * TILE_PX;
+                }
             }
+            // The C# only zeroes the blocked velocity component; the
+            // virtual string probe must not drag the body to its edge.
             self.vy = 0.0;
         } else {
             self.y = ny;
