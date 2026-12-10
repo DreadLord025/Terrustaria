@@ -30519,10 +30519,12 @@ impl ProjectilePool {
             // targetNPC, out effect)` multiplies the rolled damage by the
             // banner's DamageDealt sample AFTER DamageVar and BEFORE the
             // armor-pen add/strike (the C# order; netMode != 2 folds true).
+            // The key is the target's banner/net id (`NPC.BannerID()`), not
+            // the kind's `cs_id` — the slime variants ride -1..-10.
             if owned_by_someone {
                 if let Some(pl) = player.as_deref() {
                     if let Some((dealt, _)) =
-                        pl.banner_buff_for_npc(npcs[idx].kind.cs_id() as i32)
+                        pl.banner_buff_for_npc(crate::banners::npc_banner_net_id(&npcs[idx]))
                     {
                         dmg = (dmg as f32 * dealt) as i32;
                     }

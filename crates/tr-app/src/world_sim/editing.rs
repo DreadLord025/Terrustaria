@@ -13773,11 +13773,14 @@ fn resolve_melee_strike(
                 // roll `:44298` and DamageVar `:44342`), truncated to int like
                 // the C#. RNG-free. It must scale `dmg`, not the pre-trunacted
                 // product, or the arm is discarded by the `let raw = dmg`
-                // rebind below.
+                // rebind below. The lookup key is the NPC's banner/net id
+                // (`NPC.BannerID()`, `Player.cs:20478-20481`), NOT the kind's
+                // `cs_id` — the slime variants ride -1..-10, one banner each.
+                let banner_net = crate::banners::npc_banner_net_id(&app.npcs[idx]);
                 if let Some((dealt, _)) = app
                     .player
                     .as_ref()
-                    .and_then(|p| p.banner_buff_for_npc(app.npcs[idx].kind.cs_id() as i32))
+                    .and_then(|p| p.banner_buff_for_npc(banner_net))
                 {
                     dmg = (dmg as f32 * dealt) as i32;
                 }
