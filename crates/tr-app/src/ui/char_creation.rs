@@ -38,7 +38,10 @@ use super::in_rect;
 use super::panel;
 use super::push_whole;
 use super::sliders;
-use super::text::{border_string, draw_border_string, hud_text, hud_text_width, large_text_width, BorderFont};
+use super::text::{
+    BORDER_STRING_SHADOW, BorderFont, border_string, draw_border_string, hud_text, hud_text_width,
+    large_text_width,
+};
 use super::uistate;
 use crate::assets;
 
@@ -250,6 +253,16 @@ pub struct CreationState {
     /// `_femaleArmor` (`:148`): the female preview trio (Formal/Swimming
     /// differ from the male set, `:580-612`).
     pub female_armor: [u16; 3],
+    /// `_previewArmorButton[0]`'s tint — `SetColor(this._player.hairColor)`
+    /// runs once in `BuildPage` (`UICharacterCreation.cs:354`) and nothing
+    /// refreshes it (`UpdateColorPickers` only touches `:1863-1874`), so the
+    /// Item 271 "None" wig keeps the hair colour the screen opened with.
+    pub armor_none_tint: [u8; 4],
+    /// `_charName`'s last `SetContents` text (`UICharacterNameButton.cs:85-99`):
+    /// written only by `OnFinishedNaming`/`OnFinishedNamingAndCreating`
+    /// (`UICharacterCreation.cs:1684-1702`), never by `Click_Naming` — the
+    /// plate keeps the stale name while the keyboard is up or after a cancel.
+    pub name_display: String,
     /// `FadedMouseOut`'s state: the Back panel's first hover-out has happened,
     /// so its idle background is `(63,82,151)*0.8` instead of the ctor's
     /// `*0.7` (`UICharacterCreation.cs:1231-1235` vs `UIPanel.cs:20`).
@@ -269,6 +282,8 @@ impl CreationState {
         let draft = NewPlayerDraft::new();
         Self {
             color_hsl: rgb_to_hsl_scaled(draft.hair_color),
+            armor_none_tint: draft.hair_color, // `BuildPage`'s one-time `SetColor`
+            name_display: String::new(),       // the ctor's `SetContents(null)`
             draft,
             category: 0,
             hair_picked: false,
@@ -1577,18 +1592,20 @@ pub fn hair_scroll_update(
 /// `UIList.ScrollWheel` (`UIList.cs:107-114`) for the hair grid:
 /// `_scrollbar.ViewPosition -= evt.ScrollWheelValue`, clamped by
 /// `UIScrollbar.ViewPosition` (`UIScrollbar.cs:34-38`). The list answers
-/// `ContainsPoint` with `true` (`UIList.cs:16-19`); the attached bar is an
-/// accepted wheel target like the other list screens
-/// (`char_select::wheel_target`). `delta` is the notch count the App's wheel
-/// arm carries (`char_select::WHEEL_STEP` px per notch). Returns whether the
-/// notch was the hair list's.
+/// `ContainsPoint` with `true` (`UIList.cs:16-19`), but the attached bar is a
+/// **sibling** (`UICharacterCreation.cs:273` appends the list, `:282` the bar)
+/// with no `ScrollWheel` override, so a notch over the 20-px track bubbles past
+/// both and scrolls nothing. Only the list rect is a wheel target here.
+/// `delta` is the notch count the App's wheel arm carries
+/// (`char_select::WHEEL_STEP` px per notch). Returns whether the notch was the
+/// hair list's.
 pub fn hair_wheel(state: &mut CreationState, l: &Layout, mouse: Vec2, delta: i32) -> bool {
     if middle_for(state.category) != MiddleMenu::Hairstyles {
         return false;
     }
     let view = hair_scroll_view(l);
     let max = hair_scroll_max(l);
-    if !in_rect(mouse, l.hair_list) && !in_rect(mouse, l.hair_scrollbar) {
+    if !in_rect(mouse, l.hair_list) {
         return false;
     }
     state.hair_scroll = super::char_select::scroll_wheel(state.hair_scroll, delta, view, max);
@@ -2694,9 +2711,13 @@ pub fn voice_pitch_update(
         if state.pitch_grab {
             // `_slideKeyboardAction(obj)` (`:82`) — `SetPitchSlider_Keyboard`.
             let amount = hsl_slider_value(hit, mouse.x);
-            let changed = set_pitch_slider(state, amount);
+            set_pitch_slider(state, amount);
             rewrote_pitch = true;
-            if changed && !state.pitch_sounded_usage {
+            // The usage cue is gated only by `_soundedUsage`, never by whether
+            // the value moved (`:83-88`): pressing exactly on the knob still
+            // plays its one Menu_Tick. The change instead arms the preview
+            // debounce inside `SetPitchSlider_Keyboard` (`:691`).
+            if !state.pitch_sounded_usage {
                 cues.menu_tick = true; // `PlaySound(12)` (`:85`)
             }
             state.pitch_sounded_usage = true; // `:87`
@@ -3685,9 +3706,25 @@ pub fn draw(
     // then sees the auto-assigned template.
     preview_hair(&mut state.draft, state.hair_picked);
     state.draft.refresh_dirty();
-    // The HSL drag pass runs in the draw like the source's `DrawSelf` chain
-    // (`UIColoredSlider.cs:47-90`): hit-test -> mutate -> render.
-    let highlight = hsl_sliders_update(&l, state, mouse, mouse_down);
+    // `_charName.SetContents` is called only by a finished naming
+    // (`UICharacterCreation.cs:1684-1702`). `Click_Naming` clears
+    // `_player.name` without touching the plate (`:1659-1666`), so the plate
+    // must keep its previous text while the draft is cleared. Adopt a
+    // non-empty draft name (the keyboard submit tail writes it) and leave the
+    // text alone otherwise; the empty-submit arm is the one remaining
+    // difference (the port has no separate finish callback).
+    if !state.draft.name.is_empty() && state.name_display != state.draft.name {
+        state.name_display.clone_from(&state.draft.name);
+    }
+    // The HSL bars have no live slider unless a colour category is active;
+    // run only the latch reset here (`hsl_sliders_update`'s early return).
+    // The drag itself runs where the source's `UIColoredSlider.DrawSelf`
+    // does — inside the HSL middle menu (below), after the preview and the
+    // category bar have painted (`UICharacterCreation.cs:204-233`).
+    let mut highlight = [false; 3];
+    if state.category < 3 {
+        highlight = hsl_sliders_update(&l, state, mouse, mouse_down);
+    }
     // W4-e10 — the pitch bar's drag + the preview debounce (the same
     // `DrawSelf`/`OnUpdate` chain, `UIColoredSlider.cs:46-102` +
     // `PitchSliderUpdate` `:649-656`). Clears the per-frame preview latch.
@@ -3838,7 +3875,14 @@ pub fn draw(
     } else {
         match middle {
             MiddleMenu::Info => draw_info_menu(r, lookups, state, &l, mouse),
-            MiddleMenu::Hsl { color_id } => draw_hsl_menu(r, lookups, state, &l, color_id, mouse),
+            MiddleMenu::Hsl { color_id } => {
+                // `UIColoredSlider.DrawSelf` writes the colour before it
+                // paints its own bar (`UIColoredSlider.cs:47-90`); this is
+                // that point in the append order, so the preview / category
+                // icons above still show the pre-drag colour for one frame.
+                highlight = hsl_sliders_update(&l, state, mouse, mouse_down);
+                draw_hsl_menu(r, lookups, state, &l, color_id, mouse);
+            }
             MiddleMenu::ClothStyles => draw_cloth_styles_menu(r, lookups, state, &l, mouse, time),
             MiddleMenu::Hairstyles => {}
         }
@@ -3995,10 +4039,13 @@ fn draw_info_menu(
     // `DrawSelf`'s `-2 * scale` pen lift (`UIText.cs:138,155`) -> +10.
     let text_y = l.info_name[1] + 10.0;
     border_string(r, lookups, l.info_name[0] + 10.0, text_y, [1.0; 4], &name_title());
-    let (value, tint) = if state.draft.name.is_empty() {
+    // `SetContents`'s text (`UICharacterNameButton.cs:85-99`) is the last
+    // committed name, not the live draft: `Click_Naming` clears the draft but
+    // leaves the plate showing the old name until the keyboard finishes.
+    let (value, tint) = if state.name_display.is_empty() {
         (name_empty(), color::tint([128, 128, 128, 255])) // Gray (`SetContents`)
     } else {
-        (state.draft.name.clone(), [1.0; 4])
+        (state.name_display.clone(), [1.0; 4])
     };
     // `SetContents` (`UICharacterNameButton.cs:98`): `_text.Left =
     // _title.GetInnerDimensions().Width + DistanceFromTitleToOption`. The
@@ -4048,12 +4095,17 @@ fn draw_info_menu(
         // `DrawSelf` lifts the pen `2*0.9` (`UIText.cs:138`) -> +3.2.
         let title = difficulty_titles(k);
         let w = hud_text_width(r, lookups, &title, 0.9);
-        hud_text(
+        // `UIText.DrawSelf` always paints the `DrawColorCodedStringShadow`
+        // passes first (`UIText.cs:156-159`, spread 1.5) — every one of these
+        // labels carries that black ring, not bare glyphs.
+        draw_border_string(
             r,
             lookups,
+            BorderFont::Ui,
             rect[0] + (rect[2] - w) * 0.5,
             rect[1] + 5.0 - 2.0 * 0.9,
             0.9,
+            &BORDER_STRING_SHADOW,
             [1.0; 4],
             &title,
         );
@@ -4094,12 +4146,16 @@ fn draw_info_menu(
         .split('\n')
         .map(|line| hud_text_width(r, lookups, line, 1.0))
         .fold(0.0_f32, f32::max);
-    hud_text(
+    // The wrapped description is a `UIText` too: the same ±1.5 black shadow
+    // precedes the glyphs (`UIText.cs:156-159`).
+    draw_border_string(
         r,
         lookups,
+        BorderFont::Ui,
         difficulty_description_x(l, max_line_w),
         difficulty_text_y(l),
         1.0,
+        &BORDER_STRING_SHADOW,
         [1.0; 4],
         &wrapped,
     );
@@ -4157,9 +4213,13 @@ fn draw_hsl_menu(
                 );
             }
         }
-        // The `ColorHighlight` overlay while the row aims (`:113-121`).
+        // The `ColorHighlight` overlay while the row aims (`:113-121`). The
+        // hit-test is suppressed when **another** bar holds the lock
+        // (`lockMode == 2` forces `flag = false`, `UISliderBase.cs:17-29`);
+        // the locked bar still draws it (`lockMode == 1`).
         let (_, hit) = hsl_slider_rects(right_x, centre_y);
-        if in_rect(mouse, hit) || state.hsl_grab == (k + 1) as u8 {
+        let aimed = (in_rect(mouse, hit) && state.hsl_grab == 0) || state.hsl_grab == (k + 1) as u8;
+        if aimed {
             if let Some(uv) = lookups.hud_uv(lookups.ui_slider_highlight.as_ref()) {
                 r.push_ui_sprite(
                     [bar[0], bar[1]],
@@ -4204,12 +4264,15 @@ fn draw_hsl_menu(
     let w = mouse_text_width(r, lookups, &hex);
     // `UIText` VAlign .5 in the 32 px hex panel: `(32 - 16)*.5 = 8`, then the
     // `-2 * scale` pen lift (`UIText.cs:138,155`) -> +6.
-    hud_text(
+    // `UpdateHexText`'s `UIText` paints its shadow first (`UIText.cs:156-159`).
+    draw_border_string(
         r,
         lookups,
+        BorderFont::Ui,
         l.hsl_hex_panel[0] + (l.hsl_hex_panel[2] - w) * 0.5,
         l.hsl_hex_panel[1] + 6.0,
         1.0,
+        &BORDER_STRING_SHADOW,
         [1.0; 4],
         &hex,
     );
@@ -4250,17 +4313,20 @@ fn draw_hairstyles_menu(
     mouse: Vec2,
     mouse_down: bool,
 ) -> bool {
-    // The scrollbar's own update (`UIScrollbar.DrawSelf` drag + hover,
-    // `UIScrollbar.cs:103-124`) runs before the grid paints, so the handle
-    // and rows are the same position in this frame.
-    let hover_edge = hair_scroll_update(state, l, mouse, mouse_down);
+    // `UIList.DrawSelf` sets `_innerList.Top = -_scrollbar.GetValue()` from the
+    // bar's *current* (previous frame) `ViewPosition`; the bar's own
+    // `DrawSelf` updates it later in the append order (`UIList.cs:177-184`,
+    // `UIScrollbar.cs:103-143`). So this frame's rows ride the old scroll and
+    // the handle leads them by one frame. Paint the grid first, then run the
+    // bar update.
+    let scroll = state.hair_scroll;
     // `GetClippingRectangle` reads the list's inner dimensions (`:254`).
     r.push_clip(uistate::inner(l.hair_list, HAIR_LIST_PADDING));
     // The head sheets are variant-dependent (`DrawPlayerHead` reads
     // `TextureAssets.Players[skinVariant, 0..2]`); resolve them once per menu.
     let head_assets = variant_player_assets(r, state.draft.skin_variant, state.draft.hair);
     let colors = PreviewColors::from(&state.draft);
-    let grid = hair_scrolled_grid(l, state.hair_scroll);
+    let grid = hair_scrolled_grid(l, scroll);
     // `SkipRenderingContent(i)` (`UICharacterCreation.cs:299`) sets each
     // button's `_framesToSkip = i`; `DrawSelf` decrements once per frame and
     // returns before `DrawPlayerHead` while it is positive
@@ -4285,6 +4351,9 @@ fn draw_hairstyles_menu(
         );
     }
     r.pop_clip();
+    // `UIScrollbar.DrawSelf` (`UIScrollbar.cs:103-143`): the press/drag/jump
+    // and the handle-hover cue update the position after the list has painted.
+    let hover_edge = hair_scroll_update(state, l, mouse, mouse_down);
     // `_viewSize` is `UIList.UpdateScrollbar`'s inner height (`UIList.cs:129-
     // 136`), `_maxViewSize` the 48-row content height (`:284-289`). The
     // handle tint is `White * ((_isDragging || _isHoveringOverHandle) ? 1 :
@@ -4403,7 +4472,9 @@ fn draw_cloth_styles_menu(
         let id = ARMOR_BUTTON_ITEM_IDS[k];
         if let Some((uv, iw, ih)) = lookups.item_icon(id) {
             let tint = if k == 0 {
-                color::tint(state.draft.hair_color)
+                // Built once in `BuildPage` (`:354`): the icon does not follow
+                // later hair-colour edits (`UpdateColorPickers` omits it).
+                color::tint(state.armor_none_tint)
             } else {
                 [1.0; 4]
             };
@@ -4433,6 +4504,16 @@ fn draw_cloth_styles_menu(
             in_rect(mouse, l.template_buttons[k]),
         );
     }
+    // W4-e10 — the prev/next `UIImageButton`s (`:452-473`): the
+    // `TexturePackButtons` `Frame(2,2,0,1)`/`(1,1)` (32x32 of the 64x64
+    // sheet), `Color * (hover ? 1 : 0.4)` (`SetVisibility(1,1)`,
+    // `UIImageButton.cs:51`), the outline frame on hover in
+    // `OurFavoriteColor` (`:52-55`). Append order is prev (`:462`), next
+    // (`:473`), play (`:504`); `UIElement.DrawChildren` paints in that order,
+    // so the play panel covers the arrow in their 13 px overlap. Draw the
+    // arrows first and the play button below.
+    draw_voice_arrow(r, lookups, l.voice_prev, 0, in_rect(mouse, l.voice_prev));
+    draw_voice_arrow(r, lookups, l.voice_next, 1, in_rect(mouse, l.voice_next));
     // W4-e10 — the voice play button (`:474-504`): a null-texture
     // `UIColoredImageButton` (the back panel still draws,
     // `UIColoredImageButton.cs:33-45`/`:72`) carrying the `Voice` icon tinted
@@ -4476,13 +4557,6 @@ fn draw_cloth_styles_menu(
         hud_text(r, lookups, nx + dx, ny + dy, 0.85, [0.0, 0.0, 0.0, 0.3], &number);
     }
     hud_text(r, lookups, nx, ny, 0.85, [1.0; 4], &number);
-    // W4-e10 — the prev/next `UIImageButton`s (`:452-473`): the
-    // `TexturePackButtons` `Frame(2,2,0,1)`/`(1,1)` (32x32 of the 64x64
-    // sheet), `Color * (hover ? 1 : 0.4)` (`SetVisibility(1,1)`,
-    // `UIImageButton.cs:51`), the outline frame on hover in
-    // `OurFavoriteColor` (`:52-55`).
-    draw_voice_arrow(r, lookups, l.voice_prev, 0, in_rect(mouse, l.voice_prev));
-    draw_voice_arrow(r, lookups, l.voice_next, 1, in_rect(mouse, l.voice_next));
     // W4-e10 — the pitch slider (`:505-517`): the bar + 167 blips coloured by
     // `GetVoicePitchColorAt`, the highlight while aimed, the knob at
     // `GetPitchSlider`.
