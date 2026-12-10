@@ -307,9 +307,12 @@ fn firing_distance_check(shooter: (f32, f32), target: (f32, f32)) -> bool {
     let cy = target.1 as i32;
     let sx = shooter.0 as i32;
     let sy = shooter.1 as i32;
-    // left = cx - 1920/2 - 50, width = 1920 - 2*50; same for Y.
-    let left = cx - 1920 / 2 - 50;
-    let top = cy - 1200 / 2 - 50;
+    // `Utils.CenteredRectangle(target.ToPoint(), MaxWorldViewSize)` →
+    // `[cx-960, cx+960)`; `Rectangle.Inflate(-50, -50)` shrinks it by 100 per
+    // axis while moving the origin INWARD (`X += 50`, `Width -= 100`), so the
+    // window is `[cx-910, cx+910)` — not the outward `[cx-1010, cx+810)`.
+    let left = cx - 1920 / 2 + 50;
+    let top = cy - 1200 / 2 + 50;
     sx >= left && sx < left + (1920 - 2 * 50) && sy >= top && sy < top + (1200 - 2 * 50)
 }
 
