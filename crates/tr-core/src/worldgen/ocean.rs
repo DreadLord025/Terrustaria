@@ -64,12 +64,14 @@ fn coating_at(world: &World, x: i32, y: i32) -> (u8, bool, bool) {
 #[inline]
 fn apply_coating(world: &mut World, x: i32, y: i32, coating: (u8, bool, bool)) {
     let idx = world.index(x, y);
-    let t = &mut world.tiles[idx];
-    t.set_paint(coating.0);
-    if coating.1 {
-        t.flags |= FLAG_FULLBRIGHT;
-    } else {
-        t.flags &= !FLAG_FULLBRIGHT;
+    {
+        let t = &mut world.tiles[idx];
+        t.set_paint(coating.0);
+        if coating.1 {
+            t.flags |= FLAG_FULLBRIGHT;
+        } else {
+            t.flags &= !FLAG_FULLBRIGHT;
+        }
     }
     world.set_invisible_block(x, y, coating.2);
 }
@@ -1172,6 +1174,11 @@ pub(crate) fn place_oasis(
 /// throws below 1360 wide; the port skips the pass before any draw (the
 /// mining-explosives convention).
 pub(crate) fn oasis(world: &mut World, gv: &mut GenVars, world_surface: f64, rng: &mut Rng) {
+    // `GenVars.oasisHeight` is the readonly static 20 (`GenVars.cs:473`,
+    // static ctor `:469-473`); re-pin it here so the pass and the later
+    // CactusPalm oasis block always see it even if a caller built the
+    // `GenVars` with a zeroed default.
+    gv.oasis_height = 20;
     let margin = BEACH_DISTANCE + 300;
     if world.width <= margin * 2 || (world_surface as i32) <= 100 {
         return;
