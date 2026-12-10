@@ -748,8 +748,9 @@ pub fn layout(screen: Vec2, show_gamepad_hints: bool, context: Context) -> Layou
 
 /// [`layout`] with the live `UITextPanel` string widths: `SetText`
 /// (`UITextPanel.cs:132-134`) sets `MinWidth = MeasureString * scale +
-/// PaddingL + PaddingR` from the starting textbox text and the label, so a
-/// long starting text grows the box above the fixed 516 px (`finding P3`).
+/// PaddingL + PaddingR` from the textbox's LIVE text (`UIVirtualKeyboard`
+/// calls `_textBox.Recalculate()` every frame, `:740`, after `Main.GetInputText`
+/// rewrites `Text`), so typing widens/shrinks the box frame by frame (B1).
 /// `textbox_text_w`/`label_text_w` are the unscaled `MeasureString` widths.
 pub fn layout_with_widths(
     screen: Vec2,

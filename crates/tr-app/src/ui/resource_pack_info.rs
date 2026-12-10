@@ -322,9 +322,11 @@ pub(crate) fn click_at(l: &Layout, mouse: Vec2) -> bool {
 
 /// `UIList.ScrollWheel` over the description list (`UIList.cs:107-114`):
 /// the whole list rect scrolls (the inner list's `ContainsPoint` is true,
-/// `UIList.cs:16-19`), the attached bar is its own target.
+/// `UIList.cs:16-19`). The attached `UIScrollbar` is a sibling with no
+/// `ScrollWheel` override (`UIScrollbar.cs:9-150`), so a notch over the bar
+/// bubbles to the panel and never scrolls the list (B1).
 pub(crate) fn wheel_target(l: &Layout, mouse: Vec2) -> bool {
-    crate::ui::in_rect(mouse, l.list) || (l.attached && crate::ui::in_rect(mouse, l.scrollbar))
+    crate::ui::in_rect(mouse, l.list)
 }
 
 #[cfg(test)]
