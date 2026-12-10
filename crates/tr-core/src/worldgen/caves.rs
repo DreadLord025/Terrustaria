@@ -10,7 +10,7 @@ use super::{
 use crate::growth::try_growing_tree_by_type;
 use crate::liquid::LiquidSystem;
 use crate::ores::SavedOreTiers;
-use crate::tile::{FLAG_ACTIVE, FLAG_LIQUID_LAVA};
+use crate::tile::{LiquidKind, FLAG_ACTIVE, FLAG_LIQUID_LAVA};
 use crate::world::World;
 
 /// `GenVars.maxTunnels` (`GenVars.cs:234`, static ctor `:459`): the 50-slot
@@ -662,7 +662,9 @@ pub(crate) fn underworld(
             let idx = world.index(k, l);
             if !world.tiles[idx].active() {
                 world.tiles[idx].liquid = 255;
-                world.tiles[idx].flags |= FLAG_LIQUID_LAVA;
+                // `:13718-13719` `lava(lava: true)` REPLACES the liquid type;
+                // `|=` would leave a stale honey/shimmer bit set.
+                world.tiles[idx].set_liquid_kind(LiquidKind::Lava);
             }
         }
     }
@@ -901,7 +903,8 @@ pub(crate) fn underworld(
             let idx = world.index(x, y);
             if !world.tiles[idx].active() {
                 world.tiles[idx].liquid = 255;
-                world.tiles[idx].flags |= FLAG_LIQUID_LAVA;
+                // `:13794-13800` `lava(lava: true)` REPLACES the liquid type.
+                world.tiles[idx].set_liquid_kind(LiquidKind::Lava);
             }
         }
     }
@@ -1100,6 +1103,15 @@ fn ash_shell_open(world: &World, x: i32, y: i32) -> bool {
 
 /// `Liquid.QuickWater(-2)` on a fresh gen-settle context, drawing any
 /// merge/kill rolls from the pass stream (the C# `WorldGen.genRand`).
+///
+/// Faithful to `Liquid.QuickWater` (`Liquid.cs:104-148`): it arms only
+/// `tilesIgnoreWater` (via `quick_water`'s `ignore_solids`) and the
+/// `ShimmerRemoveWater` / dungeon re-type arms. It does NOT arm
+/// `worldGenTilesIgnoreWater` — that toggle belongs to the separate
+/// `LiquidPassCheck` settle loop (`WorldGen.cs:16156`/`:16207`), and every
+/// `QuickWater(-2)` call in the Underworld tail is the bare 1-arg form
+/// (`:13736`, `:23567`, `:23623`), so the doors/living-wood solidity swap is
+/// never raised at this seat.
 fn settle_underworld_lava(
     world: &mut World,
     rng: &mut Rng,
@@ -1111,9 +1123,7 @@ fn settle_underworld_lava(
     sys.set_gen_settle_context(water_line, lava_line, remix);
     sys.set_gen_shimmer_position(None);
     sys.set_gen_dungeon_context(None);
-    sys.world_gen_tiles_ignore_water(true);
     sys.quick_water(world, &mut rng.0, -1, -1);
-    sys.world_gen_tiles_ignore_water(false);
     super::settle_liquids::liquid_interactions_cleanup(world);
 }
 
