@@ -2169,6 +2169,7 @@ Recipe {
     create: (9, 1),
     required: &[Requirement::item(94, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 301: StonePlatform x2
@@ -2182,6 +2183,7 @@ Recipe {
     create: (129, 1),
     required: &[Requirement::item(4416, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 303: PalmWoodPlatform x2
@@ -2195,6 +2197,7 @@ Recipe {
     create: (2504, 1),
     required: &[Requirement::item(2518, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 305: BorealWoodPlatform x2
@@ -2208,6 +2211,7 @@ Recipe {
     create: (2503, 1),
     required: &[Requirement::item(2566, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 307: RichMahoganyPlatform x2
@@ -2221,6 +2225,7 @@ Recipe {
     create: (620, 1),
     required: &[Requirement::item(632, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 309: EbonwoodPlatform x2
@@ -2234,6 +2239,7 @@ Recipe {
     create: (619, 1),
     required: &[Requirement::item(631, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 311: ShadewoodPlatform x2
@@ -2247,6 +2253,7 @@ Recipe {
     create: (911, 1),
     required: &[Requirement::item(913, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 313: PearlwoodPlatform x2
@@ -2260,6 +2267,7 @@ Recipe {
     create: (621, 1),
     required: &[Requirement::item(633, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 315: CactusPlatform x2
@@ -2273,6 +2281,7 @@ Recipe {
     create: (276, 1),
     required: &[Requirement::item(2744, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 317: GlassPlatform x2
@@ -2286,6 +2295,7 @@ Recipe {
     create: (170, 1),
     required: &[Requirement::item(1702, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 319: PumpkinPlatform x2
@@ -2299,6 +2309,7 @@ Recipe {
     create: (1725, 1),
     required: &[Requirement::item(1796, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 321: SpookyPlatform x2
@@ -2312,6 +2323,7 @@ Recipe {
     create: (1729, 1),
     required: &[Requirement::item(1818, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 323: BonePlatform x2
@@ -2325,6 +2337,7 @@ Recipe {
     create: (154, 1),
     required: &[Requirement::item(634, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 325: MushroomPlatform x2
@@ -2338,6 +2351,7 @@ Recipe {
     create: (183, 1),
     required: &[Requirement::item(2549, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 327: SlimePlatform x2
@@ -2351,6 +2365,7 @@ Recipe {
     create: (762, 1),
     required: &[Requirement::item(2581, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 329: SteampunkPlatform x2
@@ -2364,6 +2379,7 @@ Recipe {
     create: (1344, 1),
     required: &[Requirement::item(2627, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 331: SkywarePlatform x2
@@ -2377,6 +2393,7 @@ Recipe {
     create: (824, 1),
     required: &[Requirement::item(2628, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 333: LivingWoodPlatform x2
@@ -2392,6 +2409,7 @@ Recipe {
     required: &[Requirement::item(2629, 2)],
     stations: &[304],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 335: HoneyPlatform x2
@@ -2405,6 +2423,7 @@ Recipe {
     create: (1125, 1),
     required: &[Requirement::item(2630, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 337: ObsidianPlatform x2
@@ -2418,6 +2437,7 @@ Recipe {
     create: (192, 1),
     required: &[Requirement::item(1457, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 339: MeteoritePlatform x2
@@ -2431,6 +2451,7 @@ Recipe {
     create: (3100, 1),
     required: &[Requirement::item(3144, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 341: GranitePlatform x2
@@ -2444,6 +2465,7 @@ Recipe {
     create: (3087, 1),
     required: &[Requirement::item(3146, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 343: MarblePlatform x2
@@ -2457,6 +2479,7 @@ Recipe {
     create: (3066, 1),
     required: &[Requirement::item(3145, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 345: MartianPlatform x2
@@ -2470,6 +2493,7 @@ Recipe {
     create: (2860, 1),
     required: &[Requirement::item(2822, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 347: CrystalPlatform x2
@@ -2483,6 +2507,7 @@ Recipe {
     create: (3234, 1),
     required: &[Requirement::item(3903, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 349: SpiderPlatform x2
@@ -2496,6 +2521,7 @@ Recipe {
     create: (4139, 1),
     required: &[Requirement::item(3945, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 351: DynastyPlatform x2
@@ -2509,6 +2535,7 @@ Recipe {
     create: (2260, 1),
     required: &[Requirement::item(3905, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 353: LihzahrdPlatform x2
@@ -2522,6 +2549,7 @@ Recipe {
     create: (1101, 1),
     required: &[Requirement::item(3906, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 355: FleshPlatform x2
@@ -2535,6 +2563,7 @@ Recipe {
     create: (763, 1),
     required: &[Requirement::item(3907, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 357: LesionPlatform x2
@@ -2548,6 +2577,7 @@ Recipe {
     create: (3955, 1),
     required: &[Requirement::item(3957, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 359: FrozenPlatform x2
@@ -2561,6 +2591,7 @@ Recipe {
     create: (664, 1),
     required: &[Requirement::item(3908, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 361: SolarPlatform x2
@@ -2574,6 +2605,7 @@ Recipe {
     create: (4229, 1),
     required: &[Requirement::item(4159, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 363: VortexPlatform x2
@@ -2587,6 +2619,7 @@ Recipe {
     create: (4230, 1),
     required: &[Requirement::item(4180, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 365: NebulaPlatform x2
@@ -2600,6 +2633,7 @@ Recipe {
     create: (4231, 1),
     required: &[Requirement::item(4201, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 367: StardustPlatform x2
@@ -2613,6 +2647,7 @@ Recipe {
     create: (4232, 1),
     required: &[Requirement::item(4222, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 369: SandstonePlatform x2
@@ -2626,6 +2661,7 @@ Recipe {
     create: (4051, 1),
     required: &[Requirement::item(4311, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 371: BambooPlatform x2
@@ -2639,6 +2675,7 @@ Recipe {
     create: (4564, 1),
     required: &[Requirement::item(4580, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 373: CoralPlatform x2
@@ -2652,6 +2689,7 @@ Recipe {
     create: (5306, 1),
     required: &[Requirement::item(5162, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 375: BalloonPlatform x2
@@ -2665,6 +2703,7 @@ Recipe {
     create: (3738, 1),
     required: &[Requirement::item(5183, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 377: AshWoodPlatform x2
@@ -2678,6 +2717,7 @@ Recipe {
     create: (5215, 1),
     required: &[Requirement::item(5204, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 379: EchoPlatform x2
@@ -2691,6 +2731,7 @@ Recipe {
     create: (4392, 1),
     required: &[Requirement::item(5292, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 381: CloudPlatform x2
@@ -2704,6 +2745,7 @@ Recipe {
     create: (751, 1),
     required: &[Requirement::item(5544, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 383: BlueBrickPlatform x2
@@ -2717,6 +2759,7 @@ Recipe {
     create: (134, 1),
     required: &[Requirement::item(1384, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 385: GreenBrickPlatform x2
@@ -2730,6 +2773,7 @@ Recipe {
     create: (137, 1),
     required: &[Requirement::item(1386, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 387: PinkBrickPlatform x2
@@ -2743,6 +2787,7 @@ Recipe {
     create: (139, 1),
     required: &[Requirement::item(1385, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 389: AetheriumPlatform x2
@@ -2756,6 +2801,7 @@ Recipe {
     create: (5398, 1),
     required: &[Requirement::item(5562, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 391: FallenStarPlatform x2
@@ -2769,6 +2815,7 @@ Recipe {
     create: (5622, 1),
     required: &[Requirement::item(5615, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 393: FeywoodPlatform x2
@@ -2782,6 +2829,7 @@ Recipe {
     create: (5710, 1),
     required: &[Requirement::item(5703, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 395: HallowedPlatform x2
@@ -2795,6 +2843,7 @@ Recipe {
     create: (5733, 1),
     required: &[Requirement::item(5726, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 397: GothicPlatform x2
@@ -2808,6 +2857,7 @@ Recipe {
     create: (5922, 1),
     required: &[Requirement::item(5751, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 399: DemonitePlatform x2
@@ -2821,6 +2871,7 @@ Recipe {
     create: (577, 1),
     required: &[Requirement::item(5770, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 401: CrimtanePlatform x2
@@ -2834,6 +2885,7 @@ Recipe {
     create: (2793, 1),
     required: &[Requirement::item(5791, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 403: SnowPlatform x2
@@ -2847,6 +2899,7 @@ Recipe {
     create: (593, 1),
     required: &[Requirement::item(5812, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 405: FlinxFurPlatform x2
@@ -2860,6 +2913,7 @@ Recipe {
     create: (5924, 1),
     required: &[Requirement::item(5833, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 407: PinePlatform x2
@@ -2873,6 +2927,7 @@ Recipe {
     create: (1872, 1),
     required: &[Requirement::item(5852, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 409: PinePlatform x2
@@ -2886,6 +2941,7 @@ Recipe {
     create: (5930, 1),
     required: &[Requirement::item(5852, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 411: EasterPlatform x2
@@ -2899,6 +2955,7 @@ Recipe {
     create: (5920, 1),
     required: &[Requirement::item(5872, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 413: JellyfishPlatform x2
@@ -2912,6 +2969,7 @@ Recipe {
     create: (5926, 1),
     required: &[Requirement::item(5912, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 415: HarpyPlatform x2
@@ -2925,6 +2983,7 @@ Recipe {
     create: (5953, 1),
     required: &[Requirement::item(5946, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 417: MoonplatePlatform x2
@@ -2938,6 +2997,7 @@ Recipe {
     create: (5996, 1),
     required: &[Requirement::item(5989, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 419: LibrarianPlatform x2
@@ -2951,6 +3011,7 @@ Recipe {
     create: (6019, 1),
     required: &[Requirement::item(6012, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 421: SpikePlatform x2
@@ -2964,6 +3025,7 @@ Recipe {
     create: (6042, 1),
     required: &[Requirement::item(6035, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 423: OfficePlatform x2
@@ -2977,6 +3039,7 @@ Recipe {
     create: (6065, 1),
     required: &[Requirement::item(6058, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 425: ForbiddenPlatform x2
@@ -2990,6 +3053,7 @@ Recipe {
     create: (6088, 1),
     required: &[Requirement::item(6081, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 427: WaterPlatform x2
@@ -3003,6 +3067,7 @@ Recipe {
     create: (6109, 1),
     required: &[Requirement::item(6103, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 429: BoulderPlatform x2
@@ -3016,6 +3081,7 @@ Recipe {
     create: (6132, 1),
     required: &[Requirement::item(6125, 2)],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 431: WoodShelf x2
@@ -3032,6 +3098,7 @@ Recipe {
     required: &[Requirement::item(1389, 2)],
     stations: &[300],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 433: BrassShelf x2
@@ -3048,6 +3115,7 @@ Recipe {
     required: &[Requirement::item(1388, 2)],
     stations: &[300],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 435: DungeonShelf x2
@@ -3064,6 +3132,7 @@ Recipe {
     required: &[Requirement::item(1418, 2)],
     stations: &[300],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 437: MetalShelf x2
@@ -3080,6 +3149,7 @@ Recipe {
     required: &[Requirement::item(1387, 2)],
     stations: &[300],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 439: StarinaBottle x1
@@ -3241,6 +3311,7 @@ Recipe {
     required: &[Requirement::item(2169, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 463: LavafallBlock x1
@@ -3264,6 +3335,7 @@ Recipe {
     required: &[Requirement::item(2170, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 466: HoneyfallBlock x1
@@ -3287,6 +3359,7 @@ Recipe {
     required: &[Requirement::item(2788, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 469: SandFallBlock x1
@@ -3309,6 +3382,7 @@ Recipe {
     required: &[Requirement::item(3752, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 472: SnowFallBlock x1
@@ -3331,6 +3405,7 @@ Recipe {
     required: &[Requirement::item(3753, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 475: ShimmerFallWall x4
@@ -3346,6 +3421,7 @@ Recipe {
     required: &[Requirement::item(5494, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 477: GoldStarryGlassBlock x10
@@ -3368,6 +3444,7 @@ Recipe {
     required: &[Requirement::item(4279, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 480: BlueStarryGlassBlock x10
@@ -3390,6 +3467,7 @@ Recipe {
     required: &[Requirement::item(4280, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 483: EchoWall x4
@@ -3405,6 +3483,7 @@ Recipe {
     required: &[Requirement::item(5291, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 485: AmethystEcho x4
@@ -3421,6 +3500,7 @@ Recipe {
     required: &[Requirement::item(4490, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 487: TopazEcho x4
@@ -3437,6 +3517,7 @@ Recipe {
     required: &[Requirement::item(4491, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 489: SapphireEcho x4
@@ -3453,6 +3534,7 @@ Recipe {
     required: &[Requirement::item(4492, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 491: EmeraldEcho x4
@@ -3469,6 +3551,7 @@ Recipe {
     required: &[Requirement::item(4493, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 493: RubyEcho x4
@@ -3485,6 +3568,7 @@ Recipe {
     required: &[Requirement::item(4494, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 495: DiamondEcho x4
@@ -3501,6 +3585,7 @@ Recipe {
     required: &[Requirement::item(4495, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 497: AmberStoneWallEcho x4
@@ -3517,6 +3602,7 @@ Recipe {
     required: &[Requirement::item(4647, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 499: Cave1Echo x4
@@ -3533,6 +3619,7 @@ Recipe {
     required: &[Requirement::item(4496, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 501: Cave2Echo x4
@@ -3549,6 +3636,7 @@ Recipe {
     required: &[Requirement::item(4497, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 503: Cave3Echo x4
@@ -3565,6 +3653,7 @@ Recipe {
     required: &[Requirement::item(4498, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 505: Cave4Echo x4
@@ -3581,6 +3670,7 @@ Recipe {
     required: &[Requirement::item(4499, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 507: Cave5Echo x4
@@ -3597,6 +3687,7 @@ Recipe {
     required: &[Requirement::item(4500, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 509: SpiderEcho x4
@@ -3613,6 +3704,7 @@ Recipe {
     required: &[Requirement::item(4503, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 511: Jungle1Echo x4
@@ -3629,6 +3721,7 @@ Recipe {
     required: &[Requirement::item(4529, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 513: Jungle3Echo x4
@@ -3645,6 +3738,7 @@ Recipe {
     required: &[Requirement::item(4531, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 515: Jungle2Echo x4
@@ -3661,6 +3755,7 @@ Recipe {
     required: &[Requirement::item(4530, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 517: Jungle4Echo x4
@@ -3677,6 +3772,7 @@ Recipe {
     required: &[Requirement::item(4532, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 519: HardenedSandWall x4
@@ -3693,6 +3789,7 @@ Recipe {
     required: &[Requirement::item(3340, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 521: CorruptHardenedSandWall x4
@@ -3709,6 +3806,7 @@ Recipe {
     required: &[Requirement::item(3341, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 523: CrimsonHardenedSandWall x4
@@ -3725,6 +3823,7 @@ Recipe {
     required: &[Requirement::item(3342, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 525: HallowHardenedSandWall x4
@@ -3741,6 +3840,7 @@ Recipe {
     required: &[Requirement::item(3343, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 527: CorruptSandstoneWall x4
@@ -3757,6 +3857,7 @@ Recipe {
     required: &[Requirement::item(3344, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 529: CrimsonSandstoneWall x4
@@ -3773,6 +3874,7 @@ Recipe {
     required: &[Requirement::item(3345, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 531: HallowSandstoneWall x4
@@ -3789,6 +3891,7 @@ Recipe {
     required: &[Requirement::item(3346, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 533: DesertFossilWall x4
@@ -3805,6 +3908,7 @@ Recipe {
     required: &[Requirement::item(3348, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 535: RainbowBrickWall x4
@@ -3820,6 +3924,7 @@ Recipe {
     required: &[Requirement::item(663, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 537: ConfettiBlock x1
@@ -3842,6 +3947,7 @@ Recipe {
     required: &[Requirement::item(2696, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 540: ConfettiBlockBlack x1
@@ -3864,6 +3970,7 @@ Recipe {
     required: &[Requirement::item(2698, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 543: PartyBundleOfBalloonTile x1
@@ -3939,6 +4046,7 @@ Recipe {
     required: &[Requirement::item(752, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 553: ClayPot x1
@@ -3989,6 +4097,7 @@ Recipe {
     required: &[Requirement::item(392, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 560: PurpleStainedGlass x20
@@ -4060,6 +4169,7 @@ Recipe {
     required: &[Requirement::item(2679, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 570: AmethystGemsparkWallOff x4
@@ -4075,6 +4185,7 @@ Recipe {
     required: &[Requirement::item(2680, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 572: TopazGemsparkBlock x20
@@ -4097,6 +4208,7 @@ Recipe {
     required: &[Requirement::item(2689, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 575: TopazGemsparkWallOff x4
@@ -4112,6 +4224,7 @@ Recipe {
     required: &[Requirement::item(2690, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 577: SapphireGemsparkBlock x20
@@ -4134,6 +4247,7 @@ Recipe {
     required: &[Requirement::item(2687, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 580: SapphireGemsparkWallOff x4
@@ -4149,6 +4263,7 @@ Recipe {
     required: &[Requirement::item(2688, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 582: EmeraldGemsparkBlock x20
@@ -4171,6 +4286,7 @@ Recipe {
     required: &[Requirement::item(2683, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 585: EmeraldGemsparkWallOff x4
@@ -4186,6 +4302,7 @@ Recipe {
     required: &[Requirement::item(2684, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 587: RubyGemsparkBlock x20
@@ -4208,6 +4325,7 @@ Recipe {
     required: &[Requirement::item(2685, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 590: RubyGemsparkWallOff x4
@@ -4223,6 +4341,7 @@ Recipe {
     required: &[Requirement::item(2686, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 592: DiamondGemsparkBlock x20
@@ -4245,6 +4364,7 @@ Recipe {
     required: &[Requirement::item(2681, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 595: DiamondGemsparkWallOff x4
@@ -4260,6 +4380,7 @@ Recipe {
     required: &[Requirement::item(2682, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 597: AmberGemsparkBlock x20
@@ -4282,6 +4403,7 @@ Recipe {
     required: &[Requirement::item(2677, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 600: AmberGemsparkWallOff x4
@@ -4297,6 +4419,7 @@ Recipe {
     required: &[Requirement::item(2678, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 602: CrackedBlueBrick x2
@@ -4333,6 +4456,7 @@ Recipe {
     required: &[Requirement::item(135, 4)],
     stations: &[283],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 607: BlueTiledWall x4
@@ -4348,6 +4472,7 @@ Recipe {
     required: &[Requirement::item(1379, 4)],
     stations: &[283],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 609: BlueSlabWall x4
@@ -4363,6 +4488,7 @@ Recipe {
     required: &[Requirement::item(1378, 4)],
     stations: &[283],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 611: GreenBrickWall x4
@@ -4378,6 +4504,7 @@ Recipe {
     required: &[Requirement::item(138, 4)],
     stations: &[283],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 613: GreenTiledWall x4
@@ -4393,6 +4520,7 @@ Recipe {
     required: &[Requirement::item(1383, 4)],
     stations: &[283],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 615: GreenSlabWall x4
@@ -4408,6 +4536,7 @@ Recipe {
     required: &[Requirement::item(1382, 4)],
     stations: &[283],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 617: PinkBrickWall x4
@@ -4423,6 +4552,7 @@ Recipe {
     required: &[Requirement::item(140, 4)],
     stations: &[283],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 619: PinkTiledWall x4
@@ -4438,6 +4568,7 @@ Recipe {
     required: &[Requirement::item(1381, 4)],
     stations: &[283],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 621: PinkSlabWall x4
@@ -4453,6 +4584,7 @@ Recipe {
     required: &[Requirement::item(1380, 4)],
     stations: &[283],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 623: StoneSlab x1
@@ -4475,6 +4607,7 @@ Recipe {
     required: &[Requirement::item(2433, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 626: AccentSlab x1
@@ -4526,6 +4659,7 @@ Recipe {
     required: &[Requirement::item(2432, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 633: TinPlating x5
@@ -4548,6 +4682,7 @@ Recipe {
     required: &[Requirement::item(2691, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 636: AsphaltBlock x1
@@ -4570,6 +4705,7 @@ Recipe {
     required: &[Requirement::item(1102, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 639: AshBlock x1
@@ -4599,6 +4735,7 @@ Recipe {
     required: &[Requirement::item(130, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 643: RedBrick x1
@@ -4621,6 +4758,7 @@ Recipe {
     required: &[Requirement::item(132, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 646: CopperBrick x5
@@ -4643,6 +4781,7 @@ Recipe {
     required: &[Requirement::item(146, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 649: IronBrick x5
@@ -4665,6 +4804,7 @@ Recipe {
     required: &[Requirement::item(3952, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 652: LeadBrick x5
@@ -4687,6 +4827,7 @@ Recipe {
     required: &[Requirement::item(3954, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 655: SilverBrickWall x4
@@ -4702,6 +4843,7 @@ Recipe {
     required: &[Requirement::item(144, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 657: SilverBrick x5
@@ -4724,6 +4866,7 @@ Recipe {
     required: &[Requirement::item(142, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 660: GoldBrick x5
@@ -4753,6 +4896,7 @@ Recipe {
     required: &[Requirement::item(720, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 664: TungstenBrickWall x4
@@ -4768,6 +4912,7 @@ Recipe {
     required: &[Requirement::item(721, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 666: TungstenBrick x5
@@ -4790,6 +4935,7 @@ Recipe {
     required: &[Requirement::item(722, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 669: PlatinumBrick x5
@@ -4819,6 +4965,7 @@ Recipe {
     required: &[Requirement::item(3067, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 673: Lava1Echo x4
@@ -4835,6 +4982,7 @@ Recipe {
     required: &[Requirement::item(4533, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 675: Lava2Echo x4
@@ -4851,6 +4999,7 @@ Recipe {
     required: &[Requirement::item(4534, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 677: Lava3Echo x4
@@ -4867,6 +5016,7 @@ Recipe {
     required: &[Requirement::item(4535, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 679: Lava4Echo x4
@@ -4883,6 +5033,7 @@ Recipe {
     required: &[Requirement::item(4536, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 681: ObsidianBrick x5
@@ -4905,6 +5056,7 @@ Recipe {
     required: &[Requirement::item(330, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 684: ObsidianBackEcho x4
@@ -4921,6 +5073,7 @@ Recipe {
     required: &[Requirement::item(4507, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 686: DemoniteBrickWall x4
@@ -4936,6 +5089,7 @@ Recipe {
     required: &[Requirement::item(606, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 688: SnowBrick x1
@@ -4958,6 +5112,7 @@ Recipe {
     required: &[Requirement::item(595, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 691: SnowWallEcho x4
@@ -4974,6 +5129,7 @@ Recipe {
     required: &[Requirement::item(4489, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 693: IceBrick x1
@@ -4997,6 +5153,7 @@ Recipe {
     required: &[Requirement::item(4506, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 696: IceBrickWall x4
@@ -5012,6 +5169,7 @@ Recipe {
     required: &[Requirement::item(884, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 698: CandyCaneWall x4
@@ -5027,6 +5185,7 @@ Recipe {
     required: &[Requirement::item(587, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 700: GreenCandyCaneWall x4
@@ -5042,6 +5201,7 @@ Recipe {
     required: &[Requirement::item(592, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 702: SandstoneBrick x1
@@ -5064,6 +5224,7 @@ Recipe {
     required: &[Requirement::item(608, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 705: SmoothSandstone x1
@@ -5086,6 +5247,7 @@ Recipe {
     required: &[Requirement::item(4053, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 708: SandstoneWall x4
@@ -5102,6 +5264,7 @@ Recipe {
     required: &[Requirement::item(3273, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 710: BambooBlockWall x4
@@ -5117,6 +5280,7 @@ Recipe {
     required: &[Requirement::item(4565, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 712: LargeBambooBlock x1
@@ -5146,6 +5310,7 @@ Recipe {
     required: &[Requirement::item(4548, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 716: PearlstoneBrick x1
@@ -5168,6 +5333,7 @@ Recipe {
     required: &[Requirement::item(417, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 719: PearlstoneEcho x4
@@ -5184,6 +5350,7 @@ Recipe {
     required: &[Requirement::item(4488, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 721: Hallow1Echo x4
@@ -5200,6 +5367,7 @@ Recipe {
     required: &[Requirement::item(4525, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 723: Hallow2Echo x4
@@ -5216,6 +5384,7 @@ Recipe {
     required: &[Requirement::item(4526, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 725: Hallow3Echo x4
@@ -5232,6 +5401,7 @@ Recipe {
     required: &[Requirement::item(4527, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 727: Hallow4Echo x4
@@ -5248,6 +5418,7 @@ Recipe {
     required: &[Requirement::item(4528, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 729: EbonstoneBrick x1
@@ -5270,6 +5441,7 @@ Recipe {
     required: &[Requirement::item(610, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 732: EbonstoneEcho x4
@@ -5286,6 +5458,7 @@ Recipe {
     required: &[Requirement::item(4486, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 734: Corruption1Echo x4
@@ -5302,6 +5475,7 @@ Recipe {
     required: &[Requirement::item(4513, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 736: Corruption2Echo x4
@@ -5318,6 +5492,7 @@ Recipe {
     required: &[Requirement::item(4514, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 738: Corruption3Echo x4
@@ -5334,6 +5509,7 @@ Recipe {
     required: &[Requirement::item(4515, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 740: Corruption4Echo x4
@@ -5350,6 +5526,7 @@ Recipe {
     required: &[Requirement::item(4516, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 742: CrimstoneBrick x1
@@ -5372,6 +5549,7 @@ Recipe {
     required: &[Requirement::item(4052, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 745: CrimstoneEcho x4
@@ -5388,6 +5566,7 @@ Recipe {
     required: &[Requirement::item(4509, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 747: Crimson1Echo x4
@@ -5404,6 +5583,7 @@ Recipe {
     required: &[Requirement::item(4517, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 749: Crimson2Echo x4
@@ -5420,6 +5600,7 @@ Recipe {
     required: &[Requirement::item(4518, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 751: Crimson3Echo x4
@@ -5436,6 +5617,7 @@ Recipe {
     required: &[Requirement::item(4519, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 753: Crimson4Echo x4
@@ -5452,6 +5634,7 @@ Recipe {
     required: &[Requirement::item(4520, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 755: IridescentBrick x1
@@ -5474,6 +5657,7 @@ Recipe {
     required: &[Requirement::item(418, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 758: MudstoneBlock x1
@@ -5496,6 +5680,7 @@ Recipe {
     required: &[Requirement::item(419, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 761: RedStucco x10
@@ -5518,6 +5703,7 @@ Recipe {
     required: &[Requirement::item(615, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 764: YellowStucco x10
@@ -5540,6 +5726,7 @@ Recipe {
     required: &[Requirement::item(616, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 767: GreenStucco x10
@@ -5562,6 +5749,7 @@ Recipe {
     required: &[Requirement::item(617, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 770: GrayStucco x10
@@ -5584,6 +5772,7 @@ Recipe {
     required: &[Requirement::item(618, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 773: MeteoriteBrick x5
@@ -5606,6 +5795,7 @@ Recipe {
     required: &[Requirement::item(3101, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 776: CrimtaneBrick x5
@@ -5628,6 +5818,7 @@ Recipe {
     required: &[Requirement::item(2790, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 779: BlueBrick x5
@@ -5698,6 +5889,7 @@ Recipe {
     required: &[Requirement::item(420, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 788: MythrilBrick x5
@@ -5720,6 +5912,7 @@ Recipe {
     required: &[Requirement::item(421, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 791: AdamantiteBeam x5
@@ -5742,6 +5935,7 @@ Recipe {
     required: &[Requirement::item(605, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 794: PalladiumColumn x5
@@ -5764,6 +5958,7 @@ Recipe {
     required: &[Requirement::item(1590, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 797: BubblegumBlock x5
@@ -5786,6 +5981,7 @@ Recipe {
     required: &[Requirement::item(1592, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 800: TitanstoneBlock x5
@@ -5808,6 +6004,7 @@ Recipe {
     required: &[Requirement::item(1594, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 803: ChlorophyteBrick x5
@@ -5830,6 +6027,7 @@ Recipe {
     required: &[Requirement::item(2789, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 806: ShroomitePlating x25
@@ -5852,6 +6050,7 @@ Recipe {
     required: &[Requirement::item(2791, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 809: LunarBrick x5
@@ -5874,6 +6073,7 @@ Recipe {
     required: &[Requirement::item(3472, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 812: LunarRustBrickWall x4
@@ -5889,6 +6089,7 @@ Recipe {
     required: &[Requirement::item(5409, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 814: DarkCelestialBrickWall x4
@@ -5904,6 +6105,7 @@ Recipe {
     required: &[Requirement::item(5410, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 816: AstraBrickWall x4
@@ -5919,6 +6121,7 @@ Recipe {
     required: &[Requirement::item(5411, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 818: CosmicEmberBrickWall x4
@@ -5934,6 +6137,7 @@ Recipe {
     required: &[Requirement::item(5412, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 820: CryocoreBrickWall x4
@@ -5949,6 +6153,7 @@ Recipe {
     required: &[Requirement::item(5413, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 822: MercuryBrickWall x4
@@ -5964,6 +6169,7 @@ Recipe {
     required: &[Requirement::item(5414, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 824: StarRoyaleBrickWall x4
@@ -5979,6 +6185,7 @@ Recipe {
     required: &[Requirement::item(5415, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 826: HeavenforgeBrickWall x4
@@ -5994,6 +6201,7 @@ Recipe {
     required: &[Requirement::item(5416, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 828: AncientBlueDungeonBrickWall x4
@@ -6009,6 +6217,7 @@ Recipe {
     required: &[Requirement::item(5418, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 830: AncientGreenDungeonBrickWall x4
@@ -6024,6 +6233,7 @@ Recipe {
     required: &[Requirement::item(5420, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 832: AncientPinkDungeonBrickWall x4
@@ -6039,6 +6249,7 @@ Recipe {
     required: &[Requirement::item(5422, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 834: AncientGoldBrickWall x4
@@ -6054,6 +6265,7 @@ Recipe {
     required: &[Requirement::item(5424, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 836: AncientSilverBrickWall x4
@@ -6069,6 +6281,7 @@ Recipe {
     required: &[Requirement::item(5426, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 838: AncientCopperBrickWall x4
@@ -6084,6 +6297,7 @@ Recipe {
     required: &[Requirement::item(5428, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 840: AncientHellstoneBrickWall x4
@@ -6099,6 +6313,7 @@ Recipe {
     required: &[Requirement::item(5436, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 842: AncientObsidianBrickWall x4
@@ -6114,6 +6329,7 @@ Recipe {
     required: &[Requirement::item(5434, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 844: AncientMythrilBrickWall x4
@@ -6129,6 +6345,7 @@ Recipe {
     required: &[Requirement::item(5432, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 846: AncientCobaltBrickWall x4
@@ -6144,6 +6361,7 @@ Recipe {
     required: &[Requirement::item(5430, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 848: LavaMossBlock x10
@@ -6201,6 +6419,7 @@ Recipe {
     required: &[Requirement::item(5445, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 856: ArgonMossBlockWall x4
@@ -6216,6 +6435,7 @@ Recipe {
     required: &[Requirement::item(5446, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 858: KryptonMossBlockWall x4
@@ -6231,6 +6451,7 @@ Recipe {
     required: &[Requirement::item(5447, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 860: XenonMossBlockWall x4
@@ -6246,6 +6467,7 @@ Recipe {
     required: &[Requirement::item(5448, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 862: VioletMossBlockWall x4
@@ -6261,6 +6483,7 @@ Recipe {
     required: &[Requirement::item(5449, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 864: RainbowMossBlockWall x4
@@ -6276,6 +6499,7 @@ Recipe {
     required: &[Requirement::item(5450, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 866: ShimmerWall x4
@@ -6291,6 +6515,7 @@ Recipe {
     required: &[Requirement::item(5397, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 868: ShimmerBrick x1
@@ -6313,6 +6538,7 @@ Recipe {
     required: &[Requirement::item(5399, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 871: FallenStarBlock x25
@@ -6335,6 +6561,7 @@ Recipe {
     required: &[Requirement::item(5623, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 874: Feywood x20
@@ -6357,6 +6584,7 @@ Recipe {
     required: &[Requirement::item(5711, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 877: HallowedBrick x25
@@ -6379,6 +6607,7 @@ Recipe {
     required: &[Requirement::item(5734, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 880: PineTreeBlockWall x4
@@ -6394,6 +6623,7 @@ Recipe {
     required: &[Requirement::item(5919, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 882: EasterBlockWall x4
@@ -6409,6 +6639,7 @@ Recipe {
     required: &[Requirement::item(5921, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 884: GothicBrick x20
@@ -6431,6 +6662,7 @@ Recipe {
     required: &[Requirement::item(5923, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 887: FlinxFurBlock x20
@@ -6453,6 +6685,7 @@ Recipe {
     required: &[Requirement::item(5925, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 890: JellyfishBlockWall x4
@@ -6468,6 +6701,7 @@ Recipe {
     required: &[Requirement::item(5927, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 892: HarpyBlock x10
@@ -6490,6 +6724,7 @@ Recipe {
     required: &[Requirement::item(5954, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 895: MoonplateBlockWall x4
@@ -6505,6 +6740,7 @@ Recipe {
     required: &[Requirement::item(5997, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 897: LibrarianBlock x20
@@ -6527,6 +6763,7 @@ Recipe {
     required: &[Requirement::item(6020, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 900: SpikeBlock x5
@@ -6549,6 +6786,7 @@ Recipe {
     required: &[Requirement::item(6043, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 903: DamagingSpikeBlock x1
@@ -6585,6 +6823,7 @@ Recipe {
     required: &[Requirement::item(6066, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 908: ForbiddenBlock x150
@@ -6607,6 +6846,7 @@ Recipe {
     required: &[Requirement::item(6089, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 911: WaterBlock x1
@@ -6630,6 +6870,7 @@ Recipe {
     required: &[Requirement::item(6110, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 914: BoulderBlock x5
@@ -6652,6 +6893,7 @@ Recipe {
     required: &[Requirement::item(6133, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 917: PineTreeBlock x1
@@ -6681,6 +6923,7 @@ Recipe {
     required: &[Requirement::item(5931, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 921: LunarBlockSolar x5
@@ -6731,6 +6974,7 @@ Recipe {
     required: &[Requirement::item(3238, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 928: CoralstoneBlock x5
@@ -6760,6 +7004,7 @@ Recipe {
     required: &[Requirement::item(5307, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 932: PoopWall x4
@@ -6775,6 +7020,7 @@ Recipe {
     required: &[Requirement::item(5396, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 934: DemoniteBrick x5
@@ -6811,6 +7057,7 @@ Recipe {
     required: &[Requirement::item(4487, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 939: DirtWall x4
@@ -6826,6 +7073,7 @@ Recipe {
     required: &[Requirement::item(30, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 941: Cave6Echo x4
@@ -6842,6 +7090,7 @@ Recipe {
     required: &[Requirement::item(4501, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 943: CaveWall1Echo x4
@@ -6858,6 +7107,7 @@ Recipe {
     required: &[Requirement::item(4510, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 945: CaveWall2Echo x4
@@ -6874,6 +7124,7 @@ Recipe {
     required: &[Requirement::item(4511, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 947: Dirt1Echo x4
@@ -6890,6 +7141,7 @@ Recipe {
     required: &[Requirement::item(4521, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 949: Dirt2Echo x4
@@ -6906,6 +7158,7 @@ Recipe {
     required: &[Requirement::item(4522, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 951: Dirt3Echo x4
@@ -6922,6 +7175,7 @@ Recipe {
     required: &[Requirement::item(4523, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 953: Dirt4Echo x4
@@ -6938,6 +7192,7 @@ Recipe {
     required: &[Requirement::item(4524, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 955: StoneWall x4
@@ -6953,6 +7208,7 @@ Recipe {
     required: &[Requirement::item(26, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 957: Cave7Echo x4
@@ -6969,6 +7225,7 @@ Recipe {
     required: &[Requirement::item(4502, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 959: Cave8Echo x4
@@ -6985,6 +7242,7 @@ Recipe {
     required: &[Requirement::item(4512, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 961: Rocks1Echo x4
@@ -7001,6 +7259,7 @@ Recipe {
     required: &[Requirement::item(4537, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 963: Rocks2Echo x4
@@ -7017,6 +7276,7 @@ Recipe {
     required: &[Requirement::item(4538, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 965: Rocks3Echo x4
@@ -7033,6 +7293,7 @@ Recipe {
     required: &[Requirement::item(4539, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 967: Rocks4Echo x4
@@ -7049,6 +7310,7 @@ Recipe {
     required: &[Requirement::item(4540, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 969: LivingWoodWall x4
@@ -7064,6 +7326,7 @@ Recipe {
     required: &[Requirement::item(1723, 4)],
     stations: &[304],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 971: LivingLeafWall x4
@@ -7079,6 +7342,7 @@ Recipe {
     required: &[Requirement::item(3584, 4)],
     stations: &[304],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 973: WoodWall x4
@@ -7094,6 +7358,7 @@ Recipe {
     required: &[Requirement::item(93, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 975: RichMahoganyWall x4
@@ -7109,6 +7374,7 @@ Recipe {
     required: &[Requirement::item(623, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 977: EbonwoodWall x4
@@ -7124,6 +7390,7 @@ Recipe {
     required: &[Requirement::item(622, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 979: ShadewoodWall x4
@@ -7139,6 +7406,7 @@ Recipe {
     required: &[Requirement::item(927, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 981: PearlwoodWall x4
@@ -7154,6 +7422,7 @@ Recipe {
     required: &[Requirement::item(624, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 983: BorealWoodWall x4
@@ -7169,6 +7438,7 @@ Recipe {
     required: &[Requirement::item(2505, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 985: PalmWoodWall x4
@@ -7184,6 +7454,7 @@ Recipe {
     required: &[Requirement::item(2506, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 987: AshWoodWall x4
@@ -7199,6 +7470,7 @@ Recipe {
     required: &[Requirement::item(5216, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 989: MushroomWall x4
@@ -7214,6 +7486,7 @@ Recipe {
     required: &[Requirement::item(764, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 991: PumpkinWall x4
@@ -7229,6 +7502,7 @@ Recipe {
     required: &[Requirement::item(1726, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 993: HayWall x4
@@ -7244,6 +7518,7 @@ Recipe {
     required: &[Requirement::item(1728, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 995: SpookyWoodWall x4
@@ -7259,6 +7534,7 @@ Recipe {
     required: &[Requirement::item(1730, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 997: CogWall x4
@@ -7274,6 +7550,7 @@ Recipe {
     required: &[Requirement::item(3751, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 999: MartianConduitWall x4
@@ -7289,6 +7566,7 @@ Recipe {
     required: &[Requirement::item(2861, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 1001: SillyBalloonPinkWall x4
@@ -7304,6 +7582,7 @@ Recipe {
     required: &[Requirement::item(3760, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 1003: SillyBalloonPurpleWall x4
@@ -7319,6 +7598,7 @@ Recipe {
     required: &[Requirement::item(3761, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 1005: SillyBalloonGreenWall x4
@@ -7334,6 +7614,7 @@ Recipe {
     required: &[Requirement::item(3762, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 1007: Trapdoor x1
@@ -8837,6 +9118,7 @@ Recipe {
     required: &[Requirement::item(3083, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 1223: MarbleWall x4
@@ -8852,6 +9134,7 @@ Recipe {
     required: &[Requirement::item(3082, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 1225: MarbleColumn x2
@@ -9013,6 +9296,7 @@ Recipe {
     required: &[Requirement::item(3089, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 1248: GraniteWall x4
@@ -9028,6 +9312,7 @@ Recipe {
     required: &[Requirement::item(3088, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 1250: GraniteColumn x2
@@ -9453,6 +9738,7 @@ Recipe {
     required: &[Requirement::item(4140, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 1311: SpiderBathtub x1
@@ -9614,6 +9900,7 @@ Recipe {
     required: &[Requirement::item(3956, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 1334: LesionDoor x1
@@ -9762,6 +10049,7 @@ Recipe {
     required: &[Requirement::item(4233, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 1355: SolarBathtub x1
@@ -9917,6 +10205,7 @@ Recipe {
     required: &[Requirement::item(4234, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 1377: VortexBathtub x1
@@ -10072,6 +10361,7 @@ Recipe {
     required: &[Requirement::item(4235, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 1399: NebulaBathtub x1
@@ -10227,6 +10517,7 @@ Recipe {
     required: &[Requirement::item(4236, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 1421: StardustBathtub x1
@@ -13984,6 +14275,7 @@ Recipe {
     required: &[Requirement::item(1447, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 1960: EbonwoodFence x4
@@ -13999,6 +14291,7 @@ Recipe {
     required: &[Requirement::item(2210, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 1962: RichMahoganyFence x4
@@ -14014,6 +14307,7 @@ Recipe {
     required: &[Requirement::item(2211, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 1964: PearlwoodFence x4
@@ -14029,6 +14323,7 @@ Recipe {
     required: &[Requirement::item(2212, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 1966: ShadewoodFence x4
@@ -14044,6 +14339,7 @@ Recipe {
     required: &[Requirement::item(2213, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 1968: BorealWoodFence x4
@@ -14059,6 +14355,7 @@ Recipe {
     required: &[Requirement::item(2507, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 1970: PalmWoodFence x4
@@ -14074,6 +14371,7 @@ Recipe {
     required: &[Requirement::item(2508, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 1972: AshWoodFence x4
@@ -14089,6 +14387,7 @@ Recipe {
     required: &[Requirement::item(5217, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 1974: LeadFence x4
@@ -14104,6 +14403,7 @@ Recipe {
     required: &[Requirement::item(1448, 4)],
     stations: &[16],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 1976: IronFence x4
@@ -14119,6 +14419,7 @@ Recipe {
     required: &[Requirement::item(2333, 4)],
     stations: &[16],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 1978: WroughtIronFence x4
@@ -14135,6 +14436,7 @@ Recipe {
     required: &[Requirement::item(4424, 4)],
     stations: &[283],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 1980: BambooFence x4
@@ -14150,6 +14452,7 @@ Recipe {
     required: &[Requirement::item(4667, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 1982: Fake_Chest x1
@@ -15275,6 +15578,7 @@ Recipe {
     required: &[Requirement::item(2263, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 2143: BlueDynastyWall x4
@@ -15290,6 +15594,7 @@ Recipe {
     required: &[Requirement::item(2264, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 2145: DynastyDoor x1
@@ -15871,6 +16176,7 @@ Recipe {
     required: &[Requirement::item(825, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 2228: SkywareChair x1
@@ -16498,6 +16804,7 @@ Recipe {
     required: &[Requirement::item(750, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 2317: CactusDoor x1
@@ -16958,6 +17265,7 @@ Recipe {
     required: &[Requirement::item(770, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 2383: FleshClock x1
@@ -17113,6 +17421,7 @@ Recipe {
     required: &[Requirement::item(769, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 2405: FrozenSlimeBlock x1
@@ -17142,6 +17451,7 @@ Recipe {
     required: &[Requirement::item(1126, 4)],
     stations: &[18],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 2409: BoneBlockWall x4
@@ -17157,6 +17467,7 @@ Recipe {
     required: &[Requirement::item(768, 4)],
     stations: &[300],
     not_decraftable: true,
+    reverse: true,
     ..BASE
 },
 // 2411: BoneDoor x1

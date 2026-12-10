@@ -2740,8 +2740,10 @@ mod tests_union_b {
 
     /// The budget gate BREAKS before any draw: with the Deerclops throttle
     /// at cloudAlpha 0, num2 = 156/3 = 52 → cap 52×0.5 + 52×0.1 = 31.2; a
-    /// pool already over it spends nothing (the `Main.snowDust` stand-in
-    /// reads the live 76 population, the `SandStormCount` pattern).
+    /// pool already over it spends nothing. The gate reads `Main.snowDust`
+    /// (the frozen per-frame type-76 counter, `Dust.cs:428`/:1747); the shim
+    /// sets `DustPool::snow_dust` directly — the dust pass that maintains it
+    /// runs outside `snowing`.
     #[test]
     fn w4_g11_snowing_breaks_on_the_live_76_budget() {
         let (mut app, mut env) = snow_rig(1);
@@ -2750,6 +2752,7 @@ mod tests_union_b {
             slot.active = true;
             slot.dust_type = 76;
         }
+        app.dust.snow_dust = 40; // the `Main.snowDust` stand-in
         let ctx = app.spawn_ctx();
         snowing(&env, app.rngs.global(), &ctx, &app.world, &mut app.dust);
         assert_eq!(crate::minecart::live_type(&app.dust, 76), 40);

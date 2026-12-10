@@ -1762,8 +1762,26 @@ mod tests {
         w
     }
 
-    fn put_chest(world: &mut World, x: i32, y: i32) {
-        for (dx, dy, fx, fy) in [
+    /// A tall rig whose `worldSurface + 25 .. maxTilesY - 205` window holds
+    /// the `y = 198` floor row the ice-family `:36064` probe reads: the 300-row
+    /// [`rig`] makes `maxTilesY - 205 == 95`, so its ice window is empty.
+    fn ice_rig() -> World {
+        let mut w = World::new("t".into(), 200, 500);
+        w.world_surface = 120.0;
+        w.rock_layer = 300.0;
+        w.seed = 42;
+        for x in 0..200 {
+            let i = w.index(x, 200);
+            w.tiles[i] = tr_core::tile::Tile {
+                kind: 1,
+                flags: FLAG_ACTIVE,
+                ..Default::default()
+            };
+        }
+        w
+    }
+
+    fn put_chest(world: &mut World, x: i32, y: i32) {        for (dx, dy, fx, fy) in [
             (0i32, 0i32, 0i16, 0i16),
             (1, 0, 18, 0),
             (0, 1, 0, 18),
@@ -2838,7 +2856,7 @@ mod tests {
     /// table (or the 1/20 Extractinator) on the ice tiles the port probes.
     #[test]
     fn the_ice_chest_stocks_the_flag2_table() {
-        let mut w = rig();
+        let mut w = ice_rig();
         // The C# flag2 probe is the exact FLOOR cell `Main.tile[i, k]`
         // (`:36064`), and the chest occupies `(i-1, num7-2)` (`:36206`).
         let i = w.index(100, 198);
@@ -3054,7 +3072,7 @@ mod tests {
     /// the band rows follow it.
     #[test]
     fn the_family_mains_ride_slot_zero() {
-        let mut w = rig();
+        let mut w = ice_rig();
         for dx in -2i32..=0 {
             for dy in -2i32..=0 {
                 let i = w.index(100 + dx, 197 + dy);
@@ -3521,11 +3539,13 @@ mod tests {
 
     /// W5-chest-order: the C# draws the deep arm's flag2 `Next(5)` (`:36810`)
     /// BEFORE the band's common rows (`:36995+`); the old port drew the
-    /// flag2/3/4 extras AFTER `stock_band`. A deep preset main of 997
-    /// (non-prefixable → no main draws) over an ice floor must therefore open
-    /// with `Next(5)`, then the band's own lead rows — the summon `Next(5)`
-    /// (`:36995`) and the 167 `Next(3)` (`:37007`) — the recorded upper
-    /// bounds pin the order (a band without the flag2 lead would start 5, 3).
+    /// flag2/3/4 extras AFTER `stock_band`. A deep style-11 ice chest (the
+    /// `:36064` style disjunct, which fires without the `num10 == 0` tile
+    /// probe) with the preset main 997 (non-prefixable → no main draws) must
+    /// therefore open with `Next(5)`, then the band's own lead rows — the
+    /// summon `Next(5)` (`:36995`) and the 167 `Next(3)` (`:37007`) — the
+    /// recorded upper bounds pin the order (a band without the flag2 lead
+    /// would start 5, 3).
     #[test]
     fn w5_chest_order_the_deep_family_extras_precede_the_band_rows() {
         struct Rec {
@@ -3564,7 +3584,7 @@ mod tests {
         let ev = tr_core::worldgen::chest_stock::ChestSiteEvent {
             x: 100,
             y: 340,
-            chest_style: 0,
+            chest_style: 11,
             chest_tile_type: 21,
             main_item: 997,
             not_near_other_chests: false,

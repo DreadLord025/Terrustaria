@@ -65,9 +65,16 @@ pub(crate) struct Recipe {
     /// (`:16722-16726`); gates the 1/3 ingredient discount at craft time
     /// (`GetIngredientCraftingDiscount`, `:214-228`).
     pub(crate) alchemy: bool,
-    /// `notDecraftable` — the derived reverse platform/wall rows carry it
-    /// (`Recipe.cs:16665`/:16689); the craft direction ignores it.
+    /// `notDecraftable` — the C# sets it on 140 authored rows
+    /// (`Recipe.cs:1068-14995`, the potions/food/converts) AND on the 311
+    /// derived reverse platform/wall rows (`Recipe.cs:16665`/:16689); the
+    /// craft direction ignores it.
     pub(crate) not_decraftable: bool,
+    /// The derived reverse-row marker (`CreateReverseWallRecipes` /
+    /// `CreateReversePlatformRecipes`, `Recipe.cs:16648-16694`). Not a C#
+    /// field: the generator emits it so the tests can separate the 311
+    /// derived flips from the 140 authored `notDecraftable` rows.
+    pub(crate) reverse: bool,
     /// `crimson` (`Recipe.cs:98`) — the world-evil decraft tag: feeds
     /// `ItemID.Sets.IsCraftedCrimson` (`:15249-15252`), the shimmer decraft's
     /// crimson-world variant preference (`ShimmerTransforms.cs:22-25`).
@@ -92,6 +99,7 @@ const BASE: Recipe = Recipe {
     need_mechdusa: false,
     alchemy: false,
     not_decraftable: false,
+    reverse: false,
     crimson: false,
     corruption: false,
 };
@@ -1445,11 +1453,13 @@ mod tests {
     }
 
     fn recipe_by_create(create: u16) -> &'static Recipe {
-        // The first authored (non-reverse) row: the C# lookup order over the
-        // base table (`Main.recipe[i]` before the derived inserts).
+        // The first authored (non-derived) row: the C# lookup order over the
+        // base table (`Main.recipe[i]` before the derived inserts). The derived
+        // reverse flips are skipped (`reverse`); authored `notDecraftable` rows
+        // (the potions/food, `Recipe.cs:1068-14995`) stay eligible.
         RECIPES
             .iter()
-            .find(|r| r.create.0 == create && !r.not_decraftable)
+            .find(|r| r.create.0 == create && !r.reverse)
             .unwrap()
     }
 
@@ -1642,14 +1652,18 @@ mod tests {
         // `notDecraftable` (`:16665`). The generator derives the flips from
         // the C# item data (`Item.SetDefaults` createTile/createWall,
         // S1-L-11); the count pins the derivation so a registry change
-        // cannot silently move the table.
-        let flips = RECIPES.iter().filter(|r| r.not_decraftable).count();
-        assert_eq!(flips, 311, "reverse rows");
+        // cannot silently move the table. The derived rows are tagged
+        // `reverse`; the C# ALSO sets `notDecraftable` on 140 authored rows
+        // (`Recipe.cs:1068-14995`) so the raw flag totals 451.
+        let flips = RECIPES.iter().filter(|r| r.reverse).count();
+        assert_eq!(flips, 311, "derived reverse rows");
+        let flagged = RECIPES.iter().filter(|r| r.not_decraftable).count();
+        assert_eq!(flagged, 451, "140 authored + 311 derived");
         // Ice Block from 2 FrozenPlatform (createTile 19, a platform).
         let ice = RECIPES
             .iter()
             .find(|r| {
-                r.not_decraftable
+                r.reverse
                     && r.create.0 == 664
                     && r.required.len() == 1
                     && r.required[0].item == 3908
@@ -1661,7 +1675,7 @@ mod tests {
         let wood = RECIPES
             .iter()
             .find(|r| {
-                r.not_decraftable
+                r.reverse
                     && r.create.0 == 9
                     && r.required.len() == 1
                     && r.required[0].item == 3584

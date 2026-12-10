@@ -901,8 +901,13 @@ mod tests {
         assert_eq!(resolve("4"), Some(4));
         assert_eq!(resolve("150"), Some(150));
         assert_eq!(resolve("151"), None);
-        assert_eq!(resolve("EmotionLove"), Some(0));
-        assert_eq!(resolve("emotionlove"), Some(0));
+        // `EmojiCommand.cs:36-50` keys `_byName` on `Lang.GetEmojiName(i)` and
+        // `EqualsCommand` compares that LOCALIZED text case-insensitively —
+        // not the raw `EmotionLove` const name (that is the alias key).
+        let love = crate::lang::text("EmojiName.EmotionLove");
+        assert_eq!(resolve(&love), Some(0));
+        assert_eq!(resolve(&love.to_ascii_uppercase()), Some(0));
+        assert_eq!(resolve("EmotionLove"), None, "the const name is not the display text");
         assert_eq!(resolve("nope"), None);
     }
 

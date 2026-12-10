@@ -1010,8 +1010,10 @@ mod tests {
         assert_eq!(red_grad, shader_id_for(1063));
         // Bright Red (1038) differs from Red (1007).
         assert_ne!(shader_id_for(1038), shader_id_for(1007));
-        // Unimplemented passes render plain (slot 0)…
-        assert_eq!(shader_id_for(1066), 0, "Rainbow is not ported yet");
+        // Unported passes keep a NONZERO id (F7: C#'s `cMount` is nonzero for
+        // every dye and the `Mount.cs:4110` gate keys on "is dyed"); they
+        // share the plain mode-0 row, so the shader leaves the texel as-is.
+        assert_ne!(shader_id_for(1066), 0, "unported Rainbow keeps a nonzero id");
         // …while every Colored/Gradient binding gets a live slot.
         assert!(
             registry()
@@ -1058,14 +1060,17 @@ mod tests {
     }
 
     /// The uniform table stays inside the buffer cap and keeps its contract:
-    /// slot 1 exists, modes are 1/2, `shader_id_for` round-trips through it.
+    /// slot 1 exists, modes are 0/1/2 (0 = the plain unported row),
+    /// `shader_id_for` round-trips through it.
     #[test]
     fn param_table_fits_and_round_trips() {
         let params = dye_params();
         assert!(!params.is_empty());
         assert!(params.len() <= MAX_DYE_SLOTS);
         for p in params {
-            assert!(matches!(p.mode, 1 | 2));
+            // 1 = Colored, 2 = Gradient; 0 is the shared plain row every
+            // unported (mode-0) binding folds onto (F7).
+            assert!(matches!(p.mode, 0 | 1 | 2), "mode {}", p.mode);
         }
         for e in registry()
             .iter()

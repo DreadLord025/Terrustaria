@@ -472,7 +472,10 @@ mod tests {
             let mut o1 = Vec::new();
             open_shadow_lockbox(false, &mut c, &mut o1);
             assert_eq!(o1[0].item, classic, "classic pick {pick}");
-            let mut m = ScriptRng::new(&[pick, 1]);
+            // A remix open draws the classic list FIRST (`Player.cs:9317`)
+            // and then redraws from the remix list (`:9320`): script the
+            // throwaway classic index 0, then the remix pick, then the tail.
+            let mut m = ScriptRng::new(&[0, pick, 1]);
             let mut o2 = Vec::new();
             open_shadow_lockbox(true, &mut m, &mut o2);
             assert_eq!(o2[0].item, remix_want, "remix pick {pick}");
@@ -552,11 +555,12 @@ mod tests {
     fn shadow_replay(seed: i32, remix: bool) -> (Vec<BagGrant>, UnifiedRandom) {
         let mut r = UnifiedRandom::new(seed);
         let mut w = Vec::new();
-        let item = if remix {
-            [274, 220, 683, 218, 3019][r.next_max(5) as usize]
-        } else {
-            [274, 220, 112, 218, 3019][r.next_max(5) as usize]
-        };
+        // `:9317` always draws the classic list; `:9318-9321` a remix world
+        // then REDRAWS from the remix list (two `Next(5)` draws).
+        let mut item = [274, 220, 112, 218, 3019][r.next_max(5) as usize];
+        if remix {
+            item = [274, 220, 683, 218, 3019][r.next_max(5) as usize];
+        }
         spawn_replay(&mut r, &mut w, item, 1);
         if r.next_max(5) == 0 {
             spawn_replay(&mut r, &mut w, 5010, 1);

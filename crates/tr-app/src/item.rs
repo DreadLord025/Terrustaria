@@ -3147,8 +3147,8 @@ mod tests {
     fn s1_f_10_item_slot_clone_and_refresh_snapshot() {
         // `Item.Clone`/`Item.Refresh` (`Item.cs:49837-49840`, `:49945-49961`,
         // S1-F-10): clone copies the instance snapshot; refresh re-applies the
-        // kind's defaults and clamps to `maxStack` (CommonMaxStack 9999 for
-        // unregistered ids).
+        // kind's defaults, keeps the prefix, and restores the stack VERBATIM
+        // (an over-`maxStack` stack is NOT clamped, `:49950`/`:49955`).
         let slot = ItemSlot {
             kind: 2, // Dirt Block, max stack 9999
             name: "Dirt Block",
@@ -3165,7 +3165,10 @@ mod tests {
         over.refresh(false);
         assert_eq!(over.kind, 6196);
         assert_eq!(over.name, "Item");
-        assert_eq!(over.count, 9999);
+        // `Item.Refresh` snapshots `int num = this.stack` and restores it after
+        // `SetDefaults` (`Item.cs:49950`, `:49955`) — an over-`maxStack` stack
+        // is NOT clamped.
+        assert_eq!(over.count, 12_000);
         let mut air = EMPTY_SLOT;
         air.refresh(false);
         assert_eq!(air, EMPTY_SLOT);

@@ -25,7 +25,8 @@ Handled C# forms (everything else in the body is tail bookkeeping and skipped):
                                                  item is a group member
   requiredTile = N | SetCraftingStation(N | TileID.X)
   needWater/needHoney/needLava/needSnowBiome/needGraveyardBiome = true
-  notDecraftable - the reverse platform/wall rows carry it (emitted below)
+  notDecraftable - the authored bodies set it on 140 rows (`Recipe.cs:1068-
+    14995`) and the reverse platform/wall rows add 311 more (emitted below)
   corruption / crimson - emitted as the recipe tags (W4-e19): they do NOT
     gate crafting, they feed ItemID.Sets.IsCraftedCorruption/Crimson
     (`Recipe.cs:15249-15256`) - the shimmer decraft's world-evil variant
@@ -526,8 +527,15 @@ def parse_block(text, env, ctx, origin):
         if m:
             row.flags[m.group(1)] = True
             continue
+        # The authored bodies set `notDecraftable` directly on 140 rows
+        # (`Recipe.cs:1068-14995`; the C# `SetupRecipes` marks e.g. the
+        # potions, cooked foods and the coin/bar converts so their shimmer
+        # decraft is suppressed). The reverse passes add their own 311.
+        if re.match(r"Recipe\.currentRecipe\.notDecraftable = true;$", line):
+            row.flags["not_decraftable"] = True
+            continue
         if re.match(
-            r"Recipe\.currentRecipe\.(notDecraftable|acceptedGroups)"
+            r"Recipe\.currentRecipe\.(acceptedGroups)"
             r"|Recipe\.currentRecipe\.AddCustomShimmerResult|Recipe\.currentRecipe\.Shimmer",
             line,
         ):
@@ -845,6 +853,9 @@ def reverse_rows(rows, ctx):
                 rev.tile = row.tile
                 # `Main.recipe[i + 1].notDecraftable = true` (`Recipe.cs:16665`).
                 rev.flags["not_decraftable"] = True
+                # The derived (reverse) origin — the tests distinguish the 311
+                # derived flips from the 140 authored `notDecraftable` rows.
+                rev.flags["reverse"] = True
                 out.append(rev)
         return out
 
@@ -902,6 +913,8 @@ def emit(rows, ctx):
             lines.append("    alchemy: true,")
         if row.flags.get("not_decraftable"):
             lines.append("    not_decraftable: true,")
+        if row.flags.get("reverse"):
+            lines.append("    reverse: true,")
         # W4-e19: the world-evil decraft tags (`Recipe.cs:98-100`).
         if row.flags.get("crimson"):
             lines.append("    crimson: true,")
