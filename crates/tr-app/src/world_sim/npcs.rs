@@ -2520,17 +2520,38 @@ pub(crate) fn style74_death_feed(app: &mut App, npc: &Npc) {
 
 /// W5 arch-dead — the canonical `NPC.HitEffect` gore dispatcher. Waves A/B
 /// (`npc_hit_effect_a::hit_effect`, which chains wave B) and C/D are called
-/// here with the death batch's `UpdateNPCs` stream. The dust-bearing death
-/// halves owned by `npc_death_dust` are SKIPPED (the g60 keep-one contract:
-/// that lane already consumed the same C# statement draws); the kinds it does
-/// not cover keep the full HitEffect body.
+/// here with the death batch's `UpdateNPCs` stream.
+///
+/// W7 lane12 B1 - the old `npc_death_dust::lane_covers(npc.kind.to_u16())`
+/// early return is GONE. Two defects made it destructive: it tested the
+/// port-local SAVE id (`to_u16`: Slime=0, DemonEye=1) against a table keyed
+/// by the C# `type`, so most of its own kinds never skipped; and the g60
+/// dust lane it gates (`npc_death_dust::death_dust_feed`) is NOT wired into
+/// the death retain - only `death_dust` (the g59 table, C# types 1-230) is.
+/// `lane_covers` reaches down to 250, so every kind it listed skipped the
+/// whole HitEffect (dust AND gores) and nothing else ran: the Scarecrow /
+/// Pumpking / Mourning Wood / Everscream / DD2 / pillar / martian / Betsy
+/// gore bodies never spawned and their `NewGore` kicks were lost from the
+/// stream (`NPC.cs:84810-84814` etc.). The g59 feed cannot cover them (its
+/// match starts at C# type 1 and ends at 230), so running the gore lanes for
+/// every kind is exactly ONE pass per C# statement. When the g60 feed is
+/// wired, its own header's keep-one rule applies again.
 fn death_hit_effect_dispatch(app: &mut App, npc: &mut Npc) {
-    if crate::npc_death_dust::lane_covers(npc.kind.to_u16()) {
-        return;
-    }
     let ctx = app.spawn_ctx();
     let hit_dir = npc.last_hit_dir;
     let ty = npc.kind.cs_id() as i32;
+    // W7 lane12 B3 - the C# 437 Cultist Tablet calls `HitEffect(0, 9999.0)`
+    // at its dissolve death (`NPC.cs:36852-36853`); every other HitEffect
+    // the death retain replays carries no dmg (the strike wrote `life`, then
+    // the pass replays the body with 0). The tablet's ONLY HitEffect is that
+    // synthetic 9999 call. The failed-floor death calls the argument-less
+    // `HitEffect()` (`:36769`), which must NOT fire the `dmg == 9999.0`
+    // burst, so the dissolve's `ai[3] > 300` separates the two arms.
+    let dmg = if npc.kind == NpcKind::CultistTablet && npc.ai[3] > 300.0 {
+        9999.0
+    } else {
+        0.0
+    };
     let inputs = crate::npc_hit_effect_a::HitEffectInputs {
         town_npc: npc.kind.is_town_npc_flag(),
         uses_party_hat: crate::party_hat::uses_party_hat(
@@ -2550,7 +2571,7 @@ fn death_hit_effect_dispatch(app: &mut App, npc: &mut Npc) {
         ty,
         &inputs,
         hit_dir,
-        0.0,
+        dmg,
         &mut app.gore,
         &mut app.dust,
         &ctx,
@@ -2560,28 +2581,196 @@ fn death_hit_effect_dispatch(app: &mut App, npc: &mut Npc) {
     if out.unlock_slime_purple {
         app.world.unlocked_slime_purple_spawn = true;
     }
-    let _out_c = crate::npc_hit_effect_c::hit_effect_c(
+    let out_c = crate::npc_hit_effect_c::hit_effect_c(
         npc,
         ty,
         hit_dir as f32,
-        0.0,
+        dmg,
         &mut app.gore,
         &mut app.dust,
         &ctx,
         app.rngs.stream(RngKey::UpdateNpcs),
         &app.world,
     );
+    // W7 lane12 B5/F3 - the roster/projectile seams the C table RETURNS are
+    // consumed here (the only caller bound them to `_out_c` before).
+    apply_hit_effect_outcome_c(app, npc, &out_c);
     let _out_d = crate::npc_hit_effect_d::hit_effect_d(
         npc,
         ty,
         hit_dir as f32,
-        0.0,
+        dmg,
         &mut app.gore,
         &mut app.dust,
         &ctx,
         app.rngs.stream(RngKey::UpdateNpcs),
         &app.world,
     );
+}
+
+/// W7 lane12 B5/F3 - the `npc_hit_effect_c::HitEffectOutcomeC` consumer. The
+/// C table returns the roster/projectile seams it cannot reach
+/// (`NPC.cs:83075-83083`, `:83161-83204`, `:83713-83720`, `:85447-85451`);
+/// the only caller used to bind them to `_out_c`. Every arm runs on the same
+/// `UpdateNPCs` stream in C# source order (mutually exclusive kinds, so at
+/// most one field is `Some` per death).
+fn apply_hit_effect_outcome_c(
+    app: &mut App,
+    npc: &Npc,
+    out: &crate::npc_hit_effect_c::HitEffectOutcomeC,
+) {
+    // `:83075-83083` - the 426 arm's three 428 (Vortex Larva) spawns, gated
+    // on `CountNPCS(428) + CountNPCS(427) + CountNPCS(426)*3 < 20`.
+    if let Some((cx, cy)) = out.nebula_brain_spawn {
+        let (mut n426, mut n427, mut n428) = (0i32, 0i32, 0i32);
+        for n in app.npcs.iter() {
+            if n.hp <= 0 {
+                continue;
+            }
+            match n.kind.cs_id() {
+                426 => n426 += 1,
+                427 => n427 += 1,
+                428 => n428 += 1,
+                _ => {}
+            }
+        }
+        if n428 + n427 + n426 * 3 < 20 {
+            let rng = app.rngs.stream(RngKey::UpdateNpcs);
+            for _ in 0..3 {
+                // `Utils.RotatedByRandom(TAU)` - TWO NextDouble draws, left
+                // operand first (`Utils.cs:1697-1700`).
+                let angle = rng.next_double() * std::f64::consts::TAU
+                    - rng.next_double() * std::f64::consts::TAU;
+                let rot = crate::bow_launch::rotated_by(Vec2::new(0.0, -1.0), angle);
+                // `Main.rand.Next(3, 6)` - the speed draw AFTER the rotation.
+                let speed = rng.next_range(3, 6) as f32;
+                let vel = rot * speed - Vec2::new(0.0, 2.0);
+                // `NewNPC` places by `Bottom = ((int)Center.X, (int)Center.Y)`
+                // (`NPC.cs:80770`); the port's spawn takes the top-left.
+                let (w, h) = NpcKind::VortexHeadcrab.size();
+                let mut child = Npc::new(
+                    NpcKind::VortexHeadcrab,
+                    cx as i32 as f32 - w * 0.5,
+                    cy as i32 as f32 - h,
+                    1,
+                    0.0,
+                );
+                child.hp = child.max_hp;
+                child.vx = vel.x;
+                child.vy = vel.y;
+                // `NewNPC`'s 5th argument is `Start`, the slot SEARCH index
+                // (`NPC.cs:80750`/`:80763`), not a link; every `ai[]` stays
+                // at the call's default 0. `timeLeft` is the 937 stamp.
+                child.net_update = true;
+                child.stamp_new_npc_window();
+                app.npcs.push(child);
+            }
+        }
+    }
+    // `:83161-83204` - the 429 arm's Vortex lightning (projectile 578): up to
+    // 100 tries, TWO `Next` draws each, around the target player's tile.
+    if let Some((cx, cy)) = out.nebula_predictor_shot {
+        if let Some((px, py)) = app.player.as_ref().map(|p| p.center()) {
+            // `Center.ToTileCoordinates()` - `(int)(X / 16f)` truncation.
+            let point = ((cx / 16.0) as i32, (cy / 16.0) as i32);
+            let point2 = ((px / 16.0) as i32, (py / 16.0) as i32);
+            let len2 = (px - cx) * (px - cx) + (py - cy) * (py - cy);
+            let rng = app.rngs.stream(RngKey::UpdateNpcs);
+            let mut hit: Option<(i32, i32)> = None;
+            let mut tries = 0;
+            while hit.is_none() && tries < 100 && len2 <= 2000.0 * 2000.0 {
+                tries += 1;
+                let num146 = rng.next_range(point2.0 - 20, point2.0 + 21);
+                let num147 =
+                    rng.next_range(point2.1 - 20, point2.1 - (num146 - point2.0).abs() + 1);
+                let outside_player = num147 < point2.1 - 7
+                    || num147 > point2.1 + 7
+                    || num146 < point2.0 - 7
+                    || num146 > point2.0 + 7;
+                let outside_npc = num147 < point.1 - 2
+                    || num147 > point.1 + 2
+                    || num146 < point.0 - 2
+                    || num146 > point.0 + 2;
+                if !(outside_player && outside_npc) {
+                    continue;
+                }
+                let Some(tile) = app.world.tile(num146, num147) else {
+                    continue;
+                };
+                // `!Main.tile[x, y].nactive()` (`Tile.cs:240-246`).
+                if tile.active() && !tile.inactive() {
+                    continue;
+                }
+                if tile.liquid > 0 && tile.liquid_kind() == tr_core::tile::LiquidKind::Lava {
+                    continue;
+                }
+                if tr_core::tree::solid_tiles(
+                    &app.world,
+                    num146 - 2,
+                    num146 + 2,
+                    num147 - 2,
+                    num147 + 2,
+                ) {
+                    continue;
+                }
+                if !crate::projectile::can_hit_line(&app.world, cx, cy, 0.0, 0.0, px, py, 0.0, 0.0)
+                {
+                    continue;
+                }
+                hit = Some((num146, num147));
+            }
+            if let Some((x, y)) = hit {
+                // `:83198` - `(x*16+8, y*16+8)`, velocity 0; the 578 box is
+                // 32x32 (`Projectile.cs:6284-6285`), so top-left = -16.
+                let _ = app.projectiles.spawn_hostile_ai_owned(
+                    578,
+                    app.local_id as u8,
+                    Vec2::new((x * 16 + 8) as f32 - 16.0, (y * 16 + 8) as f32 - 16.0),
+                    Vec2::ZERO,
+                    0,
+                    1.0,
+                    0.0,
+                    0.0,
+                );
+            }
+        }
+    }
+    // `:83713-83720` - the 491 arm's four 594s (`BlowupSmoke`, box 40x40):
+    // `RotatedBy((num191<2 ? +1 : -1) * (PI/8 + PI/4*NextFloat),
+    // (0, -NextFloat*0.5 - 0.5)) * 6` - the angle draw FIRST.
+    if let Some((cx, cy)) = out.dutchman_death_shots {
+        let rng = app.rngs.stream(RngKey::UpdateNpcs);
+        for num191 in 0..4 {
+            let dir = if num191 < 2 { 1.0f32 } else { -1.0f32 };
+            let angle = dir
+                * (std::f32::consts::PI / 8.0
+                    + std::f32::consts::PI / 4.0 * rng.next_float());
+            let spin_y = (0.0 - rng.next_float()) * 0.5 - 0.5;
+            let v = crate::bow_launch::rotated_by(Vec2::new(0.0, spin_y), angle as f64) * 6.0;
+            let _ = app.projectiles.spawn_hostile_ai_owned(
+                594,
+                app.local_id as u8,
+                Vec2::new(cx - 20.0, cy - 20.0),
+                v,
+                0,
+                0.0,
+                0.0,
+                0.0,
+            );
+        }
+    }
+    // `:85447-85451` - the 121 Slimer spawns one 81 CorruptSlime at
+    // `(int)(X + width/2), (int)(Y + height)` with the parent's velocity.
+    if let Some((x, y)) = out.slimer_spawn {
+        let (w, h) = NpcKind::CorruptSlime.size();
+        let mut child = Npc::new(NpcKind::CorruptSlime, x - w * 0.5, y - h, 1, 0.0);
+        child.hp = child.max_hp;
+        child.vx = npc.vx;
+        child.vy = npc.vy;
+        child.net_update = true;
+        child.stamp_new_npc_window();
+        app.npcs.push(child);
+    }
 }
 
 /// W4-d80 — one drained tracked-sound intent (`NpcSoundCue`'s DD2 arms):
@@ -7231,6 +7420,25 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                 crate::npc_hit_dust::replay_hit_dust(
                     &s, rng, &mut app.dust, &mut app.gore, &ctx, &app.world,
                 );
+                // W7 lane12 B4 - the c-table's non-life-gated HIT-half gore
+                // bodies (the snail arms): g62's replay owns their strike
+                // dust but has no snail arm, so a living snail spawned
+                // nothing. The killing blow's snapshot has `life <= 0` and
+                // is replayed by the death pass instead (the `snail_hit`
+                // arm's dust + gores), so this gate keeps one spawn.
+                if s.life > 0 {
+                    crate::npc_hit_effect_c::hit_half_gore_bodies(
+                        s.npc_type,
+                        s.x,
+                        s.y,
+                        s.vx,
+                        s.vy,
+                        s.scale,
+                        &mut app.gore,
+                        rng,
+                        &app.world,
+                    );
+                }
             }
         }
     }
@@ -10751,9 +10959,11 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             );
         }
         // W5 arch-dead — the canonical `NPC.HitEffect` gore table
-        // (`npc_hit_effect_a..e`). The g60 dust lane above owns the
-        // dust-bearing halves; `death_hit_effect_dispatch` skips exactly
-        // those kinds so one C# statement keeps one draw.
+        // (`npc_hit_effect_a..e`). The g59 dust feed above covers C# types
+        // 1-230 only; the g60 lane (`npc_death_dust::death_dust_feed`) is
+        // NOT wired, so W7 lane12 B1 removed the old `lane_covers` early
+        // return - the gore lanes now run for EVERY kind (one pass per C#
+        // statement; the g60 keep-one rule returns when that feed lands).
         death_hit_effect_dispatch(app, npc);
         // `NPC.checkDead` plays `this.DeathSound` at `base.position`
         // (`NPC.cs:78186-78194`) — the kind's own death cue through the
