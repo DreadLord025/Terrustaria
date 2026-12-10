@@ -4633,6 +4633,9 @@ impl App {
                             &self.equip,
                             self.equip_page,
                             *selected,
+                            // `Player.selectedItemState.HasActiveOverride`
+                            // (`Player.cs:444`).
+                            self.selection.has_active_override(),
                             &self.hotbar_scales,
                             &npcs[..],
                             player.as_ref(),
