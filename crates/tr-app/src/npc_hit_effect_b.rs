@@ -50,7 +50,9 @@
 //!   one hit-half gore site) — its body is the g62 emit-at-wiring hand-off
 //!   (research/351 §4), not ported here. Exception: the 551
 //!   `DD2Event.CheckProgress` gate (`:82174-82177`) fires on the HIT path
-//!   and is RETURNED (`HitEffectOutcome::dd2_crystal_check_progress`).
+//!   and is RETURNED (`HitEffectOutcome::dd2_crystal_check_progress`); the
+//!   live hit-dust drain runs it, the death dispatch consumes the seam
+//!   (which is false there — the gate's `life > 0` term refuses).
 //! * The death dust loops that share an arm with gore sites RUN here on
 //!   the pool (the 657 150-loop, the 658-660/667 count loops, the DD2
 //!   20-dust type-5 loops) — the C# order: 657 gores BEFORE the dust,
@@ -62,8 +64,9 @@
 //!   `CheckProgress` percent-crossing gate.
 //! * The 551 `DD2Event.CheckProgress` gate (`:82174-82177`) is ported as
 //!   the pure [`dd2_crystal_crossed_percent`] predicate and RETURNED
-//!   (`HitEffectOutcome::dd2_crystal_check_progress`) — the caller runs
-//!   the ported walk (`world_sim/npcs.rs:2561`).
+//!   (`HitEffectOutcome::dd2_crystal_check_progress`) — the live hit-dust
+//!   drain (`world_sim/npcs.rs`, the `wants_hit_dust` loop) runs the
+//!   ported walk; the death dispatch consumes the (false) seam.
 //! * `AI_121_QueenSlime_GetDustColor` (`NPC.cs:45121-45124`) is ported as
 //!   [`queen_slime_dust_color`] — TWO `NextFloat` draws (the inner lerp's
 //!   amount evaluates first, C# argument order), `Color.Lerp` through
@@ -362,8 +365,10 @@ fn dd2_kobold_death(
 /// (`NPC.cs:82174-82177`): the strike crossed a whole-life percent —
 /// `(int)(life/(float)lifeMax*100f) != (int)((life+dmg)/(double)
 /// (float)lifeMax*100.0)` — AND `life > 0`; netMode != 1 (the
-/// single-player port runs it). Pure predicate; the caller runs the
-/// ported walk (`world_sim/npcs.rs:2561`).
+/// single-player port runs it). Pure predicate. `HitEffect` is reached on
+/// the HIT path through the strike snapshots, so the live hit-dust drain
+/// runs the ported walk (`world_sim/npcs.rs`, the `wants_hit_dust` loop);
+/// the death batch (life <= 0, dmg 0.0) cannot cross, exactly like the C#.
 pub fn dd2_crystal_crossed_percent(life: i32, life_max: i32, dmg: f64) -> bool {
     let before = (life as f32 / life_max as f32 * 100.0) as i32;
     let after = ((life as f64 + dmg) / (life_max as f32 as f64) * 100.0) as i32;
@@ -454,14 +459,18 @@ pub(crate) fn hit_effect_b(
     if matches!(npc_type, 555 | 556 | 557) && npc.hp <= 0 {
         dd2_kobold_death(npc, npc_type, hit_direction, gore, dust, dust_ctx, rng, world);
     }
-    // `:82172-82218` — the 551 DD2 crystal: the CheckProgress gate on the
-    // HIT path (returned), the death arm's 10-gore body (sites 67-76, the
-    // `spriteDirection != -1` arm ONLY). KEEP-ONE (research/351): the `-1`
-    // flipped twin (`:82206-82215`) is f10's `betsy_flipped_death` — its
-    // gate (`npc_type == 551 && hp <= 0 && sprite_dir == -1`) is the exact
-    // complement, so the shared 20-dust preamble runs exactly once.
+    // `:82172-82218` — the 551 DD2 crystal: the CheckProgress gate (ported
+    // as the returned seam; only the live hit-dust drain can cross, since
+    // this helper runs on the death batch), the death arm's 10-gore body
+    // (sites 67-76, the `spriteDirection != -1` arm ONLY). KEEP-ONE
+    // (research/351): the `-1` flipped twin (`:82206-82215`) is f10's
+    // `betsy_flipped_death` — its gate (`npc_type == 551 && hp <= 0 &&
+    // sprite_dir == -1`) is the exact complement, so the shared 20-dust
+    // preamble runs exactly once.
     if npc_type == 551 {
         // `:82174-82177` — the percent-crossing gate (netMode != 1 runs).
+        // On this death batch `hp <= 0` (and the caller passes `dmg = 0.0`),
+        // so the C# `life > 0` term refuses — the seam stays false here.
         if dd2_crystal_crossed_percent(npc.hp, npc.max_hp, dmg) {
             outcome.dd2_crystal_check_progress = true;
         }
