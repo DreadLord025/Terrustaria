@@ -252,14 +252,108 @@ pub struct ChestRecord {
 }
 
 pub fn default_world_dir() -> Option<PathBuf> {
-    let home = std::env::var_os("USERPROFILE")?;
     Some(
-        PathBuf::from(home)
-            .join("Documents")
+        documents_dir()?
             .join("My Games")
             .join("Terrustaria")
             .join("Worlds"),
     )
+}
+
+/// The C# `Environment.GetFolderPath(Environment.SpecialFolder.Personal)` that
+/// `ReLogic.OS.Windows.PathService.GetStoragePath` combines with "My Games"
+/// (`PathService.cs:10-13`, `Program.cs:186`) — the shell's Documents Known
+/// Folder, so a redirected (OneDrive) `Documents` resolves the same way in
+/// vanilla and the port. A `USERPROFILE` that names a different profile than
+/// the shell's (a test/portable pin) wins over the Known Folder, which would
+/// otherwise ignore the override; the `%USERPROFILE%\Documents` join is the
+/// fallback when the shell query fails.
+fn documents_dir() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        if let Some(profile) = std::env::var_os("USERPROFILE") {
+            let pinned = Path::new(&profile);
+            let shell_profile = shell_folder(CSIDL_PROFILE);
+            if shell_profile
+                .as_deref()
+                .is_some_and(|real| same_path(real, pinned))
+            {
+                if let Some(docs) = shell_folder(CSIDL_PERSONAL) {
+                    return Some(docs);
+                }
+            }
+            return Some(pinned.to_path_buf().join("Documents"));
+        }
+        if let Some(docs) = shell_folder(CSIDL_PERSONAL) {
+            return Some(docs);
+        }
+    }
+    let home = std::env::var_os("USERPROFILE")?;
+    Some(PathBuf::from(home).join("Documents"))
+}
+
+/// `CSIDL_PERSONAL`/`CSIDL_PROFILE` (`shlobj.h`): the shell's Documents and
+/// profile folders — the two ids [`documents_dir`] compares.
+#[cfg(windows)]
+const CSIDL_PERSONAL: i32 = 5;
+#[cfg(windows)]
+const CSIDL_PROFILE: i32 = 40;
+
+/// The shell folder for a `CSIDL_*` id via `SHGetFolderPathW` — the legacy
+/// query behind `Environment.GetFolderPath` on Windows; it resolves the Known
+/// Folder registry (`User Shell Folders`), so a OneDrive-redirected Documents
+/// is returned. `None` when the shell reports failure.
+#[cfg(windows)]
+fn shell_folder(csidl: i32) -> Option<PathBuf> {
+    /// `MAX_PATH` (`windef.h`): the `SHGetFolderPathW` buffer size.
+    const MAX_PATH: usize = 260;
+
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        /// `HRESULT SHGetFolderPathW(HWND hwnd, int csidl, HANDLE hToken,
+        /// DWORD dwFlags, LPWSTR pszPath);` — `system` ABI.
+        unsafe fn SHGetFolderPathW(
+            hwnd: *mut std::ffi::c_void,
+            csidl: i32,
+            token: *mut std::ffi::c_void,
+            flags: u32,
+            path: *mut u16,
+        ) -> i32;
+    }
+
+    let mut buf = [0u16; MAX_PATH];
+    // SAFETY: `buf` is a live, writable `MAX_PATH` `u16` buffer — the
+    // `LPWSTR` the call fills — and the null handles/flags are the documented
+    // "current user, default" arguments. The call keeps no pointer into `buf`.
+    let hr = unsafe {
+        SHGetFolderPathW(
+            std::ptr::null_mut(),
+            csidl,
+            std::ptr::null_mut(),
+            0,
+            buf.as_mut_ptr(),
+        )
+    };
+    // S_OK (0) and S_FALSE (1, the folder does not exist yet but the path is
+    // still written) are both success; a negative HRESULT is a failure.
+    if hr < 0 {
+        return None;
+    }
+    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    use std::os::windows::ffi::OsStringExt;
+    Some(PathBuf::from(std::ffi::OsString::from_wide(&buf[..len])))
+}
+
+/// Case-insensitive path equality (Windows paths) with the trailing separator
+/// trimmed, so a pinned `USERPROFILE` matches the shell's profile path.
+#[cfg(windows)]
+fn same_path(a: &Path, b: &Path) -> bool {
+    let norm = |p: &Path| {
+        p.to_string_lossy()
+            .trim_end_matches(|c: char| c == '\\' || c == '/')
+            .to_ascii_lowercase()
+    };
+    norm(a) == norm(b)
 }
 
 /// The world-name → filename half of `Main.GetWorldPathFromName`
@@ -344,6 +438,12 @@ pub fn world_path_in_dir(dir: &Path, name: &str) -> PathBuf {
 /// `#[doc(hidden)]` because this is a test seam, not a save API.
 #[doc(hidden)]
 pub fn downgrade_trwld_header(bytes: &mut Vec<u8>, version: u32) {
+    // A test seam over caller-supplied bytes: a buffer too short to hold the
+    // fixed header (magic 8 + version 4 + seed 8 + name length 4) is left
+    // untouched rather than indexed (`save.rs`'s earlier unguarded slices).
+    if bytes.len() < 24 {
+        return;
+    }
     let current = u32::from_le_bytes(bytes[8..12].try_into().unwrap());
     let name_len = u32::from_le_bytes(bytes[20..24].try_into().unwrap()) as usize;
     // v23's appended world tail (length-footered) rides AFTER v22's fixed 13
@@ -362,21 +462,29 @@ pub fn downgrade_trwld_header(bytes: &mut Vec<u8>, version: u32) {
             }
         }
         let at = 24 + name_len + 8 + 4 + 5;
-        bytes.drain(at..at + 16);
+        if at + 16 <= bytes.len() {
+            bytes.drain(at..at + 16);
+        }
     }
     // v22's seed bitmask + hardmode/evil/Moon-Lord sit right after GameMode.
     if current >= 22 && version < 22 {
         let at = 24 + name_len + 8 + 4; // magic+version+seed(8)+nameLen(4)+name+size(8)+gameMode(4)
-        bytes.drain(at..at + 5);
+        if at + 5 <= bytes.len() {
+            bytes.drain(at..at + 5);
+        }
         // ...and the appended 13-byte seller-flags tail (T21-2).
         let len = bytes.len();
         bytes.truncate(len.saturating_sub(V22_FLAGS_LEN));
     }
     if current >= 19 && version < 19 {
         let at = 24 + name_len + 8;
-        bytes.drain(at..at + 4);
+        if at + 4 <= bytes.len() {
+            bytes.drain(at..at + 4);
+        }
     }
-    bytes[8..12].copy_from_slice(&version.to_le_bytes());
+    if bytes.len() >= 12 {
+        bytes[8..12].copy_from_slice(&version.to_le_bytes());
+    }
 }
 
 /// `Main.PlayerPath` (`Main.cs:67065-67075`): `SavePath/Players` — the
@@ -464,14 +572,44 @@ pub fn save(path: &Path, world: &World, side: &WorldSide) -> Result<()> {
         std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     }
     let tmp = path.with_extension("trwld.tmp");
-    {
-        let file =
-            std::fs::File::create(&tmp).with_context(|| format!("creating {}", tmp.display()))?;
-        let mut w = std::io::BufWriter::new(file);
-        write_world(&mut w, world, side)?;
-        w.flush()?;
+    // The C# `InternalSaveWorld` (`WorldFile.cs:916-963`) writes the file and
+    // then reads it back before rotating the `.bak` chain; the port writes a
+    // temp file and renames it over the target. Three durability details the
+    // C# gets from `FileUtilities`/the filesystem are explicit here: the
+    // contents are `sync_all`ed before the rename (the rename is atomic for
+    // the directory entry, not for the file's bytes), a failed write removes
+    // the stale `.tmp` so it cannot masquerade as a save, and the rename is
+    // retried briefly because Windows `MoveFileEx` fails while a reader (the
+    // world-select list) has the target open.
+    if let Err(e) = write_tmp(&tmp, world, side) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
     }
-    std::fs::rename(&tmp, path).with_context(|| format!("replacing {}", path.display()))?;
+    let mut last_err = None;
+    for attempt in 0..10 {
+        match std::fs::rename(&tmp, path) {
+            Ok(()) => return Ok(()),
+            Err(e) => {
+                last_err = Some(e);
+                if attempt < 9 {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+            }
+        }
+    }
+    let _ = std::fs::remove_file(&tmp);
+    let err = last_err.expect("the rename loop runs at least once");
+    Err::<(), _>(err).with_context(|| format!("replacing {}", path.display()))
+}
+
+/// Writes the full `.trwld` payload to `tmp` and syncs it to disk — the
+/// failure-cleanup split of [`save`].
+fn write_tmp(tmp: &Path, world: &World, side: &WorldSide) -> Result<()> {
+    let file = std::fs::File::create(tmp).with_context(|| format!("creating {}", tmp.display()))?;
+    let mut w = std::io::BufWriter::new(file);
+    write_world(&mut w, world, side)?;
+    w.flush()?;
+    w.get_ref().sync_all()?;
     Ok(())
 }
 
@@ -997,6 +1135,16 @@ fn write_flags_v23(w: &mut impl Write, world: &World) -> Result<()> {
     let manifest = world.manifest_json.as_bytes();
     b.write_all(&(manifest.len() as u32).to_le_bytes())?;
     b.write_all(manifest)?;
+    // The original seed text (`WorldFile.cs:1224` writes
+    // `WorldFileData.SeedText` into the `.wld`). It rides before the length
+    // footer; an older v23 file (written before this field) has only the
+    // footer there. A world that never had a text (`seed_text_known == false`,
+    // e.g. `World::new`) appends nothing, which keeps the fixture byte layout.
+    if world.seed_text_known {
+        let text = world.seed_text.as_bytes();
+        b.write_all(&(text.len() as u32).to_le_bytes())?;
+        b.write_all(text)?;
+    }
     let total = b.len() + V23_LEN_FOOTER;
     b.write_all(&(total as u32).to_le_bytes())?;
     w.write_all(&b)?;
@@ -1063,8 +1211,9 @@ fn write_flags_v6(w: &mut impl Write, world: &World) -> Result<()> {
     // `shadowOrbCount`/`altarCount` (`:1302-1303`), the invasion block
     // (`:1306-1309` + `invasionSizeStart` `:1339`), the slime-rain counter
     // (port-only), the DD2 wave counters (port-only) and the tower shields —
-    // the C# load restores them from `ShieldStrengthTowerMax` while
-    // `LunarApocalypseIsUp` (`:2237-2249`); the port persists the live values.
+    // the C# never saves the shields; its load re-arms every active tower to
+    // `ShieldStrengthTowerMax` (`NPC.cs:2234-2249`). The four slots stay in
+    // the frozen block for back-compat, but the reader discards them.
     for v in [
         world.shadow_orb_count,
         world.altars_smashed,
@@ -1142,6 +1291,35 @@ fn read_flags_v6(r: &mut Reader<'_>, world: &mut World) -> Result<()> {
     ] {
         *field = r.i32()?;
     }
+    // `NPC.cs:2234-2249`: the `.wld` never stores the shield strengths; the
+    // load re-arms every **active** tower to `ShieldStrengthTowerMax` and
+    // leaves the rest at the process default 0. The port keeps the four slots
+    // in the frozen block (back-compat) but discards what was persisted.
+    let shield_max = if world.downed_moon_lord {
+        world.lunar_shield_power_normal / 2
+    } else {
+        world.lunar_shield_power_normal
+    };
+    world.tower_shield_solar = if world.tower_active_solar {
+        shield_max
+    } else {
+        0
+    };
+    world.tower_shield_vortex = if world.tower_active_vortex {
+        shield_max
+    } else {
+        0
+    };
+    world.tower_shield_nebula = if world.tower_active_nebula {
+        shield_max
+    } else {
+        0
+    };
+    world.tower_shield_stardust = if world.tower_active_stardust {
+        shield_max
+    } else {
+        0
+    };
     world.invasion_x = r.f64()?;
     world.slime_rain_time = r.f64()?;
     world.dd2_wave_kills = r.f32()?;
@@ -1176,6 +1354,12 @@ pub fn parse_side(data: &[u8]) -> Result<WorldSide> {
     parse(data).map(|(_, side)| side)
 }
 
+/// The engine's largest selectable world (`Main.maxTilesX`/`Main.maxTilesY`);
+/// `parse`'s size guard rejects anything above these before the tile vectors
+/// are allocated.
+const MAX_TILES_X: i32 = 8400;
+const MAX_TILES_Y: i32 = 2400;
+
 pub fn parse(data: &[u8]) -> Result<(World, WorldSide)> {
     let mut r = Reader::new(data);
     if r.take(8)? != MAGIC {
@@ -1190,7 +1374,11 @@ pub fn parse(data: &[u8]) -> Result<(World, WorldSide)> {
     let name = String::from_utf8_lossy(r.take(name_len)?).into_owned();
     let width = r.i32()?;
     let height = r.i32()?;
-    if width <= 0 || height <= 0 || width > 20_000 || height > 20_000 {
+    // `Main.maxTilesX`/`Main.maxTilesY`'s engine ceiling (the largest selectable
+    // world); a header above it cannot be a world this engine wrote, so bail
+    // here — `World::new` would otherwise allocate ~4·10^8 tiles (multi-GB)
+    // from the untrusted size before a single tile byte is read.
+    if width <= 0 || height <= 0 || width > MAX_TILES_X || height > MAX_TILES_Y {
         bail!("implausible world size {width}x{height}");
     }
     let mut world = World::new(name, width, height);
@@ -1251,6 +1439,24 @@ pub fn parse(data: &[u8]) -> Result<(World, WorldSide)> {
             bail!("row {y} has {x} of {w} tiles");
         }
     }
+    // The `.trwld` only carries `World.crimson` from v18 on (the UNION head
+    // byte / the v22 fixed-header copy below); the C# `.wld` writes
+    // `WorldGen.crimson` unconditionally (`WorldFile.cs:1281`), so a pre-v18
+    // native file has no evil byte. Recover it from the generated evil stone
+    // instead of silently defaulting to corruption: a crimson world's body is
+    // crimstone (25), a corruption world's is ebonstone (23).
+    if version < 18 {
+        let mut crimstone = 0usize;
+        let mut ebonstone = 0usize;
+        for t in &world.tiles {
+            match t.kind {
+                23 => ebonstone += 1,
+                25 => crimstone += 1,
+                _ => {}
+            }
+        }
+        world.crimson = crimstone > ebonstone;
+    }
     if version >= 3 {
         let count = r.u32()? as usize;
         for _ in 0..count {
@@ -1275,7 +1481,12 @@ pub fn parse(data: &[u8]) -> Result<(World, WorldSide)> {
     if version >= 5 && r.u8()? != 0 {
         let x = r.i32()?;
         let y = r.i32()?;
-        if x >= 10 && x < world.width - 10 && y >= 10 && y < world.height - 10 {
+        // `Player.CheckSpawn_Internal` (`Player.cs:54544`) gates the cell
+        // inclusive on both edges and uses `maxTilesX` for the Y bound too (a
+        // vanilla quirk); the C# then rejects a `Main.tile[x, y - 1]` outside
+        // the array, which is the `y <= height` guard here.
+        if x >= 10 && x <= world.width - 10 && y >= 10 && y <= world.width - 10 && y <= world.height
+        {
             world.bed_spawn = Some((x, y));
         }
     }
@@ -1542,7 +1753,12 @@ fn read_flags_v23(r: &mut Reader<'_>, world: &mut World) -> Result<()> {
     world.num_clouds = r.i32()?;
     world.wind_speed_target = r.f32()?;
     world.saved_angler = r.u8()? != 0;
-    world.angler_quest = r.i32()? as u8;
+    // `Main.anglerQuest` is a C# `int` (`WorldFile.cs:2166`); the port's field
+    // is a `u8`, so a hand-written/mis-versioned value is rejected instead of
+    // silently losing its high byte (`save.rs`'s trust boundary).
+    let angler_quest = r.i32()?;
+    world.angler_quest = u8::try_from(angler_quest)
+        .map_err(|_| anyhow!("angler quest {angler_quest} out of range"))?;
     world.cultist_delay = r.i32()?;
     world.fast_forward_to_dawn = r.u8()? != 0;
     world.fast_forward_to_dusk = r.u8()? != 0;
@@ -1584,7 +1800,10 @@ fn read_flags_v23(r: &mut Reader<'_>, world: &mut World) -> Result<()> {
         world.extra_spawn_points.push((r.i16()?, r.i16()?));
     }
     for variation in &mut world.tree_tops {
-        *variation = r.i32()? as u8;
+        // `TreeTopsInfo.Load` reads C# `int`s (`TreeTopsInfo.cs:45`); the
+        // port's variants are `u8`, so range-check rather than truncate.
+        let v = r.i32()?;
+        *variation = u8::try_from(v).map_err(|_| anyhow!("tree-top variation {v} out of range"))?;
     }
     world.downed_mech_boss_any = r.u8()? != 0;
     world.force_halloween_for_today = r.u8()? != 0;
@@ -1594,6 +1813,18 @@ fn read_flags_v23(r: &mut Reader<'_>, world: &mut World) -> Result<()> {
         bail!("bad world manifest length {manifest_len}");
     }
     world.manifest_json = String::from_utf8_lossy(r.take(manifest_len)?).into_owned();
+    // The original seed text (`WorldFile.cs:1224`) rides the same
+    // length-footered block after the manifest. An older v23 file ends at the
+    // footer, which the parser leaves unread; the appended text is only
+    // accepted when its u32 length exactly fills the space before that footer
+    // (an unknown trailing section is ignored, as before).
+    if r.0.remaining() > V23_LEN_FOOTER {
+        let len = r.u32()? as usize;
+        if len <= 4096 && len == r.0.remaining().saturating_sub(V23_LEN_FOOTER) {
+            let text = String::from_utf8_lossy(r.take(len)?).into_owned();
+            world.set_seed_text(text);
+        }
+    }
     Ok(())
 }
 
