@@ -607,23 +607,42 @@ pub(crate) fn ai_jims_drone(
 }
 
 /// The 1020 drone's blocked-move arm (`HandleMovement`
-/// `Projectile.cs:18057-18067`): the blocked axis reverses at ×0.25 of the
-/// pre-collision velocity, but ONLY when |last axis| > 1 (the speed gate the
-/// 1116 petal lacks). The port's per-axis destination-box probe stands in for
-/// the swept `TileCollision` (the `ai_music_note` precedent).
+/// `Projectile.cs:17888`, `:18057-18067`). `TileCollision` has already
+/// resolved `position` and zeroed a blocked axis; the arm rewrites the
+/// velocity for the next tick — reversed at ×0.25 of the pre-collision
+/// velocity, but ONLY when |last axis| > 1 (the speed gate the 1116 petal
+/// lacks), else the resolved 0 survives. The port's per-axis destination-box
+/// probe stands in for the swept `TileCollision` (the `ai_music_note`
+/// precedent).
 pub(crate) fn drone_move(p: &mut Projectile, world: &World) {
     let last = p.vel;
     let nx = p.pos.x + p.vel.x;
     let ny = p.pos.y + p.vel.y;
     let hit_x = crate::player::collides_rect(world, nx, p.pos.y, p.w, p.h);
     let hit_y = crate::player::collides_rect(world, p.pos.x, ny, p.w, p.h);
+    // `:17888` — the collision pass resolved the step (0 on a blocked axis)
+    // and the type arm at `:18057-18066` rewrites the velocity only for the
+    // next tick. The per-axis probe stands in for the sweep, so a hit axis
+    // contributes nothing to this tick's position and keeps the resolved 0
+    // when the |last| > 1 gate does not fire.
+    let mut step = last;
+    if hit_x {
+        step.x = 0.0;
+    }
+    if hit_y {
+        step.y = 0.0;
+    }
+    p.pos += step;
     if hit_x && last.x.abs() > 1.0 {
         p.vel.x = -last.x * 0.25;
+    } else if hit_x {
+        p.vel.x = 0.0;
     }
     if hit_y && last.y.abs() > 1.0 {
         p.vel.y = -last.y * 0.25;
+    } else if hit_y {
+        p.vel.y = 0.0;
     }
-    p.pos += p.vel;
 }
 
 /// `Utils.NextVector2Circular(hw, hh)` (`Utils.cs:1266-1269`):
