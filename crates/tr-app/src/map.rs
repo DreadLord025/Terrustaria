@@ -104,11 +104,14 @@ pub fn map_clamp_pos(pos: [f32; 2], world: &World) -> [f32; 2] {
 
 /// `Main.cs:55355-55358`: the left-button drag. `delta` is the cursor's pixel
 /// delta since the previous frame; the map centre moves
-/// `-delta * 0.06255 * (16 / scale)` tiles (`num20 *= 0.06255f` then
-/// `* (16f / mapFullscreenScale)`).
+/// `-(delta * 0.06255) * (16 / scale)` tiles. The C# associates left-to-right
+/// (`num20 *= 0.06255f` FIRST, then `* (16f / mapFullscreenScale)`); keep that
+/// order so the f32 product is bit-identical.
 pub fn map_drag_delta(delta: [f32; 2], scale: f32) -> [f32; 2] {
-    let s = 0.06255 * (16.0 / scale);
-    [-delta[0] * s, -delta[1] * s]
+    let inv = 16.0 / scale;
+    let n0 = delta[0] * 0.06255;
+    let n1 = delta[1] * 0.06255;
+    [-(n0 * inv), -(n1 * inv)]
 }
 
 /// The pylon right-click's map view fit (`Player.cs:32188-32212`): start from
@@ -175,20 +178,14 @@ pub fn pan_target_step(pos: [f32; 2], target: [f32; 2], left_press: bool) -> ([f
     if dist < 1.0 {
         return (target, true);
     }
-    // `:55377-55382`: the lerp amount.
-    let mut amount = 0.15f64;
+    // `:55377-55382`: the lerp amount, f32 like the C#'s `float amount`.
+    let mut amount = 0.15f32;
     if dist * 0.15 < 1.0 {
-        amount = 1.0 / dist as f64;
+        amount = 1.0 / dist;
     }
-    // `Vector2.Lerp`'s `a + (b - a) * t`; the f64 product keeps the 15-tile
-    // step exact (the f32 product rounds one ULP high).
-    (
-        [
-            (pos[0] as f64 + dx as f64 * amount) as f32,
-            (pos[1] as f64 + dy as f64 * amount) as f32,
-        ],
-        false,
-    )
+    // XNA `Vector2.Lerp`'s `a + (b - a) * t`, f32 throughout — NOT an f64
+    // product (the old f64 form rounded the 15-tile step one ULP low).
+    ([pos[0] + dx * amount, pos[1] + dy * amount], false)
 }
 
 /// One map quad: `dest` is a screen rect `[x, y, w, h]`, `uv` the texture subrect
@@ -345,12 +342,25 @@ pub fn map_minimap_quad(
     // `MapScale = 1` — pinned by `minimap_quad_matches_the_panel` below).
     let panel = crate::ui::minimap::minimap_origin_raw(screen, map_scale);
     let win = 240.0 / scale;
+    // `num12`/`num13` (`:55543-55544`): `(int)centre - win / 2` — still
+    // fractional because `win` is.
     let a = center_tile[0].floor() - win * 0.5;
     let b = center_tile[1].floor() - win * 0.5;
     let x0 = a.max(10.0);
     let y0 = b.max(10.0);
     let x1 = (a + win).min((world.width - 10) as f32);
     let y1 = (b + win).min((world.height - 19) as f32);
+    // `MapRenderer.DrawMap:437`: the source rectangle is
+    // `new Rectangle((int)num10, (int)num11, (int)num12 - (int)num10,
+    // (int)num13 - (int)num11)` — the tile window truncates toward zero. The
+    // only sub-tile term the C# keeps is the view-centre fraction (`num10`,
+    // `:55539`), which rides the destination offset below.
+    let (ix0, iy0, ix1, iy1) = (
+        x0 as i32 as f32,
+        y0 as i32 as f32,
+        x1 as i32 as f32,
+        y1 as i32 as f32,
+    );
     // `num10`/`num11`: the sub-tile offset of the (fractional) view centre.
     let sub = [
         -(center_tile[0] - center_tile[0].floor()) * scale,
@@ -362,16 +372,16 @@ pub fn map_minimap_quad(
             [
                 panel[0] + (x0 - a) * scale + sub[0],
                 panel[1] + (y0 - b) * scale + sub[1],
-                (x1 - x0) * scale,
-                (y1 - y0) * scale,
+                (ix1 - ix0) * scale,
+                (iy1 - iy0) * scale,
             ],
             map_scale,
         ),
         uv: [
-            x0 / world.width as f32,
-            y0 / world.height as f32,
-            x1 / world.width as f32,
-            y1 / world.height as f32,
+            ix0 / world.width as f32,
+            iy0 / world.height as f32,
+            ix1 / world.width as f32,
+            iy1 / world.height as f32,
         ],
     }
 }
@@ -833,8 +843,13 @@ impl WorldMap {
             minimap_alpha: 1.0, // `Main.cs:66753`
             overlay_scale: 2.5, // `Main.cs:66754`
             overlay_alpha: 0.35, // `Main.cs:66755`
+            // `WorldGen.cs:6983` (`ClearWorld`) resets `Main.mapTime = 0` on
+            // every world load — this constructor is the port's world-load
+            // seam. `Main.mapTimeMax` keeps the static ctor's 30
+            // (`Main.cs:66746`; `ClearWorld` never resets it, so it survives
+            // world entry until the gfx-quality loop recomputes it).
             map_time: 0,
-            map_time_max: 0,
+            map_time_max: 30,
             map_delay: 2, // `Main.cs:66504` (static ctor), `WorldGen.cs:6947`
             minimap_state: 0, // `LightingEngine.cs:241`
             dirty: Vec::new(),
@@ -1310,8 +1325,9 @@ impl WorldMap {
     }
 
     /// Loads the explored tiles from `<world>.map` (`MapHelper.LoadMap`, invoked
-    /// at world load). Returns `false` when the file is absent or does not match
-    /// this world. The whole map texture is re-uploaded on the next `prepare`.
+    /// at world load). Returns `false` when the file is absent, a release the
+    /// C# ignores (`> 326`), or does not match this world. The whole map
+    /// texture is re-uploaded on the next `prepare`.
     /// `WorldMap.Load`'s `!Main.mapEnabled` early return (`WorldMap.cs:180-183`)
     /// is enforced by the live callers (`saveglue::load_map`,
     /// `saveglue.rs:1072-1074`); moving it behind this seam would need a new
@@ -1320,14 +1336,17 @@ impl WorldMap {
         // `WorldMap.Load`'s `Lighting.Clear()` head (`WorldMap.cs:178`) is the
         // lighting engine's reset — the port's world-load path builds a fresh
         // engine, so there is nothing to clear here.
-        if !load_map_file(world, &mut self.tiles, path).unwrap_or(false) {
+        let outcome =
+            load_map_file_outcome(world, &mut self.tiles, path).unwrap_or(MapLoadOutcome::Rejected);
+        if !matches!(outcome, MapLoadOutcome::Loaded) {
             // `WorldMap.Load`'s catch arm (`WorldMap.cs:217-230`): a CORRUPT
             // file (present but unreadable/truncated/foreign) is copied to
             // `<path>.bad` and the map is cleared. The absent-file arm
             // (`TryGetMapPath` false, `:184-188`) returns BEFORE the try —
-            // no `.bad` copy, no clear. The port's `load_map_file` folds
-            // both into `Ok(false)`; the file's existence splits them.
-            if path.exists() {
+            // no `.bad` copy, no clear. A release the C# ignores
+            // (`UnsupportedVersion`, `:196`) also skips both side effects;
+            // the file's existence splits the `Rejected` arm.
+            if matches!(outcome, MapLoadOutcome::Rejected) && path.exists() {
                 let bad = path.with_extension("map.bad");
                 let _ = std::fs::copy(path, &bad); // `:227` (overwrite: true)
                 self.clear(); // `:229` — `this.Clear()`
@@ -1586,8 +1605,10 @@ impl WorldMap {
             [1.0; 4],
         );
         // `Main.cs:55996`: the overlay offset is the map's top-left px minus
-        // the 10-px frame inset, and the draw scale rides the map scale
-        // (`num77`'s formula — `Main.cs:55975-55985`).
+        // the 10-px frame inset. The second value is the MAP scale
+        // (`Main.mapFullscreenScale`). It is NOT the `MapIcons.Draw`
+        // draw-scale: that is `num77 = Main.UIScale` (`Main.cs:55920-55921`),
+        // which the caller must pass (`app/frame/draw.rs`).
         (
             [q.dest[0] - 10.0 * self.scale, q.dest[1] - 10.0 * self.scale],
             self.scale,
@@ -1649,50 +1670,74 @@ pub fn save_map_file(
     std::fs::write(path, out)
 }
 
+/// The tri-state behind [`load_map_file`]. [`WorldMap::load`] must distinguish
+/// a corrupt/foreign file (C#'s catch arm → `<path>.bad` + `Clear`) from a
+/// release word the C# silently ignores (`WorldMap.cs:196` loads only
+/// `num <= 326`; anything newer does nothing at all).
+#[derive(Clone, Copy)]
+enum MapLoadOutcome {
+    Loaded,
+    Rejected,
+    UnsupportedVersion,
+}
+
 /// Loads a `.map` sidecar into `map`.
 ///
-/// `Ok(false)` when the file is absent, unreadable, truncated, has a foreign
-/// version, or its world id/size do not match `world` (`MapHelper.cs:3763`).
+/// `Ok(false)` when the file is absent, unreadable, truncated, has a release
+/// word C# ignores, or its world id/size do not match `world`
+/// (`MapHelper.cs:3763`).
 pub fn load_map_file(
     world: &World,
     map: &mut [MapTile],
     path: &std::path::Path,
 ) -> std::io::Result<bool> {
+    Ok(matches!(
+        load_map_file_outcome(world, map, path)?,
+        MapLoadOutcome::Loaded
+    ))
+}
+
+fn load_map_file_outcome(
+    world: &World,
+    map: &mut [MapTile],
+    path: &std::path::Path,
+) -> std::io::Result<MapLoadOutcome> {
     use std::io::Read;
     let Ok(bytes) = std::fs::read(path) else {
-        return Ok(false);
+        return Ok(MapLoadOutcome::Rejected);
     };
     // `WorldMap.cs:193-208`: mask the compressed bit, accept `release <= 326`,
     // `<= 91` -> LoadMapVersion1, compressed -> LoadMapVersionCompressed,
     // otherwise LoadMapVersion2. `release < 93` Version2 bodies are raw.
     let Some(first) = bytes.get(0..4) else {
-        return Ok(false);
+        return Ok(MapLoadOutcome::Rejected);
     };
     let raw = u32::from_le_bytes(first.try_into().unwrap());
     let compressed = raw & tr_core::map::MAP_VERSION_COMPRESSED_FLAG != 0;
     let release = raw & tr_core::map::MAP_VERSION_RELEASE_MASK;
-    if release == 0 || release > tr_core::map::MAP_FORMAT_VERSION {
-        return Ok(false);
+    // `WorldMap.cs:196`: `if (num <= 326)` guards the whole load block. A newer
+    // release throws nothing, so the C# neither copies `.bad` nor calls
+    // `Clear`; a release 0 is `num <= 91` and falls into `LoadMapVersion1`
+    // (`:202`), it is not "corrupt".
+    if release > tr_core::map::MAP_FORMAT_VERSION {
+        return Ok(MapLoadOutcome::UnsupportedVersion);
     }
 
     if compressed {
         let Some(prefix) = tr_core::map::read_map_prefix(&bytes)? else {
-            return Ok(false);
+            return Ok(MapLoadOutcome::Rejected);
         };
         if !same_world(world, &prefix.header) {
-            return Ok(false);
+            return Ok(MapLoadOutcome::Rejected);
         }
         let Some(body) = bytes.get(prefix.body_offset..) else {
-            return Ok(false);
+            return Ok(MapLoadOutcome::Rejected);
         };
-        let chunks = match inflate_compressed_chunks(
-            body,
-            world.width as usize,
-            world.height as usize,
-        ) {
-            Ok(c) => c,
-            Err(_) => return Ok(false),
-        };
+        let chunks =
+            match inflate_compressed_chunks(body, world.width as usize, world.height as usize) {
+                Ok(c) => c,
+                Err(_) => return Ok(MapLoadOutcome::Rejected),
+            };
         let tiles = match tr_core::map::decode_tiles_compressed(
             &chunks,
             &prefix.header,
@@ -1702,9 +1747,9 @@ pub fn load_map_file(
             world.height as usize,
         ) {
             Ok(tiles) => tiles,
-            Err(_) => return Ok(false),
+            Err(_) => return Ok(MapLoadOutcome::Rejected),
         };
-        return finish_load(map, &tiles);
+        return Ok(outcome_of(finish_load(map, &tiles)?));
     }
 
     if release <= 91 {
@@ -1721,19 +1766,19 @@ pub fn load_map_file(
             world.rock_layer,
         ) {
             Ok(Some(tiles)) => tiles,
-            _ => return Ok(false),
+            _ => return Ok(MapLoadOutcome::Rejected),
         };
-        return finish_load(map, &tiles);
+        return Ok(outcome_of(finish_load(map, &tiles)?));
     }
 
     let Some(prefix) = tr_core::map::read_map_prefix(&bytes)? else {
-        return Ok(false);
+        return Ok(MapLoadOutcome::Rejected);
     };
     if !same_world(world, &prefix.header) {
-        return Ok(false);
+        return Ok(MapLoadOutcome::Rejected);
     }
     let Some(raw_body) = bytes.get(prefix.body_offset..) else {
-        return Ok(false);
+        return Ok(MapLoadOutcome::Rejected);
     };
     // `MapHelper.cs:3929`: release < 93 is the uncompressed body.
     let body = if release < 93 {
@@ -1742,7 +1787,7 @@ pub fn load_map_file(
         let mut decoder = flate2::read::DeflateDecoder::new(raw_body);
         let mut body = Vec::new();
         if decoder.read_to_end(&mut body).is_err() {
-            return Ok(false);
+            return Ok(MapLoadOutcome::Rejected);
         }
         body
     };
@@ -1757,9 +1802,18 @@ pub fn load_map_file(
         world.rock_layer,
     ) {
         Ok(tiles) => tiles,
-        Err(_) => return Ok(false),
+        Err(_) => return Ok(MapLoadOutcome::Rejected),
     };
-    finish_load(map, &tiles)
+    Ok(outcome_of(finish_load(map, &tiles)?))
+}
+
+/// Folds [`finish_load`]'s bool into the tri-state.
+fn outcome_of(loaded: bool) -> MapLoadOutcome {
+    if loaded {
+        MapLoadOutcome::Loaded
+    } else {
+        MapLoadOutcome::Rejected
+    }
 }
 
 /// `MapHelper.cs:3763` compares `Main.worldID` (`ActiveWorldFileData.WorldId`),
