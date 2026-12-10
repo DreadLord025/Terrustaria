@@ -140,7 +140,6 @@ impl DunesDescription {
 pub(crate) fn dunes(
     world: &mut World,
     gv: &GenVars,
-    snow_start: i32,
     world_surface: f64,
     count: i32,
     chance_of_pyramid: f64,
@@ -149,6 +148,10 @@ pub(crate) fn dunes(
     let mut anchors = Vec::new();
     let width = world.width;
     let height = world.height;
+    // `GenVars.snowOriginLeft/Right` (`WorldGen.cs:11550`, drawn in Reset
+    // `:11401-11414`): the two-origin snow band, published by `reset_genvars`.
+    let snow_left = gv.snow_origin_left;
+    let snow_right = gv.snow_origin_right;
     for _ in 0..count {
         // `RandomWorldPoint(0, 500, 0, 500)` (`WorldGen.cs:27106-27113`) with
         // the jungle/centre/snow rejections (`:11539-11561`).
@@ -163,21 +166,22 @@ pub(crate) fn dunes(
                 rng.range(500, (width - 500).max(500)),
                 rng.range(500, (height - 500).max(500)),
             );
-            let near_jungle = (origin.0 - gv.jungle_origin_x).abs() < (600.0 * (width as f64 / 4200.0)) as i32;
+            // The three independent veto flags (`WorldGen.cs:11548-11550`);
+            // the retry relaxation below clears exactly the one C# clears.
+            let mut near_jungle =
+                (origin.0 - gv.jungle_origin_x).abs() < (600.0 * (width as f64 / 4200.0)) as i32;
             let near_center = (origin.0 - width / 2).abs() < 300;
-            // The snow band (`terrain.rs:242`, the eastern third); the vanilla
-            // `snowOriginLeft/Right` pair (`:11554`) has no port twin, so the
-            // one-sided bound mirrors the compact band.
-            let near_snow = origin.0 > snow_start - 300;
+            let mut near_snow = origin.0 > snow_left - 300 && origin.0 < snow_right + 300;
             tries += 1;
-            let mut reject = near_jungle || near_center || near_snow;
+            // `:11551-11559`: at `maxTilesX` the jungle veto lifts; at
+            // `2*maxTilesX` the snow veto lifts (the centre veto never does).
             if tries >= width {
-                reject = near_center;
+                near_jungle = false;
             }
             if tries >= width * 2 {
-                reject = false;
+                near_snow = false;
             }
-            if !reject {
+            if !(near_jungle || near_center || near_snow) {
                 break;
             }
         }
@@ -339,17 +343,15 @@ fn place_curved_line(
     let _ = world_surface;
 }
 
-/// The quadratic Bézier point at `t` (`Vector2D.Lerp` twice, `:121-122`).
+/// The quadratic Bézier point at `t` (`Vector2D.Lerp` twice, `DunesBiome.cs:118`).
+/// C# keeps the two `Vector2D.Lerp` results as doubles and truncates **once**
+/// at `ToPoint()` (`Utils.cs:1822-1825`); truncating each leg early would move
+/// a crest column at fractional `t`.
 fn quadratic_point(a: (i32, i32), b: (i32, i32), c: (i32, i32), t: f64) -> (i32, i32) {
-    let lerp = |p: (i32, i32), q: (i32, i32)| {
-        (
-            (p.0 as f64 + (q.0 as f64 - p.0 as f64) * t) as i32,
-            (p.1 as f64 + (q.1 as f64 - p.1 as f64) * t) as i32,
-        )
-    };
-    let ab = lerp(a, b);
-    let bc = lerp(b, c);
-    lerp(ab, bc)
+    let lerp = |p: f64, q: f64| p + (q - p) * t;
+    let ab = (lerp(a.0 as f64, b.0 as f64), lerp(a.1 as f64, b.1 as f64));
+    let bc = (lerp(b.0 as f64, c.0 as f64), lerp(b.1 as f64, c.1 as f64));
+    (lerp(ab.0, bc.0) as i32, lerp(ab.1, bc.1) as i32)
 }
 
 #[cfg(test)]
@@ -394,7 +396,7 @@ mod tests {
             .count();
         let mut rng = Rng(0x5EED);
         let surface_cap = world.world_surface;
-        let anchors = dunes(&mut world, &gv, 2800, surface_cap, 2, 0.8, &mut rng);;
+        let anchors = dunes(&mut world, &gv, surface_cap, 2, 0.8, &mut rng);
         let after = world
             .tiles
             .iter()
@@ -452,9 +454,9 @@ mod tests {
         let mut ra = Rng(0xD1CE);
         let mut rb = Rng(0xD1CE);
         let cap_a = a.world_surface;
-        let anchors_a = dunes(&mut a, &ga, 2800, cap_a, 2, 0.8, &mut ra);;
+        let anchors_a = dunes(&mut a, &ga, cap_a, 2, 0.8, &mut ra);
         let cap_b = b.world_surface;
-        let anchors_b = dunes(&mut b, &gb, 2800, cap_b, 2, 0.8, &mut rb);;
+        let anchors_b = dunes(&mut b, &gb, cap_b, 2, 0.8, &mut rb);
         assert_eq!(anchors_a, anchors_b);
         assert_eq!(a.tiles.len(), b.tiles.len());
         for (n, (ta, tb)) in a.tiles.iter().zip(b.tiles.iter()).enumerate() {

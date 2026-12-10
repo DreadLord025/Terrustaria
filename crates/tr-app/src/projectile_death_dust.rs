@@ -9,24 +9,24 @@
 //! deaths (`:75250-76039`) and the i17 special-arrow deaths stay with their
 //! main-landed modules; only UNCLAIMED arms are ported here.
 //!
-//! # Wiring (the gallop-dust queue→drain precedent) — STAGED, NOT WIRED
+//! # Wiring (the gallop-dust queue→drain precedent)
 //!
-//! NOTE: the hooks described below do NOT exist yet — nothing pushes a
-//! [`DeathSnapshot`] (`DeathSnapshot::of` has no caller) and nothing calls
-//! `drain_death_dust` / this module's [`drain`], so every arm below is inert
-//! staged code. Wiring needs the `!active` hook in `projectile.rs` and the
-//! pass-tail drain in `world_sim/projectiles.rs` (files not owned by this lane).
-//!
-//! The intended design: the pool cannot borrow the App's `DustPool` or hold the
-//! live `UpdateProjectiles` stream alongside its `rng` parameter, so the death
-//! hook would only SNAPSHOT the dying slot into a [`DeathSnapshot`] — no draws
-//! there. The world-sim pass would drain the snapshots at its tail ([`drain`])
+//! The pool cannot borrow the App's `DustPool` or hold the live
+//! `UpdateProjectiles` stream alongside its `rng` parameter, so the death
+//! hook only SNAPSHOTS the dying slot into a [`DeathSnapshot`] (no draws
+//! there). The world-sim pass drains the snapshots at its tail ([`drain`])
 //! onto the real `DustPool::new_dust` on the live `UpdateProjectiles` stream:
-//! every explicit `Main.rand` draw the C# arm takes AND the `new_dust` internals
-//! run there, in C# order, per death in slot order. This is the recorded
-//! gallop-dust deviation (`world_sim/npcs.rs`, ANALYSIS "W-10 unicorn tails"):
-//! the dust draws land at the pass tail rather than mid-walk, stream-neutral
-//! for the port's per-consumer streams.
+//! every explicit `Main.rand` draw the C# arm takes AND the `new_dust`
+//! internals run there, in C# order, per death in slot order. This is the
+//! recorded gallop-dust deviation (`world_sim/npcs.rs`, ANALYSIS "W-10
+//! unicorn tails"): the dust draws land at the pass tail rather than mid-walk,
+//! stream-neutral for the port's per-consumer streams.
+//!
+//! The hook is `ProjectilePool::update`'s `!active` seam (the `!died_out_of_world`
+//! guard matches `Kill()`'s call); [`DeathSnapshot::of`] runs there before any
+//! death arm mutates the corpse, and `world_sim/projectiles.rs` drains after
+//! the gun-splash pass. `setApprenticeT3` is read from the local player at the
+//! same seam (the pool only dispatches locally-owned slots, so owner folds).
 //!
 //! # The DustPool contract (origin/task/W4-d50-dust-type-table)
 //!

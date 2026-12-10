@@ -139,8 +139,9 @@ fn fire_unlock_door(app: &mut App, tx: i32, ty: i32) {
 /// ±20-tile scan around the player for the altar's origin cell
 /// (`type == 237 && frameX == 18 && frameY == 0`), the 50-tile solid
 /// scans up and down that column (`WorldGen.SolidTile`'s
-/// active/!solidTop/!halfBrick/slope-0/!inActive shape — an out-of-bounds
-/// cell reads solid, the C# `null` case), then the Golem lands at the
+/// active/!solidTop/!halfBrick/slope-0/!inActive shape; the null cell reads
+/// solid but an out-of-range read throws and the catch answers not-solid,
+/// `WorldGen.cs:70115-70131`), then the Golem lands at the
 /// column's `(up + up + down) / 3` pixel Y, targeting the player, with the
 /// "HasAwoken" announcement (`ChatColors.BossOrEvent`). Returns false when
 /// no altar is in range (the C#'s try/catch no-spawn path).
@@ -184,11 +185,14 @@ fn spawn_golem_on_altar(app: &mut App) -> bool {
     if ax <= 0 || ay <= 0 {
         return false;
     }
-    // `WorldGen.SolidTile` (`WorldGen.cs:70111-70132`): the null arm reads
-    // TRUE; the active arm also refuses actuated tiles (`!inActive()`).
+    // `WorldGen.SolidTile` (`WorldGen.cs:70111-70132`): the null cell reads
+    // TRUE (`:70115-70118`), but an out-of-range index throws and the catch
+    // returns FALSE (`:70128-70131`). The port has no null tile — `World::tile`
+    // returns `None` for OOB — so `None` is the C# catch arm, not the null
+    // cell. The active arm also refuses actuated tiles (`!inActive()`).
     let solid = |j: i32, k: i32| -> bool {
         match app.world.tile(j, k) {
-            None => true,
+            None => false,
             Some(t) => {
                 t.active()
                     && tr_core::tiledata::TILE_SOLID.has(t.kind)
@@ -298,15 +302,23 @@ fn unlock_temple_door(app: &mut App, tx: i32, ty: i32) {
 
 pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
     // `Player.TileInteractionsUse`'s Eternia Crystal Stand arm
-    // (`Player.cs:32401-32422`): a click on tile 466 always consumes the
-    // press (`flag2 = true`); while the Old One's Army runs it asks to skip
-    // the wave break (`DD2Event.RequestToSkipWaitTime` — I9-21), otherwise
-    // the held-3828 summon arm owns the use (`use_etherian_crystal`).
+    // (`Player.cs:32401-32446`): a click on tile 466 always consumes the
+    // press (`flag2 = true`) and arms the quick-grapple lock (`:32404`);
+    // while the Old One's Army runs it asks to skip the wave break
+    // (`DD2Event.RequestToSkipWaitTime` — I9-21), otherwise the no-wave
+    // summon arm consumes a 3828 and calls `DD2Event.SummonCrystal`
+    // (`use_etherian_crystal_at`). This tile interaction is the C# arm's
+    // only entry point — the item has no `ItemCheck` use of its own.
     if app
         .world
         .tile(tx, ty)
         .is_some_and(|t| t.active() && t.kind == 466)
     {
+        // `Player.cs:32403-32404` — `flag2 = true` is the arm's return, and
+        // `GamepadEnableGrappleCooldown()` runs before either sub-arm.
+        if let Some(p) = app.player.as_mut() {
+            p.gamepad_enable_grapple_cooldown();
+        }
         if app.world.dd2_event_ongoing {
             // `DD2Event.IsStandActive(x, y)` (`DD2Event.cs:1765-1777`): the
             // FIRST live 548's Bottom within 36 px of the clicked tile's
@@ -334,6 +346,12 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
                     }
                 }
             }
+        } else {
+            // `Player.cs:32423-32446` — `flag6 = !Ongoing && !AnyNPCs(548) &&
+            // !pumpkinMoon && !snowMoon`, then the 3828 anywhere inventory /
+            // open void bag, `WouldFailSpawningHere`, the reverse-order
+            // consume and `DD2Event.SummonCrystal(myX, num28, whoAmI)`.
+            crate::world_sim::editing::use_etherian_crystal_at(app, tx, ty);
         }
         return true;
     }
@@ -543,12 +561,13 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
             // recentre; `set_open(true)` already does the scale/recentre/
             // pylon-tile clear. `SetTalkNPC(-1)` + `npcChatCornerItem = 0`
             // close the chatter; `CloseSign(quiet)` has no port counterpart
-            // (the sign editor is unported).
+            // (the sign editor is unported). The `PlaySound(10)` belongs to
+            // `TryOpeningFullscreenMap` (`Player.cs:29111`) and is played by
+            // the helper — a second play here would double the cue.
             app.inventory_open = false;
             app.talk_npc = None;
             app.npc_chat_text = String::new();
             app.close_shop();
-            app.audio.play("Menu_Open"); // `SoundEngine.PlaySound(10)`
             let team_seed = app
                 .world
                 .micro_seeds
@@ -819,23 +838,32 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
         } => {
             // `Player.cs:32313-32330`: the 40-px snap gate
             // (`IsWithinSnappngRangeToTile`) wraps the `sitting.SitDown`
-            // call; a refused snap still consumes the click.
+            // call. `flag2 = true` and `GamepadEnableGrappleCooldown` are
+            // INSIDE the gate: an out-of-range click leaves the press
+            // unconsumed, so it falls through to the place path.
             // W4-f32 — the `IsAToilet` extra info
             // (`PlayerSittingHelper.cs:166-180`): tile 497 always, chair 15
             // on the frameY/40 == 1/20 styles; `TryToPoop`'s gate reads it.
             let is_toilet = app.world.tile(tx, ty).is_some_and(|t| {
                 t.kind == 497 || (t.kind == 15 && matches!(t.frame_y / 40, 1 | 20))
             });
+            let snapped = app
+                .player
+                .as_ref()
+                .is_some_and(|p| within_snapping_range(p, tx, ty, 40.0));
+            if !snapped {
+                // `Player.cs:32315`/`32324`: `flag2` stays false — the click
+                // is not consumed and the held-item place path may run.
+                return false;
+            }
             if let Some(p) = app.player.as_mut() {
-                if within_snapping_range(p, tx, ty, 40.0) {
-                    // B5-18 - `Player.cs:32318`/`:32327`: `GamepadEnableGrapple-
-                    // Cooldown()` runs before `SitDown`.
-                    p.gamepad_enable_grapple_cooldown();
-                    p.sit_down(&app.world, *seat_x, *seat_y, *direction, *seat_offset);
-                    // `sit_down` toggles off at the same seat — the flag
-                    // follows the live sitting state.
-                    p.sitting_on_toilet = p.sitting && is_toilet;
-                }
+                // B5-18 - `Player.cs:32318`/`:32327`: `GamepadEnableGrapple-
+                // Cooldown()` runs before `SitDown`.
+                p.gamepad_enable_grapple_cooldown();
+                p.sit_down(&app.world, *seat_x, *seat_y, *direction, *seat_offset);
+                // `sit_down` toggles off at the same seat — the flag
+                // follows the live sitting state.
+                p.sitting_on_toilet = p.sitting && is_toilet;
             }
             app.world_key = None;
             return true;
@@ -970,6 +998,13 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
             return true;
         }
         edit::TileInteraction::CandleToggled => {
+            // `Player.cs:32378-32390`: the frameX flip runs in the core
+            // dispatch; the arm then sets `flag2` and arms the quick-grapple
+            // lock. The `NetMessage.SendTileSquare(-1, myX, myY)` is the
+            // unported MP tile broadcast (the standing net gap).
+            if let Some(p) = app.player.as_mut() {
+                p.gamepad_enable_grapple_cooldown(); // `:32389`
+            }
             app.world_key = None;
             return true;
         }
@@ -1408,11 +1443,10 @@ fn cell_blocked_by_entity(player: Option<&Player>, npcs: &[Npc], x: i32, y: i32)
     let (x0, y0) = (x as f32 * TILE_PX, y as f32 * TILE_PX);
     let (x1, y1) = (x0 + TILE_PX, y0 + TILE_PX);
     if let Some(p) = player {
-        if x0 < p.x + crate::player::WIDTH
-            && x1 > p.x
-            && y0 < p.y + crate::player::HEIGHT
-            && y1 > p.y
-        {
+        // `Collision.cs:1367-1373`: the live `player.position`/`width`/
+        // `height` (mount size delegates shrink the box), not the base
+        // constants.
+        if x0 < p.x + p.width && x1 > p.x && y0 < p.y + p.height && y1 > p.y {
             return true;
         }
     }

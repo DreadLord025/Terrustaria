@@ -2256,8 +2256,8 @@ fn step_terrain_height_map(
 
 /// `DunesAndPyramidLocations` (`WorldGen.cs:11517-11579`): the dune carver and
 /// the pyramid-slot anchors. The `Count`/`ChanceOfPyramid` options come from
-/// the pass's config section (`Configuration.json`'s `Passes.Dunes`); the snow
-/// band's start is the terrain fill's eastern third (`terrain.rs:242`).
+/// the pass's config section (`Configuration.json`'s `Passes.Dunes`); the
+/// jungle/centre/snow veto bands are the `GenVars` anchors.
 fn step_dunes(
     world: &mut World,
     gv: &mut GenVars,
@@ -2300,7 +2300,6 @@ fn step_dunes(
     let anchors = desert_dunes::dunes(
         world,
         gv,
-        world.width * 2 / 3,
         world.world_surface,
         count,
         chance,
@@ -2353,10 +2352,19 @@ fn step_ocean_sand(
     world: &mut World,
     gv: &mut GenVars,
     streams: &mut Streams,
-    _opts: &GenOptions,
+    opts: &GenOptions,
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
+    // `WorldGen.cs:11582`: `!Skyblock.denyAllGeneration && !noSurface`. The
+    // skyblock half is pruned with the other deny-all passes; this adds the
+    // micro-seed half the port omitted.
+    if opts
+        .micro_flags
+        .contains(crate::seeds::MicroSeedFlags::NO_SURFACE)
+    {
+        return;
+    }
     // The pyramid-slot arrays the C# Dunes pass allocates
     // (`WorldGen.cs:11536-11537`: `random + 3` with the config Count 1-2 per
     // the embedded Configuration.json) — the port pre-sizes them here (no
@@ -2387,10 +2395,19 @@ fn step_gravitating_sand(
     world: &mut World,
     gv: &mut GenVars,
     _streams: &mut Streams,
-    _opts: &GenOptions,
+    opts: &GenOptions,
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
+    // `WorldGen.cs:15140`: `!Skyblock.denyAllGeneration && !roundLandmasses`.
+    // The skyblock half is pruned with the deny-all passes; add the micro-seed
+    // half the port omitted.
+    if opts
+        .micro_flags
+        .contains(crate::seeds::MicroSeedFlags::ROUND_LANDMASSES)
+    {
+        return;
+    }
     // `GravitatingSandCleanup` (`WorldGen.cs:15138`) — no RNG of its own.
     let world_surface = gv.layers().world_surface;
     ocean::gravitating_sand(world, world_surface);
@@ -4892,10 +4909,19 @@ fn step_shell_piles(
     world: &mut World,
     gv: &mut GenVars,
     streams: &mut Streams,
-    _opts: &GenOptions,
+    opts: &GenOptions,
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
+    // `WorldGen.cs:16268`: `!Skyblock.denyAllGeneration && !noSurface`. The
+    // skyblock half is pruned with the deny-all passes; add the micro-seed
+    // half the port omitted.
+    if opts
+        .micro_flags
+        .contains(crate::seeds::MicroSeedFlags::NO_SURFACE)
+    {
+        return;
+    }
     // The shell-pile blobs (`WorldGen.cs:16266`) over the Beaches anchors.
     let world_surface = gv.layers().world_surface;
     ocean::shell_piles(
@@ -4951,10 +4977,19 @@ fn step_cacti(
     world: &mut World,
     gv: &mut GenVars,
     streams: &mut Streams,
-    _opts: &GenOptions,
+    opts: &GenOptions,
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
+    // `WorldGen.cs:21312`: `!Skyblock.denyAllGeneration && !noSurface`. The
+    // skyblock half is pruned with the deny-all passes; add the micro-seed
+    // half the port omitted.
+    if opts
+        .micro_flags
+        .contains(crate::seeds::MicroSeedFlags::NO_SURFACE)
+    {
+        return;
+    }
     // The faithful `Cactus, Palm Trees, & Coral` (`WorldGen.cs:21310`) —
     // the oasis block (`:21326-21363`, W4-d103: the Oasis ledger is live)
     // plus the three zones, the beach palms/coral/shells, the middle

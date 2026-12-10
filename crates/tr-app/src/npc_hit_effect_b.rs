@@ -45,10 +45,11 @@
 //!
 //! * The hit halves (`life > 0`): the dmg-scaled dust loops
 //!   (`dmg / lifeMax * 20`, the 657 12-dust loop, the 658-660/667 7-dust
-//!   loops) stay with the wiring wave's dust pass — wave A's convention.
-//!   The 667 hit arm ALSO carries a 3-gore twin (`:82045`, the window's
-//!   one hit-half gore site) — its body is the g62 emit-at-wiring hand-off
-//!   (research/351 §4), not ported here. Exception: the 551
+//!   loops) are g62's lane (`npc_hit_dust.rs`), which replays the strike
+//!   snapshots on `UpdateNPCs`; this death-path dispatch never sees a live
+//!   NPC, so they are not re-run here. The 667 hit arm's 3-gore twin
+//!   (`:82045`, the window's one hit-half gore site) is also g62
+//!   emit-at-wiring (research/351 §4), not ported here. Exception: the 551
 //!   `DD2Event.CheckProgress` gate (`:82174-82177`) fires on the HIT path
 //!   and is RETURNED (`HitEffectOutcome::dd2_crystal_check_progress`).
 //! * The death dust loops that share an arm with gore sites RUN here on
@@ -72,7 +73,7 @@
 //! * `netMode` guards: single-player port (the `netMode != 1` arms run).
 //!
 //! See docs/ANALYSIS.md "The NPC HitEffect gore table (W4-e5, wave B)".
-#![allow(dead_code)] // wiring deferred (code-only mode) — the strike-path claim is the follow-up round
+#![allow(dead_code)] // the death dispatch is wired (`world_sim/npcs.rs`); the live halves are `npc_hit_dust.rs`
 
 use crate::npc::Npc;
 use crate::npc_hit_effect_a::{center, HitEffectOutcome};

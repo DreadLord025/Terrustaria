@@ -1316,9 +1316,14 @@ impl ApplicationHandler for App {
                             }
                             // The debug panel's click (the self-contained
                             // cheat-sheet — the panel consumes the clicks
-                            // inside its rect).
+                            // inside its rect). Clear the press latch like
+                            // every other UI consumer so the HUD/inventory/
+                            // minimap click cluster does not also run.
                             #[cfg(feature = "debug")]
-                            crate::debug_panel::handle_click(self, self.hud_pointer());
+                            if crate::debug_panel::handle_click(self, self.hud_pointer()) {
+                                self.ui_left_press = false;
+                                return;
+                            }
                         }
                     }
                     MouseButton::Right => {
@@ -2635,6 +2640,11 @@ impl App {
                 log::info!("light mode: {}", self.light_mode.label());
             }
             KeyCode::F9 => self.save_world(),
+            // The F3 workbench takes the keys first while it is open: its
+            // filter consumes every character, so a typed `m`/`c` or Tab must
+            // not also open the map / creative menu / cycle the map style.
+            #[cfg(feature = "debug")]
+            _ if crate::debug_panel::handle_key(self, code) => {}
             // `ToggleCreativeMenu` (`PlayerInput.cs:2087`, default `C`) →
             // `Player.ToggleCreativeMenu` (`Player.cs:5091-5105`). The trigger
             // is rebindable in the vanilla profile (it lives in the extended
@@ -2694,8 +2704,6 @@ impl App {
                     self.smart_cursor_used = true;
                 }
             }
-            #[cfg(feature = "debug")]
-            _ if crate::debug_panel::handle_key(self, code) => {}
             // S1-P-i54 — `Main.KeyStatus`' digit arms (`Player.cs:25095-25134`):
             // Hotbar1 ALWAYS selects (`Main.cs:31790`'s digit loop buffers the
             // selection; the shop buys are mouse-only, `ItemSlot.cs:1220`/

@@ -1,4 +1,4 @@
-﻿//! Projectile simulation: the fixed 60 Hz pass over the 1000-slot pool
+//! Projectile simulation: the fixed 60 Hz pass over the 1000-slot pool
 //! (`Projectile.Update`, see `projectile.rs` for the source map).
 
 use glam::Vec2;
@@ -1517,19 +1517,24 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
         );
     }
     // `AI_108`'s 578 bolt spawn (`Projectile.cs:33838-33841`): the lightning
-    // marker resolves into the ritual bolt (580) with the marker's payload.
-    for (owner, damage, kb, x, y, vx, vy, ai0) in app.projectiles.drain_ritual_bolts() {
+    // marker resolves into the ritual bolt (580) with `Center - vector` and
+    // the hard-coded Damage 50 / KnockBack 1f / `ai1 = Next(80)`. The queue
+    // stores the C# centre, so the spawn subtracts the child's half extents
+    // (`:10876-10877`, the fork precedent).
+    for (owner, x, y, vx, vy, ai0, ai1) in app.projectiles.drain_ritual_bolts() {
+        let d = crate::projectile::proj_data(crate::projectile::VORTEX_RITUAL_BOLT);
+        let (hw, hh) = d.map_or((0.0, 0.0), |d| (d.w * 0.5, d.h * 0.5));
         app.projectiles.spawn_with_data_ai_owned(
             crate::projectile::VORTEX_RITUAL_BOLT,
             owner,
-            x,
-            y,
+            x - hw,
+            y - hh,
             vx,
             vy,
-            damage,
-            kb,
+            50,
+            1.0,
             ai0,
-            0.0,
+            ai1,
         );
     }
     // B2 review P1 — the 580 wand's 1-in-4 fork (`Projectile.cs:32251-32258`):
@@ -1878,6 +1883,23 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
         let ctx = app.spawn_ctx();
         crate::projectile_gun_splash::drain(
             gun_splashes,
+            &mut app.dust,
+            app.rngs.stream(crate::app::RngKey::UpdateProjectiles),
+            &ctx,
+            &app.world,
+        );
+    }
+    // W4-g65 вЂ” the projectile `Kill()` death-dust lane
+    // (`projectile_death_dust.rs`): the death hook snapshotted every dying
+    // slot (no draws there); the pass tail emits each arm's explicit
+    // `Main.rand` draws + `new_dust` internals on the LIVE `DustPool` and the
+    // `UpdateProjectiles` stream, in slot order (the gallop-dust pass-tail
+    // convention, the gun-splash precedent).
+    let death_dust = app.projectiles.drain_death_dust();
+    if !death_dust.is_empty() {
+        let ctx = app.spawn_ctx();
+        crate::projectile_death_dust::drain(
+            &death_dust,
             &mut app.dust,
             app.rngs.stream(crate::app::RngKey::UpdateProjectiles),
             &ctx,

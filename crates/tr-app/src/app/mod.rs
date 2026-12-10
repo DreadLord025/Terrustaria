@@ -2878,32 +2878,31 @@ impl App {
         let step = 16.0 / m.scale;
         let binds = self.keybinds.clone();
         let map_binds = self.map_binds.clone();
-        let k = |code| self.keys.contains(&code);
         // The pan rows are the movement binds (`Main.cUp`..`Main.cRight`,
-        // `Main.cs:67163-67166`); the arrows stay as the port's convenience.
-        let held = |action: crate::input_map::Action, arrow: KeyCode| {
+        // `Main.cs:67163-67166`) and nothing else: the C# has no arrow-key
+        // pan (`Player.cs:24772-24793`).
+        let held = |action: crate::input_map::Action| {
             self.keys
                 .iter()
                 .any(|k| crate::input_map::is_bound(&binds, action, *k))
-                || k(arrow)
         };
         // `Player.cs:24774-24793`: each held movement row pans the map AND
         // cancels an armed pylon pan target (`PanTargetMapFullscreen =
         // false` in every arm, `:24776`/`:24781`/`:24786`/`:24791` — the
         // shared gap both overlay siblings missed, W4-f46 close).
-        if held(crate::input_map::Action::Up, KeyCode::ArrowUp) {
+        if held(crate::input_map::Action::Up) {
             m.pan_target = None; // `:24776`
             m.pos[1] -= step;
         }
-        if held(crate::input_map::Action::Down, KeyCode::ArrowDown) {
+        if held(crate::input_map::Action::Down) {
             m.pan_target = None; // `:24781`
             m.pos[1] += step;
         }
-        if held(crate::input_map::Action::Left, KeyCode::ArrowLeft) {
+        if held(crate::input_map::Action::Left) {
             m.pan_target = None; // `:24786`
             m.pos[0] -= step;
         }
-        if held(crate::input_map::Action::Right, KeyCode::ArrowRight) {
+        if held(crate::input_map::Action::Right) {
             m.pan_target = None; // `:24791`
             m.pos[0] += step;
         }
@@ -2965,9 +2964,15 @@ impl App {
     pub(crate) fn update_minimap_zoom_keys(&mut self) {
         // `Player.cs:24768`: the whole input block sits behind the
         // chat/sign/chest editors (`!drawingPlayerChat && !editSign &&
-        // !editChest && !blockInput`); the port's chat overlay is the live
-        // one (the e18 `249a0c1b` arm's gate, folded with the dup pass).
-        if self.chat.open || self.menu.is_some() || self.front.is_some() {
+        // !editChest && !blockInput`). The port's chat overlay is the live
+        // one; the two editors are the keyboard front states. `Main.blockInput`
+        // has no port field (no blocking overlay), so that term folds out.
+        if self.chat.open
+            || self.chest_editing()
+            || self.sign_editing()
+            || self.menu.is_some()
+            || self.front.is_some()
+        {
             return;
         }
         if self.map_style != 1 && self.map_style != 2 {
@@ -3028,10 +3033,21 @@ impl App {
     /// `releaseMapStyle` latch. The zoom/alpha rows above it (`:24911-24947`)
     /// are owned solely by [`Self::update_minimap_zoom_keys`] (one port, one
     /// run per tick); this function must not step them a second time. Runs
-    /// while the map is enabled and NOT fullscreen (the fullscreen arm lives
-    /// in [`Self::update_map_input`]).
+    /// while NOT fullscreen (the fullscreen arm lives in
+    /// [`Self::update_map_input`]) and under the same `Player.cs:24768`
+    /// chat/sign/chest input gate as the zoom/alpha rows; the C# block has
+    /// NO `Main.mapEnabled` gate (`:24949-24965`), so the Tab cycle still
+    /// runs with the map turned off.
     pub(crate) fn update_map_style_keys(&mut self) {
-        if !self.settings.map_enabled || self.map.as_ref().is_some_and(|m| m.open) {
+        if self.map.as_ref().is_some_and(|m| m.open) {
+            return;
+        }
+        if self.chat.open
+            || self.chest_editing()
+            || self.sign_editing()
+            || self.menu.is_some()
+            || self.front.is_some()
+        {
             return;
         }
         let map_binds = self.map_binds.clone();
@@ -3060,14 +3076,25 @@ impl App {
     /// `Main.UpdateViewZoomKeys` (`Main.cs:16801-16815`): ViewZoomIn/Out adjust
     /// `GameZoomTarget` by 0.02 per update while held, clamped to 1.0..2.0.
     /// Port uses default keys OemPlus/OemMinus (`KeyCode::Equal`/`Minus`);
-    /// skipped while in fancy UI / front/menu screens.
+    /// skipped while `Main.inFancyUI` (the in-game overlays) is open.
     pub(crate) fn update_view_zoom_keys(&mut self) {
         // S1-B-5: TR_ZOOM pins the zoom for screenshots and must not be moved
         // by key input (and must not widen the vanilla 1.0..2.0 clamp).
         if self.zoom_pinned {
             return;
         }
-        if self.menu.is_some() || self.front.is_some() {
+        // `Main.cs:16803`: `if (!Main.inFancyUI)`. `inFancyUI` is the in-game
+        // overlays only (`IngameFancyUI.cs:77`/`:133`: bestiary,
+        // achievements, keybinds, hair, chest/sign editors). The title/front
+        // screens are `gameMenu`, where `inFancyUI` stays false and the zoom
+        // keys DO run (`DoUpdate_HandleInput` precedes the gameMenu return,
+        // `:17166-17172`); the port's keyboard fronts carry both editors.
+        if self.achievements_open
+            || self.bestiary_open
+            || self.hair_window
+            || self.chest_editing()
+            || self.sign_editing()
+        {
             return;
         }
         let mut changed = false;
@@ -3118,30 +3145,36 @@ impl App {
     /// clock runs on every frame, so the title/character/world screens are
     /// not silent (BUG-01). `Main.UpdateAudio_DecideOnNewMusic`'s `gameMenu`
     /// arm (`Main.cs:12455-12532`) picks the title track; the worldgen seed
-    /// flags it reads come from the world-creation screen's seed text (the
-    /// vanilla's `WorldGen.drunkWorldGen` and friends), and the other front
-    /// screens play the plain title track.
+    /// flags it reads are the `WorldGen` statics, which only the RUNNING
+    /// generation job has written — the loading screen (`UIWorldLoad`) is
+    /// their live screen, and every other front screen plays the plain title.
     pub(crate) fn update_menu_music(&mut self) {
-        // W4-g22 MENU-FINAL — the drunk arm's two micro-seed titles
-        // (`Main.cs:12465-12472`) read the SAME seed text through the
-        // combined resolution (`seed_identity`, the vampirism micro seed
-        // is `Main.vampireSeed`, `WorldGen.cs:555-558`).
-        let (menu_flags, menu_micro_flags) = match &self.front {
-            Some(FrontScreen::WorldCreation(draft)) => {
-                ui::world_creation::seed_identity(&draft.seed)
-            }
-            // W4-d85: the Advanced tab carries the toggled option flags
-            // too (`Main.UpdateAudio_DecideOnNewMusic` reads the live
-            // `WorldGen.drunkWorldGen` statics the toggles write).
-            Some(FrontScreen::WorldCreationAdvanced(draft)) => {
-                let (flags, micro) =
-                    ui::world_creation::seed_identity(&draft.effective_seed_text());
-                (flags | draft.option_flags(), micro)
-            }
-            Some(FrontScreen::SecretSeedsList(state)) => {
-                let (flags, micro) =
-                    ui::world_creation::seed_identity(&state.draft.effective_seed_text());
-                (flags | state.draft.option_flags(), micro)
+        // `Main.UpdateAudio_DecideOnNewMusic`'s `gameMenu` arm
+        // (`Main.cs:12465-12497`) reads the `WorldGen` seed statics, which
+        // `WorldGen.Reset` writes when GENERATION starts (`:11115-11138`).
+        // While the creation screens are open those statics are the
+        // previous/default values (vanilla plays the plain 51 title); the
+        // seed theme starts on the `UIWorldLoad` screen, where the port's
+        // generation job holds the resolved flags. Reading the creation
+        // draft here was one screen too early and missed the loading screen.
+        let (menu_flags, menu_micro_flags) = match self.front.as_ref() {
+            Some(FrontScreen::WorldLoad(state)) => {
+                let mut bits = 0u16;
+                if state.flags.drunk_world_gen {
+                    bits |= tr_core::seeds::SeedFlags::DRUNK;
+                }
+                if state.flags.not_the_bees {
+                    bits |= tr_core::seeds::SeedFlags::NOT_THE_BEES;
+                }
+                if state.flags.tenth_anniversary_world_gen {
+                    bits |= tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY;
+                }
+                let micro = self
+                    .world_gen_job
+                    .as_ref()
+                    .map(|j| j.micro_flags)
+                    .unwrap_or_default();
+                (tr_core::seeds::SeedFlags::from(bits), micro)
             }
             _ => (
                 tr_core::seeds::SeedFlags::default(),
@@ -3289,13 +3322,18 @@ impl App {
     /// transition takes 20 frames once the delay elapses.
     pub(crate) fn update_bg_visibility(&mut self) {
         let preferred = self.preferred_bg_style();
+        // `Main.cs:63988-63999` — the `bgDelay` prelude runs EVERY draw,
+        // including the instant-transition frames: `if (bgDelay < 0)
+        // bgDelay++ else if (preferred != bgStyle) HandleBackgroundTransition
+        // else if (bgDelay > 0) bgDelay--`.
+        advance_bg_style(&mut self.bg_style, &mut self.bg_delay, preferred);
         let speed = if self.bg_instant > 0 {
-            // `instantBGTransitionCounter`: adopt the loaded biome immediately.
+            // `Main.cs:64039-64044`: `instantBGTransitionCounter > 0` →
+            // decrement, adopt the loaded biome immediately, speed 1.
             self.bg_instant -= 1;
             self.bg_style = preferred;
             1.0
         } else {
-            advance_bg_style(&mut self.bg_style, &mut self.bg_delay, preferred);
             0.05 // `Main.backgroundLayerTransitionSpeed`
         };
         advance_bg_alphas(
@@ -3453,7 +3491,10 @@ impl App {
         // only (`!inv[slot].buyOnce && inv[slot].shopSpecialCurrency == -1`
         // — the medal rows never memo).
         if !entry.buy_once && special == crate::custom_currency::CURRENCY_NONE {
-            self.shop_sellback.add(entry.item, entry.prefix, 1);
+            // `ItemShopSellbackHelper.Add(inv[slot])` (`:2084-2087`) memos the
+            // whole STOCK ROW: `ItemMemo.stack = item.stack` and `Add` sums
+            // it, so a multi-unit row records its full stack (not 1).
+            self.shop_sellback.add(entry.item, entry.prefix, entry.stack);
         }
         self.mouse_item.count += 1;
         // `:2090-2093` — a buyOnce row depletes; at 0 it turns to air
@@ -3921,26 +3962,27 @@ impl App {
         if !self.in_reforge_menu {
             return;
         }
-        // `:41649-41666` — the button hover latch + the hover-edge sound 12.
-        // The C# sets `mouseReforge` in the draw block every frame the button
-        // draws (the slot holds an item); the port resolves the same hit box
-        // here (the per-frame head) so the scale/cooldown update below reads
-        // the live latch.
-        let hovered = self.reforge_slot.kind > 0
-            && crate::ui::inventory::reforge_button_hit(self.hud_pointer());
-        if hovered && !self.mouse_reforge {
-            crate::chest::play_menu_sound(self, 12); // `:41652-41655`
-        }
-        self.mouse_reforge = hovered;
-        // `:41559-41572` — the hover-scale animation + the unhovered clear.
-        if self.mouse_reforge {
-            if self.reforge_scale < 1.0 {
-                self.reforge_scale += 0.02;
+        // `:41559-41666` — the hover latch + scale/cooldown block runs ONLY
+        // while the reforge slot holds an item (`if (Main.reforgeItem.type >
+        // 0)`, `:41584`). The empty slot leaves `Main.mouseReforge`
+        // untouched (`else { text = Lang.inter[20] }`), so a re-hover after
+        // removing the item must not replay the sound 12.
+        if self.reforge_slot.kind > 0 {
+            let hovered = crate::ui::inventory::reforge_button_hit(self.hud_pointer());
+            if hovered && !self.mouse_reforge {
+                crate::chest::play_menu_sound(self, 12); // `:41652-41655`
             }
-        } else {
-            self.reforge_cooldown = 0; // `:41568`
-            if self.reforge_scale > 1.0 {
-                self.reforge_scale -= 0.02;
+            self.mouse_reforge = hovered;
+            // `:41559-41572` — the hover-scale animation + the unhovered clear.
+            if self.mouse_reforge {
+                if self.reforge_scale < 1.0 {
+                    self.reforge_scale += 0.02;
+                }
+            } else {
+                self.reforge_cooldown = 0; // `:41568`
+                if self.reforge_scale > 1.0 {
+                    self.reforge_scale -= 0.02;
+                }
             }
         }
         // `:41574-41578` — the force-close gate. The C# closes on
@@ -3964,6 +4006,7 @@ impl App {
     }
 
     /// `Main.GetNurseHealCost` (`Main.cs:40053-40101`): the missing life
+    /// (`statLifeMax2 - statLife` — the EFFECTIVE max, Lifeforce included)
     /// plus the removable debuffs x100 — a slot counts when
     /// `Main.debuff[b] && buffTime > 60 && !NurseCannotRemoveDebuff[b]` —
     /// then the boss-progression ladder, the discount and the happiness
@@ -3980,7 +4023,7 @@ impl App {
         let Some(player) = self.player.as_ref() else {
             return 0;
         };
-        let missing = player.max_hp - player.hp;
+        let missing = player.stat_life_max2 - player.hp;
         let debuffs = player.remountable_debuff_count();
         let w = &self.world;
         nurse_heal_cost_for(
@@ -4043,11 +4086,12 @@ impl App {
         // `:40112` — `HealEffect(statLifeMax2 - statLife)` BEFORE the life
         // fills: the text carries the missing amount. The click runs
         // outside every swap — the jitter draws ride the global stand-in.
-        let missing = player.max_hp - player.hp;
-        // `:40113-40128` — the dialog band reads the PRE-heal life: the
-        // `(double)` compares are exact f64 promotions of the i32 pair.
+        let missing = player.stat_life_max2 - player.hp;
+        // `:40113-40128` — the dialog band reads the PRE-heal life against
+        // the EFFECTIVE `statLifeMax2`: the `(double)` compares are exact
+        // f64 promotions of the i32 pair.
         let life = player.hp as f64;
-        let max = player.max_hp as f64;
+        let max = player.stat_life_max2 as f64;
         let line = if life < max * 0.25 {
             227
         } else if life < max * 0.5 {
@@ -4057,7 +4101,7 @@ impl App {
         } else {
             230
         };
-        player.hp = player.max_hp;
+        player.hp = player.stat_life_max2;
         // The removable debuffs clear (`DoNurseHeal`'s removal block,
         // `Main.cs:40130-40138`: `Main.debuff[b] && buffTime > 0 &&
         // !NurseCannotRemoveDebuff[b]`).
@@ -4067,21 +4111,14 @@ impl App {
         // `AchievementsHelper.cs:407-410`): the paid amount rides
         // FREQUENT_FLYER's `Pay` float, i.e. `BuyItem` succeeded.
         let _ = self.achievements.notify_custom_float("Pay", cost as f32);
-        // The helper takes `&mut App` + the caller's stream, so the global
-        // stream is parked for the call and put back (the stream order is
-        // unchanged: the two CombatText jitters still draw in sequence).
-        let mut heal_rng =
-            std::mem::replace(self.rngs.global(), tr_core::UnifiedRandom::default());
-        crate::potions::spawn_heal_text_with(self, missing, &mut heal_rng);
-        *self.rngs.global() = heal_rng;
-        self.npc_chat_text = crate::lang::dialog(line);
         // `SoundEngine.PlaySound(SoundID.Item4)` (`Main.cs:40111`) — the
         // coins cue AFTER `HandleNurseService`, BEFORE `HealEffect`
         // (`:40112`). The legacy `PlaySound(SoundID)` façade
         // (`SoundEngine.cs:93-99`) draws the `GetRandomPitch` NextFloat on
         // the audio-only `sound_style_random` and case 2's ONE
         // `Next(-6,7)` pitch roll on the bare-`Main.rand` stand-in (the
-        // click runs outside every swap, the S1-A-11 §4 convention).
+        // click runs outside every swap, the S1-A-11 §4 convention), so it
+        // must consume the shared stream BEFORE the three CombatText draws.
         if let Some(idx) = crate::soundid::SOUND_STYLES
             .iter()
             .position(|s| s.name == "Item4")
@@ -4091,6 +4128,15 @@ impl App {
                 .play_use_sound(idx as u16, -1.0, -1.0, 0.0, &mut rng);
             *self.rngs.global() = rng;
         }
+        // The helper takes `&mut App` + the caller's stream, so the global
+        // stream is parked for the call and put back (the stream order is
+        // unchanged: the three CombatText jitters draw in sequence, after
+        // the Item4 pitch above).
+        let mut heal_rng =
+            std::mem::replace(self.rngs.global(), tr_core::UnifiedRandom::default());
+        crate::potions::spawn_heal_text_with(self, missing, &mut heal_rng);
+        *self.rngs.global() = heal_rng;
+        self.npc_chat_text = crate::lang::dialog(line);
         true
     }
 
@@ -4265,7 +4311,16 @@ impl App {
         // (`Main.cs:17322-17324`) — the bare `InGameUI.IsVisible` half is the
         // achievements + bestiary overlays; the inventory rides its own arm.
         if self.settings.auto_pause {
-            flag |= self.inventory_open || self.achievements_open || self.bestiary_open;
+            // `Main.cs:17322-17324`: `playerInventory | (LocalPlayer.sign >= 0)
+            // | InGameUI.IsVisible`. The chest-rename and sign editors are
+            // `Main.InGameUI` states (`IngameFancyUI.cs:137/148` sets
+            // `UIVirtualKeyboard`), so `IsVisible` is true and the world
+            // pauses; the port's editors are the keyboard front tails.
+            flag |= self.inventory_open
+                || self.achievements_open
+                || self.bestiary_open
+                || self.chest_editing()
+                || self.sign_editing();
         }
         flag
     }
@@ -4878,18 +4933,16 @@ impl App {
                     if draft.resolve_seed_option_from_text() {
                         self.audio.play("Chat"); // `SoundEngine.PlaySound(24)` (`:834`)
                     } else {
-                        // `TryApplyingCopiedSeed`'s joined form
-                        // (`WorldFileData.cs:220-272`): the `|`-separated
-                        // micro seeds enable in order with `playSound`
-                        // flipped false after the first, so ONE tracked
-                        // MenuAccept covers a whole joined submit. The
-                        // single (unjoined) arm is the same cue through
-                        // `CheckInputForSecretSeed` (`:836-841`).
-                        let (micro, _, _) = tr_core::seeds::resolve_seed_text(&draft.seed);
-                        if micro.count() > 0
-                            || tr_core::seeds::check_input_for_secret_seed(&draft.seed)
-                                .is_some()
-                        {
+                        // The else arm of `OnFinishedSettingSeed`
+                        // (`UIWorldCreation.cs:836-841`): `TryApplyingCopiedSeed`
+                        // returned false, so the whole trimmed text is tested
+                        // with `CheckInputForSecretSeed` alone. The `|` walk
+                        // lives inside `TryParseSecretSeed`, which only runs
+                        // AFTER the three dot-separated ints of the copied-seed
+                        // form (`WorldFileData.cs:219-274`) — that form is not
+                        // this branch, so a pipe-joined text plays no cue and
+                        // enables nothing here.
+                        if tr_core::seeds::check_input_for_secret_seed(&draft.seed).is_some() {
                             self.audio
                                 .play_tracked_global(crate::audio::menu_accept_style());
                         }
@@ -4910,12 +4963,6 @@ impl App {
                     }
                 }
                 self.enter_front(back);
-                // The creator's seed tail returns through `GoBackHere`
-                // (`:897`); the headless seed witnesses re-click the plate
-                // on the very next call, so clear the state-change lockout
-                // that `enter_front` armed (a real frame ticks it down).
-                self.pointer
-                    .tick(crate::ui::pointer::STATE_CHANGE_CLICK_DISABLE_MS as f64);
             }
             // `OnFinishedNamingAndCreating` (`:838-842`): the name lands,
             // then `FinishCreatingWorld` (`:845-863`).
@@ -5230,7 +5277,6 @@ impl App {
         // NOT carried — `App::new` re-loads them from the new world's
         // section (`LoadFromWorld`, `CreativePowerManager.cs:139-151`).
         let carried_research = std::mem::take(&mut self.research);
-        let carried_draft = self.session_draft.take();
         let carried_name = self.player_name.clone();
         let carried_spawn_cache = self.journey.spawn_rate_cache;
         let carried_godmode = self.creative_powers.god_mode();
@@ -5274,7 +5320,6 @@ impl App {
         self.research = carried_research;
         self.tile_anim = carried_tile_anim;
         self.tile_anim_step = carried_tile_step;
-        self.session_draft = carried_draft;
         self.player_name = carried_name;
         self.journey.spawn_rate_cache = carried_spawn_cache;
         self.creative_powers.set(
@@ -8427,9 +8472,12 @@ pub(crate) fn log_world_diagnostics(world: &World) {
                         if !t.active() {
                             continue;
                         }
-                        let e = td::EMISSIVE[t.kind as usize];
-                        let emissive =
-                            (t.kind as usize) < td::TILE_COUNT && (e[0].max(e[1]).max(e[2]) > 0.2);
+                        // The index guard must bound the `EMISSIVE` read too:
+                        // a corrupt kind is skipped, not a panic.
+                        let emissive = (t.kind as usize) < td::TILE_COUNT && {
+                            let e = td::EMISSIVE[t.kind as usize];
+                            e[0].max(e[1]).max(e[2]) > 0.2
+                        };
                         if emissive || t.liquid_kind() == tr_core::tile::LiquidKind::Lava {
                             n += 1;
                         }

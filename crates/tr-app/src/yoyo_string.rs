@@ -293,6 +293,16 @@ pub const fn line_x_offset() -> f32 {
     HALF_LINE_WIDTH
 }
 
+/// The `FishingLine` texture's height (12 px, matching the 12-px width chain;
+/// `Main.cs:28044` adds `Height() * 0.5` to the Y draw anchor).
+pub const FISHING_LINE_HEIGHT: f32 = 12.0;
+
+/// The Y offset the C# adds at the draw call (`:28044`'s
+/// `pos.Y + Height() * 0.5`): every segment is drawn half a line lower.
+pub const fn line_y_offset() -> f32 {
+    FISHING_LINE_HEIGHT * 0.5
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

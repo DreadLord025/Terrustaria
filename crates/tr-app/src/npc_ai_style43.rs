@@ -38,7 +38,9 @@
 //!   (`NPC.cs:30279-30292`) — 1+ draws per re-pick tick.
 //! * state 1: `Next(20)` for the spawn-point X offset EVERY tick
 //!   (`:30582`), then `Next(210, 212)` for the bee type only on a
-//!   spawn tick (`:30628`).
+//!   spawn tick (`:30628`), then `NPC.NewNPC`'s `Next(3)` on a
+//!   get-good world (`:80752`; drawn after the type arg, and 210/211
+//!   hit neither remap branch, so only the draw is consumed).
 //! * state 3: `Next(20)` EVERY tick (`:30701`), then the two jitter
 //!   draws `Next(-num653, num653+1)` / `Next(-num654, num654+1)` only
 //!   on a fire tick, X before Y (`:30739-30740`).
@@ -54,7 +56,9 @@
 //!   portable and testable.
 //! * `Main.getGoodWorld` — read live from `world.seeds`
 //!   (`SeedFlags::FOR_THE_WORTHY`, the `variants.rs` convention); the
-//!   `num619 += 0.5f` term is armed.
+//!   `num619 += 0.5f` term is armed, and the spawn tick consumes
+//!   `NPC.NewNPC`'s get-good `Next(3)` (`:80752`) at the C# draw
+//!   position.
 //! * `Main.netMode == 1` early return (`:30273-30276`) folds to the
 //!   host path; the `netMode != 1` spawn gates (`:30626`, `:30717`)
 //!   always fire on the host.
@@ -182,8 +186,8 @@ fn target_closest(npc: &mut Npc, world: &World, player: &Player) {
         ghost: false,
         x: player.x,
         y: player.y,
-        width: crate::player::WIDTH as i32,
-        height: crate::player::HEIGHT as i32,
+        width: player.width as i32,
+        height: player.height as i32,
         aggro: 0,
         item_animation: player.frame_inputs.swing_anim as i32,
         npc_type_no_aggro: false,
@@ -263,13 +267,13 @@ pub fn queen_bee_ai(
     }
     // `:30201` — dead4 latches AFTER the re-pick.
     let dead4 = player.dead;
+    // `Main.getGoodWorld` (the live seed flag, `variants.rs` convention):
+    // arms the `num619 += 0.5f` enrage term and the `NewNPC` `Next(3)`.
+    let get_good = world
+        .seeds
+        .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
     // `:30202-30214` — the enrage term.
-    let num619 = enrage_term(
-        npc.y,
-        world.world_surface,
-        zone_jungle,
-        world.seeds.contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY),
-    );
+    let num619 = enrage_term(npc.y, world.world_surface, zone_jungle, get_good);
     // `:30215` — `Vector2.Distance(base.Center, player.Center)`: the
     // float-half centres (`Entity.cs:50-55`), sqrt of the squared sum.
     let (cx, cy) = npc.center();
@@ -296,11 +300,14 @@ pub fn queen_bee_ai(
     }
     // The C# half-extent forms: `width * 0.5f` (float) for the
     // vector75..81 centres, `(width / 2)` (INTEGER) for the aim
-    // deltas — both kept verbatim (66/20 are even, so they agree
-    // here, but the forms must not drift).
+    // deltas — both kept verbatim on the LIVE player box
+    // (`player.width`/`player.height`; `Player.cs:30356-30357`,
+    // `:30584-30585`, `:30623`, `:30739-30740`). The integer and float
+    // halves can disagree on an odd-size size-override mount, so the
+    // forms must not drift.
     let half_w = (w as i32 / 2) as f32;
     let half_h = (h as i32 / 2) as f32;
-    let p_half_w = (crate::player::WIDTH as i32 / 2) as f32;
+    let p_half_w = (player.width as i32 / 2) as f32;
     let p_half_h = (player.height as i32 / 2) as f32;
     if npc.ai[0] == 5.0 {
         // `:30233-30270` — the flee: Y damps ×0.98, the X drifts toward
@@ -660,7 +667,7 @@ pub fn queen_bee_ai(
             1.0,
             player.x,
             player.y,
-            crate::player::WIDTH,
+            player.width,
             player.height,
         ) && flag51
         {
@@ -668,6 +675,14 @@ pub fn queen_bee_ai(
             // a spawn tick), the (int) truncation, the normalized ×5
             // velocity from the NPC centre to the player centre.
             let kind = rng.next_range(BEE, BEE_SMALL + 1);
+            // `NPC.NewNPC`'s getGoodWorld gate (`NPC.cs:80752`): one
+            // `Main.rand.Next(3)` drawn AFTER the type argument is
+            // evaluated, synchronously inside the AI tick. 210/211 hit
+            // neither of the gate's 46→614 / 62→66 remaps, so only the
+            // draw is consumed.
+            if get_good {
+                let _ = rng.next_max(3);
+            }
             let (nx, ny) = normalize(pcx - cx, pcy - cy);
             out.bee = Some(BeeSpawn {
                 kind,
@@ -690,7 +705,7 @@ pub fn queen_bee_ai(
                 1.0,
                 player.x,
                 player.y,
-                crate::player::WIDTH,
+                player.width,
                 player.height,
             )
         {
@@ -785,7 +800,7 @@ pub fn queen_bee_ai(
                 1.0,
                 player.x,
                 player.y,
-                crate::player::WIDTH,
+                player.width,
                 player.height,
             )
         {
@@ -811,10 +826,10 @@ pub fn queen_bee_ai(
             // `:30739-30741` — the aim uses FLOAT player halves here
             // (`width * 0.5f`, unlike the movement deltas); the X
             // jitter draw precedes the Y draw.
-            let num655 = player.x + crate::player::WIDTH * 0.5 - v79x
-                + rng.next_range(-num653, num653 + 1) as f32;
-            let num656 = player.y + player.height * 0.5 - v79y
-                + rng.next_range(-num654, num654 + 1) as f32;
+            let num655 =
+                player.x + player.width * 0.5 - v79x + rng.next_range(-num653, num653 + 1) as f32;
+            let num656 =
+                player.y + player.height * 0.5 - v79y + rng.next_range(-num654, num654 + 1) as f32;
             let num657 = num652 / (num655 * num655 + num656 * num656).sqrt();
             // `:30742-30743` — Projectile.NewProjectile(719, 11, 0f)
             // from vector79; timeLeft = 300.
@@ -839,7 +854,7 @@ pub fn queen_bee_ai(
             1.0,
             player.x,
             player.y,
-            crate::player::WIDTH,
+            player.width,
             player.height,
         ) {
             _num646 = 14.0;

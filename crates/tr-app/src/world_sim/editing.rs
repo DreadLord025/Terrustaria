@@ -662,15 +662,22 @@ fn play_guitar_chord(app: &mut App, centre: Vec2, mouse_world: Vec2, screen: Vec
         luck,
         range,
     );
-    if let Some(idx) = crate::luck::item_sound_style_index(cue) {
-        app.audio.play_use_sound(
-            idx,
-            centre.x,
-            centre.y,
-            pitch,
-            app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-        );
-}
+    // `Player.cs:46679-46702` — the C# passes the legacy INT type 47..52 to
+    // `SoundEngine.PlaySound(type, Center, 1, pitchOffset)`. Case 47..52
+    // remaps `num = 133 + type - 47` at ×0.45 (`LegacySoundPlayer.cs:1212-1231`)
+    // and draws NOTHING; routing the `Item49` STYLE through the id-2 façade
+    // played Item_49 at volume 1 and spent a `Next(-6, 7)`. The instrument
+    // int-overload body already implements that remap.
+    let type_num = match cue {
+        "Item49" => 49,
+        "Item48" => 48,
+        "Item47" => 47,
+        "Item51" => 51,
+        "Item52" => 52,
+        _ => 50,
+    };
+    app.audio
+        .play_instrument_int(type_num, centre.x, centre.y, pitch);
 }
 
 /// The gem-bolt kinds the gem-staff shoot fires (`Player.cs:49262`'s kind
@@ -3080,15 +3087,12 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
         if held.kind == 1315 && held.count > 0 && use_pirate_map(app) {
             return;
         }
-        // `ItemCheck_Wiring_Gate`'s Eternia arm (`Player.cs:32425-32444`):
-        // the Etherian Crystal 3828 over the Eternia Crystal Stand 466 —
-        // the gates (`no ongoing event`, `no crystal`, `no moon events`,
-        // the 3828 in the inventory, `WouldFailSpawningHere`'s refusal),
-        // the consume, then `DD2Event.SummonCrystal` (the frame offset's
-        // spawn point, `StartInvasion`).
-        if held.kind == 3828 && held.count > 0 && use_etherian_crystal(app) {
-            return;
-        }
+        // The Etherian Crystal 3828 has NO item-use arm: `Player.cs` uses it
+        // only in `TileInteractionsUse`'s type-466 branch (`:32423-32444`,
+        // the right-click on the Eternia Crystal Stand), ported at
+        // `world_sim/editing/doors.rs::interact_tile` via
+        // `use_etherian_crystal_at`. A held-item arm here would summon on a
+        // plain left-click, which vanilla does not do.
         // `ItemCheck_UseBossSpawners`' pre-hardmode summons
         // (`Player.cs:43751-43900`): the Worm Food 70, the Slime Crown
         // 560, the Abeemination 1133, the Bloody Spine 1331 (the eye 43
@@ -13084,12 +13088,25 @@ fn run_tile_object_after_placement(
         return;
     };
     let mut te = std::mem::take(&mut app.world.tile_entities);
-    let placed = te.place(
-        &app.world,
-        te_kind,
-        obj.origin.x as i16,
-        obj.origin.y as i16,
-    );
+    let (ox, oy) = (obj.origin.x as i16, obj.origin.y as i16);
+    let placed = te.place(&app.world, te_kind, ox, oy);
+    // `TELogicSensor.OnPlaced` → `FigureCheckState` also runs `GetFrame`
+    // (`TELogicSensor.cs:46-49`, `:277-285`): `place` holds only `&World`, so
+    // its LED write (`frameX = On ? 18 : 0`) lands here after the insert.
+    // (`frameY` already carries the placed style; only the LED changes.)
+    if let Some(id) = placed {
+        if te_kind == tr_core::tile_entities::TeKind::LogicSensor {
+            let on = te.get_by_id(id).is_some_and(|e| {
+                matches!(
+                    &e.data,
+                    tr_core::tile_entities::TeData::Logic { on: true, .. }
+                )
+            });
+            if let Some(t) = app.world.tile_mut(ox as i32, oy as i32) {
+                t.frame_x = if on { 18 } else { 0 };
+            }
+        }
+    }
     app.world.tile_entities = te;
     if placed.is_some() {
         app.world_key = None;
@@ -27288,13 +27305,22 @@ pub fn use_pirate_map(app: &mut App) -> bool {
     app.mine_timer = 0.0;
     true
 }
-/// `Player.cs:32425-32444`'s Etherian arm: the Etherian Crystal (3828)
-/// placed over the Eternia Crystal Stand (466) starts the Old One's Army.
-/// The gates verbatim: no ongoing event, no crystal alive, no pumpkin/snow
-/// moon, the 3828 in the inventory, the stand's frame (`frameX/18*16`,
-/// `frameY/18*16` — the 3x3 stand anchor) gives the spawn point (+40, +64),
-/// then `ConsumeItem` and `DD2Event.SummonCrystal` (`StartInvasion` + the
-/// crystal NPC at the point + the starter-crystal drops).
+/// `Player.cs:32401-32446`'s Eternia Crystal Stand arm: a right-click on the
+/// stand (466) with the Etherian Crystal (3828) anywhere in the 58-slot
+/// inventory or the open void bag starts the Old One's Army. The gates
+/// verbatim: no ongoing event (`DD2Event.Ongoing`), no crystal alive
+/// (`!NPC.AnyNPCs(548)`), no pumpkin/snow moon, the 3828 in the inventory,
+/// the stand's frame (`frameX/18*16`, `frameY/18*16` — the 3x3 stand anchor)
+/// gives the spawn point (+40, +64), then `ConsumeItem(3828,
+/// reverseOrder: true, includeVoidBag: true)` and `DD2Event.SummonCrystal`
+/// (`StartInvasion` + the crystal NPC at the point + the starter-crystal
+/// drops).
+///
+/// The C# arm is the tile interaction (`TileInteractionsUse`); item 3828 has
+/// no `ItemCheck` use of its own. [`use_etherian_crystal`] is the cursor-cell
+/// wrapper kept for the existing callers/tests, [`use_etherian_crystal_at`]
+/// is the arm body the `doors.rs` type-466 branch calls with the clicked
+/// cell.
 ///
 /// `DropStarterCrystals` (`DD2Event.cs:929-942`, called at `:598` right
 /// after the crystal's `NewNPC`) lands here (W4-d124): five
@@ -27302,8 +27328,22 @@ pub fn use_pirate_map(app: &mut App) -> bool {
 /// `WouldFailSpawningHere` (`DD2Event.cs:603-613`) landed with B-6c
 /// (S1-E-12d) — the 60-tile each-side arena check + the bartender warning,
 /// the walker in `tr_core::stray`.
+#[allow(dead_code)] // no production caller: the use arm is the tile interaction
 pub fn use_etherian_crystal(app: &mut App) -> bool {
-    if app.world.invasion_type != 0 || app.world.snow_moon || app.world.pumpkin_moon {
+    // The stand tile under the cursor (the legacy entry point's shape).
+    let m = app.mouse_pos;
+    let (sw, sh) = app.screen_size();
+    let screen = Vec2::new(sw, sh);
+    let world_pos = app.camera + (m - screen * 0.5) / app.zoom;
+    let tx = (world_pos.x / TILE_PX).floor() as i32;
+    let ty = (world_pos.y / TILE_PX).floor() as i32;
+    use_etherian_crystal_at(app, tx, ty)
+}
+
+/// The `TileInteractionsUse` type-466 arm body at the clicked cell
+/// (`Player.cs:32423-32446`).
+pub(crate) fn use_etherian_crystal_at(app: &mut App, tx: i32, ty: i32) -> bool {
+    if app.world.dd2_event_ongoing || app.world.snow_moon || app.world.pumpkin_moon {
         return false;
     }
     let crystal_alive = app
@@ -27313,16 +27353,14 @@ pub fn use_etherian_crystal(app: &mut App) -> bool {
     if crystal_alive {
         return false;
     }
-    // The stand tile under the cursor.
-    let m = app.mouse_pos;
-    let (sw, sh) = app.screen_size();
-    let screen = Vec2::new(sw, sh);
-    let world_pos = app.camera + (m - screen * 0.5) / app.zoom;
-    let tx = (world_pos.x / TILE_PX).floor() as i32;
-    let ty = (world_pos.y / TILE_PX).floor() as i32;
     let tile = app.world.tile(tx, ty);
     let is_stand = tile.is_some_and(|t| t.active() && t.kind == 466);
     if !is_stand {
+        return false;
+    }
+    // `:32428` — `HasItemInInventoryOrOpenVoidBag(3828)`: the 58 carry slots
+    // or, only with the void bag usable, bank4.
+    if !has_item_in_carry_or_open_void_bag(app, 3828) {
         return false;
     }
     let (fx, fy) = tile
@@ -27351,10 +27389,10 @@ pub fn use_etherian_crystal(app: &mut App) -> bool {
         );
         return false;
     }
-    // The consume.
-    app.inventory[app.selected].count = app.inventory[app.selected].count.saturating_sub(1);
-    if app.inventory[app.selected].count == 0 {
-        app.inventory[app.selected].kind = 0;
+    // `:32440` — `ConsumeItem(3828, reverseOrder: true, includeVoidBag:
+    // true)`: inventory[57..0] then the open void bag.
+    if !consume_item_reverse_incl_void_bag(app, 3828) {
+        return false;
     }
     // `StartInvasion` (`DD2Event.cs:253-291`): the counters and the boss
     // latches start clean (`:268-275`), `LostThisRun`/`WonThisRun` clear
@@ -27408,6 +27446,73 @@ pub fn use_etherian_crystal(app: &mut App) -> bool {
     // The C# arm (`Player.cs:32438-32445`) is a tile interaction: consume +
     // `SummonCrystal`, NO `ApplyItemTime` — the swing timers stay untouched.
     true
+}
+
+/// `Player.HasItemInInventoryOrOpenVoidBag` (`Player.cs:55918-55929`): the
+/// 58 carry slots (grid 0..50 + coins 50..54 + ammo 54..58) or, only with
+/// the Void Bag 4131 usable (`useVoidBag`, `:23171-23181`), then bank4 via
+/// `FindItem` (`:56008-56018`: each vault slot gated on the same-index
+/// inventory slot being non-empty).
+fn has_item_in_carry_or_open_void_bag(app: &App, kind: u16) -> bool {
+    let carried = app
+        .inventory
+        .iter()
+        .chain(app.equip.coins.iter())
+        .chain(app.equip.ammo.iter())
+        .any(|s| s.count > 0 && s.kind == kind);
+    if carried {
+        return true;
+    }
+    if !crate::chest::use_void_bag(app) {
+        return false;
+    }
+    app.player.as_ref().is_some_and(|p| {
+        p.banks[3].iter().enumerate().any(|(i, s)| {
+            s.count > 0 && s.kind == kind && app.inventory.get(i).is_some_and(|inv| inv.count > 0)
+        })
+    })
+}
+
+/// `Player.ConsumeItem(type, reverseOrder: true, includeVoidBag: true)`
+/// (`Player.cs:9269-9308`): scan inventory[57..=0] — the ammo row backwards,
+/// then the coin row backwards, then the grid backwards — and fall back to
+/// `FindItem` over bank4 only when `useVoidBag` holds.
+fn consume_item_reverse_incl_void_bag(app: &mut App, kind: u16) -> bool {
+    for slot in app
+        .equip
+        .ammo
+        .iter_mut()
+        .rev()
+        .chain(app.equip.coins.iter_mut().rev())
+        .chain(app.inventory.iter_mut().rev())
+    {
+        if slot.count > 0 && slot.kind == kind {
+            slot.count = slot.count.saturating_sub(1);
+            if slot.count == 0 {
+                *slot = crate::item::EMPTY_SLOT;
+            }
+            return true;
+        }
+    }
+    if !crate::chest::use_void_bag(app) {
+        return false;
+    }
+    let Some(p) = app.player.as_mut() else {
+        return false;
+    };
+    for i in 0..p.banks[3].len() {
+        if p.banks[3][i].count > 0
+            && p.banks[3][i].kind == kind
+            && app.inventory.get(i).is_some_and(|inv| inv.count > 0)
+        {
+            p.banks[3][i].count = p.banks[3][i].count.saturating_sub(1);
+            if p.banks[3][i].count == 0 {
+                p.banks[3][i] = crate::item::EMPTY_SLOT;
+            }
+            return true;
+        }
+    }
+    false
 }
 
 /// The full use-loop integration — a Slime Staff in hand fires through

@@ -12,17 +12,21 @@ use crate::player;
 /// through `HitSwitch` after the scan (`UpdateEndInternal`'s order), the
 /// PlayerAbove trips blocking the teleporter iteration for their hit.
 pub(crate) fn update_tile_entities(app: &mut App, dt: f32) {
-    // The player hitboxes the sensors and dummies scan (`FillPlayerHitboxes`
-    // — the port has the single local player).
-    let player_boxes: Vec<(i32, i32, i32, i32)> = app
-        .player
-        .as_ref()
-        .filter(|p| !p.dead)
-        .map(|p| {
-            let (w, h) = (player::WIDTH, player::HEIGHT);
-            vec![(p.x as i32, p.y as i32, w as i32, h as i32)]
-        })
-        .unwrap_or_default();
+    // The player hitboxes the sensors scan (`TELogicSensor.FillPlayerHitboxes`,
+    // `TELogicSensor.cs:71-78`: every active `!dead && !ghost` player, not
+    // just the local one).
+    let mut player_boxes: Vec<(i32, i32, i32, i32)> = Vec::new();
+    let (pw, ph) = (player::WIDTH as i32, player::HEIGHT as i32);
+    if let Some(p) = app.player.as_ref().filter(|p| !p.dead && !p.ghost) {
+        player_boxes.push((p.x as i32, p.y as i32, pw, ph));
+    }
+    for peer in app.remote_players.values() {
+        // `PlayerNet` carries no `ghost`; `hp > 0` is the port's live gate
+        // (the same one `collect_entity_boxes` uses).
+        if peer.hp > 0 {
+            player_boxes.push((peer.x as i32, peer.y as i32, pw, ph));
+        }
+    }
     // The §8.2 door echoes defer past the step (the send-half needs `&mut App`).
     let mut door_echoes: Vec<(u8, i32, i32, i32)> = Vec::new();
     app.te_step.tick(dt.min(0.25), |_| {

@@ -464,7 +464,10 @@ fn store_data(extra: &WldTeExtra) -> TeData {
         }
         WldTeExtra::Dummy { npc } => TeData::Dummy(*npc),
         WldTeExtra::Logic { check, on } => TeData::Logic {
-            check: *check,
+            // The wire byte is the C# `LogicCheckType` enum value (1..=7 for
+            // Day..Liquid, 0 = None); the store's index is `frameY / 18`
+            // (0..=6), so remap at the boundary.
+            check: crate::tile_entities::sensor_check_from_wire(*check),
             on: *on,
             // `TELogicSensor`'s liquid grace is runtime state, reset on load.
             counted: 0,
@@ -544,7 +547,8 @@ fn wire_data(data: &TeData) -> WldTeExtra {
         },
         TeData::Dummy(npc) => WldTeExtra::Dummy { npc: *npc },
         TeData::Logic { check, on, .. } => WldTeExtra::Logic {
-            check: *check,
+            // Store index (`frameY / 18`) → the C# enum byte.
+            check: crate::tile_entities::sensor_check_to_wire(*check),
             on: *on,
         },
         TeData::Anchor(item_type) => WldTeExtra::Anchor {
