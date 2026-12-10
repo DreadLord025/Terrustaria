@@ -1278,7 +1278,7 @@ pub(crate) fn is_open_door_anchor_frame(world: &World, x: i32, y: i32) -> bool {
     true
 }
 
-pub(crate) fn is_table(kind: u16) -> bool {
+pub fn is_table(kind: u16) -> bool {
     TILE_TABLE.contains(&kind)
 }
 

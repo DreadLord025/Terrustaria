@@ -12316,7 +12316,7 @@ pub(crate) fn can_place(app: &App, tx: i32, ty: i32) -> bool {
                 return below.is_some_and(|b| {
                     tr_core::tileobject::nactive(b)
                         && (td::TILE_SOLID.has(b.kind)
-                            || crate::tileobject::is_table(b.kind))
+                            || tr_core::tileobject::is_table(b.kind))
                 });
             }
             // `:41207-41213` — the 419/420 stack.
@@ -12329,7 +12329,7 @@ pub(crate) fn can_place(app: &App, tx: i32, ty: i32) -> bool {
             // `:41214-41220` — needs a table below.
             13 | 29 | 33 | 49 | 50 | 103 => {
                 return below.is_some_and(|b| {
-                    tr_core::tileobject::nactive(b) && crate::tileobject::is_table(b.kind)
+                    tr_core::tileobject::nactive(b) && tr_core::tileobject::is_table(b.kind)
                 });
             }
             // `:41225-41231` — any active/walled cardinal neighbour.
@@ -12934,21 +12934,6 @@ fn try_replanting_tree(app: &mut App, tx: i32, ty: i32) {
     // unconditionally after the Place attempt (the C# calls it before the
     // `if (flag)` net/placement-hook tail).
     tr_core::framing::reframe_area(&mut app.world, tx, ty, 2, true);
-    // `PlaceTile`'s cue + torch/campfire puff (`WorldGen.cs:60263-60289`)
-    // run inside `WorldGen.PlaceTile`, BEFORE the Player-level tail
-    // (`Player.cs:40135-40156`): the case-0 `Main.rand.Next(3)` variation and
-    // the `Next(-10, 11)` pitch ride `UpdatePlayers`.
-    app.audio.play_place_sound(
-        edit::place_tile_sound(kind),
-        tx as f32 * TILE_PX,
-        ty as f32 * TILE_PX,
-        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-    );
-    {
-        let ctx = app.spawn_ctx();
-        let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
-        crate::world_dust_wall::place_tile_torch_dust(rng, &mut app.dust, &ctx, &app.world, tx, ty, kind);
-    }
     if placed {
         // `TileObjectData.CallPostPlacementPlayerHook(tileTargetX, tileTargetY,
         // 20, 0, direction, objectData.alternate, objectData)`
@@ -13117,8 +13102,30 @@ pub(crate) fn place_tile(app: &mut App, tx: i32, ty: i32, kind: u16) -> bool {
         ty,
         1,
     );
-    // The placement cue was moved before the Player-level tail (above); the
-    // torrent of the `PlaceTile` switch already ran there.
+    // The placement cue: `tr_core::edit::place_tile_sound` is the
+    // `WorldGen.PlaceTile` tail switch (`WorldGen.cs:60263-60282` — 127 →
+    // Item30, 314 → Item52, 330-333 → Coins, default Dig); the
+    // `TileObject`-routed kinds play the plain 0
+    // (`Player.PlaceThing_Tiles_PlaceIt`, `Player.cs:40124`) and the special
+    // kinds never route there (no `CustomPlace` def). The case-0
+    // `Main.rand.Next(3)` variation + `Next(-10, 11) * 0.01` pitch
+    // (`LegacySoundPlayer.cs:442-450`) ride the `UpdatePlayers` stream —
+    // placement runs from `Player.ItemCheck` under the `Main.cs:17754` swap
+    // (the `break_tile` precedent) — and only when audible.
+    app.audio.play_place_sound(
+        edit::place_tile_sound(kind),
+        tx as f32 * TILE_PX,
+        ty as f32 * TILE_PX,
+        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+    );
+    // `PlaceTile`'s torch/campfire puff (`WorldGen.cs:60283-60289`): on
+    // the unmuted placement of kind 22/140, three type-14 dust AFTER the
+    // sound switch, on the same `UpdatePlayers` stream (W4-d54 batch 2).
+    {
+        let ctx = app.spawn_ctx();
+        let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+        crate::world_dust_wall::place_tile_torch_dust(rng, &mut app.dust, &ctx, &app.world, tx, ty, kind);
+    }
     app.request_edit(tx, ty, 1, kind);
     // `PlaceThing_Tiles_PlaceIt_AutoPaintAndActuate` (`Player.cs:40163`) —
     // the tail pass, after the placement's own net 17/1 (`:40152`). Both
