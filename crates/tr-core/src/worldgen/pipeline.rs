@@ -2203,18 +2203,17 @@ fn step_seed_finish(
         &mut fc_rng,
     );
     // WorldGen.cs:22473-22483 — the Liquid.LiquidCheck merge sweep, y-outer
-    // x-inner, liquid>0 cells only, createMergeTilesDuringGen: true. Rides
-    // the LiquidSystem (the f25/d106 gen core, matrix-88 §3.3); the g47
-    // set_gen_settle_context/set_gen_shimmer_position seams re-land at the
-    // 70-graft (the liquid_check body reads no gen-context state today).
+    // x-inner, liquid>0 cells only, createMergeTilesDuringGen: true. It is the
+    // tail of the ONE FinalCleanup pass (`WorldGen.cs:22141-22483`), so it
+    // continues the shared `fc_rng` (`Main.rand`) after the seed `Finish*`
+    // tails above — never a fresh per-cell `UnifiedRandom`.
     let mut sys = crate::liquid::LiquidSystem::new(world);
     sys.set_generating(opts.flags.contains(crate::seeds::SeedFlags::REMIX));
     for y in 0..world.height {
         for x in 0..world.width {
             let t = world.tile(x, y).copied().unwrap_or_default();
             if t.liquid > 0 {
-                let mut _gen_rng = crate::UnifiedRandom::new(world.seed as i32);
-                sys.liquid_check(world, x, y, cleanup::liquid_code(t.liquid_kind()), true, &mut _gen_rng);
+                sys.liquid_check(world, x, y, cleanup::liquid_code(t.liquid_kind()), true, &mut fc_rng.0);
             }
         }
     }

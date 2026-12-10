@@ -2146,7 +2146,10 @@ pub fn update(app: &mut crate::app::App, mouse_down: bool) -> Option<&'static st
     // inventory), so the list scrolls with PageUp/PageDown and the scrollbar
     // click (`UIManageControls`' `UIList`, `:231-247`).
     if app.ingame_options.controls_open {
-        let (sw, sh) = app.screen_size();
+        // `IngameOptions.Close`'s click pass runs under `SetZoom_UI`, so the
+        // per-frame hover/drag pass must measure in the LOGICAL (`UIScale`)
+        // space the panel is drawn/clicked in, not the physical screen (B1).
+        let (sw, sh) = app.hud_screen_size();
         let screen = Vec2::new(sw, sh);
         let l = crate::ui::manage_controls::layout(screen, &app.ingame_options.controls);
         // `UIKeybindingSliderItem.cs:48-51` + `UIScrollbar.LeftMouseUp`
@@ -2157,7 +2160,7 @@ pub fn update(app: &mut crate::app::App, mouse_down: bool) -> Option<&'static st
         }
         // `FadedMouseOver` (`UIManageControls.cs:924-929`): the Back plate's
         // hover-enter tick.
-        let back_hover = crate::ui::in_rect(app.mouse_pos, l.back);
+        let back_hover = crate::ui::in_rect(app.hud_pointer(), l.back);
         let back_tick = app.ingame_options.controls.back_hover_tick(back_hover);
         let content = crate::ui::manage_controls::place(&app.ingame_options.controls, l.list);
         use winit::keyboard::KeyCode;
@@ -2189,9 +2192,13 @@ pub fn update(app: &mut crate::app::App, mouse_down: bool) -> Option<&'static st
     // (`Main.cs:50234-50236` / `:66399-66400`): the display rows read the live
     // window each frame.
     sync_display(app);
-    let (sw, sh) = app.screen_size();
+    // The per-frame hover/drag pass shares the draw/click space:
+    // `PlayerInput.SetZoom_UI` divides the screen and pointer by `UIScale`
+    // (`Main.cs:46165` → `PlayerInput.cs:2502-2555`), so the physical values
+    // misaligned every hover box and bar drag (B1).
+    let (sw, sh) = app.hud_screen_size();
     let screen = Vec2::new(sw, sh);
-    let mouse = app.mouse_pos;
+    let mouse = app.hud_pointer();
     // `:163-170` sounds the left and right hover ticks independently;
     // `tick_hover` returns at most one, so re-read the pair and play the
     // second here when both changed in the same frame (`B5`).
@@ -2305,7 +2312,17 @@ pub fn click(app: &mut crate::app::App, screen: Vec2, mouse: Vec2) -> bool {
                     LeftAction::Achievements => {
                         app.ingame_options.close();
                         app.audio.play_menu("Menu_Close");
+                        // `UIAchievementsMenu.OnActivate` → `InitializePage`
+                        // (`UIAchievementsMenu.cs:28-103`) rebuilds EVERY
+                        // per-activation latch; the Back colour/hover pair
+                        // must not survive from a previous open (F7/F4).
                         app.achievements_open = true;
+                        app.achievements_categories = [true; 4];
+                        app.achievements_scroll = 0.0;
+                        app.achievements_scroll_drag = None;
+                        app.achievements_back_sounded = false;
+                        app.achievements_back_faded = false;
+                        app.achievements_handle_hover = false;
                     }
                     // `:252-256`: `Close()` + `IngameFancyUI.OpenKeybinds()`
                     // (`IngameFancyUI.cs:56-60` → `ManageControlsMenu`, the

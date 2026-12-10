@@ -24,9 +24,10 @@
 //!   the `LastNotTrash` whitelist is empty (`:1409`); the port's
 //!   `setup_whitelists_covers_every_item` test asserts the same invariant.
 //! * `withFeedback` drives `ItemSlot.SetGlow` (`:1584-1587`); the resulting
-//!   order is identical without it. The chest path applies the glow pairs the
-//!   sorter returns; the player-inventory path (`sort_inventory`) still drops
-//!   them and emits no ammo-row glow (B4), so its feedback is inert.
+//!   order is identical without it. Both the chest path and the
+//!   player-inventory path (`sort_inventory`) now return the glow pairs for
+//!   the caller's `slot_glow` (the inventory arm passes `chest = false`);
+//!   the ammo-row glow remains unported (B4).
 
 use std::cmp::Ordering;
 use std::sync::OnceLock;
@@ -1367,7 +1368,9 @@ fn sort_ammo(inv: &mut InvView<'_>, fav: &dyn Fn(usize) -> bool) {
 /// button (`Main.cs:41886`). The `HasLockedInventory` gate is the caller's;
 /// `HasItem(905)` (the Coin Gun) suppresses the coin consolidation. The grid
 /// sort ignores the hotbar 0..9 and the coin/ammo rows 50..57 (`:1625`), so
-/// only the storage rows 10..49 reorder. Returns the coin-overflow spawns.
+/// only the storage rows 10..49 reorder. Returns the coin-overflow spawns and
+/// the `withFeedback` glow pairs (`ItemSlot.SetGlow`, `ItemSorting.cs:1584-1586`)
+/// for the caller to arm on `slot_glow` with `chest = false` (F6).
 pub fn sort_inventory(
     grid: &mut [ItemSlot; crate::item::INV],
     coins: &mut [ItemSlot; crate::inv::COINS],
@@ -1375,7 +1378,7 @@ pub fn sort_inventory(
     fav: &dyn Fn(usize) -> bool,
     has_coin_gun: bool,
     mult: [f32; 4],
-) -> Vec<(u16, u32)> {
+) -> (Vec<(u16, u32)>, Vec<(usize, f32)>) {
     let mut inv = InvView { grid, coins, ammo };
     let mut overflow = Vec::new();
     if !has_coin_gun {
@@ -1386,8 +1389,8 @@ pub fn sort_inventory(
     // hotbar/coin/ammo rows ignored. The C# passes the whole 59-slot array with
     // ignoreSlots {0..9, 50..58}; the port sorts the grid slice with {0..9}.
     let ignore: Vec<usize> = (0..10).collect();
-    sort_fav(inv.grid, &ignore, true, mult, &|i| fav(i));
-    overflow
+    let glow = sort_fav(inv.grid, &ignore, true, mult, &|i| fav(i));
+    (overflow, glow)
 }
 
 #[cfg(test)]

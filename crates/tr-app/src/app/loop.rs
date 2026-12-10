@@ -631,12 +631,13 @@ impl ApplicationHandler for App {
                             self.achievements_scroll = 0.0;
                             self.achievements_scroll_drag = None;
                             self.achievements_back_sounded = false;
+                            self.achievements_back_faded = false;
                             self.achievements_handle_hover = false;
                             // `IngameFancyUI.Close` (`IngameFancyUI.cs:162-188`):
                             // sound 11, then `Main.playerInventory = true` for
                             // every in-game state that is not UIEmotesMenu /
                             // UIVirtualKeyboard (`:169-184`).
-                            self.audio.play("Menu_Close");
+                            self.audio.play_menu("Menu_Close");
                             if self.menu.is_none() && self.front.is_none() {
                                 self.inventory_open = true;
                             }

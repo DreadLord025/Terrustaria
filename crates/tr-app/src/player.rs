@@ -5103,10 +5103,19 @@ impl Player {
         self.under_shirt_color = rgba(file.undershirt_color);
         self.pants_color = file.pants_color;
         self.shoe_color = file.shoe_color;
-        // The stats (`Deserialize:55216-55234` — the reader already
-        // applied the 500/200/400 clamps).
+        // The stats (`Deserialize:55219-55234` — the reader already applied
+        // the 500/200/400 clamps). `statLifeMax`/`statManaMax` are the
+        // PERMANENT caps (`:55220`/`:55226`), so they land on the base
+        // mirrors; `statLifeMax2`/`statManaMax2` are the effective caps and
+        // start equal to the base on load (the `ResetEffects` rebase,
+        // `:18388-18389`). Leaving the base mirrors at the fresh 100/20 made
+        // the Life-Crystal/Life-Fruit `< 400`/`[400,500)` gates treat a
+        // loaded 500-life character as fresh, and the `mana_max` rebase
+        // (`:13413`) collapse a loaded 200-mana character to 20.
+        self.life_max_base = file.life_max;
         self.max_hp = file.life_max;
         self.hp = file.life.clamp(0, file.life_max);
+        self.mana_max_base = file.mana_max;
         self.mana_max = file.mana_max;
         self.mana = file.mana.clamp(0, file.mana_max);
         // The unlock/seed block (`:55235-55266`).

@@ -91,14 +91,27 @@ use tr_core::particles::{Color, DustPool, SpawnCtx};
 use tr_core::{UnifiedRandom, World};
 
 /// `Entity.Center` (`Entity.cs:50-60`) — `(pos.X + width/2f, pos.Y + height/2f)`.
+/// This is the ONLY float halve: the per-arm gore/smoke anchors use
+/// [`half_i`], the C# `(float)(height / 2)` integer division.
 fn center(npc: &Npc) -> Vec2 {
     let (w, h) = npc.size();
     Vec2::new(npc.x + w / 2.0, npc.y + h / 2.0)
 }
 
-/// The side-effects the wiring caller owes (the roster/World seams this
+/// `(float)(intdim / 2)` — the C# gore/smoke anchors halve the INTEGER
+/// `width`/`height` before widening (`NPC.cs:85684`, `:87158`,
+/// `:87375-87383`, `:87422`, `:88058`, `:88761-89093`). `npc.size()` is
+/// `f32`, so truncate first; for the current even boxes this equals the
+/// float halve, for an odd box it drops the .5 px the float form adds.
+fn half_i(v: f32) -> f32 {
+    (v as i32 / 2) as f32
+}
+
+/// The side-effects the death consumer owes (the roster/World seams this
 /// module cannot reach — the wave-A `HitEffectOutcome` / f10
-/// `HitEffectOutcomeC` precedent).
+/// `HitEffectOutcomeC` precedent). `world_sim::npcs::apply_hit_effect_outcome_d`
+/// runs every `Some` field at the same `UpdateNPCs` stream position right
+/// after `hit_effect_d` returns (W7-c0857).
 #[derive(Default)]
 pub struct HitEffectOutcomeD {
     /// The 50 King Slime's blue-slime spawn seam (`NPC.cs:85689-85702`):
@@ -106,19 +119,20 @@ pub struct HitEffectOutcomeD {
     /// `(pos.X + Next(width-32), pos.Y + Next(height-32))`, each with
     /// `velocity = (Next(-15,16)*0.1, Next(-30,1)*0.1)`,
     /// `ai[0] = -1000*Next(3)`, `ai[1] = -1`. `Some((x,y))` = the NPC
-    /// position the spawns anchor on; the count draw, the per-spawn
-    /// position/velocity/ai draws and the `Start: whoAmI+1` scan ride the
-    /// wiring wave's roster pass (the f10 `nebula_brain_spawn` precedent).
-    /// The C# `netMode == 1` early-return (`:85685-85688`) drops in SP.
+    /// position the spawns anchor on; the consumer draws the count and the
+    /// per-spawn position/velocity/ai values and appends the NPC-1s (the
+    /// port appends where C# scans `Start: whoAmI+1`). The C#
+    /// `netMode == 1` early-return (`:85685-85688`) drops in SP.
     pub king_slime_spawns: Option<(f32, f32)>,
     /// The 632 Maggot Zombie's maggot-spawn seam (`NPC.cs:86996-87006`):
-    /// `num550 = Next(2) + 2` spawns of NPC-606 at
-    /// `(pos.X + width/2, pos.Y + Next(height/2) + 10)`, each with
-    /// velocity `(Next(-10,10)*0.2, -3.5 - Next(5,10)*0.3 - i*0.5)`.
-    /// `Some((x,y))` = the NPC position the spawns anchor on; the count
-    /// draw + the per-spawn draws ride the wiring wave's roster pass
-    /// (the king_slime_spawns precedent). The `netMode == 1` guard drops
-    /// in SP.
+    /// `num550 = Next(2) + 2` spawns of NPC-606. Per spawn the C# draws
+    /// velocity X `Next(-10,10)*0.2`, velocity Y
+    /// `-3.5 - Next(5,10)*0.3 - i*0.5`, THEN the position Y offset
+    /// `Next(height/2)` (the X `pos.X + width/2` has no draw), so the
+    /// velocity-first order is the faithful one.
+    /// `Some((x,y))` = the NPC position the spawns anchor on; the consumer
+    /// draws the count and the per-spawn velocity/position values and
+    /// appends the NPC-606s. The `netMode == 1` guard drops in SP.
     pub maggot_zombie_spawns: Option<(f32, f32)>,
     /// The 113 Wall of Flesh's underworld screen-sweep seam
     /// (`NPC.cs:87384-87408`): when the local player is below
@@ -129,15 +143,14 @@ pub struct HitEffectOutcomeD {
     /// `Next(140,143)` gore per cell (Velocity
     /// `(Next(-80,81)*0.1, Next(-60,21)*0.1)` args drawn in the
     /// source-written Velocity/Position/Type order). `Some((x,y))` =
-    /// the NPC position; the player-depth gate, the screen reads and
-    /// the per-cell draws ride the wiring wave (the f10
+    /// the NPC position; the consumer runs the player-depth gate, the
+    /// screen reads and the per-cell draws (the f10
     /// `nebula_predictor_shot` precedent).
     pub wof_screen_sweep: Option<(f32, f32)>,
     /// The 115 Hungry's death-spawn seam (`NPC.cs:87420-87422`): spawn
     /// ONE NPC-116 (The Hungry II) at `(pos.X + width/2, pos.Y +
-    /// height)`. `Some((x,y))` = the spawn anchor; the roster pass is
-    /// the wiring wave's (no draw here). The `netMode == 1` guard drops
-    /// in SP.
+    /// height)`. `Some((x,y))` = the spawn anchor; the consumer appends
+    /// the NPC-116 (no draw here). The `netMode == 1` guard drops in SP.
     pub hungry_spawn: Option<(f32, f32)>,
 }
 
@@ -186,9 +199,8 @@ fn death_dust_loop(
 /// gore 734 at `Center + (-40, -height/2)` — scale defaults to 1f (the C#
 /// passes no `this.scale`). The `netMode == 1` early-return (`:85685`)
 /// drops in SP; the `Next(4)+4` blue-slime spawn loop (`:85689-85702`) is
-/// the roster seam — its count draw + per-spawn draws ride the wiring
-/// wave (the f10 `nebula_brain_spawn` precedent), returned as
-/// `king_slime_spawns`.
+/// the roster seam — `world_sim::npcs::apply_hit_effect_outcome_d` draws
+/// it and appends the slimes, returned as `king_slime_spawns`.
 fn king_slime_death(
     npc: &Npc,
     dust: &mut DustPool,
@@ -215,10 +227,10 @@ fn king_slime_death(
     );
     // `:85684` — the crown gore at Center + (-40, -height/2), scale 1f.
     let (_, h) = npc.size();
-    let pos = center(npc) + Vec2::new(-40.0, -h / 2.0);
+    let pos = center(npc) + Vec2::new(-40.0, -half_i(h));
     let vel = Vec2::new(npc.vx, npc.vy);
     gore.new_gore(rng, world, pos, vel, 734, 1.0);
-    // `:85689-85702` — the blue-slime spawn seam (the wiring wave's).
+    // `:85689-85702` — the blue-slime spawn seam (the consumer runs it).
     outcome.king_slime_spawns = Some((npc.x, npc.y));
 }
 
@@ -2176,8 +2188,9 @@ fn zombie_arm_death(
         gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 1215, s); // :86993
         gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 1216, s); // :86994
         gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 1216, s); // :86995
-        // `:86996-87006` — the Next(2)+2 maggot spawns (the wiring
-        // wave's roster pass; the netMode==1 guard drops in SP).
+        // `:86996-87006` — the Next(2)+2 maggot spawns (the consumer
+        // performs the count + per-spawn draws; the netMode==1 guard
+        // drops in SP).
         outcome.maggot_zombie_spawns = Some((npc.x, npc.y));
         return;
     }
@@ -2360,7 +2373,7 @@ fn cursed_weapon_death(
         d.no_gravity = true;
     }
     // `:87158-87163` — the three gore-61 sparks.
-    let anchor = Vec2::new(npc.x, npc.y + h / 2.0 - 10.0);
+    let anchor = Vec2::new(npc.x, npc.y + half_i(h) - 10.0);
     let s = npc.scale;
     for _ in 0..3 {
         // The velocity argument: Next(-2,3) X then Next(-2,3) Y, BEFORE
@@ -2644,8 +2657,9 @@ fn servant_death(
 /// (`:87374-87378`, sites 401-404); the 113 Wall → 137/138/138/137
 /// (`:87380-87383`, sites 405-408) + the underworld screen-sweep seam
 /// (the `player.Y/16 > maxTilesY-250` gate + the 50-step grid of 5x
-/// dust-5 + Next(140,143) gores, `:87384-87408`) — the sweep is the
-/// wiring wave's screen/player seam, returned as `wof_screen_sweep`.
+/// dust-5 + Next(140,143) gores, `:87384-87408`) — the consumer
+/// (`world_sim::npcs::apply_hit_effect_outcome_d`) runs the sweep,
+/// returned as `wof_screen_sweep`.
 fn wall_of_flesh_death(
     npc: &Npc,
     npc_type: i32,
@@ -2678,9 +2692,9 @@ fn wall_of_flesh_death(
     }
     let vel = Vec2::new(npc.vx, npc.vy);
     let s = npc.scale;
-    let bl = Vec2::new(npc.x, npc.y + h / 2.0);
-    let tr = Vec2::new(npc.x + w / 2.0, npc.y);
-    let br = Vec2::new(npc.x + w / 2.0, npc.y + h / 2.0);
+    let bl = Vec2::new(npc.x, npc.y + half_i(h));
+    let tr = Vec2::new(npc.x + half_i(w), npc.y);
+    let br = Vec2::new(npc.x + half_i(w), npc.y + half_i(h));
     if npc_type == 114 {
         gore.new_gore(rng, world, pos, vel, 137, s); // :87374
         gore.new_gore(rng, world, bl, vel, 139, s); // :87375
@@ -2692,9 +2706,9 @@ fn wall_of_flesh_death(
     gore.new_gore(rng, world, bl, vel, 138, s); // :87381
     gore.new_gore(rng, world, tr, vel, 138, s); // :87382
     gore.new_gore(rng, world, br, vel, 137, s); // :87383
-    // `:87384-87408` — the underworld screen sweep: the player-depth
-    // gate, the screen-position read and the per-cell draws are the
-    // wiring wave's seam (the f10 nebula_predictor_shot precedent).
+    // `:87384-87408` — the underworld screen sweep: the consumer
+    // (`world_sim::npcs::apply_hit_effect_outcome_d`) runs the
+    // player-depth gate, the screen reads and the per-cell draws.
     outcome.wof_screen_sweep = Some((npc.x, npc.y));
 }
 
@@ -2717,9 +2731,9 @@ fn hungry_death(
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
     if npc_type == 115 {
-        // `:87420-87428` — the 116 spawn (the wiring wave's roster pass,
-        // no draw here) + the 10x dust-5 burst + return.
-        outcome.hungry_spawn = Some((npc.x + w / 2.0, npc.y + h));
+        // `:87420-87428` — the 116 spawn (the consumer appends it, no
+        // draw here) + the 10x dust-5 burst + return.
+        outcome.hungry_spawn = Some((npc.x + half_i(w), npc.y + h));
         for _ in 0..10 {
             dust.new_dust(
                 rng, dust_ctx, world, pos, w as i32, h as i32, 5, hit_direction, -1.0, 0,
@@ -2770,7 +2784,8 @@ fn leech_death(
 /// The 217/218/219 beetle death (`NPC.cs:87452-87480`, sites 412-416):
 /// the 50x dust-18 burst carrying `this.alpha`/`this.color`/`this.scale`
 /// (the dye beetles — the port's Npc has no `color` field, so the
-/// default Color stands in; the color is render-only, no draw), speed
+/// default Color stands in; C# passes `this.color`, which tints the dust,
+/// so the stand-in is a visible colour loss, not just a draw one), speed
 /// (hd, −2) — NOTE the 1× hitDirection, not 2× — then the per-kind
 /// pair/single: 217 Cochineal → 292/293 (`:87468-87469`), 218 Cyan →
 /// 295/296 (`:87473-87474`), 219 Lac → 294 (`:87478`), `this.scale`
@@ -2786,7 +2801,7 @@ fn beetle_death(
     hit_direction: f32,
 ) {
     // `:87462-87465` — the 50x dust-18 burst, alpha/scale carried, the
-    // color default stand-in (render-only).
+    // color default stand-in (no `Npc.color`; a visible tint loss, no draw).
     death_dust_loop(
         npc,
         dust,
@@ -2818,7 +2833,8 @@ fn beetle_death(
 
 /// The 222 Queen Bee death (`NPC.cs:87481-87501`, sites 417-422): the
 /// 50x dust-18 burst carrying `this.alpha`/`this.color`/`this.scale`
-/// (the color default stand-in, render-only), speed (hd, −2) — the 1×
+/// (the color default stand-in — no `Npc.color`; a visible tint loss, no
+/// draw difference), speed (hd, −2) — the 1×
 /// hitDirection — then SIX gores at the Y offsets −35/−45/+0/+20/+10/
 /// −10 (NOT a ladder — the source order), types 303/304/305/306/307/308,
 /// `this.scale` carried.
@@ -3689,7 +3705,7 @@ fn town_pet_smoke_death(
         d.no_gravity = true;
     }
     // `:88058-88073` — the four smoke gores.
-    let anchor = Vec2::new(npc.x + w / 2.0 - 24.0, npc.y + h / 2.0 - 24.0);
+    let anchor = Vec2::new(npc.x + half_i(w) - 24.0, npc.y + half_i(h) - 24.0);
     let nudges = [(1.0, 1.0), (-1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)];
     for (dx, dy) in nudges {
         let t = rng.next_range(61, 64);
@@ -4533,7 +4549,7 @@ fn present_mimic_death(
     let s = npc.scale;
     let vel = Vec2::new(hit_direction, 0.0);
     // `:88759-88764` — the three smoke gores + the ×0.3 post.
-    for (dy, t) in [(-10.0, 61), (h / 2.0 - 10.0, 62), (h - 10.0, 63)] {
+    for (dy, t) in [(-10.0, 61), (half_i(h) - 10.0, 62), (h - 10.0, 63)] {
         let idx = gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + dy), vel, t, s);
         gore.slot_mut(idx).velocity *= 0.3;
     }
@@ -4573,7 +4589,7 @@ fn mimic_death(
     let s = npc.scale;
     let vel = Vec2::new(hit_direction, 0.0);
     // `:88789-88794` — the three smoke gores + the ×0.3 post.
-    for (dy, t) in [(-10.0, 61), (h / 2.0 - 10.0, 62), (h - 10.0, 63)] {
+    for (dy, t) in [(-10.0, 61), (half_i(h) - 10.0, 62), (h - 10.0, 63)] {
         let idx = gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + dy), vel, t, s);
         gore.slot_mut(idx).velocity *= 0.3;
     }
@@ -4638,7 +4654,7 @@ fn pigron_death(
     }
     let s = npc.scale;
     let vel = Vec2::new(hit_direction, 0.0);
-    let anchor = Vec2::new(pos.x, pos.y + h / 2.0 - 10.0);
+    let anchor = Vec2::new(pos.x, pos.y + half_i(h) - 10.0);
     // `:88856-88860` — the four gore-99 + the ×0.3 post.
     for _ in 0..4 {
         let idx = gore.new_gore(rng, world, anchor, vel, 99, s);
@@ -4675,7 +4691,7 @@ fn pigron_hallow_death(
     }
     let s = npc.scale;
     let vel = Vec2::new(hit_direction, 0.0);
-    let anchor = Vec2::new(pos.x, pos.y + h / 2.0 - 10.0);
+    let anchor = Vec2::new(pos.x, pos.y + half_i(h) - 10.0);
     // `:88880-88889` — the four gores, the fourth re-rolled.
     for i in 0..4 {
         let mut num733 = 11 + i;
@@ -4752,7 +4768,7 @@ fn wyvern_death(
     let num742 = rng.next_range(1, 4);
     let s = npc.scale;
     let vel = Vec2::new(hit_direction, 0.0);
-    let anchor = Vec2::new(pos.x, pos.y + h / 2.0 - 10.0);
+    let anchor = Vec2::new(pos.x, pos.y + half_i(h) - 10.0);
     // `:88928-88932` — the smoke gores + the ×0.8 post.
     for _ in 0..num742 {
         let t = rng.next_range(11, 14); // :88930
@@ -4789,7 +4805,7 @@ fn mummy_death(
     let s = npc.scale;
     let vel = Vec2::new(hit_direction, 0.0);
     // `:88952-88957` — the three smoke gores + the ×0.3 post.
-    for (dy, t) in [(-10.0, 61), (h / 2.0 - 10.0, 62), (h - 10.0, 63)] {
+    for (dy, t) in [(-10.0, 61), (half_i(h) - 10.0, 62), (h - 10.0, 63)] {
         let idx = gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + dy), vel, t, s);
         gore.slot_mut(idx).velocity *= 0.3;
     }
@@ -4823,7 +4839,7 @@ fn ice_tortoise_smoke_death(
     let s = npc.scale;
     let vel = Vec2::new(hit_direction, 0.0);
     // `:88977-88982` — the three gore-99 + the ×0.3 post.
-    for dy in [-10.0, h / 2.0 - 15.0, h - 20.0] {
+    for dy in [-10.0, half_i(h) - 15.0, h - 20.0] {
         let idx = gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + dy), vel, 99, s);
         gore.slot_mut(idx).velocity *= 0.3;
     }
@@ -4858,7 +4874,7 @@ fn headless_horseman_death(
     let s = npc.scale;
     let vel = Vec2::new(hit_direction, 0.0);
     // `:89044-89049` — the three gore-99 + the ×0.3 post.
-    for dy in [-10.0, h / 2.0 - 15.0, h - 20.0] {
+    for dy in [-10.0, half_i(h) - 15.0, h - 20.0] {
         let idx = gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + dy), vel, 99, s);
         gore.slot_mut(idx).velocity *= 0.3;
     }
@@ -4900,7 +4916,7 @@ fn mushroom_zombie_death(
     let s = npc.scale;
     let vel = Vec2::new(hit_direction, 0.0);
     // `:89073-89078` — the three gores + the ×0.3 post.
-    for (dy, t) in [(-10.0, 375), (h / 2.0 - 15.0, 376), (h - 20.0, 377)] {
+    for (dy, t) in [(-10.0, 375), (half_i(h) - 15.0, 376), (h - 20.0, 377)] {
         let idx = gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + dy), vel, t, s);
         gore.slot_mut(idx).velocity *= 0.3;
     }
@@ -4934,7 +4950,7 @@ fn possessed_armor_death(
     let s = npc.scale;
     let vel = Vec2::new(hit_direction, 0.0);
     // `:89091-89096` — the three gore-99 + the ×0.3 post.
-    for dy in [-10.0, h / 2.0 - 15.0, h - 20.0] {
+    for dy in [-10.0, half_i(h) - 15.0, h - 20.0] {
         let idx = gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + dy), vel, 99, s);
         gore.slot_mut(idx).velocity *= 0.3;
     }
@@ -4966,7 +4982,7 @@ fn bone_serpent_segment_death(
     gore.new_gore(rng, world, pos, vel, npc_type - 39 + 67, 1.0); // :89113
 }
 
-/// `NPC.RedHatSkeletronAdjustmentsEnabled` (`NPC.cs:6470-6481`): true
+/// `NPC.RedHatSkeletronAdjustmentsEnabled` (`NPC.cs:66671-66682`): true
 /// when (35 && ai[3]==1) || (36 && localAI[3]==1) || (32 &&
 /// localAI[3]==1) || (33 && ai[3]==1). The 68 Dungeon Guardian never
 /// qualifies (the port's caller passes the npc's own fields).
@@ -5991,7 +6007,7 @@ pub fn hit_effect_d(
         servant_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
     // `:87358-...` — the 113/114 Wall of Flesh arm (sites 401-408; the
-    // underworld screen sweep is the wiring seam).
+    // underworld screen sweep is the consumer's seam).
     else if npc_type == 113 || npc_type == 114 {
         wall_of_flesh_death(
             npc,

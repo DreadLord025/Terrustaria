@@ -16,7 +16,8 @@
 //!   sand-family fall columns, the boulder normalisation, the dungeon-wall
 //!   liquid strip, the minecart liquid strip, the painting wall
 //!   inheritance), the poo-668 scatter, the seed `Finish*` dispatch, the
-//!   shimmer clean-up and the final `Liquid.LiquidCheck` merge sweep.
+//!   shimmer clean-up (the final `Liquid.LiquidCheck` merge sweep composes at
+//!   `step_seed_finish`'s tail, after the `Finish*` tails: one `genRand`).
 //!
 //! Every pass draws from its own `pass_rng("<vanilla name>")` stream (the
 //! per-pass re-seed model), so the insertion shifts no other step's ledger.
@@ -49,6 +50,7 @@
 //!   (documented at the dispatch site).
 
 use crate::edit::{kill_tile, kill_tile_legacy};
+#[cfg(test)]
 use crate::liquid::LiquidSystem;
 use crate::seeds::{MicroSeedFlags, SeedFlags};
 use crate::tile::{Tile, FLAG_ACTIVE, FLAG_HALF_BRICK, LiquidKind};
@@ -1021,13 +1023,15 @@ fn harden_sand(kind: u16) -> u16 {
 }
 
 /// The Final Cleanup whole-world sweep (`WorldGen.cs:22150-22378`), i-outer /
-/// j-inner over the full map. Draws no RNG (every arm is a tile-state test).
+/// j-inner over the full map. The 323 and dungeon-56 `KillTile` calls draw from
+/// the one FinalCleanup `genRand` (`WorldGen.cs:22301-22318`), threaded in as
+/// `rng`; every other arm is a tile-state test.
 /// `ws` is `Main.worldSurface` (the real layer anchor — the port's
 /// `world.world_surface` is only written at the world tail, so the pass reads
 /// `gv.layers()`; see [`final_cleanup`]). The per-cell `TileFrame(i, j)`
 /// (`:22376`) and the palm re-frame (`:22240`) ride the post-pipeline framing
 /// seam (the port carries no gen-time `TileFrame`).
-fn final_cleanup_sweep(world: &mut World, ws: f64, rock_layer: f64, opts: &GenOptions) {
+fn final_cleanup_sweep(world: &mut World, ws: f64, rock_layer: f64, opts: &GenOptions, rng: &mut Rng) {
     let (width, height) = (world.width, world.height);
     let remix = opts.flags.contains(SeedFlags::REMIX);
     let dual_dungeons = opts.micro_flags.contains(MicroSeedFlags::DUAL_DUNGEONS);
@@ -1171,7 +1175,7 @@ fn final_cleanup_sweep(world: &mut World, ws: f64, rock_layer: f64, opts: &GenOp
             }
             // `:22301-22304` — a palm 323 in liquid dies.
             if kind_at(world, i, j) == 323 && liquid_at(world, i, j) > 0 {
-                kill_tile_legacy(world, i, j, true);
+                kill_tile(world, i, j, true, &mut rng.0);
             }
             // `:22305-22318` — the dungeon-wall liquid strip.
             if WALL_DUNGEON.contains(&wall) {
@@ -1184,7 +1188,7 @@ fn final_cleanup_sweep(world: &mut World, ws: f64, rock_layer: f64, opts: &GenOp
                     }
                 }
                 if world.tile(i, j).is_some_and(|t| t.active() && t.kind == 56) {
-                    kill_tile_legacy(world, i, j, true);
+                    kill_tile(world, i, j, true, &mut rng.0);
                     if let Some(t) = world.tile_mut(i, j) {
                         t.set_liquid_kind(LiquidKind::Water);
                         t.liquid = u8::MAX;
@@ -1326,9 +1330,11 @@ fn poo_scatter(world: &mut World, rng: &mut Rng, opts: &GenOptions) {
 
 /// `Final Cleanup` (`GenPassNameID.FinalCleanup`, `WorldGen.cs:22141-22490`)
 /// — W4-d106 R6. The wall-hole fill, the surface-desert gate, the whole-world
-/// sweep, the poo-668 scatter and the final `Liquid.LiquidCheck` merge sweep.
-/// The classic body draws only the poo scatter's `pass_rng("Final Cleanup")`
-/// stream. The layer anchors ride `gv.layers()` (the port's
+/// sweep and the poo-668 scatter; the final `Liquid.LiquidCheck` merge sweep
+/// composes at `step_seed_finish`'s tail. The classic body draws the
+/// surface-desert gate, the sweep's `KillTile` cascades and the poo scatter on
+/// one `pass_rng("Final Cleanup")` stream. The layer anchors ride
+/// `gv.layers()` (the port's
 /// `world.world_surface`/`rock_layer` are only written at the world tail,
 /// after this pass).
 ///
@@ -1371,7 +1377,7 @@ pub(crate) fn final_cleanup(world: &mut World, gv: &mut GenVars, streams: &mut S
         );
     }
     // `:22150-22378` — the whole-world sweep.
-    final_cleanup_sweep(world, ws, rock_layer, opts);
+    final_cleanup_sweep(world, ws, rock_layer, opts, &mut fc_rng);
     // `:22379-22422` — the poo-668 scatter, continuing the pass stream above.
     poo_scatter(world, &mut fc_rng, opts);
     // Matrix-88 §6.4 stream note (a): stash the scatter's Rng so the
@@ -1379,11 +1385,9 @@ pub(crate) fn final_cleanup(world: &mut World, gv: &mut GenVars, streams: &mut S
     // scatter's draw sequence (the C# genRand is ONE per-pass instance; a
     // fresh `pass_rng("Final Cleanup")` would replay the scatter's draws).
     // A1-1: the merge sweep at `:22473-22483` is part of the same FinalCleanup
-    // pass, so it continues the post-scatter stream (the C# cascade rolls draw
-    // from the one `genRand`, `WorldGen.cs:22473-22483`). Snapshot the
-    // continuation before the stash below moves `fc_rng` into `gv` for
-    // `step_seed_finish`.
-    let mut merge_rng = fc_rng.clone();
+    // pass and composes at `step_seed_finish`'s tail, AFTER the seed `Finish*`
+    // tails (`WorldGen.cs:22423-22483`, one `genRand`). Stash the post-scatter
+    // continuation so that tail continues this exact sequence.
     gv.final_cleanup_rng = Some(fc_rng);
     // `:22423-22447` — the seed `Finish*` dispatch (FinishNoTraps / anniversary /
     // drunk / NotTheBees+FinishNotTheBees / FinishGetGoodWorld / FinishRemixWorld)
@@ -1407,18 +1411,8 @@ pub(crate) fn final_cleanup(world: &mut World, gv: &mut GenVars, streams: &mut S
     // fix — ONE `pass_rng("Final Cleanup")` through scatter → cleanup — is
     // published in research-312 §2.2 and pinned by the retire witness).
     // `:22473-22483` — the final whole-world LiquidCheck merge sweep
-    // (y-outer / x-inner, createMergeTilesDuringGen: true).
-    let mut sys = LiquidSystem::new(world);
-    sys.set_generating(opts.flags.contains(SeedFlags::REMIX));
-    for num21 in 0..world.height {
-        for num22 in 0..world.width {
-            if let Some(t) = world.tile(num22, num21).copied() {
-                if t.liquid > 0 {
-                    sys.liquid_check(world, num22, num21, liquid_code(t.liquid_kind()), true, &mut merge_rng.0);
-                }
-            }
-        }
-    }
+    // (y-outer / x-inner, createMergeTilesDuringGen: true) composes at
+    // `step_seed_finish`'s tail (one FinalCleanup `genRand`, after the tails).
     // `:22484-22488` — ExtraSpawnPointManager / TownNPCPositionsCleanup /
     // AnglerQuestSwap are no-port-state no-ops; the `notTheBees = false` /
     // `getGoodWorldGen = false` static resets do not map onto immutable opts.
@@ -1635,7 +1629,7 @@ mod tests {
         // A sand tile at (512, 100) with air below (ws = 120, oceanLevel 240).
         let i = w.index(512, 100);
         w.tiles[i] = Tile { kind: 53, flags: FLAG_ACTIVE, ..Default::default() };
-        final_cleanup_sweep(&mut w, 120.0, 280.0, &opts());
+        final_cleanup_sweep(&mut w, 120.0, 280.0, &opts(), &mut Rng(42));
         // The sand dropped 10 cells (101..110); the base at 111 hardened to 397.
         assert_eq!(w.tile(512, 111).unwrap().kind, 397, "the base hardened to 397");
         assert!(w.tile(512, 111).unwrap().active());

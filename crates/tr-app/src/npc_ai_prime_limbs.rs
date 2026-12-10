@@ -160,7 +160,7 @@
 //!   `:28886`, `:28964`. The cannon arm calls NONE.
 
 use crate::npc::Npc;
-use crate::npc_target::{target_closest, TargetCandidate};
+use crate::npc_target::{target_closest, TargetCandidate, NO_TARGET};
 use tr_core::{UnifiedRandom, World};
 
 /// The head (`Main.npc[(int)this.ai[1]]`) reads the three arms make. The
@@ -344,7 +344,7 @@ pub fn style34_step(npc: &mut Npc, world: &World, ctx: &PrimeLimbContext, player
             // re-stamps the tracking values).
             target_closest(npc, world, players, true, 34, ctx.ticker);
             target_closest(npc, world, players, true, 34, ctx.ticker);
-            let p = &players[npc.target as usize];
+            let p = players.get(npc.target as usize).unwrap_or(&NO_TARGET);
             if p.dead {
                 // `:28334-28341` — a dead target: sink at 0.1 to 16.
                 npc.vy += 0.1;
@@ -470,7 +470,7 @@ pub fn style34_step(npc: &mut Npc, world: &World, ctx: &PrimeLimbContext, player
         if npc.y < ctx.head_y - 280.0 {
             target_closest(npc, world, players, true, 34, ctx.ticker);
             npc.ai[2] = 2.0;
-            let p = &players[npc.target as usize];
+            let p = players.get(npc.target as usize).unwrap_or(&NO_TARGET);
             let (cw, ch) = npc.size();
             let vector57 = (npc.x + cw * 0.5, npc.y + ch * 0.5);
             let num517 = p.x + (p.width / 2) as f32 - vector57.0;
@@ -483,7 +483,7 @@ pub fn style34_step(npc: &mut Npc, world: &World, ctx: &PrimeLimbContext, player
     } else if npc.ai[2] == 2.0 {
         // `:28466-28481` — the dash ends below the player's TOP edge or
         // on any upward velocity: four dashes (ai[3] counts), then 3.
-        let p = &players[npc.target as usize];
+        let p = players.get(npc.target as usize).unwrap_or(&NO_TARGET);
         if npc.y > p.y || npc.vy < 0.0 {
             if npc.ai[3] >= 4.0 {
                 npc.ai[2] = 3.0;
@@ -512,7 +512,7 @@ pub fn style34_step(npc: &mut Npc, world: &World, ctx: &PrimeLimbContext, player
         if npc.x + half_w < head_cx - 500.0 || npc.x + half_w > head_cx + 500.0 {
             target_closest(npc, world, players, true, 34, ctx.ticker);
             npc.ai[2] = 5.0;
-            let p = &players[npc.target as usize];
+            let p = players.get(npc.target as usize).unwrap_or(&NO_TARGET);
             let (cw, ch) = npc.size();
             let vector58 = (npc.x + cw * 0.5, npc.y + ch * 0.5);
             let num520 = p.x + (p.width / 2) as f32 - vector58.0;
@@ -522,16 +522,22 @@ pub fn style34_step(npc: &mut Npc, world: &World, ctx: &PrimeLimbContext, player
             npc.vy = num521 * num522;
             npc.net_update = true;
         }
-    } else if npc.ai[2] == 5.0 && npc.x + half_w < players[npc.target as usize].x + (players[npc.target as usize].width / 2) as f32 - 100.0 {
+    } else if npc.ai[2] == 5.0 {
         // `:28508-28520` — the side dash's end gate rides the ELSE-IF
         // CONDITION itself: only while the centre is left of
         // playerCentre − 100 (STRICT <). Four passes (ai[3]), then 0.
-        if npc.ai[3] >= 4.0 {
-            npc.ai[2] = 0.0;
-            npc.ai[3] = 0.0;
-        } else {
-            npc.ai[2] = 4.0;
-            npc.ai[3] += 1.0;
+        // A stale/sentinel `target` reads the C# inactive dummy slot
+        // (`Main.player` is a fixed 256 slots) instead of indexing a
+        // shorter slice.
+        let p = players.get(npc.target as usize).unwrap_or(&NO_TARGET);
+        if npc.x + half_w < p.x + (p.width / 2) as f32 - 100.0 {
+            if npc.ai[3] >= 4.0 {
+                npc.ai[2] = 0.0;
+                npc.ai[3] = 0.0;
+            } else {
+                npc.ai[2] = 4.0;
+                npc.ai[3] += 1.0;
+            }
         }
     }
     // No `position += velocity` here: the vice is noTileCollide, so
@@ -726,7 +732,7 @@ pub fn style35_step(
         let vector60 = (npc.x + cw * 0.5, npc.y + ch * 0.5);
         let mut num530 = head_cx - vector60.0;
         let _dead_num531 = ctx.head_y - vector60.1; // `:28693` — dead store, kept.
-        let p = &players[npc.target as usize];
+        let p = players.get(npc.target as usize).unwrap_or(&NO_TARGET);
         let mut num531 = p.y + (p.height / 2) as f32 - 80.0 - vector60.1;
         let num532 = 6.0 / cs_sqrt(num530, num531);
         num530 *= num532;
@@ -762,7 +768,7 @@ pub fn style35_step(
         // (the shot normaliser below).
         target_closest(npc, world, players, true, 35, ctx.ticker);
         let vector60 = (npc.x + cw * 0.5, npc.y + ch * 0.5);
-        let p = &players[npc.target as usize];
+        let p = players.get(npc.target as usize).unwrap_or(&NO_TARGET);
         let mut num530 = p.x + (p.width / 2) as f32 - vector60.0;
         let mut num531 = p.y + (p.height / 2) as f32 - vector60.1;
         let mut num532 = cs_sqrt(num530, num531);
@@ -930,7 +936,7 @@ pub fn style36_step(
         target_closest(npc, world, players, true, 36, ctx.ticker);
         let (cw, ch) = npc.size();
         let vector61 = (npc.x + cw * 0.5, npc.y + ch * 0.5);
-        let p = &players[npc.target as usize];
+        let p = players.get(npc.target as usize).unwrap_or(&NO_TARGET);
         let mut num537 = p.x + (p.width / 2) as f32 - vector61.0;
         let mut num538 = p.y + (p.height / 2) as f32 - vector61.1;
         let mut num539 = cs_sqrt(num537, num538);
@@ -980,7 +986,7 @@ pub fn style36_step(
         // regardless of the seat).
         let (cw, ch) = npc.size();
         let vector62 = (npc.x + cw * 0.5, npc.y + ch * 0.5);
-        let p = &players[npc.target as usize];
+        let p = players.get(npc.target as usize).unwrap_or(&NO_TARGET);
         let mut num544 = p.x + (p.width / 2) as f32 - 350.0 - vector62.0;
         let mut num545 = p.y + (p.height / 2) as f32 - 20.0 - vector62.1;
         let num546 = 7.0 / cs_sqrt(num544, num545);
@@ -1017,7 +1023,7 @@ pub fn style36_step(
         // volley normaliser below).
         target_closest(npc, world, players, true, 36, ctx.ticker);
         let vector62 = (npc.x + cw * 0.5, npc.y + ch * 0.5);
-        let p = &players[npc.target as usize];
+        let p = players.get(npc.target as usize).unwrap_or(&NO_TARGET);
         let mut num544 = p.x + (p.width / 2) as f32 - vector62.0;
         let mut num545 = p.y + (p.height / 2) as f32 - vector62.1;
         let mut num546 = cs_sqrt(num544, num545);

@@ -4140,8 +4140,10 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 (false, -2, false, -1, 255, 1.0),
             ),
             // `Projectile.cs:1896-1903` — the bomb: 22x22, aiStyle 16,
-            // penetrate -1, hostile.
-            BOMB_SKELETRON => (22.0, 22.0, 16, -1, 180, 0, true, false, false, RESET_STATE),
+            // penetrate -1, hostile; no `timeLeft` write, so the stock 3600
+            // (`Projectile.cs:787`) stands. The aiStyle-14/16 branch burns
+            // 60/tick while > 3000 (`:22494-22500`), i.e. ~3010 live.
+            BOMB_SKELETRON => (22.0, 22.0, 16, -1, 3600, 0, true, false, false, RESET_STATE),
             // `:950-961`: 4×4, `extraUpdates = 1`, `timeLeft = 600`.
             MUSKET_BALL => (4.0, 4.0, 1, 1, 600, 1, true, false, false, RESET_STATE),
             // S1-P-i14 — the bullet-launch projectiles the gun arms fire
