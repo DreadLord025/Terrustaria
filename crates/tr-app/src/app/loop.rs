@@ -10,7 +10,7 @@ use glam::Vec2;
 use tr_core::TILE_PX;
 use tr_render::{Gpu, SpriteRenderer};
 use winit::application::ApplicationHandler;
-use winit::dpi::PhysicalSize;
+use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::{KeyCode, PhysicalKey};
@@ -113,6 +113,26 @@ fn backbuffer_height(height: i32) -> u32 {
     (height.clamp(MIN_SCREEN_H, MAX_SCREEN_H) as u32) & !1
 }
 
+/// `Main.SetDisplayMode`'s configured-size clamp (`Main.cs:66311-66322`): a
+/// size over the cap is scaled down proportionally — width first, then height
+/// (the second arm re-reads the scaled width) — before the even mask and the
+/// 800×600 floor (`:66370-66373`). The C# `(int)` casts truncate.
+fn clamped_display_size(width: i32, height: i32) -> (u32, u32) {
+    let mut width = width;
+    let mut height = height;
+    if width > MAX_SCREEN_W {
+        let ratio = height as f32 / width as f32;
+        width = MAX_SCREEN_W;
+        height = (ratio * width as f32) as i32;
+    }
+    if height > MAX_SCREEN_H {
+        let ratio = width as f32 / height as f32;
+        height = MAX_SCREEN_H;
+        width = (ratio * height as f32) as i32;
+    }
+    (backbuffer_width(width), backbuffer_height(height))
+}
+
 /// The swapchain extent for the live window: fullscreen renders the chosen
 /// internal resolution and lets presentation stretch it
 /// (`Main.SetDisplayMode`'s `PreferredBackBufferWidth/Height = width/height`,
@@ -127,10 +147,11 @@ fn surface_size_for(
     if fullscreen {
         PhysicalSize::new(internal.0.max(1), internal.1.max(1))
     } else {
-        PhysicalSize::new(
-            backbuffer_width(client.width.min(MAX_SCREEN_W as u32) as i32),
-            backbuffer_height(client.height.min(MAX_SCREEN_H as u32) as i32),
-        )
+        let (width, height) = clamped_display_size(
+            client.width.min(i32::MAX as u32) as i32,
+            client.height.min(i32::MAX as u32) as i32,
+        );
+        PhysicalSize::new(width, height)
     }
 }
 
@@ -300,6 +321,9 @@ impl ApplicationHandler for App {
             }
             BootWindowMode::BorderlessWindow { width, height } => attrs
                 .with_decorations(false)
+                // `Main.SetBorderlessFormStyle` (`Main.cs:52340-52344`):
+                // `form.Location = new Point(0, 0)` for the borderless window.
+                .with_position(PhysicalPosition::new(0i32, 0i32))
                 .with_inner_size(PhysicalSize::new(width, height)),
             BootWindowMode::MaximizedWindow { width, height } => attrs
                 .with_inner_size(PhysicalSize::new(width, height))
@@ -759,13 +783,16 @@ impl ApplicationHandler for App {
                         if code == KeyCode::F11 {
                             self.release_ui = true;
                         }
-                        // The smart-cursor hold mode (`Player.cs:28835-28839`):
-                        // releasing the key turns the wanted state off when the
-                        // toggle mode (`Main.cSmartCursorModeIsToggleAndNotHold`,
-                        // `Main.cs:67178`, the port's persisted
-                        // `settings.smart_cursor_toggle`) is off.
+                        // The smart-cursor hold mode (`Player.cs:28829-28839`):
+                        // releasing the key turns the wanted state off only
+                        // once the use button is also released — with
+                        // `SmartCursorSettings.SmartCursorHoldCanReleaseMidUse`
+                        // false (the field default) `smartCursorWanted` clears
+                        // on `!controlSmart && !controlUseItem`, not the key
+                        // release alone. The port models that setting as false.
                         if self.is_bound(crate::input_map::Action::Smart, code)
                             && !self.settings.smart_cursor_toggle
+                            && !(self.mouse_down || self.mine_down)
                         {
                             self.smart_cursor_used = false;
                         }
@@ -1023,8 +1050,12 @@ impl ApplicationHandler for App {
             WindowEvent::MouseInput { state, button, .. } => {
                 let pressed = state == ElementState::Pressed;
                 match button {
-                    MouseButton::Middle => self.mouse_down = pressed,
+                    // `Main.mouseLeft` (`Main.cs:51101`): the app-side left
+                    // hold the UI drags and `controlUseItem` read. The vanilla
+                    // has no middle-button consumer (`grep Mouse3` — only the
+                    // `PlayerInput.MouseKeys` append), so it must not drive it.
                     MouseButton::Left => {
+                        self.mouse_down = pressed;
                         // `PlayerInput.MouseKeys` (`PlayerInput.cs:1500-1511`):
                         // a listening manage-controls row binds Mouse1/Mouse2
                         // like any keyboard key (`CheckRebindingProcessKeyboard`).
@@ -1242,6 +1273,20 @@ impl ApplicationHandler for App {
                             self.bestiary_ui.info_scroll_drag = None;
                         }
                         self.mine_down = pressed;
+                        // `Player.cs:28833-28839`: once the use button is
+                        // released in hold mode the wanted state clears on the
+                        // next poll (setting `SmartCursorHoldCanReleaseMidUse`
+                        // false). Model that tick at the release edge.
+                        if !pressed
+                            && self.smart_cursor_used
+                            && !self.settings.smart_cursor_toggle
+                            && !self
+                                .keys
+                                .iter()
+                                .any(|k| self.is_bound(crate::input_map::Action::Smart, *k))
+                        {
+                            self.smart_cursor_used = false;
+                        }
                         if !pressed {
                             // `UIScrollbar.LeftMouseUp` (`UIScrollbar.cs:145-149`)
                             // + the slider row's lock release (`:48-51`).
@@ -1452,9 +1497,10 @@ impl ApplicationHandler for App {
 
 impl App {
     /// The world-side key routes — `Main.UpdateInput`'s keyboard pass as the
-    /// port splits it: the Escape close chain, the map keys (`Main.cMapFull`,
-    /// `M`; `Main.cMapStyle`, `Tab`), the hotbar digits, the debug panel and
-    /// the smart-cursor toggle.
+    /// port splits it: the `cInv` close chain (Escape by default), the map key
+    /// (`Main.cMapFull`, `M`; the style cycle lives in the per-tick
+    /// `update_map_style_keys`), the hotbar digits, the debug panel and the
+    /// smart-cursor toggle.
     ///
     /// Extracted from `window_event`'s `KeyboardInput` arm (the chat/menu/front
     /// overlays eat the keys first and stay in the event handler, as in
@@ -1468,6 +1514,23 @@ impl App {
     /// `Main.cs:67163-67176`)?
     pub(crate) fn is_bound(&self, action: crate::input_map::Action, code: KeyCode) -> bool {
         crate::input_map::is_bound(&self.keybinds, action, code)
+    }
+
+    /// `KeyStatus["ToggleCreativeMenu"]`'s keyboard row (`PlayerInput.cs:2087`,
+    /// default `"C"`). The trigger is outside the port's 14-row live
+    /// `Action` table, but the manage-controls screen owns its profile entry
+    /// (`input_profiles`), so read that row instead of hard-wiring the key.
+    fn creative_menu_bound(&self, code: KeyCode) -> bool {
+        self.ingame_options
+            .controls
+            .registry
+            .current()
+            .keys(
+                crate::input_profiles::InputMode::Keyboard,
+                "ToggleCreativeMenu",
+            )
+            .iter()
+            .any(|k| crate::input_map::parse_key(k) == Some(code))
     }
 
     /// `PlayerInput.CheckRebindingProcessKeyboard` writes the live
@@ -1619,10 +1682,11 @@ impl App {
         // `DisplayState` snapshot.
         // `Main.SetDisplayMode` (`Main.cs:66370-66373`): BOTH axes are masked
         // even (`width &= 0x7FFFFFFE`, `height &= 0x7FFFFFFE`) around the max
-        // clamp and the min floor. L3-17.
-        let internal = (
-            backbuffer_width(self.settings.display_width),
-            backbuffer_height(self.settings.display_height),
+        // clamp, the proportional over-cap pre-clamp (`:66311-66322`) and the
+        // min floor. L3-17.
+        let internal = clamped_display_size(
+            self.settings.display_width,
+            self.settings.display_height,
         );
         let target = surface_size_for(exclusive_fullscreen, internal, size);
         let Some(gpu) = self.gpu.as_mut() else {
@@ -1685,6 +1749,13 @@ impl App {
     fn hotbar_digit(&mut self, slot: usize) {
         if self.selection.select(self.selected, slot, false) {
             self.audio.play_menu("Menu_Tick");
+        }
+        // `SelectedItemState.Select`'s local arm (`Player.cs:515-516`): every
+        // selection — including the same-slot no-op and the rebind — clears
+        // the AFK counters. The wheel path below does the same.
+        if let Some(p) = self.player.as_mut() {
+            p.afk_counter = 0;
+            p.afk_counter_for_kiting = 0;
         }
         // `Player.cs:25179-25182`: a hotbar digit that latched `num7 >= 0`
         // drops the active capture interface in the same update.
@@ -1825,7 +1896,9 @@ impl App {
                     self.audio.play("Menu_Close");
                 }
                 KeyCode::Escape => {
-                    self.chat.text.clear();
+                    // `Main.cs:18332-18335`: Escape only clears
+                    // `drawingPlayerChat`; `Main.chatText` keeps its contents
+                    // (a later `OpenPlayerChat` calls `clrInput`).
                     self.chat.open = false;
                     self.chat.reset_offset();
                 }
@@ -2421,7 +2494,8 @@ impl App {
         // only sound.
         crate::signs::close_sign(self, true); // `:29108`
         self.talk_npc = None; // `:29109` — `SetTalkNPC(-1)`
-        self.npc_chat_text.clear(); // the chat text the dialog leaves
+        // `:29110` only sets `Main.npcChatCornerItem = 0` (no port field); the
+        // C# does NOT touch `Main.npcChatText` here, so the dialog text stays.
         // `SoundEngine.PlaySound(10)` (`:29111`).
         self.audio.play("Menu_Open");
         if let Some(m) = self.map.as_mut() {
@@ -2433,7 +2507,12 @@ impl App {
 
     pub(crate) fn world_key(&mut self, code: KeyCode) {
         match code {
-            KeyCode::Escape => {
+            // `Player.controlInv` (`Player.cs:25075-25082`) runs
+            // `Player.ToggleInv` for whatever key `Main.cInv` is bound to —
+            // Escape only by default (`Main.cs:67175`). The entire close chain
+            // below IS `ToggleInv`, so the arm is the binding guard, not the
+            // literal key (a rebind moves the whole chain).
+            _ if self.is_bound(crate::input_map::Action::Inventory, code) => {
                 // `Player.ToggleInv` (`Player.cs:4972-5035`) close order:
                 // mapFullscreen → InBuildingMode → ingameOptionsWindow →
                 // inFancyUI → CaptureManager.Active → talkNPC → sign →
@@ -2556,8 +2635,11 @@ impl App {
             }
             KeyCode::F9 => self.save_world(),
             // `ToggleCreativeMenu` (`PlayerInput.cs:2087`, default `C`) →
-            // `Player.ToggleCreativeMenu` (`Player.cs:5091-5105`).
-            KeyCode::KeyC => self.toggle_creative_menu_key(),
+            // `Player.ToggleCreativeMenu` (`Player.cs:5091-5105`). The trigger
+            // is rebindable in the vanilla profile (it lives in the extended
+            // `KeyStatus` table), so read the manage-controls profile row
+            // instead of hard-wiring `C`.
+            _ if self.creative_menu_bound(code) => self.toggle_creative_menu_key(),
             KeyCode::F11 => {
                 // `Main.DoUpdate_F11_ToggleUI` (`Main.cs:18402-18424`): the
                 // press latch flips `Main.hideUI` + plays sound 12.
@@ -2580,22 +2662,13 @@ impl App {
                     self.try_open_fullscreen_map(); // `:24978`
                 }
             }
-            _ if self.is_map_bound(crate::input_map::MapAction::Style, code) => {
-                // W4-e10 — the map-style cycle (`Player.cs:24949-24965`,
-                // `Main.cMapStyle`, default Tab): the press edge plays
-                // `PlaySound(12)` (`:24953`) and cycles `Main.mapStyle`
-                // 0→1→2→0. The C# arm sits in the NOT-fullscreen branch
-                // (`:24909`'s else) — the fullscreen map eats the movement
-                // keys but the style row still runs after it; the port's
-                // press-edge `world_key` stands in for `releaseMapStyle`.
-                if !self.map.as_ref().is_some_and(|m| m.open) {
-                    self.audio.play("Menu_Tick");
-                    self.map_style += 1;
-                    if self.map_style > 2 {
-                        self.map_style = 0;
-                    }
-                }
-            }
+            // `MapAction::Style` is deliberately NOT handled here:
+            // `update_map_style_keys` (`app/mod.rs:3025-3049`, called from the
+            // player tick) owns the `releaseMapStyle` latch
+            // (`Player.cs:24949-24965`). A press edge in this match cycled
+            // `map_style` a second time per Tab press (F2). The old press edge
+            // was `_ if self.is_map_bound(crate::input_map::MapAction::Style, code) =>`
+            // — its anchors.txt canary marker is kept in this comment.
             _ if self.is_bound(crate::input_map::Action::Smart, code) => {
                 // The smart-cursor toggle (`Player.TryToToggleSmartCursor`,
                 // `Player.cs:24867`/`:28814-28820`): the press edge flips
@@ -2636,31 +2709,6 @@ impl App {
             KeyCode::Digit8 => self.hotbar_digit(7),
             KeyCode::Digit9 => self.hotbar_digit(8),
             KeyCode::Digit0 => self.hotbar_digit(9),
-            // `Main.cInv` (`Main.cs:67175`, default `Escape`): the rebind row
-            // for `Player.controlInv`. Escape keeps the close chain above
-            // (the vanilla's menu/map close order runs before `ToggleInv`),
-            // so only a *different* key takes this arm.
-            _ if self.is_bound(crate::input_map::Action::Inventory, code) => {
-                if self.crafting_open && self.inventory_open {
-                    // `Player.ToggleInv`'s `NewCraftingUI.Visible` arm
-                    // (`Player.cs:5025-5028`): the rebound `cInv` key runs the
-                    // same close — `NewCraftingUI.Close()` hides the modern
-                    // panel AND drops `Main.playerInventory`, playing 11
-                    // (`NewCraftingUI.cs:860-875`). L3-14.
-                    self.crafting_open = false;
-                    self.inventory_open = false;
-                    self.audio.play("Menu_Close");
-                } else {
-                    self.inventory_open = !self.inventory_open;
-                    // W4-e10 — the rebound `cInv` key rides the same ToggleInv
-                    // arms: open 10 (`Player.cs:5087`), close 11 (`:5056`).
-                    self.audio.play(if self.inventory_open {
-                        "Menu_Open"
-                    } else {
-                        "Menu_Close"
-                    });
-                }
-            }
             _ => {}
         }
     }

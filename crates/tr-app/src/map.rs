@@ -26,10 +26,12 @@ pub fn map_scale_clamp(screen_w: f32, world_w: i32, proposed: f32) -> f32 {
     if s > 31.2 { 31.18 } else { s }
 }
 
-/// `Player.cs:25190-25197`: `scale * (1 + (delta_y / 120) * 0.3)`, `delta_y` in
-/// wheel units (a notch is 120).
+/// `Player.cs:25190-25197`: `scale * (1 + (delta_y / 120) * 0.3)`. The C#
+/// divides the **int** `ScrollWheelDelta` by `120` (integer division), so a
+/// sub-notch delta changes nothing; `delta_y` is the port's raw wheel delta.
 pub fn map_wheel_scale(scale: f32, delta_y: f32) -> f32 {
-    scale * (1.0 + (delta_y / 120.0) * 0.3)
+    let notches = (delta_y as i32) / 120;
+    scale * (1.0 + notches as f32 * 0.3)
 }
 
 /// `Player.cs:24898-24908`: `MapZoomIn` → `* 1.05`, `MapZoomOut` → `* 0.95`.
