@@ -511,6 +511,10 @@ impl App {
                 // of the five shimmer unlocks from the identity's bitsByte17.
                 server.set_slot_shimmer_unlocks(id, pi.flags3);
                 log::info!("slot {id} announced as {}", pi.name);
+                // `MessageBuffer.cs:391-396`: once the checks pass the host
+                // relays the accepted `4` identity to every OTHER client
+                // (`TrySendData(4, -1, this.whoAmI, ...)`).
+                server.broadcast_except(&S2c::PlayerInfo(pi), id);
             }
             // `case 5` тАФ one inventory slot (`MessageBuffer.cs:399-462`).
             // The server attributes the slot to the sending client
@@ -546,9 +550,10 @@ impl App {
                     let (mut sx, mut sy) = (s.x, s.y);
                     let (w, h) = (self.world.width, self.world.height);
                     // The C# range check falls back to the default spawn
-                    // (`MessageBuffer.cs:676-682`).
-                    if !(10..w.saturating_sub(10)).contains(&sx)
-                        || !(10..h.saturating_sub(10)).contains(&sy)
+                    // (`MessageBuffer.cs:676-682`); the bound is CLOSED at
+                    // `maxTiles - 10` (`:679-686`), so `x == w-10` is valid.
+                    let (hi_x, hi_y) = (w.saturating_sub(10), h.saturating_sub(10));
+                    if !(10..=hi_x).contains(&sx) || !(10..=hi_y).contains(&sy)
                     {
                         sx = self.world.spawn_x;
                         sy = self.world.spawn_y;
@@ -582,7 +587,11 @@ impl App {
                 entry.deaths_pve = s.deaths_pve;
                 entry.deaths_pvp = s.deaths_pvp;
                 entry.team = s.team as i32;
-                entry.dead = s.respawn_timer > 0;
+                // `MessageBuffer.cs:915-920`: `respawnTimer > 0` latches
+                // `dead`, then `Spawn(context)` clears it (`Player.cs:37594-
+                // 37616`) unless the context is `SpawningIntoWorld` (1) and
+                // the player is still dead -- only that arm sets `flag`.
+                entry.dead = s.respawn_timer > 0 && s.spawn_context == 1;
                 if entry.name.is_empty() {
                     entry.name = server.slot_name(id);
                 }
@@ -1437,6 +1446,9 @@ impl App {
                         // event or a live boss (the spawner's boss-kind list).
                         let any_danger = self.world.invasion_type != 0
                             || self.world.dd2_event_ongoing
+                            // `NPC.AnyDanger` ORs `NPC.MoonLordCountdown > 0`
+                            // (`NPC.cs:80246-80249`).
+                            || self.world.moon_lord_countdown > 0
                             || self.world.pumpkin_moon
                             || self.world.snow_moon
                             || self.npcs.iter().any(|n| {
@@ -1629,9 +1641,12 @@ impl App {
                     let slot = h.player_id as u32;
                     if slot == 0 {
                         if let Some(p) = self.player.as_mut() {
-                            p.hp = (p.hp + h.heal as i32).min(p.max_hp); // `:3043-3047`
+                            // `MessageBuffer.cs:3043-3047`: clamp to the
+                            // EFFECTIVE `statLifeMax2` (buff/equip headroom).
+                            p.hp = (p.hp + h.heal as i32).min(p.stat_life_max2);
                         }
                     } else if let Some(p) = self.remote_players.get_mut(&slot) {
+                        // The peer snapshot carries only the base max (`16`).
                         p.hp = (p.hp + h.heal as i32).min(p.max_hp);
                     }
                     // `HealEffect(num71, broadcast: false)` (`:3048`).
@@ -2927,7 +2942,10 @@ impl App {
         let mut crystal = crate::npc::Npc::new(
             crate::npc::NpcKind::DD2EterniaCrystal,
             sx as f32 - 20.0,
-            sy as f32 - 20.0,
+            // `Entity.Bottom` (`Entity.cs:122-131`): `bottom = (X, Y)` ->
+            // `position.Y = Y - height`; the crystal is 40x40, so the old
+            // `-20` sat it 20 px low (`DD2Event.cs:591-597`, `NPC.cs:80770`).
+            sy as f32 - 40.0,
             1,
             0.0,
         );
@@ -2985,7 +3003,11 @@ impl App {
         }
         // `:46516-46519` тАФ turning an ON lock off drops the gem.
         if let Some(gem) = gem {
-            if was_on && !on {
+            // `WorldGen.cs:46516-46519`: `if ((num != -1) & flag)` -- the
+            // drop keys only on the OLD "on" frame state (`flag`), so a
+            // re-`on` of an already-on lock duplicates the gem and an off
+            // keeps one. `!on` is NOT part of the C# gate.
+            if was_on {
                 crate::world_sim::items::spawn_item_drop(
                     &mut self.items,
                     self.rngs.global(),
@@ -4841,6 +4863,21 @@ impl App {
                         &S2c::PlayerInfo(net::PlayerInfo::with_name(p.id as u8, &p.name)),
                     );
                 }
+                // `NetMessage.cs:2909-2928` (`SyncOnePlayer`): replay the
+                // existing peer's whole `5 PlayerInventory` block -- the 59
+                // grid slots plus armour/dye/misc as stored from its own `5`
+                // messages -- to the joiner, so the latter does not render the
+                // peer unarmoured until the next item change.
+                for (&slot, &item) in &p.inventory {
+                    server.send(
+                        id,
+                        &S2c::Inventory {
+                            player_id: p.id as u8,
+                            slot,
+                            item,
+                        },
+                    );
+                }
             }
         }
         // The host is a player too (its slot is 0): the display names ride
@@ -6138,15 +6175,18 @@ impl App {
                 };
                 let idx = pc.chest as i32;
                 let cue = if p.chest == -1 {
-                    if idx != -1 {
-                        self.inventory_open = true;
-                    }
+                    // `MessageBuffer.cs:1941-1948`: the first branch opens
+                    // `Main.playerInventory` unconditionally (a `-1` target
+                    // included); only the glow is gated on `num21 != -1`.
+                    self.inventory_open = true;
                     10
                 } else if p.chest != idx && idx != -1 {
                     self.inventory_open = true;
                     self.crafting_open = false;
                     12
                 } else if p.chest != -1 && idx == -1 {
+                    // `:1957-1960`: the closing branch drops `PipsUseGrid`.
+                    self.crafting_open = false;
                     11
                 } else {
                     0
@@ -6321,15 +6361,26 @@ impl App {
             S2c::TeleportEntity(t) => {
                 match t.kind {
                     0 | 2 => {
-                        if t.entity as u32 == self.local_id {
-                            return; // our own teleport тАФ the local sim owns it
+                        // `MessageBuffer.cs:2979-2982`: bit 2 substitutes the
+                        // subject's LIVE position for the wire vector.
+                        let (mut tx, mut ty) = (t.x, t.y);
+                        if t.get_pos_from_player {
+                            let live = if t.entity as u32 == self.local_id {
+                                self.player.as_ref().map(|p| (p.x, p.y))
+                            } else {
+                                self.remote_players
+                                    .get(&(t.entity as u32))
+                                    .map(|p| (p.x, p.y))
+                            };
+                            if let Some((lx, ly)) = live {
+                                tx = lx;
+                                ty = ly;
+                            }
                         }
-                        if let Some(p) = self.remote_players.get_mut(&(t.entity as u32)) {
-                            p.x = t.x;
-                            p.y = t.y;
-                            p.off_x = 0.0; // `Player.netOffset = Vector2.Zero`
-                            p.off_y = 0.0;
-                        }
+                        // `:2986`/`:3002`: `Teleport` runs for ANY id,
+                        // including `Main.myPlayer`; kind 2 is broadcast to
+                        // all (`:3008`) so the subject receives its own echo.
+                        self.apply_player_teleport(t.entity as u32, tx, ty, t.style);
                     }
                     1 => {
                         if let Some(npc) = self.net_npcs.get_mut(&(t.entity as u32)) {
@@ -6832,15 +6883,18 @@ impl App {
                 let Some(npc) = self.net_npcs.get_mut(&(e.npc as u32)) else {
                     return;
                 };
+                // `MessageBuffer.cs:3452-3453`: `moneyPing` runs BEFORE
+                // `extraValue` is assigned, so the dust tier keys on the OLD
+                // total (the first ping usually shows the lowest tier).
+                let credit = npc.extra_value;
                 npc.extra_value = e.value.max(0) as u64;
                 self.net_npcs_dirty = true;
-                let credit = npc.extra_value;
                 // `moneyPing`'s sound half (`NPC.cs:90054`): the positioned
                 // case-38 coin cue (`Audio::play_coin_ping`, S1-E-21f).
                 let rng = self.rngs.global();
                 self.audio.play_coin_ping(e.x, e.y, rng);
                 // The dust half (`NPC.cs:90055-90072`): the type ladder on
-                // the NEW total, then 20 spawns at `pos - (1, 2)` with the
+                // the OLD total, then 20 spawns at `pos - (1, 2)` with the
                 // 10x14 box, alpha 254, scale 0.25 and the ├Ч0.2 velocity.
                 let dust_type = if credit >= 1_000_000 {
                     247
@@ -6956,7 +7010,10 @@ impl App {
                 entry.deaths_pve = s.deaths_pve;
                 entry.deaths_pvp = s.deaths_pvp;
                 entry.team = s.team as i32;
-                entry.dead = s.respawn_timer > 0; // `:915-918`
+                // `:915-918` latch, then `Spawn(context)`'s `dead=false`
+                // reset (`Player.cs:37594-37616`); only `SpawningIntoWorld`
+                // (1) with a live timer keeps the latch.
+                entry.dead = s.respawn_timer > 0 && s.spawn_context == 1;
                 // `Spawn_SetPosition` (`Player.cs:37987-37991`) + the
                 // `netOffset`/velocity resets (`:37638-37641`).
                 entry.x = s.x as f32 * TILE_PX + 8.0 - player::WIDTH * 0.5;
@@ -7340,15 +7397,23 @@ impl App {
                     let held = p.inventory.get(&(p.selected as i16)).map(|it| it.kind);
                     if let Some(kind) = held {
                         if kind > 0 {
-                            if let Some((style, pitch)) = crate::item::initial_use_sound(kind as u16) {
-                                let (x, y) = (p.x, p.y);
-                                self.audio.play_use_sound(
-                                    style,
-                                    x,
-                                    y,
-                                    pitch,
-                                    self.rngs.global(),
-                                );
+                            // `MessageBuffer.cs:4399-4404`: the arm plays the
+                            // raw `item.UseSound` (no `SkipsInitialUseSound`
+                            // filter) at `player.Center`.
+                            if let Some(d) = crate::registry::get(kind as u16) {
+                                if let Some(style) = d.use_sound {
+                                    let (x, y) = (
+                                        p.x + player::WIDTH * 0.5,
+                                        p.y + player::HEIGHT * 0.5,
+                                    );
+                                    self.audio.play_use_sound(
+                                        style,
+                                        x,
+                                        y,
+                                        d.use_sound_pitch,
+                                        self.rngs.global(),
+                                    );
+                                }
                             }
                         }
                     }
@@ -7473,7 +7538,23 @@ impl App {
         world.pumpkin_moon = f[1].get(6);
         world.snow_moon = f[1].get(7);
         world.fast_forward_to_dawn = f[2].get(1);
-        world.slime_rain = f[2].get(2);
+        // `MessageBuffer.cs:557,641-648`: the `netMode == 1` arms of
+        // `Main.StartSlimeRain(announce: false)` / `StopSlimeRain()` set
+        // `slimeRainTime = 54000`/`0` and flip the flag; the start arm also
+        // refuses on `remixWorld || !isThereAWorldSurface || slimeRain`.
+        // No RNG is drawn on this branch (the `Next(32400,54000)` roll is the
+        // single-player arm). The SlimeSky rides the `World.slime_rain` edge,
+        // so the clock write is all the activation needs.
+        let want_slime = f[2].get(2);
+        if want_slime && !world.slime_rain {
+            if !f[7].get(4) && world.world_surface > 50.0 {
+                world.slime_rain_time = 54000.0;
+                world.slime_rain = true;
+            }
+        } else if !want_slime && world.slime_rain {
+            world.slime_rain_time = 0.0;
+            world.slime_rain = false;
+        }
         world.downed_slime_king = f[2].get(3);
         world.downed_queen_bee = f[2].get(4);
         world.downed_fishron = f[2].get(5);
@@ -7643,6 +7724,11 @@ impl App {
         // The 11 flag groups (`NetMessage.cs:285-389` write order) тАФ the
         // shared reader half lands all of them, including the seeds (R-L7-1).
         Self::apply_world_flags(w, &info.world_flags);
+        // `MessageBuffer.cs:550`: `Main.cloudBGActive = bitsByte8[4] ? 1 : 0`
+        // (the `f[1]` group). The install path reuses this whole re-push, so
+        // one write covers both entry points.
+        self.cloud_field.cloud_bg_active =
+            if info.world_flags[1].get(4) { 1.0 } else { 0.0 };
         // R-L7-2 тАФ `WorldGen.TreeTops.SyncReceive`: the 13 area styles land
         // in the world store (the C# also calls `DoTreeFX`, an empty stub).
         w.tree_tops = info.tree_tops;
@@ -7652,8 +7738,9 @@ impl App {
         // writer sends `PartyIsUp`/`LanternsUp` (genuine || manual) but
         // the reader lands them on the MANUAL flags тАФ the asymmetry is
         // the source's, kept verbatim. The `flag8` StartSlimeRain/
-        // StopSlimeRain pair (`:641-648`) stays flag-only here (the
-        // machines draw RNG; the re-push must not consume a stream).
+        // StopSlimeRain pair (`:641-648`) writes the client clock
+        // (`54000`/`0`) in `apply_world_flags`; no RNG is drawn on the
+        // `netMode == 1` arm.
         self.sandstorm.happening = info.world_flags[4].get(3);
         self.world_events.manual_party = info.world_flags[3].get(7);
         self.world_events.manual_lanterns = info.world_flags[5].get(1);
@@ -9209,6 +9296,9 @@ impl App {
             for i in 0..self.equip.ammo.len() {
                 diff(54 + i as i16, &self.equip.ammo[i], false);
             }
+            // Slot 58 is the cursor stack (`InventoryMouseItem`); the C#'s
+            // `for (i < 59)` diff includes it (`Main.cs:17549-17556`).
+            diff(58, &self.mouse_item, false);
             for i in 0..p.equipped.len() {
                 let it = crate::item::ItemSlot {
                     kind: p.equipped[i],
@@ -9478,6 +9568,11 @@ impl App {
         if (54..58).contains(&slot) {
             return Some(self.net_item(&self.equip.ammo[(slot - 54) as usize], false));
         }
+        if slot == 58 {
+            // `PlayerItemSlotID.InventoryMouseItem` (`Player.cs:1576`, 59
+            // entries; index 58 = `Main.mouseItem`).
+            return Some(self.net_item(&self.mouse_item, false));
+        }
         if slot == ps::TRASH {
             return Some(self.net_item(&self.equip.trash, false));
         }
@@ -9597,6 +9692,41 @@ impl App {
         }
         let mut dirty = false;
         for npc in self.net_npcs.values_mut() {
+            // `NPC.cs:90281-90284`: the eligibility gate zeroes the offset
+            // outright -- server mode, `offSetDelayTime > 0`,
+            // `multiplayerNPCSmoothingRange <= 0`, the type/AI "no smoothing"
+            // sets, or a sitting town NPC (`townNPC && ai[0] == 25`). The port
+            // has no per-snapshot `offSetDelayTime`/smoothing-range state (its
+            // net NPCs are snapshots, not `UpdateNPC` walkers; the range is the
+            // fixed 300 > 0), so the static arms are applied here.
+            let no_smoothing_by_type = matches!(
+                npc.kind.net_id(),
+                50 | 657
+                    | 120
+                    | 245
+                    | 247
+                    | 248
+                    | 246
+                    | 370
+                    | 222
+                    | 398
+                    | 397
+                    | 396
+                    | 400
+                    | 401
+                    | 668
+                    | 70
+                    | 690
+            );
+            let no_smoothing_by_ai = matches!(npc.kind.ai_style(), 6 | 8 | 37);
+            let sitting_town = npc.kind.is_town_npc_flag() && npc.ai[0] == 25.0;
+            if no_smoothing_by_type || no_smoothing_by_ai || sitting_town {
+                if npc.net_offset != Vec2::ZERO {
+                    npc.net_offset = Vec2::ZERO;
+                    dirty = true;
+                }
+                continue;
+            }
             // `NPC.UpdateNetOffset` (`NPC.cs:90289-90311`): the offset is
             // clamped to the range (`:90294-90298`), the step is
             // `2 + 2*(len/range)` (`:90300`), it moves toward zero along its
