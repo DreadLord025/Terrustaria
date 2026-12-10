@@ -2520,12 +2520,16 @@ pub(crate) fn style74_death_feed(app: &mut App, npc: &Npc) {
 
 /// W5 arch-dead — the canonical `NPC.HitEffect` gore dispatcher. Waves A/B
 /// (`npc_hit_effect_a::hit_effect`, which chains wave B) and C/D are called
-/// here with the death batch's `UpdateNPCs` stream. The dust-bearing death
-/// halves owned by `npc_death_dust` are SKIPPED (the g60 keep-one contract:
-/// that lane already consumed the same C# statement draws); the kinds it does
-/// not cover keep the full HitEffect body.
+/// here with the death batch's `UpdateNPCs` stream. Kinds the g60 dust lane
+/// owns are skipped (that lane already paid the same C# dust statement's
+/// draws); the kinds it does not cover keep the full HitEffect body.
+///
+/// The gate is keyed on the vanilla `NPC.type` (`cs_id`), the same id space
+/// as [`crate::npc_death_dust::lane_covers`] — the previous `to_u16()`
+/// (port-protocol id) never matched the vanilla-keyed table, so the skip
+/// never fired (c0842/c0843).
 fn death_hit_effect_dispatch(app: &mut App, npc: &mut Npc) {
-    if crate::npc_death_dust::lane_covers(npc.kind.to_u16()) {
+    if crate::npc_death_dust::lane_covers(npc.kind.cs_id()) {
         return;
     }
     let ctx = app.spawn_ctx();
@@ -10800,10 +10804,21 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                 &app.world,
             );
         }
+        // W4-g60 — the kinds 231-697 dust feed (`death_dust_feed`), disjoint
+        // by type from the g59 match above (it gates on `lane_covers`). It
+        // snapshots the corpse and pays the g60 death-half dust bursts on the
+        // same `UpdateNPCs` stream; before this call the g60 dispatcher had no
+        // production caller, so every 231-697 arm (incl. the dust-only
+        // 288/326/352/384/402/410/533) was unreachable. The dust-bearing
+        // statements for these kinds are owned here; the gore lanes must not
+        // re-draw them (`dust_lane_owns` gates their dust off, c0842 B1).
+        {
+            crate::npc_death_dust::death_dust_feed(app, npc);
+        }
         // W5 arch-dead — the canonical `NPC.HitEffect` gore table
-        // (`npc_hit_effect_a..e`). The g60 dust lane above owns the
-        // dust-bearing halves; `death_hit_effect_dispatch` skips exactly
-        // those kinds so one C# statement keeps one draw.
+        // (`npc_hit_effect_a..e`). The dust lanes above own the dust-bearing
+        // halves; `death_hit_effect_dispatch` skips exactly those kinds so one
+        // C# statement keeps one draw.
         death_hit_effect_dispatch(app, npc);
         // `NPC.checkDead` plays `this.DeathSound` at `base.position`
         // (`NPC.cs:78186-78194`) — the kind's own death cue through the
