@@ -1118,7 +1118,13 @@ mod tests {
     // they touch. Re-measured on this tree (a == b in the same run, and the
     // dedicated `test_two_identical_seeds_generate_identical_worlds` witness is
     // green): 4252023261 -> 1712898788.
-    const SEED42_512: u32 = 3824083480;
+    // wave7 re-pin (2026-12-10): the grass/wall conversion rewrite (c0528/
+    // c0535/c0536: `CopyPaintAndCoating`, the type-0/11/204 wall arms and the
+    // dirt->moss spread), the tenth-anniversary paint tail, the skyblock
+    // micro gates and the `QuickWater` toggle all move generated tiles.
+    // Measured on the merged wave7 tree (a == b in the same run;
+    // `test_two_identical_seeds_generate_identical_worlds` green).
+    const SEED42_512: u32 = 3636727625;
     // Re-pinned by WORLDGEN-CAVES (task/worldgen-caves): the `Surface Caves`
     // pass (`WorldGen.cs:12162-12270`, groups 1-4) now digs its
     // surface-opening tunnels before `Shinies`, so the default world's
@@ -1807,7 +1813,9 @@ mod tests {
     // the `SEED42_512` note — the A6-8/A6-7 order moves every full-size
     // world, the dungeon furniture/painting writes and the c-liquids settle
     // move this one too. Re-measured (a == b): 1697155197 -> 2542833179.
-    const DEFAULT_WORLD: u32 = 1777345444;
+    // wave7 re-pin (2026-12-10): same grass/anniversary/skyblock causes as
+    // `SEED42_512` above; re-measured on the merged tree.
+    const DEFAULT_WORLD: u32 = 2413487549;
     // W4-d107 (2026-11-20, code-only): the special-seed branches land in
     // `caves.rs` (the drunk ore tier re-rolls + evil split + sky-band gate +
     // remix band table, `WorldGen.cs:13189-13602`; the SurfaceCaves noSurface
