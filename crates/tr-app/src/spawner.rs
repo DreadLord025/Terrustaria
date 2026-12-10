@@ -237,6 +237,10 @@ pub struct SpawnFlags {
     pub zone_crimson: bool,
     pub zone_meteor: bool,
     pub zone_temple: bool,
+    /// `Spawner.ZoneHallow` (`NPC.cs:655`): the deep-hallow rate/cap
+    /// modifier (`get_spawn_rate`) reads it. The name is historical (the
+    /// pre-fix feed was the `:3799` deep non-hallow band) — the field now
+    /// carries the true hallow flag (the seam fix in `world_sim/npcs.rs`).
     pub zone_hallow_deep: bool,
     pub zone_water_candle: bool,
     pub zone_peace_candle: bool,
@@ -521,23 +525,22 @@ pub fn bird_spawn_jungle_pick(g: &BirdSpawnGates, rng: &mut UnifiedRandom) -> Op
 /// gold RollLuck(400) — the pick draws even when the gold promotion
 /// wins (`num39 = Main.rand.Next(4)` precedes the roll, `:2534`).
 pub fn bird_spawn_anytime_pick(g: &BirdSpawnGates, rng: &mut UnifiedRandom) -> Option<i32> {
-    // `:2532` — `(Main.rand.Next(2) == 0) & flag10`: the Next(2) draws
-    // unconditionally (no && short-circuit ahead of it), flag10 gates
-    // the SPAWN, not the draw — the vanilla stream shape.
+    // `:2532` — `(Main.rand.Next(2) == 0) & flag10`: the `Next(2)` draws
+    // unconditionally (no `&&` short-circuit ahead of it). The C# `&`
+    // evaluates both OPERANDS, but the BODY (the `Next(4)` pick + gold
+    // roll) only runs on a hit AND `flag10`; a non-surface hit skips the
+    // whole body (the pre-fix helper drew the two body rolls anyway).
     if rng.next_max(2) != 0 {
         return None;
     }
-    // `:2534` — the pick draws FIRST, even on a non-surface roll: the
-    // C# `& flag10` evaluates BOTH sides, so the body's Next(4) + gold
-    // roll run whenever the Next(2) hit, and only the SpawnNPC is
-    // surface-gated. The port keeps the draws and refuses the spawn.
+    if !g.surface {
+        return None;
+    }
+    // `:2534` — the pick draws FIRST.
     let num39 = rng.next_max(4);
     // `:2535-2539` — the gold promotion (goldCritterChance = 400,
     // `NPC.cs:95159`).
     let gold = roll_luck(g.luck, 400, rng) == 0;
-    if !g.surface {
-        return None;
-    }
     if gold {
         return Some(442);
     }
@@ -802,8 +805,10 @@ pub fn spawn_area_rects(world: &World, player_pos: (f32, f32)) -> (SpawnArea, Sp
     let safe_range_y = (S_HEIGHT / 16 * 52) / 100;
     let px = (player_pos.0 / TILE_PX).floor() as i32;
     let py = (player_pos.1 / TILE_PX).floor() as i32;
-    let clamp_x = |x: i32| x.clamp(0, world.width - 1);
-    let clamp_y = |y: i32| y.clamp(0, world.height - 1);
+    // `WorldUtils.ClampToWorld` (`WorldUtils.cs:9-13`): clamp to
+    // `[0, Main.maxTilesX]` / `[0, Main.maxTilesY]`, not `width - 1`.
+    let clamp_x = |x: i32| x.clamp(0, world.width);
+    let clamp_y = |y: i32| y.clamp(0, world.height);
     let spawn = SpawnArea {
         left: clamp_x(px - num),
         right: clamp_x(px + num),
@@ -875,8 +880,10 @@ pub(crate) fn spawn_king_slime_on_player(
     let safe_range_y = (S_HEIGHT / 16 * 52) / 100;
     let px = (player_pos.0 / TILE_PX).floor() as i32;
     let py = (player_pos.1 / TILE_PX).floor() as i32;
-    let clamp_x = |x: i32| x.clamp(0, world.width - 1);
-    let clamp_y = |y: i32| y.clamp(0, world.height - 1);
+    // `WorldUtils.ClampToWorld` (`WorldUtils.cs:9-13`): clamp to
+    // `[0, Main.maxTilesX]` / `[0, Main.maxTilesY]`, not `width - 1`.
+    let clamp_x = |x: i32| x.clamp(0, world.width);
+    let clamp_y = |y: i32| y.clamp(0, world.height);
     let spawn_area = SpawnArea {
         left: clamp_x(px - num),
         right: clamp_x(px + num),
@@ -1220,7 +1227,7 @@ pub fn get_spawn_rate(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> SpawnRate 
         rate.spawn_rate = (rate.spawn_rate as f64 * 1.3) as i32;
         rate.max_spawns = (rate.max_spawns as f32 * 0.7) as i32;
     }
-    if f.zone_water_candle && tile_y < ctx.world.world_surface * 0.349_999_994 {
+    if f.zone_water_candle && tile_y < ctx.world.world_surface * 0.3499999940395355 {
         rate.spawn_rate = (rate.spawn_rate as f64 * 0.5) as i32;
     }
     // `NPC.cs:744-748` — `player.isNearFairy()`: rate ×1.2, cap ×0.8 (I8-16).
@@ -1442,15 +1449,18 @@ pub fn not_on_player_screen(player_center: (f32, f32), x: i32, y: i32) -> bool {
     // are derived from `sWidth/sHeight / 16` (`NPC.cs:935-936` yields
     // 62/39): `:5444` spends them raw. Multiplying by 16 here inflated the
     // "on screen" rect from 2044x1278 px to 3904x2448 px.
-    let rect_x = cx - num as f32 - safe_range_x as f32;
-    let rect_y = cy - num2 as f32 - safe_range_y as f32;
-    let tile_px = x as f32 * TILE_PX;
-    let tile_py = y as f32 * TILE_PX;
+    // `:5444` truncates the rect ORIGIN to `int` (`(int)(player.Center.X …)`)
+    // before `Rectangle.Intersects`; the pre-fix f32 origin kept the
+    // fractional player centre (up to a 1-px edge shift).
+    let rect_x = (cx - num as f32 - safe_range_x as f32) as i32;
+    let rect_y = (cy - num2 as f32 - safe_range_y as f32) as i32;
+    let tile_px = x * 16;
+    let tile_py = y * 16;
     // Rectangle.Intersects between the 16×16 tile and the inflated screen rect.
-    !(tile_px + TILE_PX > rect_x
-        && tile_px < rect_x + (S_WIDTH + safe_range_x * 2) as f32
-        && tile_py + TILE_PX > rect_y
-        && tile_py < rect_y + (S_HEIGHT + safe_range_y * 2) as f32)
+    !(tile_px + 16 > rect_x
+        && tile_px < rect_x + S_WIDTH + safe_range_x * 2
+        && tile_py + 16 > rect_y
+        && tile_py < rect_y + S_HEIGHT + safe_range_y * 2)
 }
 
 /// `Spawner.Spawning_SandstoneCheck` (`NPC.cs:5452-5491`): the sandstorm
@@ -1497,22 +1507,38 @@ pub(crate) fn spawning_sandstone_check(world: &World, x: i32, y: i32) -> bool {
 }
 
 /// `Spawner.FindGroundTile` (NPC.cs:5866-5885): walk down at most 30 tiles to
-/// the first solid ground tile.
+/// the first `SolidTile3` ground tile (`nactive && tileSolid &&
+/// !tileSolidTop`, `WorldGen.cs:70474-70482`), with the
+/// `InheritTypeOfTileBelowForNPCSpawning` step for tiles 421/422
+/// (`TileID.cs:590`) — the pre-fix version used plain solid (solid-top
+/// tiles qualified) and skipped the inherit step.
 fn find_ground_tile(world: &World, x: i32, y: i32) -> i32 {
     let solid = |x: i32, y: i32| {
-        world
-            .tile(x, y)
-            .is_some_and(|t| t.active() && !t.inactive() && tr_core::tiledata::TILE_SOLID.has(t.kind))
+        world.tile(x, y).is_some_and(|t| {
+            t.active()
+                && !t.inactive()
+                && tr_core::tiledata::TILE_SOLID.has(t.kind)
+                && !tr_core::tiledata::TILE_SOLID_TOP.has(t.kind)
+        })
     };
-    if solid(x, y) {
-        return y;
+    let mut ground_y = y;
+    // `:5869-5871`: a 421/422 tile inherits the first valid ground below.
+    if world
+        .tile(x, y)
+        .is_some_and(|t| matches!(t.kind, 421 | 422))
+        && solid(x, y + 1)
+    {
+        ground_y = y + 1;
+    }
+    if solid(x, ground_y) {
+        return ground_y;
     }
     for i in y + 1..y + 30 {
         if solid(x, i) {
             return i;
         }
     }
-    y
+    ground_y
 }
 
 /// `Main.tileDungeon` (`Main.cs:7992-7997`): the six dungeon bricks.
@@ -1558,12 +1584,9 @@ fn post_check_chosen_spawn_tile(
     // `PostCheckChosenSpawnTile` (`NPC.cs:1032-1042`): the two liquid tiles
     // above the ground reject SHIMMER and HONEY only — plain water passes
     // (the water spawns ride it: `waterTile` in `SetSpawnFlagsForChosenTile`
-    // `:1057`).
-    let liquid_at = |dy: i32| {
-        world
-            .tile(x, y + dy)
-            .is_some_and(|t| t.active() && t.liquid > 0)
-    };
+    // `:1057`). Liquid lives in INACTIVE tiles, so the pre-fix `t.active()`
+    // guard made the rejection unreachable.
+    let liquid_at = |dy: i32| world.tile(x, y + dy).is_some_and(|t| t.liquid > 0);
     if liquid_at(-1) && liquid_at(-2) {
         let kind = world
             .tile(x, y - 1)
@@ -1724,12 +1747,15 @@ pub fn spawn_allowed_arms_dealer(inventory_ids: &[u16]) -> bool {
 }
 
 /// `NPC.SpawnAllowed_Demolitionist` (`NPC.cs:7067-7091`): any inventory
-/// item in `ItemID.Sets.ItemsThatCountAsBombsForDemolitionistToSpawn` — the
-/// port carries the set's core rows (the Grenade 168, the Bomb 166, the
-/// Dynamite 157, the sticky pair 2896/2897, the Bomb Fish 2350; the set's
-/// full sweep grows with the data pass).
+/// item in `ItemID.Sets.ItemsThatCountAsBombsForDemolitionistToSpawn`
+/// (`ItemID.cs:343`, 21 rows). The pre-fix set had six hand-picked ids,
+/// three of which (157 Explosives, 2897 Sticky Dynamite, 2350 Bomb Fish)
+/// are NOT in the vanilla set and Dynamite (167) was missing.
 pub fn spawn_allowed_demolitionist(inventory_ids: &[u16]) -> bool {
-    const BOMBS: [u16; 6] = [168, 166, 157, 2896, 2897, 2350];
+    const BOMBS: [u16; 21] = [
+        168, 2586, 3116, 166, 235, 3115, 167, 2896, 3547, 3196, 4423, 1130, 1168, 4824, 4825,
+        4826, 4827, 4908, 4909, 5594, 5595,
+    ];
     inventory_ids.iter().any(|id| BOMBS.contains(id))
 }
 
@@ -1971,8 +1997,8 @@ pub fn try_spawn_an_npc(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> Option<N
         if !ctx.invaders
             && (j as f64) < ctx.world.world_surface * 0.3499999940395355
             && !spawn_friendly
-            && (num < ctx.world.width * 45 / 100
-                || num > ctx.world.width * 55 / 100
+            && ((num as f64) < ctx.world.width as f64 * 0.45
+                || (num as f64) > ctx.world.width as f64 * 0.55
                 || ctx.flags.hard_mode)
         {
             sky_mob = true;
@@ -2004,9 +2030,13 @@ pub fn try_spawn_an_npc(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> Option<N
         if !has_tile_spawn_space(ctx.world, num, j) {
             continue;
         }
-        // `CheckNotSpawningOnScreen`.
+        // `CheckNotSpawningOnScreen` (`NPC.cs:324-327`): `TrySpawnAnNPC`
+        // calls it ONCE on the chosen tile and ABORTS the whole attempt
+        // (`return false`), it is not a per-candidate filter. The pre-fix
+        // `continue` drew another candidate instead (higher spawn rate +
+        // shifted stream in the on-screen band).
         if !check_not_spawning_on_screen(ctx, &safe_area, num, j) {
-            continue;
+            return None;
         }
         // `FindGroundTile` + `PostCheckChosenSpawnTile`.
         let ground_y = find_ground_tile(ctx.world, num, j);
@@ -2148,48 +2178,65 @@ fn spawn_npc_at_raw(
         } else {
             (8, 30)
         };
-        // The martians' short-circuit rolls — the `Next(mv2)` fires only
-        // while `!downedMartians`, and a hit skips the `Next(mv3)`.
-        let probe_roll = if !ctx.downed_martians && rng.next_max(mv2) == 0 {
-            true
-        } else {
-            rng.next_max(mv3) == 0
-        };
-        if flag5 && ctx.flags.hard_mode && ctx.downed_golem && probe_roll && !ctx.probe_exists {
-            return spawn_martian_probe(x, y);
+        // The martians' short-circuit rolls — `&&` is left-to-right and the
+        // `Next` calls are side-effecting, so C# draws them ONLY after
+        // `flag5 && hardMode && downedGolemBoss`; `!AnyNPCs(399)` is the
+        // LAST operand. The duplicated arm (`:1403-1406`) re-rolls when the
+        // first missed (it is NOT dead — a fresh `Next` pair, and the
+        // `ZoneWaterCandle` term sits after the rolls).
+        if flag5 && ctx.flags.hard_mode && ctx.downed_golem {
+            let probe_hit = if !ctx.downed_martians && rng.next_max(mv2) == 0 {
+                true
+            } else {
+                rng.next_max(mv3) == 0
+            };
+            if probe_hit && !ctx.probe_exists {
+                return spawn_martian_probe(x, y);
+            }
+            let probe_hit2 = if !ctx.downed_martians && rng.next_max(mv2) == 0 {
+                true
+            } else {
+                rng.next_max(mv3) == 0
+            };
+            if probe_hit2 && !ctx.probe_exists && ctx.flags.zone_water_candle {
+                return spawn_martian_probe(x, y);
+            }
         }
-        // The duplicated probe arm (`:1403-1406`, `&& this.ZoneWaterCandle`
-        // appended) is dead in the source — its condition is a subset of
-        // the arm above.
         // The Wyvern arm (`:1407-1410`): `hardMode && !AnyNPCs(87) &&
-        // !noWorms && Next(10) == 0` — the two roster gates short-circuit
-        // BEFORE the draw (W4-g44: the old port drew unconditionally in
-        // hardmode). The spawn itself rides d126's `wyvern_family_step`
-        // assembly (the chain needs its segment pool); the dispatch
-        // consumes the roll and returns no spawn here — the recorded
-        // flyer-family deferral.
-        if ctx.flags.hard_mode && !ctx.wyvern_exists && !no_worms && rng.next_max(10) == 0 {
-            return None;
+        // !noWorms && Next(10) == 0` — the roster gates short-circuit
+        // BEFORE the draw. The duplicated arm (`:1411-1413`) re-rolls the
+        // same `Next(10)` and adds `ZoneWaterCandle` as its LAST operand
+        // (the pre-fix "dead in the source" comment was false: a miss in
+        // the first arm consumes a second draw in the second).
+        if ctx.flags.hard_mode && !ctx.wyvern_exists && !no_worms {
+            if rng.next_max(10) == 0 {
+                return None;
+            }
+            if rng.next_max(10) == 0 && ctx.flags.zone_water_candle {
+                return None;
+            }
         }
-        // The duplicated Wyvern arm (`:1411-1413`, `&& this.ZoneWaterCandle`
-        // appended) is dead in the source — a subset of the arm above.
         // The town-slime-purple arm (`:1415-1417`): `!unlockedSlimePurpleSpawn
         // && RollLuck(25) == 0 && !AnyNPCs(686)`. The unlock flag has no
         // port source yet (reads false — the C#'s early-game state, the
-        // draw DOES run), the 686 kind lands with the town-slime family;
-        // `RollLuck` runs as the plain `Next(25)` (the luck-modifier
-        // deferral, the module note). A hit consumes and spawns nothing.
-        if rng.next_max(25) == 0 {
+        // draw DOES run), the 686 kind lands with the town-slime family.
+        if tr_core::loot::roll_luck(rng, ctx.luck, 25) == 0 {
             return None;
         }
         // The Harpy default (`:1419-1422`): `SpawnNPC(spawnTileX * 16 + 8,
         // spawnTileY * 16, 48)` — the skyMob arm's TERMINAL else. The
-        // Harpy kind (48, aiStyle 14) lands with d34's npc-kinds-1-70
-        // lane (`4012a7f3a`, unmerged); until the merge the dispatch is
-        // terminal-None — a sky candidate NEVER falls through to the
-        // ground ladders (the old port spawned surface slimes in the
-        // sky on a dispatch miss — the C#'s else-if chain cannot).
-        return None;
+        // Harpy kind (48, aiStyle 14) is fully wired (`NpcKind::Harpy`), so
+        // spawn it at `NewNPC`'s `Bottom = (X, Y)` anchor.
+        let (hw, hh) = NpcKind::Harpy.size();
+        let mut n = Npc::new(
+            NpcKind::Harpy,
+            x as f32 * TILE_PX + 8.0 - hw * 0.5,
+            y as f32 - hh,
+            1,
+            0.0,
+        );
+        n.hp = n.max_hp;
+        return Some(n);
     }
 
     // ---- the invasion ladder (`NPC.cs:1424-1541`, the zone chain's
@@ -2208,12 +2255,17 @@ fn spawn_npc_at_raw(
         let (nw, nh) = kind.size();
         // `SpawnNPC(spawnTileX * 16 + 8, spawnTileY * 16, kind)` (`:1425+`)
         // → `NewNPC`'s `Bottom = (X, Y)` (`:80772`): feet on the found
-        // tile's top edge, X centred on the tile — the machinery's
-        // placement replaces the retired fixed-offset block.
+        // tile's top edge, X centred on the tile. The Flying Dutchman
+        // (`:1473`) is the exception — it spawns 10 tiles higher.
+        let placement_y = if kind == NpcKind::FlyingDutchman {
+            y.saturating_sub(10 * 16)
+        } else {
+            y
+        };
         let mut n = Npc::new(
             kind,
             x as f32 * TILE_PX + 8.0 - nw * 0.5,
-            y as f32 - nh,
+            placement_y as f32 - nh,
             // The machinery's facing rule (`TargetClosest`,
             // `npc.rs:6998`): toward the player.
             if ctx.player_center.0 >= x as f32 * TILE_PX + 8.0 {
@@ -2299,7 +2351,10 @@ fn spawn_npc_at_raw(
         // `WorldGen.oceanDistance` = 250 (`WorldGen.cs:86913`) on a sand
         // tile above the rock layer (`NPC.cs`'s isOcean row); the
         // `SharkSpawnChance` is 10 (`:5546-5563`, the Sonar 2 constants-off).
-        let is_sand = matches!(tile_kind, 53 | 234 | 397);
+        // `Main.tileSand` = {53, 112, 116, 234} (`Main.cs` init); the
+        // pre-fix set {53, 234, 397} dropped ebon/crimson/hallow sand and
+        // wrongly accepted 397.
+        let is_sand = matches!(tile_kind, 53 | 112 | 116 | 234);
         let is_ocean = (x < 250 || x > ctx.world.width - 250)
             && is_sand
             && (y as f64 / 16.0) < ctx.world.rock_layer;
@@ -2319,34 +2374,66 @@ fn spawn_npc_at_raw(
             if tile_kind == 60 && surface && y / 16 > 50 && rng.next_max(3) == 0 && ctx.day_time {
                 let _ = rng.next_max(5);
             }
+            // `:1932-1945`: the hardmode `Next(3) > 0` Green Jellyfish (103),
+            // else the Piranha (58). The pre-fix port dropped the split.
+            if ctx.flags.hard_mode && rng.next_max(3) > 0 {
+                return Npc::spawn_swimmer(ctx.world, x, y / 16, NpcKind::GreenJellyfish);
+            }
             return Npc::spawn_swimmer(ctx.world, x, y / 16, NpcKind::Piranha);
         }
-        // The underground fish (`:1985`): 63/103 unmodelled — the roll
-        // consumes, the port maps to the Goldfish (the closest water
-        // critter; the Angler Fish lands with the fish-family pass).
-        if (y as f64 / 16.0) > ctx.world.world_surface && rng.next_max(3) == 0 {
-            return Npc::spawn_swimmer(ctx.world, x, y / 16, NpcKind::Goldfish);
+        // The underground fish (`:1985`): `!spawnFriendly && waterTile &&
+        // spawnTileY > worldSurface && Next(3) == 0`; the hit splits
+        // `hardMode && Next(3) > 0` → the Green Jellyfish (103), else the
+        // Blue Jellyfish (63). The pre-fix port dropped the `!spawnFriendly`
+        // gate and both jellyfish kinds (mapped everything to Goldfish).
+        if !spawn_friendly
+            && (y as f64 / 16.0) > ctx.world.world_surface
+            && rng.next_max(3) == 0
+        {
+            if ctx.flags.hard_mode && rng.next_max(3) > 0 {
+                return Npc::spawn_swimmer(ctx.world, x, y / 16, NpcKind::GreenJellyfish);
+            }
+            return Npc::spawn_swimmer(ctx.world, x, y / 16, NpcKind::BlueJellyfish);
         }
         // The water critter arm (`:1996`): `Next(4) == 0 && (x outside the
-        // ocean || y > worldSurface + 50)`; the corrupt 57/crimson 465
-        // kinds are unmodelled — the port maps them to the Piranha (the
-        // aggressive water fish); the day critter scans (the ducks/the
-        // seahorses) sit constants-off; the golden goldfish 592's
-        // `goldCritterChance` roll consumes nothing.
+        // ocean || y > worldSurface + 50)`; then corrupt 57 / crimson 465 /
+        // the day critter ladder (`Next(3)!=0` near the surface, `Next(2)`
+        // pick 362/364) / gold 592 else 55. The pre-fix port skipped the
+        // corrupt/crimson kinds and the `Next(3)`/`Next(2)` draws.
         if rng.next_max(4) == 0
             && ((x > 250 && x < ctx.world.width - 250)
                 || (y as f64 / 16.0) > ctx.world.world_surface + 50.0)
         {
-            let fish = if ctx.flags.zone_evil {
-                NpcKind::Piranha
-            } else {
-                NpcKind::Goldfish
-            };
-            return Npc::spawn_swimmer(ctx.world, x, y / 16, fish);
+            if ctx.flags.zone_evil && !ctx.flags.zone_crimson {
+                return Npc::spawn_swimmer(ctx.world, x, y / 16, NpcKind::CorruptGoldfish);
+            }
+            if ctx.flags.zone_crimson {
+                return Npc::spawn_swimmer(ctx.world, x, y / 16, NpcKind::CrimsonGoldfish);
+            }
+            if (y as f64 / 16.0) < ctx.world.world_surface
+                && y / 16 > 50
+                && ctx.day_time
+                && rng.next_max(3) != 0
+            {
+                if rng.next_max(2) == 0 {
+                    return Npc::spawn_swimmer(ctx.world, x, y / 16, NpcKind::Duck);
+                }
+                return Npc::spawn_swimmer(ctx.world, x, y / 16, NpcKind::DuckWhite);
+            }
+            return Npc::spawn_swimmer(ctx.world, x, y / 16, NpcKind::Goldfish);
         }
         // The missed water rolls fall through to the dry ladder (the
         // vanilla's remaining water arms — the sand-crab/beach chains —
         // map to the port's closest kinds there).
+    }
+    // The `else if (this.spawnFriendly)` block (`NPC.cs:2096-2322`): the
+    // town-friendly critter arms spawn their critters and RETURN — they
+    // never reach the dungeon/surface/underground ladders. The port's
+    // friendly arms are unported, but the terminal refusal is essential:
+    // without it an enemy spawned on a town-friendly attempt whenever the
+    // water arms missed (the pre-fix fall-through).
+    if spawn_friendly {
+        return None;
     }
     // ---- the dungeon band (`NPC.cs:2626-2793`, the zone chain's
     // `else if (this.ZoneDungeon)` arm) ---- W4-c3 gaps 2+3: the 694
@@ -2551,20 +2638,28 @@ fn spawn_npc_at_raw(
         if ctx.any_danger {
             flag17 = false;
         }
-        // The martians' short-circuit rolls (100/400 — `:4194`).
-        let probe_roll = if !ctx.downed_martians && rng.next_max(100) == 0 {
-            true
-        } else {
-            rng.next_max(400) == 0
-        };
-        if flag17 && ctx.flags.hard_mode && ctx.downed_golem && probe_roll && !ctx.probe_exists {
-            return spawn_martian_probe(x, y);
+        // The martians' short-circuit rolls (100/400 — `:4194`). `&&` is
+        // left-to-right: the draws fire ONLY when `flag17 && hardMode &&
+        // downedGolemBoss`; `!AnyNPCs(399)` is the LAST operand (an
+        // existing probe does not stop them). The pre-fix `probe_roll` was
+        // evaluated before the gate, burning ~1.99 draws on every surface
+        // attempt in the pre-hardmode/pre-Golem game.
+        if flag17 && ctx.flags.hard_mode && ctx.downed_golem {
+            let probe_hit = if !ctx.downed_martians && rng.next_max(100) == 0 {
+                true
+            } else {
+                rng.next_max(400) == 0
+            };
+            if probe_hit && !ctx.probe_exists {
+                return spawn_martian_probe(x, y);
+            }
         }
         if ctx.day_time {
             // The day ladder's critter/water/wind specials all sit behind
             // unmodelled tile+weather gates; the first reachable arm is the
-            // forest slime fallthrough (`NPC.cs:4511-4513`).
-            return spawn_basic_slime(ctx, rng, x, true);
+            // forest slime fallthrough (`NPC.cs:4511-4513`), which reads
+            // the spawn tile's type (`GetBasicSlimeToSpawn(surface, tileType)`).
+            return spawn_basic_slime_tile(ctx, rng, x, true, tile_kind);
         }
         // ---- the night ladder (`NPC.cs:4520-4810`) ----
         // `Next(6) == 0 || (moonPhase == 4 && Next(2) == 0)` (`:4549`): the
@@ -2575,6 +2670,23 @@ fn spawn_npc_at_raw(
             if ctx.flags.hard_mode && rng.next_max(3) == 0 {
                 return Npc::spawn_eye(ctx.world, x).map(|mut n| {
                     n.kind = NpcKind::WanderingEye;
+                    n
+                });
+            }
+            // `:4556-4560`: the Halloween arm — `Main.halloween &&
+            // Next(2) == 0` → `Next(317, 319)` = DemonEyeOwl/
+            // DemonEyeSpaceship. The pre-fix port went straight to the
+            // plain eye roll, losing this draw and the two kinds.
+            if ctx.flags.halloween && rng.next_max(2) == 0 {
+                let kind = if rng.next_max(2) == 0 {
+                    NpcKind::DemonEyeOwl
+                } else {
+                    NpcKind::DemonEyeSpaceship
+                };
+                return Npc::spawn_eye(ctx.world, x).map(|mut n| {
+                    n.kind = kind;
+                    n.max_hp = kind.max_hp();
+                    n.hp = n.max_hp;
                     n
                 });
             }
@@ -2591,18 +2703,32 @@ fn spawn_npc_at_raw(
             let _ = rng.next_max(3);
             return Npc::spawn_eye(ctx.world, x);
         }
-        // `:4608-4612`: hardmode blood moon 1/50 → 109 (unmodelled).
-        if ctx.flags.hard_mode && ctx.flags.blood_moon && rng.next_max(50) == 0 {
+        // `:4608-4612`: `hardMode && Next(50) == 0 && bloodMoon &&
+        // !AnyNPCs(109)`. The `Next(50)` fires whenever `hardMode`; the
+        // pre-fix port gated the DRAW on the blood moon (one draw lost on
+        // every hardmode non-blood-moon night).
+        if ctx.flags.hard_mode
+            && rng.next_max(50) == 0
+            && ctx.flags.blood_moon
+            && !ctx.moon_npc_counts.contains(&109)
+        {
             return Npc::spawn_zombie(ctx.world, x);
         }
-        // `:4614-4621`: the two bad-luck 300 blood-moon rolls (53, 536) —
-        // `RollOnlyBadLuck(300)` (W4-f32): at luck >= 0 the plain
-        // `Next(300)` (byte-identical to the pre-luck port); negative luck
-        // shrinks the inner range to `Next(Next(150, 300))`.
-        if ctx.flags.blood_moon && tr_core::loot::roll_only_bad_luck(rng, ctx.luck, 300) == 0 {
+        // `:4614-4621`: the two bad-luck 300 rolls (53, 536) —
+        // `RollOnlyBadLuck(300) == 0 && (bloodMoon || ZoneGraveyard)`.
+        // The draw is unconditional (the pre-fix port tested the blood
+        // moon first) and the graveyard term was missing, so the graveyard
+        // variants could never spawn. `RollOnlyBadLuck` at luck >= 0 is
+        // the plain `Next(300)`; negative luck draws `NextFloat` +
+        // `Next(Next(150, 300))`.
+        if tr_core::loot::roll_only_bad_luck(rng, ctx.luck, 300) == 0
+            && (ctx.flags.blood_moon || ctx.flags.zone_graveyard)
+        {
             return Npc::spawn_zombie(ctx.world, x);
         }
-        if ctx.flags.blood_moon && tr_core::loot::roll_only_bad_luck(rng, ctx.luck, 300) == 0 {
+        if tr_core::loot::roll_only_bad_luck(rng, ctx.luck, 300) == 0
+            && (ctx.flags.blood_moon || ctx.flags.zone_graveyard)
+        {
             return Npc::spawn_zombie(ctx.world, x);
         }
         // `:4623-4627`: a new-moon hardmode 2/3 (104).
@@ -2630,16 +2756,18 @@ fn spawn_npc_at_raw(
             let top = ctx.world.surface_of(x);
             return Npc::spawn_hover(ctx.world, x, top - 2, NpcKind::Drippler);
         }
-        // `:4646-4665`: the snow/ice tile arm — hardmode's 169/155 rolls,
-        // then the Eskimo default (161; all the port's zombie kind).
+        // `:4646-4665`: the snow/ice tile arm — `!ZoneGraveyard` (NOT
+        // `!bloodMoon`; the pre-fix gate skipped the draws during a blood
+        // moon and drew in a graveyard) then hardmode's 169/155 rolls and
+        // the Eskimo default (161; all the port's zombie kind).
         // W4-d25 keep-one (f5f486c7c): the 155 roll's Wolf spawn DROPPED
         // — d36 owns the canonical Wolf@772 (a11f61850); the zombie
         // stand-in stands until that lane lands.
         if is_ices_snow(tile_kind) || tile_kind == 162 {
-            if !ctx.flags.blood_moon && ctx.flags.hard_mode && rng.next_max(4) == 0 {
+            if !ctx.flags.zone_graveyard && ctx.flags.hard_mode && rng.next_max(4) == 0 {
                 return Npc::spawn_zombie(ctx.world, x);
             }
-            if !ctx.flags.blood_moon && ctx.flags.hard_mode && rng.next_max(3) == 0 {
+            if !ctx.flags.zone_graveyard && ctx.flags.hard_mode && rng.next_max(3) == 0 {
                 return Npc::spawn_zombie(ctx.world, x);
             }
             let _ = rng.next_max(2); // the armed-expert split (unmodelled)
@@ -2692,28 +2820,54 @@ fn spawn_npc_at_raw(
         // `:4736-4758`: the armed-expert zombie styles — still constants-off
         // (the armed variants are unmodelled).
         // `:4764-4810`: the zombie style table (7 biome styles) with the
-        // 1/3 big/small variant roll — every outcome is the port's zombie.
-        let _ = rng.next_max(3);
+        // 1/3 big/small variant roll — `if (Next(3) == 0) type6 =
+        // Next(2) != 0 ? small : big`; every outcome is the port's zombie.
+        // The pre-fix port consumed the `Next(3)` but never the conditional
+        // `Next(2)` (one draw short on 1/3 of night surface spawns).
+        if rng.next_max(3) == 0 {
+            let _ = rng.next_max(2);
+        }
         let _ = zombie_style;
         return Npc::spawn_zombie(ctx.world, x);
     }
     // ---- the underground ladder (`NPC.cs:4846-4869`) ----
-    // The 1/50 worm roll (hardmode splits 95/10) — unmodelled, the roll
-    // still draws and the outcome falls to the slime arm.
-    if rng.next_max(50) == 0 {
-        let _ = if ctx.flags.hard_mode { rng.next_max(3) } else { 0 };
-        return spawn_basic_slime(ctx, rng, x, false);
+    // ONE `!noWorms && Next(50) == 0 && !ZoneSnow` arm (`:4813`): the
+    // `!noWorms` test PRECEDES the draw, `!ZoneSnow` follows it. Hardmode
+    // splits `Next(3) != 0` → Digger (95) else Giant Worm (10). The pre-fix
+    // port drew a second `Next(50)` further down for the same C# arm and
+    // never spawned the Digger.
+    let worm_rolled = !no_worms && rng.next_max(50) == 0;
+    if worm_rolled && !ctx.flags.zone_snow {
+        if ctx.flags.hard_mode {
+            if rng.next_max(3) != 0 {
+                return Some(Npc::spawn_worm_head(
+                    ctx.world,
+                    x,
+                    y / 16,
+                    NpcKind::DiggerHead,
+                ));
+            }
+        }
+        return Some(Npc::spawn_worm_head(
+            ctx.world,
+            x,
+            y / 16,
+            NpcKind::GiantWormHead,
+        ));
     }
-    // `:4852-4858`: hardmode 140/141.
+    // `:4852-4858`: hardmode 140/141 (the else-if arms after the worm arm).
+    // Reached on a worm miss, and when the worm roll hit but `ZoneSnow`
+    // made the first arm's outcome fall through.
     if ctx.flags.hard_mode && rng.next_max(3) == 0 {
-        return spawn_basic_slime(ctx, rng, x, false);
+        return spawn_basic_slime_tile(ctx, rng, x, false, tile_kind);
     }
     if ctx.flags.hard_mode && rng.next_max(2) == 0 {
-        return spawn_basic_slime(ctx, rng, x, false);
+        return spawn_basic_slime_tile(ctx, rng, x, false, tile_kind);
     }
-    // `:4863-4867`: the snow-tile arm (147) — unmodelled → the slime arm.
-    if tile_kind == 147 || tile_kind == 161 {
-        return spawn_basic_slime(ctx, rng, x, false);
+    // `:4863-4867`: the snow-tile arm returns the Ice Slime (147) with no
+    // draw; the pre-fix port mapped it to the generic slime.
+    if tile_kind == 147 || tile_kind == 161 || ctx.flags.zone_snow {
+        return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::IceSlime);
     }
     // ---- the deep-cavern rolls (`NPC.cs:5060-5150`'s cavern arms) ----
     // The depth gates: `NPC.cs:4869`'s `spawnTileY > maxTilesY - 190`
@@ -2721,61 +2875,74 @@ fn spawn_npc_at_raw(
     // exclusive in vanilla; the port keeps the exclusivity inside one
     // section.
     let underworld_depth = (y as f64 / 16.0) > ctx.world.height as f64 - 190.0;
-    // The bound Goblin Tinkerer (`NPC.cs:2084-2088`'s ladder arm): after
-    // the army falls, one tied goblin waits in the cavern rock —
-    // `RollLuck(20) == 0` per spawn tick, `deeperThanRockLayer`, below the
-    // `maxTilesY - 210` underworld floor, once per save (the rescue raises
-    // `savedGoblin`). W4-f32: the roll is the real `Luck.RollLuck` over
-    // `ctx.luck` — at luck 0 it degenerates to the same single `Next(20)`.
-    if ctx.bound_goblin_ok
-        && !underworld_depth
-        && (y as f64 / 16.0) > ctx.world.rock_layer
-        && (y as f64 / 16.0) < ctx.world.height as f64 - 210.0
-        && tr_core::loot::roll_luck(rng, ctx.luck, 20) == 0
-    {
-        return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::BoundGoblin);
+    // The bound Goblin Tinkerer (`NPC.cs:2084-2088`): the draw is
+    // `NPC.downedGoblins && RollLuck(20) == 0`; the `!savedGoblin` /
+    // `!AnyNPCs(105)` gates follow it. The pre-fix port gated the DRAW on
+    // `bound_goblin_ok` (which folds those gates), so a save that already
+    // had the Tinkerer consumed no draw. W4-f32: the real `Luck.RollLuck`.
+    if ctx.world.downed_goblins {
+        let goblin_hit = tr_core::loot::roll_luck(rng, ctx.luck, 20) == 0;
+        if goblin_hit
+            && !ctx.world.saved_goblin
+            && ctx.bound_goblin_ok
+            && !underworld_depth
+            && (y as f64 / 16.0) > ctx.world.rock_layer
+            && (y as f64 / 16.0) < ctx.world.height as f64 - 210.0
+            && !(water_above(-1) && water_above(-2))
+        {
+            return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::BoundGoblin);
+        }
     }
-    // The bound Wizard (`NPC.cs:2088-2091`'s ladder arm): hardmode, the
-    // same `RollLuck(20) == 0` cadence as the goblin, one per save (the
-    // talk raises `savedWizard`). The C#'s arm is the FIRST `else if`
-    // after the goblin's, so it consumes the stream only where the
-    // goblin arm's guards fail.
-    if ctx.bound_wizard_ok
-        && !underworld_depth
-        && (y as f64 / 16.0) > ctx.world.rock_layer
-        && (y as f64 / 16.0) < ctx.world.height as f64 - 210.0
-        && tr_core::loot::roll_luck(rng, ctx.luck, 20) == 0
-    {
-        return Npc::spawn_cave_walker(ctx.world, x, NpcKind::BoundWizard);
+    // The bound Wizard (`NPC.cs:2088-2091`): `hardMode && RollLuck(20) == 0`
+    // then `!savedWizard` / `!AnyNPCs(106)` / the depth gates.
+    if ctx.flags.hard_mode {
+        let wizard_hit = tr_core::loot::roll_luck(rng, ctx.luck, 20) == 0;
+        if wizard_hit
+            && !ctx.world.saved_wizard
+            && ctx.bound_wizard_ok
+            && !underworld_depth
+            && (y as f64 / 16.0) > ctx.world.rock_layer
+            && (y as f64 / 16.0) < ctx.world.height as f64 - 210.0
+            && !(water_above(-1) && water_above(-2))
+        {
+            return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::BoundWizard);
+        }
     }
-    // The bound Mechanic (`NPC.cs:2653-2657`'s Dungeon arm): the
-    // Skeletron downed, `Main.rand.Next(5) == 0`, one per save.
-    if ctx.bound_mech_ok && ctx.below_deep_dungeon && rng.next_max(5) == 0 {
-        return Npc::spawn_cave_walker(ctx.world, x, NpcKind::BoundMechanic);
+    // `:2092-2095`: the bound Town Slime (685) — `downedBoss3 &&
+    // RollLuck(20) == 0` then the same water/depth gates, once per save
+    // (`unlockedSlimeOldSpawn`). The pre-fix port duplicated the Dungeon
+    // Mechanic here instead (its C# arm is the ZoneDungeon band above).
+    if ctx.flags.downed_boss3 {
+        let slime_hit = tr_core::loot::roll_luck(rng, ctx.luck, 20) == 0;
+        if slime_hit
+            && !underworld_depth
+            && (y as f64 / 16.0) > ctx.world.rock_layer
+            && (y as f64 / 16.0) < ctx.world.height as f64 - 210.0
+            && !(water_above(-1) && water_above(-2))
+        {
+            return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::BoundTownSlimeOld);
+        }
     }
-    // The Devourer: the corruption-cavern roll (`NPC.cs:3701-3710`:
-    // `!noWorms && ZoneCorrupt && Next(maxValue) == 0` with the
-    // `maxValue = 65` (`:1286`); `CanSpawnDevourer` is the custom-seed
-    // gate — true in the port; the hardmode 98/99 split waits for the
-    // hardmode worm pass).
-    if !no_worms && ctx.flags.zone_evil && rng.next_max(65) == 0 {
+    // The Devourer: the corruption-cavern roll (`NPC.cs:3701-3710`):
+    // `ZoneCorrupt && Next(65) == 0 && !noWorms && CanSpawnDevourer`.
+    // `&&` is left-to-right, so the draw fires BEFORE `!noWorms`; the
+    // pre-fix port used `zone_evil` (corrupt OR crimson) and tested
+    // `!noWorms` before the draw. Hardmode splits `Next(4) != 0` →
+    // the Seeker head (98) else the Devourer head (7).
+    if ctx.flags.zone_evil && !ctx.flags.zone_crimson && rng.next_max(65) == 0 && !no_worms {
+        if ctx.flags.hard_mode && rng.next_max(4) != 0 {
+            return Some(Npc::spawn_worm_head(
+                ctx.world,
+                x,
+                y / 16,
+                NpcKind::SeekerHead,
+            ));
+        }
         return Some(Npc::spawn_worm_head(
             ctx.world,
             x,
             y / 16,
             NpcKind::DevourerHead,
-        ));
-    }
-    // The Giant Worm: the cavern roll (`NPC.cs:4815-4832`:
-    // `underGround && !noWorms && Next(50) == 0 && !ZoneSnow` — the port
-    // approximates the snow gate with the snow-floor tiles 147/161; the
-    // town block's `noWorms` carry-out short-circuits the roll).
-    if !no_worms && !matches!(tile_kind, 147 | 161) && rng.next_max(50) == 0 {
-        return Some(Npc::spawn_worm_head(
-            ctx.world,
-            x,
-            y / 16,
-            NpcKind::GiantWormHead,
         ));
     }
     // The Tim: the deep-cavern roll (`:5014`): `(remixWorld ||
@@ -2879,7 +3046,7 @@ fn spawn_npc_at_raw(
         }
         // A blocked air tile falls through to the slime arm.
     }
-    spawn_basic_slime(ctx, rng, x, false)
+    spawn_basic_slime_tile(ctx, rng, x, false, tile_kind)
 }
 
 /// `Spawner.SpawnAnNPC`'s `else if (this.invaders)` kind ladder
@@ -2948,8 +3115,12 @@ pub(crate) fn invasion_spawn_pick(
     // Corsair's net 213 (1/3 — the CaptainsMate kind), else the Deckhand
     // (212).
     if ctx.invasion_type == 3 {
-        if ctx.invasion_progress_frac >= 0.5
+        // `:1470`: `invasionSize < invasionSizeStart / 2` = the drained
+        // fraction STRICTLY greater than 0.5 (the pre-fix `>= 0.5` also
+        // fired at exactly half); `!AnyNPCs(491)` is the last gate.
+        if ctx.invasion_progress_frac > 0.5
             && ctx.invasion_progress_frac < 1.0
+            && !ctx.moon_npc_counts.contains(&491)
             && rng.next_max(20) == 0
         {
             return Some(NpcKind::FlyingDutchman); // 491
@@ -3496,15 +3667,18 @@ fn is_ices_snow(kind: u16) -> bool {
 }
 
 /// `SpawnNPC(spawnTileX * 16 + 8, spawnTileY * 16, 399)` (`NPC.cs:1401`/
-/// `:4200`/`:4196`'s arms): the probe materializes at the candidate tile —
-/// a skyMob candidate is the air tile, the surface candidate the random
-/// tile above the ground scan. `direction` arrives 0 (`NewNPC`'s zero
+/// `:4196`'s arms): `NewNPC` assigns `nPC.Bottom = new Vector2(X, Y)`
+/// (`NPC.cs:80770`), so the probe's **bottom-centre** lands on the tile's
+/// top-centre. The pre-fix port wrote `(X, Y)` into `Npc::new` (top-left),
+/// placing the 42×72 probe 21 px right and 72 px down and embedding it in
+/// the ground on the surface arm. `direction` arrives 0 (`NewNPC`'s zero
 /// velocity) — the aiStyle-80 machine's `TargetClosest` arm resolves it.
 fn spawn_martian_probe(x: i32, y: i32) -> Option<Npc> {
+    let (w, h) = NpcKind::MartianProbe.size();
     let mut n = Npc::new(
         NpcKind::MartianProbe,
-        x as f32 * TILE_PX + 8.0,
-        y as f32,
+        x as f32 * TILE_PX + 8.0 - w * 0.5,
+        y as f32 - h,
         0,
         0.0,
     );
@@ -3539,22 +3713,34 @@ fn spawn_dungeon_band(ctx: &SpawnContext, rng: &mut UnifiedRandom, x: i32, y: i3
     if matches!(wall, 95 | 97 | 99) || matches!(wall2, 95 | 97 | 99) {
         num40 = 2;
     }
-    if rng.next_max(7) == 0 {
+    if tr_core::loot::roll_luck(rng, ctx.luck, 7) == 0 {
         num40 = rng.next_max(3);
     }
-    // `:2643-2652`: the pre-Skeletron Guardian (68). The port has no
-    // DungeonGuardian kind — the arm consumes nothing (the flag gate
-    // short-circuits before any roll) and returns None.
+    // `:2643-2652`: the pre-Skeletron Dungeon Guardian (68). The pre-fix
+    // port returned `None` on a stale "no DungeonGuardian kind" assumption
+    // — the kind is fully wired (`NpcKind::DungeonGuardian`, 80×102, 9999
+    // HP). The arm is unconditional pre-Skeletron (the
+    // `SpecialSeedFeatures.NoDungeonGuardian` skip is constants-off; the
+    // port has no such seed flag).
     if !ctx.flags.downed_boss3 {
-        return None;
+        return Some(Npc::spawn_caster(
+            ctx.world,
+            x,
+            y,
+            NpcKind::DungeonGuardian,
+        ));
     }
-    // `:2653-2657`: the bound Mechanic (123). The port's `bound_mech_ok`
-    // carries the downedBoss3 + !savedMech + !AnyNPCs(123) guards; the
-    // `!waterTile` gate is the band's dry-tile precondition (the water
-    // ladder above already returned on a wet tile), and the depth band
-    // rides `below_deep_dungeon`.
-    if ctx.bound_mech_ok && ctx.below_deep_dungeon && rng.next_max(5) == 0 {
-        return Npc::spawn_cave_walker(ctx.world, x, NpcKind::BoundMechanic);
+    // `:2653-2657`: the bound Mechanic (123). C# order:
+    // `downedBoss3 && !savedMech && Next(5) == 0 && !waterTile &&
+    // !AnyNPCs(123) && depth`. The pre-fix port drew after the depth /
+    // roster gates; `bound_mech_ok` folds `downedBoss3 && !savedMech &&
+    // !AnyNPCs(123)`, so the closest faithful shape the ctx allows is the
+    // draw once `downedBoss3` holds, then the remaining guards.
+    if ctx.flags.downed_boss3 {
+        let mech_hit = rng.next_max(5) == 0;
+        if mech_hit && ctx.bound_mech_ok && ctx.below_deep_dungeon {
+            return Npc::spawn_caster(ctx.world, x, y, NpcKind::BoundMechanic);
+        }
     }
     // `:2658-2719`: the hardmode roster (`hardDungeon = downedPlantBoss &&
     // hardMode`, `:380`). Every kind here is unported except the 289 — the
@@ -3572,13 +3758,18 @@ fn spawn_dungeon_band(ctx: &SpawnContext, rng: &mut UnifiedRandom, x: i32, y: i3
         if num40 == 2 && rng.next_max(15) == 0 {
             return None; // 292 TacticalSkeleton
         }
-        if num40 == 0 && rng.next_max(35) == 0 {
-            return None; // 290 Paladin (the AnyNPCs gate is unmodelled)
+        if num40 == 0 && !ctx.moon_npc_counts.contains(&290) && rng.next_max(35) == 0 {
+            // 290 Paladin — the `!AnyNPCs(290)` term PRECEDES the roll in
+            // C# (`:2678`), so no draw fires while a Paladin is alive.
+            return None;
         }
         // `:2683-2687`: the 289 Giant Cursed Skull — the slab/tile walls
         // (num40 1/2), the 1/30 roll. Plantera-gated via hard_dungeon.
+        // `NewNPC` anchors Bottom; the hover helper wants an AIR row, so
+        // pass the row above the found ground (the pre-fix port passed the
+        // ground row and the spawn was rejected by `spawn_hover`).
         if (num40 == 1 || num40 == 2) && rng.next_max(30) == 0 {
-            return Npc::spawn_hover(ctx.world, x, y, NpcKind::GiantCursedSkull);
+            return Npc::spawn_hover(ctx.world, x, y - 2, NpcKind::GiantCursedSkull);
         }
         if rng.next_max(20) == 0 {
             let _ = rng.next_max(2); // the 281-286 caster pick
@@ -3589,8 +3780,8 @@ fn spawn_dungeon_band(ctx: &SpawnContext, rng: &mut UnifiedRandom, x: i32, y: i3
             return None;
         }
     }
-    // `:2720-2724`: the 71 Dungeon Slime (1/35).
-    if rng.next_max(35) == 0 {
+    // `:2720-2724`: the 71 Dungeon Slime (`RollLuck(35)`).
+    if tr_core::loot::roll_luck(rng, ctx.luck, 35) == 0 {
         return Npc::spawn_caster(ctx.world, x, y, NpcKind::DungeonSlime);
     }
     // `:2725-2729`: the 70 SpikeBall (num40 1, 1/3) — unported, the roll
@@ -3598,13 +3789,15 @@ fn spawn_dungeon_band(ctx: &SpawnContext, rng: &mut UnifiedRandom, x: i32, y: i3
     if num40 == 1 && rng.next_max(3) == 0 {
         return None;
     }
-    // `:2730-2734`: the 72 BlazingWheel (num40 2, 1/5).
+    // `:2730-2734`: the 72 BlazingWheel (num40 2, 1/5). The hover helper
+    // wants an air row — pass the row above the found ground (the pre-fix
+    // port passed the solid row and never spawned).
     if num40 == 2 && rng.next_max(5) == 0 {
-        return Npc::spawn_hover(ctx.world, x, y, NpcKind::BlazingWheel);
+        return Npc::spawn_hover(ctx.world, x, y - 2, NpcKind::BlazingWheel);
     }
-    // `:2735-2739`: the 34 Cursed Skull (num40 0, 1/7).
+    // `:2735-2739`: the 34 Cursed Skull (num40 0, 1/7) — same air-row fix.
     if num40 == 0 && rng.next_max(7) == 0 {
-        return Npc::spawn_hover(ctx.world, x, y, NpcKind::CursedSkull);
+        return Npc::spawn_hover(ctx.world, x, y - 2, NpcKind::CursedSkull);
     }
     // `:2740-2744`: the 32 Dark Caster (1/7).
     if rng.next_max(7) == 0 {
@@ -3707,6 +3900,38 @@ fn spawn_basic_slime(
     x: i32,
     surface: bool,
 ) -> Option<Npc> {
+    spawn_basic_slime_tile(ctx, rng, x, surface, 0)
+}
+
+/// `GetBasicSlimeToSpawn` with the surface `tileType` (`NPC.cs:5634-5661`).
+/// The pre-fix caller passed no tile type, so the `case 60 → -10` (Jungle
+/// Slime) and `147/161 → 147` (Ice Slime) fixed-kind arms were absent and
+/// a snow/mud surface spawn wrongly ran the forest ladder (draws + wrong
+/// kind). The 4-arg wrapper above keeps the test-only call sites intact.
+fn spawn_basic_slime_tile(
+    ctx: &SpawnContext,
+    rng: &mut UnifiedRandom,
+    x: i32,
+    surface: bool,
+    tile_type: u16,
+) -> Option<Npc> {
+    if surface {
+        // `:5636-5642`: the fixed tile switch runs BEFORE the holiday and
+        // forest ladders and consumes NO roll.
+        if tile_type == 60 {
+            return Npc::spawn_slime_variant(ctx.world, x, SlimeVariant::Jungle); // -10
+        }
+        if matches!(tile_type, 147 | 161) {
+            // 147 — the Ice Slime (`NpcKind::IceSlime`); `GetBasicSlimeToSpawn`
+            // returns the vanilla type, the placement is `NewNPC`'s Bottom.
+            return Npc::spawn_caster(
+                ctx.world,
+                x,
+                ctx.world.surface_of(x),
+                NpcKind::IceSlime,
+            );
+        }
+    }
     // W4-f39: `GetBasicSlimeToSpawn`'s `default:` arm opens with the two
     // holiday slimes (`NPC.cs:5643-5651`) — `Main.halloween &&
     // GetBasicSlimeToSpawn_ChanceToBeHolidaySlime()` → the Ice Slime 302 and
@@ -3721,14 +3946,18 @@ fn spawn_basic_slime(
     //
     // Neither holiday type has a `SlimeVariant` of its own, so — like the
     // ladder's other unmodelled outcomes — the hit lands on the port's base
-    // slime (the vanilla's own `-1` fallback of the same arm), and the
-    // Pinky `RollLuck(180)` promotion never runs (the C# promotes the
-    // `-1` result only, `NPC.cs:5238-5246`).
+    // slime (the vanilla's own `-1` fallback of the same arm). The arm
+    // returns before the forest ladder, so the Pinky `RollLuck(180)` does
+    // not run for a holiday hit.
     if surface {
         if ctx.flags.halloween && rng.next_max(3) != 0 {
             return Npc::spawn_slime_variant(ctx.world, x, SlimeVariant::Blue);
         }
         if ctx.flags.xmas && rng.next_max(3) != 0 {
+            // `:5648-5651`: the xmas holiday slime is a `Next(333, 337)`
+            // pick (four ribbon slimes) — the pre-fix port consumed only
+            // the `Next(3)` chance draw and skipped the pick.
+            let _ = rng.next_max(4);
             return Npc::spawn_slime_variant(ctx.world, x, SlimeVariant::Blue);
         }
     }
@@ -3749,25 +3978,24 @@ fn spawn_basic_slime(
         SlimeVariant::Red
     };
     // `Spawner.SpawnNPC`'s Blue-Slime promotion (`NPC.cs:5240-5249`):
-    // the outer gate `FromNetId(Type) == 1` is evaluated ONCE on the
-    // original pick — `RollLuck(180) == 0` → -4 (Pinky), THEN the
-    // anniversary `tenthAnniversaryWorld && RollLuck(180) == 0` → 667
-    // (the Golden Slime — unported, the hit consumes the roll and keeps
-    // the pick, the spawner's unmodelled-outcome pattern). The second
-    // roll runs even when the first promoted to Pinky (the gate read the
-    // ORIGINAL type). Both rolls are the real `Luck.RollLuck` over
-    // `ctx.luck` (W4-f32).
-    let was_blue = variant == SlimeVariant::Blue;
-    let variant = if was_blue && tr_core::loot::roll_luck(rng, ctx.luck, 180) == 0 {
+    // the outer gate `NPCID.FromNetId(Type) == 1` is true for EVERY
+    // ambient slime variant (green/purple/red/yellow/blue all FromNetId
+    // to the Blue Slime 1; the pre-fix `variant == Blue` gate skipped
+    // the luck draws and the promotion for the other four). `RollLuck(180)
+    // == 0` → -4 (Pinky), THEN the anniversary `tenthAnniversaryWorld &&
+    // RollLuck(180) == 0` → 667 (the Golden Slime — unported, the hit
+    // consumes the roll and keeps the pick). The second roll runs even
+    // when the first promoted to Pinky (the gate read the ORIGINAL type).
+    // Both rolls are the real `Luck.RollLuck` over `ctx.luck` (W4-f32).
+    let variant = if tr_core::loot::roll_luck(rng, ctx.luck, 180) == 0 {
         SlimeVariant::Pinky
     } else {
         variant
     };
-    if was_blue
-        && ctx
-            .world
-            .seeds
-            .contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY)
+    if ctx
+        .world
+        .seeds
+        .contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY)
         && tr_core::loot::roll_luck(rng, ctx.luck, 180) == 0
     {
         // 667 has no SlimeVariant — the roll is consumed, the pick stands
