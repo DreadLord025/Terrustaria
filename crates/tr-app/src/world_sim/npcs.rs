@@ -9068,7 +9068,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                             integrate_flyer_collision_pub(&mut npcs[i], world);
                             npcs[i].post_ai_common(npcs_rng);
                             npcs[i].just_hit = false;
-                            npcs[i].find_frame();
+                            npcs[i].find_frame_with_rng(npcs_rng);
                             npcs[i].contact(&mut *session_player, npcs_rng);
                         }
                         lacewing_handled = true;
@@ -9156,7 +9156,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                         // integration / the devotee's gravity + collision.
                         style83_movement_tail(&mut npcs[i], world);
                         npcs[i].post_ai_common(npcs_rng);
-                        npcs[i].find_frame();
+                        npcs[i].find_frame_with_rng(npcs_rng);
                         npcs[i].update_trails();
                         npcs[i].contact(&mut *session_player, npcs_rng);
                     // W4-c7: the aiStyle-64 fireflies are a POOL step too
@@ -9224,7 +9224,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                         // frame cycle, then the contact pass + justHit
                         // clear (the `update_rng_dust` tail's order).
                         npcs[i].just_hit = false;
-                        npcs[i].find_frame();
+                        npcs[i].find_frame_with_rng(npcs_rng);
                         npcs[i].update_trails();
                         npcs[i].contact(&mut *session_player, npcs_rng);
                     } else if style == 122 {
@@ -9274,7 +9274,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                         npcs[i].integrate_no_tile_collide(world);
                         npcs[i].post_ai_common(npcs_rng);
                         npcs[i].just_hit = false;
-                        npcs[i].find_frame();
+                        npcs[i].find_frame_with_rng(npcs_rng);
                         npcs[i].update_trails();
                         npcs[i].contact(&mut *session_player, npcs_rng);
                     } else if style == 127 {
@@ -9348,7 +9348,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                         npcs[i].integrate_town_collision(world, true);
                         npcs[i].post_ai_common(npcs_rng);
                         npcs[i].just_hit = false;
-                        npcs[i].find_frame();
+                        npcs[i].find_frame_with_rng(npcs_rng);
                         npcs[i].update_trails();
                         npcs[i].contact(&mut *session_player, npcs_rng);
                     } else if style != 75 {
@@ -9393,7 +9393,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                                 shimmer_progression43 = true;
                             }
                             npcs[i].post_ai_common(npcs_rng);
-                            npcs[i].find_frame();
+                            npcs[i].find_frame_with_rng(npcs_rng);
                             npcs[i].update_trails();
                             npcs[i].contact(&mut *session_player, npcs_rng);
                         } else {
@@ -9462,9 +9462,14 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                                 npcs[i].wants_hostile_shot_ai.push(s);
                             }
                         }
-                        // The Item12/Item39 cues drain NOW, at the C# call
-                        // position, on the `UpdateNPCs` stream (the case-2
-                        // `Next(-6,7)` pitch draw, `LegacySoundPlayer.cs:632`).
+                        // The Item12/Item39 cues drain HERE, on the
+                        // `UpdateNPCs` stream — after `style75_step`
+                        // returned, so the case-2 `Next(-6,7)` pitch draw
+                        // (`LegacySoundPlayer.cs:632`) lands after the
+                        // arm's own dust draws (the recorded order
+                        // deviation: the C# plays sit between the 392
+                        // emitter and dust blocks, `NPC.cs:35987-36024`
+                        // vs `:36027-36054`).
                         for (style, sx, sy) in out.sounds {
                             if let Some(idx) = crate::soundid::SOUND_STYLES
                                 .iter()
@@ -9491,7 +9496,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                         // world (`NPC.cs:72807-72815`); every other kind
                         // rides the world-free hook unchanged.
                         npcs[i].post_ai_common(npcs_rng);
-                        npcs[i].find_frame_world(world);
+                        npcs[i].find_frame_world_player(world, &*session_player, npcs_rng);
                         npcs[i].find_frame();
                         // `NPC.cs:90512` — the trail shift rides after
                         // FindFrame on the pooled path too (W4-g62; the
@@ -11049,6 +11054,8 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             // `NPC.NewNPC`'s `ai3` argument (`NPC.cs:21246`'s
             // `flag4 ? 1 : 0` — the Dark Caster's red-hat sphere).
             ball.ai[3] = ai3;
+            // `NPC.NewNPC` stamps `timeLeft` (`:80772`); the sphere expires.
+            ball.stamp_new_npc_window();
             // The Golem family's `NewNPC` defaults (`NPC.cs:80750-80780` —
             // no direction argument, the ctor's `spriteDirection = -1`,
             // `NPC.cs:6515`) plus the `SetDefaults` `alpha = 255` fade

@@ -72,9 +72,11 @@
 //!   `:43365-43367`, `update_king_slime` — WIRED, the live DustPool).
 //! - 39524 — the Nebula Floater's fade-entry 20×242 burst
 //!   (`:39522-39528`, the faithful aiStyle-97 machine's `localAI[3]`
-//!   one-shot in the `ai[1]==1` fade-out — WIRED, `update_nebula_floater`;
-//!   the stand-in's invented `ai[1]--` countdown + scatter teleport pick
-//!   are retired for the C#'s `AI_AttemptToFindTeleportSpot` (range 20,
+//!   one-shot in the `ai[1]==1` fade-out — PARTLY WIRED (the
+//!   departure/arrival pair in `update_nebula_floater`; the fade-entry
+//!   one-shot is not split out of the stand-in yet); the stand-in's
+//!   invented `ai[1]--` countdown + scatter teleport pick are NOT yet
+//!   replaced by the C#'s `AI_AttemptToFindTeleportSpot` (range 20,
 //!   telefrag 12, centred, in-air) + the strike-hook latch `:81347`).
 //! - 24520 — the Antlion 69's aiStyle-19 fall-drip (`:24517-24529`,
 //!   STAGED — no `NpcKind` yet).
@@ -823,12 +825,11 @@ fn catmull_rom(p1: Vec2, p2: Vec2, p3: Vec2, p4: Vec2, t: f32) -> Vec2 {
 /// scale; post-writes velocity *= 3, noGravity, scale 2.5. The C# fires
 /// them at the `localAI[3]` one-shot (the ai[1]==1 fade entry), the
 /// `ai[2]!=0 && ai[3]!=0` teleport departure (OLD position) and arrival
-/// (NEW position). W4-e2 batch 6: `update_nebula_floater` is now the
-/// FAITHFUL aiStyle-97 machine (the stand-in's invented `ai[1]--`
-/// countdown + scatter pick retired for `AI_AttemptToFindTeleportSpot`),
-/// so all three sites are armed at their C# positions — the fade-entry
-/// 39524 in the fade-out's one-shot, the departure/arrival 39559/39571
-/// bracketing the Centre placement.
+/// (NEW position). The departure/arrival pair is WIRED in
+/// `update_nebula_floater`; the machine itself is still the port's
+/// stand-in for the movement/spot half (the `ai[1]--` countdown and the
+/// scatter pick are NOT the C# `AI_AttemptToFindTeleportSpot`), and the
+/// fade-entry 39524 burst has no separate site yet.
 pub fn nebula_floater_teleport_burst(
     x: f32,
     y: f32,
