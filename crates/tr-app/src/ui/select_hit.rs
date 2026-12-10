@@ -16,12 +16,12 @@ pub const BACK: u32 = 2;
 /// The attached list scrollbar's handle (`UIScrollbar.cs:113-120`). It owns a
 /// hover identity but no card action.
 pub const SCROLLBAR: u32 = 0;
-/// The world screen's `UI.SelectWorld` header panel (`UIWorldSelect.cs:62-67`).
-/// It is appended after the list container and before Back/New, so the reverse
-/// walk lets it swallow a click in its rect (the ~3.6 px strip over the first
-/// card's top). It has no handler, so the click is dead. `UICharacterSelect`
-/// has the same panel but no world card reaches under it. A sentinel id, kept
-/// clear of the scrollbar (0) and the card block.
+/// A select screen's `UI.SelectPlayer`/`UI.SelectWorld` header panel
+/// (`UICharacterSelect.cs:59-64`, `UIWorldSelect.cs:62-67`). It is appended
+/// after the list container and before Back/New, so the reverse walk lets it
+/// swallow a click in its rect — the ~3.6 px strip over the first card's top
+/// on both screens. It has no handler, so the click is dead. A sentinel id,
+/// kept clear of the scrollbar (0) and the card block.
 pub const HEADER: u32 = u32::MAX;
 /// The first card id; card `i`'s body and its four buttons occupy
 /// `CARD_BASE + i*PARTS .. CARD_BASE + i*PARTS + PARTS`.
@@ -53,4 +53,24 @@ pub const fn card_part(card: usize, part: u32) -> u32 {
 /// fails there (row 13 of `reviews/deep_ui_world.md`).
 pub const fn mixed_overlay(card: usize, cards: usize) -> u32 {
     CARD_BASE + cards as u32 * PARTS + card as u32
+}
+
+/// The extra `UICharacterListItem` children outside the five-part block: the
+/// 59x58 `UICharacter` preview (`UICharacterListItem.cs:66-70`) and its two
+/// hover labels (`:123-133`).
+pub const EXTRA_PARTS: u32 = 3;
+/// The `_playerPanel` preview — it owns its own `OnLeftDoubleClick` →
+/// `PlayGame` (`UICharacterListItem.cs:68`).
+pub const EXTRA_PREVIEW: u32 = 0;
+/// The left hover label (`_buttonLabel`, `UICharacterListItem.cs:123-127`).
+pub const EXTRA_LABEL: u32 = 1;
+/// The right-aligned delete hover label (`_deleteButtonLabel`,
+/// `UICharacterListItem.cs:128-133`).
+pub const EXTRA_DELETE_LABEL: u32 = 2;
+
+/// The id of card `card`'s extra child `slot` in a list of `cards` rows. The
+/// block starts after every card's `PARTS` range, like [`mixed_overlay`], so a
+/// card-decomposition (`(id - CARD_BASE) / PARTS`) can never swallow it.
+pub const fn card_extra(card: usize, cards: usize, slot: u32) -> u32 {
+    CARD_BASE + cards as u32 * PARTS + card as u32 * EXTRA_PARTS + slot
 }

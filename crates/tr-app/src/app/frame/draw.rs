@@ -4110,6 +4110,7 @@ impl App {
                             mouse: ui_mouse,
                             front_mouse_down: self.front_mouse_down,
                             scroll: self.front_scroll,
+                            scroll_drag: self.front_scroll_drag.is_some(),
                             vk_grid: self.vk_grid,
                             frame_count: *frame_count,
                             sign_cancel_cache: &self.sign_cancel_cache,

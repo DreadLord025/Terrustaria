@@ -396,7 +396,9 @@ pub fn draw_scrollbar_themed(
 /// [`draw_scrollbar`] with the handle's live alpha — `Color.White *
 /// ((_isDragging || _isHoveringOverHandle) ? 1f : 0.85f)`
 /// (`UIScrollbar.cs:122`). The crafting grid's bar tracks the hover latch
-/// (`App.craft_scroll_hover`); the select screens keep the resting 0.85.
+/// (`App.craft_scroll_hover`); the character-select screen feeds its drag/hover
+/// state through [`draw_scrollbar_themed`] (Blue track), while the world-select
+/// screen still keeps the resting 0.85.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_scrollbar_handle_alpha(
     r: &mut SpriteRenderer,

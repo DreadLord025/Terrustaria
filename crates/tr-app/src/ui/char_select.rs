@@ -340,9 +340,11 @@ pub fn scroll_wheel(scroll: f32, delta: i32, view_h: f32, content_h: f32) -> f32
 /// list answers `ContainsPoint` with `true` (`UIList.cs:16-19`), so the whole
 /// list rect (gaps included) scrolls. The attached `UIScrollbar` is a separate
 /// element with no `ScrollWheel` override (`UIScrollbar.cs`), so a notch over
-/// the bar bubbles to the panel/root and never scrolls the list (B5/F3).
+/// the bar bubbles to the panel/root and never scrolls the list (B5/F3). The
+/// header panel is appended above the list and swallows the wheel over the
+/// strip they share (`UICharacterSelect.cs:59-64`).
 pub fn wheel_target(l: &Layout, _cards: usize, mouse: Vec2) -> bool {
-    in_rect(mouse, l.list)
+    in_rect(mouse, l.list) && !in_rect(mouse, l.header)
 }
 
 /// What a press on the attached scrollbar does (`UIScrollbar.LeftMouseDown`,
@@ -454,7 +456,7 @@ pub struct CardLayout {
     pub life_text: [f32; 2],
     /// `vector2.X += 65`, then `Mana` 22x24 at `+ (5, 2)` (`:339-340`).
     pub mana_icon: [f32; 4],
-    /// The mana text: `+ 10 + 24` on x, `+3` on y (`:341-342`).
+    /// The mana text: `+ 10 + Mana.Width()` on x (22), `+3` on y (`:341-342`).
     pub mana_text: [f32; 2],
     /// The difficulty panel: `+ (200 + 5)`, 140 px (English; the 180 px arm is
     /// the Russian culture, `:346-349`) (`:343-350`).
@@ -514,8 +516,9 @@ pub fn card_layout(row_rect: [f32; 4], index: usize) -> CardLayout {
         life_text: [preview_right + 6.0 + 10.0 + 22.0, iy + 32.0],
         // `vector2.X += 65f`, `Mana` 22x24 at `+ (5, 2)` (`:339-340`).
         mana_icon: [preview_right + 6.0 + 32.0 + 65.0 + 5.0, iy + 31.0, 22.0, 24.0],
-        // `vector2.X += 10f + Mana.Width()` (24), text `+3` (`:341-342`).
-        mana_text: [preview_right + 6.0 + 32.0 + 65.0 + 10.0 + 24.0, iy + 32.0],
+        // `vector2.X += 10f + Mana.Width()` — the retail sheet is 22 px wide
+        // (`Images/Mana` decodes at 22x24), text `+3` (`:341-342`).
+        mana_text: [preview_right + 6.0 + 32.0 + 65.0 + 10.0 + 22.0, iy + 32.0],
         // `vector.X += num2 + 5f`, `num3 = 140f` (English; RU would be 180,
         // `:345-349`).
         difficulty_panel: [preview_right + 6.0 + 205.0, iy + 29.0, 140.0, 27.0],
@@ -702,11 +705,12 @@ pub enum CardAction {
 /// element inside 500 ms and is the only double-click user in 1.4.5.8.
 ///
 /// The order is `ui::framework::get_element_at` (`UIElement.cs:324-352`): the
-/// elements are listed in the source's **append** order — the card bodies and
-/// their buttons (`UICharacterListItem.cs:71-121`), then Back (`:75`), then New
-/// (`:84`) — and the reverse walk makes the last-appended element take the
-/// click, so wherever the rects overlap (the last card's rows run under the fat
-/// buttons once the list scrolls, 6+ players) it is theirs, not the card's
+/// elements are listed in the source's **append** order — the card bodies,
+/// their extra preview/label children and their buttons (`UICharacterListItem.cs:
+/// 66-133`), then the header (`UICharacterSelect.cs:59-64`), then Back (`:75`),
+/// then New (`:84`) — and the reverse walk makes the last-appended element take
+/// the click, so wherever the rects overlap (the last card's rows run under the
+/// fat buttons once the list scrolls, 6+ players) it is theirs, not the card's
 /// (Task 3b review fix 2). New and Back are disjoint, so their relative order is
 /// cosmetic; inside a card the buttons are disjoint too, and they precede the
 /// body they sit on.
@@ -720,6 +724,12 @@ pub fn card_hit(
     let Some(id) = super::framework::get_element_at(&table, mouse) else {
         return (None, None);
     };
+    // The header has no subscribed handler (`UICharacterSelect.cs:59-64`); its
+    // append position makes it topmost over the list's top strip, so the click
+    // is dead.
+    if id == select_hit::HEADER {
+        return (None, None);
+    }
     if id == select_hit::NEW {
         return (None, Some(CardAction::New)); // `NewCharacterClick` (`:108-114`)
     }
@@ -730,6 +740,21 @@ pub fn card_hit(
     }
     if id == select_hit::BACK {
         return (None, Some(CardAction::Back)); // `GoBackClick` (`:116-120`)
+    }
+    // The card's extra children (`UICharacterListItem.cs:66-133`), appended
+    // after the five-part block: the 59x58 `UICharacter` preview and its two
+    // hover labels. A preview double-click is its own `PlayGame` subscription
+    // (`:68`); the labels have no handler, so their event only bubbles to the
+    // card and never plays (`PlayGame` requires `listeningElement ==
+    // evt.Target`, `:258`).
+    let extra_base = select_hit::card_extra(0, favorites.len(), 0);
+    if id >= extra_base {
+        let card = ((id - extra_base) / select_hit::EXTRA_PARTS) as usize;
+        let slot = (id - extra_base) % select_hit::EXTRA_PARTS;
+        if slot == select_hit::EXTRA_PREVIEW && double_click {
+            return (Some(card), Some(CardAction::DoubleClickPlay(card)));
+        }
+        return (Some(card), None);
     }
     // The child→parent bubble (`UIElement.cs:444-447`): a click on one of the
     // card's buttons is raised on the button and then on its `UICharacterListItem`
@@ -763,7 +788,9 @@ pub fn card_hit(
 /// list's bottom edge is neither painted nor clickable, while a row straddling
 /// the edge is half-painted and still hit above it.
 fn elements(l: &Layout, favorites: &[bool]) -> Vec<super::framework::Element> {
-    let mut out = Vec::with_capacity(favorites.len() * select_hit::PARTS as usize + 2);
+    let mut out = Vec::with_capacity(
+        favorites.len() * (select_hit::PARTS + select_hit::EXTRA_PARTS) as usize + 3,
+    );
     // The rows ride on the translated inner list (`UIList.cs:181`); the
     // viewport stays the `UIList`'s own rect (`UIList.cs:59`).
     let rows = l.inner_list();
@@ -775,6 +802,14 @@ fn elements(l: &Layout, favorites: &[bool]) -> Vec<super::framework::Element> {
         // `Parent` so a click on one bubbles to the card (`UIElement.cs:444-447`).
         let body = select_hit::card_part(i, select_hit::PART_BODY);
         out.push(super::framework::Element::row(c.card, body, l.list));
+        // The preview (`:66-70`) is the ctor's first child; it owns its own
+        // double-click (`:68`) but bubbles single clicks to the card.
+        out.push(super::framework::Element::row_child(
+            c.preview,
+            select_hit::card_extra(i, favorites.len(), select_hit::EXTRA_PREVIEW),
+            body,
+            l.list,
+        ));
         out.push(super::framework::Element::row_child(
             c.play,
             select_hit::card_part(i, select_hit::PART_PLAY),
@@ -799,7 +834,28 @@ fn elements(l: &Layout, favorites: &[bool]) -> Vec<super::framework::Element> {
             body,
             l.list,
         ));
+        // The two hover labels (`:123-133`) are appended last. Their rects are
+        // the empty-`UIText` zero-width bounds (`UIText.cs:186-189`); the flat
+        // table has no live text metrics, so they never capture a click here —
+        // they exist to keep the preview/body identities distinct, and map to
+        // the card's dead single/double click.
+        out.push(super::framework::Element::row_child(
+            c.label,
+            select_hit::card_extra(i, favorites.len(), select_hit::EXTRA_LABEL),
+            body,
+            l.list,
+        ));
+        out.push(super::framework::Element::row_child(
+            c.delete_label,
+            select_hit::card_extra(i, favorites.len(), select_hit::EXTRA_DELETE_LABEL),
+            body,
+            l.list,
+        ));
     }
+    // The header is appended after the container (the list/cards) and before
+    // Back/New (`UICharacterSelect.cs:59-64`), so it wins the ~3.6 px overlap
+    // over the first card's top; the reverse walk below reproduces that order.
+    out.push(super::framework::Element::hit(l.header, select_hit::HEADER));
     out.push(super::framework::Element::hit(l.back, select_hit::BACK));
     out.push(super::framework::Element::hit(l.new, select_hit::NEW));
     out
@@ -1108,6 +1164,8 @@ pub fn draw(
     scroll: f32,
     mouse: Vec2,
     time: f32,
+    // `App.front_scroll_drag`: `UIScrollbar._isDragging` (`UIScrollbar.cs:109-122`).
+    scroll_drag: bool,
 ) {
     let l = resolved_layout(screen, header_w, players.len()).with_scroll(scroll, players.len());
     // `_containerPanel`: bg `(33, 43, 79) * 0.8` (`:46`), border the `UIPanel`
@@ -1135,6 +1193,11 @@ pub fn draw(
         // `_viewPosition` — the same value `UIList.cs:181` lifts the rows by.
         // `UICharacterSelect.cs:54` is a default `new UIScrollbar()` (Blue
         // `"Images/UI/Scrollbar"`, `UIScrollbar.cs:56-66`), not Scrollbar2.
+        // The handle tint is `White * ((_isDragging || _isHoveringOverHandle)
+        // ? 1f : 0.85f)` (`:122`), so the live drag latch and the handle hit
+        // raise it to full white.
+        let handle_hover = scrollbar_hit(&l, players.len(), mouse).is_some();
+        let handle_alpha = if scroll_drag || handle_hover { 1.0 } else { 0.85 };
         panel::draw_scrollbar_themed(
             r,
             lookups,
@@ -1144,7 +1207,7 @@ pub fn draw(
             l.scroll,
             false,
             lookups.ui_scrollbar_blue,
-            0.85,
+            handle_alpha,
         );
     }
 
