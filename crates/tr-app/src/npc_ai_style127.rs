@@ -9,9 +9,11 @@
 //! 695 / PalworldFoxsparksDistressed 696 (`ID/NPCID.cs:12067-12069`;
 //! `SetDefaults` rows `NPC.cs:17752-17779`). The census of
 //! `this.aiStyle = 127;` returns exactly those two hits (`:17757`,
-//! `:17771`) — no projectile-space user. The port's roster has no pal
-//! kind — the module lands UNWIRED (the `npc_ai_style73.rs`
-//! precedent).
+//! `:17771`) — no projectile-space user. The port's roster carries both
+//! kinds (`NpcKind::PalworldCattivaDistressed` /
+//! `NpcKind::PalworldFoxsparksDistressed`): the aiStyle axis dispatches
+//! here (`npc.rs`'s `127 => axis_style127`) and the pooled
+//! `world_sim/npcs.rs` `style == 127` arm is the live two-captor path.
 //!
 //! ## The machine
 //!
@@ -62,7 +64,7 @@
 //! else 9..17 cycle at 10; frameCount 1 — the sheet is a single tall
 //! strip, the bands are pixel offsets). [`pal_find_frame`] ports both
 //! (the style73 convention, the raw-Y form for 696).
-#![allow(dead_code)] // wiring deferred — the kind + dispatch arm land with the roster wave
+#![allow(dead_code)] // pal_find_frame has no `find_frame` dispatch arm for 695/696 yet
 
 use crate::npc::Npc;
 use crate::npc_target::{target_closest, TargetCandidate};
@@ -295,6 +297,7 @@ pub fn style127_step(npc: &mut Npc, npc_type: i32, env: &mut Style127Env<'_>) ->
     }
     npc.sprite_dir = -npc.facing;
     // `:42933-42977` — the non-client spawn + wait.
+    let mut just_spawned = false;
     if env.net_mode != 1 {
         if npc.local_ai[0] == 0.0 {
             npc.local_ai[0] = 1.0;
@@ -306,26 +309,43 @@ pub fn style127_step(npc: &mut Npc, npc_type: i32, env: &mut Style127Env<'_>) ->
                     return out;
                 }
                 Some(spots) => {
-                    for (i, &(sx, sy)) in spots.iter().enumerate() {
+                    // `:42949` — the two `NPC.NewNPC(111)` requests, in
+                    // C# order. `ai[1+i] = slot+1` (`:42950`) needs the
+                    // slot `NewNPC` returns, which only the caller's
+                    // spawn pass can resolve; [`Style127Outcome::spawns`]
+                    // carries them in order and the sim writes
+                    // `ai[1 + i]` back after appending
+                    // (`world_sim/npcs.rs`'s `backref_slot` pass).
+                    for &(sx, sy) in &spots {
                         out.spawns.push(PalCaptorSpawn {
                             npc_type: 111,
                             x: sx * 16 + 8,
                             y: sy * 16 - 48,
                             ai3: -((npc.slot as i32) + 1) as f32,
                         });
-                        // `ai[1+i] = slot+1` — the wiring writes the
-                        // resolved slot index back (the spawn request
-                        // carries the position; the slot is the
-                        // wiring's resolution).
-                        let _ = i;
                     }
                     npc.net_update = true;
+                    just_spawned = true;
                 }
             }
         }
         if npc.ai[0] == 0.0 {
-            let c1 = pal_try_unpack(npc.ai[1], env.captors);
-            let c2 = pal_try_unpack(npc.ai[2], env.captors);
+            // `:42956-42968` — the captor wait. On the spawn tick the two
+            // captors were just created, so they are alive: C#'s
+            // `NewNPC` is synchronous and has already written `ai[1+i]`
+            // (`:42949-42956`), which makes the pair read non-null and
+            // takes the `timeLeft = activeTime` branch. The port defers
+            // the spawn to the caller's pass (above), so `ai[1]/ai[2]`
+            // are still 0/0 here and the raw check would collapse the
+            // state 0 -> 1 on the very first tick.
+            let (c1, c2) = if just_spawned {
+                (true, true)
+            } else {
+                (
+                    pal_try_unpack(npc.ai[1], env.captors),
+                    pal_try_unpack(npc.ai[2], env.captors),
+                )
+            };
             if !c1 && !c2 {
                 npc.ai[0] = 1.0;
                 npc.net_update = true;

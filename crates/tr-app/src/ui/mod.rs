@@ -1593,8 +1593,10 @@ pub fn draw_hud(
         // `Main.cs:41788-41818`): the 10×4 context-15 slot grid at
         // (73, invBottom=258), scale 0.755 — the same layout the chest
         // panel draws at (`ui::chest`). The ported stock resolves to ≤39
-        // rows (`Chest.AddItemToShop`'s window); a cell past the stock's
-        // end draws air.
+        // dense rows (`Chest.AddItemToShop`'s window) EXCEPT the Tavernkeep
+        // (index 21), whose stock is slot-indexed to the C# fixed `num`
+        // jumps (air gaps included, `shop::setup_tavernkeep_shop`); a cell
+        // past the stock's end draws air.
         // `Main.cs:41788-41818`): the happiness chrome (the Shop label +
         // the DrawSavings pile + the icon + the P0 percent, `:41790-
         // 41797`) then the 10×4 context-15 slot grid at (73, invBottom=

@@ -2077,6 +2077,29 @@ fn try_open_town_shop_at_cursor(app: &mut App, world_pos: Vec2) -> bool {
         .filter(|sl| sl.kind != 0 && sl.count > 0)
         .map(|sl| sl.kind)
         .collect();
+    // `Player.HasItemInAnyInventory` (`Player.cs:55931-55969`): the Travelling
+    // Merchant's Pal-Metal gate scans the 58-slot inventory PLUS armour, dye,
+    // miscEquips, miscDyes and all four banks. The `PlayerHasItem` stock rows
+    // keep the narrow `inv_ids` (`Player.HasItem`, `Player.cs:55894-55904`).
+    let mut any_inv_ids = inv_ids.clone();
+    let mut push_ids = |slots: &[crate::item::ItemSlot]| {
+        any_inv_ids.extend(
+            slots
+                .iter()
+                .filter(|sl| sl.kind != 0 && sl.count > 0)
+                .map(|sl| sl.kind),
+        );
+    };
+    // `app.equip` is the non-grid gear; the banks live on the player.
+    push_ids(&app.equip.armor);
+    push_ids(&app.equip.dye);
+    push_ids(&app.equip.misc_equips);
+    push_ids(&app.equip.misc_dyes);
+    if let Some(p) = app.player.as_ref() {
+        for bank in &p.banks {
+            push_ids(&bank[..]);
+        }
+    }
     // `Main.OpenShop` (`Main.cs:40459-40467`): the inventory opens, the
     // stack-split locks (`stackSplit = 9999`), the chat text clears, the
     // shop index arms and `SetupShop` rebuilds the stock from the LIVE
@@ -2089,10 +2112,11 @@ fn try_open_town_shop_at_cursor(app: &mut App, world_pos: Vec2) -> bool {
     app.inventory_open = true; // `Main.playerInventory = true` (`:40461`)
     app.stack_split = 9999; // `:40462`
     app.npc_chat_text.clear(); // `Main.npcChatText = ""` (`:40463`)
-    app.shop_stock = crate::shop::resolve_stock_entries_moon(
+    app.shop_stock = crate::shop::resolve_stock_entries_moon_any(
         shop,
         &flags,
         &inv_ids,
+        &any_inv_ids,
         app.world.moon_phase as u32,
     );
     app.shop_npc = Some(idx);

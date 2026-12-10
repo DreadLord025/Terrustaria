@@ -7264,10 +7264,13 @@ pub static ON_CREATED: &[(u16, u16)] = &[(5437, 5358)];
 /// mould id. `ITEMS[id]`'s row is keyed by the array position, so the
 /// emitted `ItemDef.id` stays the mould id; this table is the
 /// `canonical_type` mapping consumers key on.
-#[allow(dead_code)] // consumer seam, applied by the G4/D3 save paths
+#[allow(dead_code)] // latent seam: no caller today (the G4/D3 save paths do not apply it)
 pub static REDIRECTS: &[(u16, u16)] = &[(1803, 1533), (1804, 1534), (1805, 1535), (1806, 1536), (1807, 1537)];
 
-/// The C# `this.type` after `SetDefaults(id)` — `REDIRECTS`-aware.
+/// The 1803-1807 key-mould redirect only — NOT the full post-`SetDefaults`
+/// `this.type`: the `>= ItemID.Count` clamp (`Item.cs:48671-48674`) and
+/// `ItemID.Sets.Deprecated` -> 0 (`:48921-48924`, `:49884-49890`) are not
+/// folded (no caller today).
 #[allow(dead_code)]
 pub fn canonical_type(id: u16) -> u16 {
     for &(from, to) in REDIRECTS {

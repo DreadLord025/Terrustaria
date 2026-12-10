@@ -674,7 +674,8 @@ impl Default for GenVars {
             num_oasis: 0,
             oasis_position: [(0, 0); 20],
             oasis_width: [0; 20],
-            oasis_height: 0,
+            // `GenVars.cs:473`: the readonly static `oasisHeight = 20`.
+            oasis_height: 20,
             hell_chest_item: [0; 5],
         }
     }

@@ -276,18 +276,21 @@ fn refresh_mechanical_acc_from_item_type(p: &mut Player, kind: u16) {
 /// The summon-cap half of `Player.UpdateEquips` (M4-PROJ-8 phase 2): the
 /// armor rows (`GrantArmorBenefits` over `GetEffectiveArmor(0..10)`,
 /// `Player.cs:13258-13948`) and the held items (`ApplyEquipFunctional` over
-/// the accessory slots 3..10 + the port's `miscEquips` host, `:15324-15329`)
+/// the accessory slots 3..10, `:15324-15329`)
 /// raise `maxMinions`/`maxTurrets`. ONLY the budget deltas port — the
 /// `minionDamage`/`whipRange`/`minionKB` halves have no port consumer yet
 /// (M3-EQUIP-3 / the M4 follow-ups) and the DD2 turret-set rows (`:13007`,
 /// `:13133-13230`, the `dd2Accessory` flag `:13010-13013`) sit outside the
 /// phase's cited scope (M4-EVENT-5). Recorded in the phase discovery.
-pub(crate) fn grant_summon_caps(
-    p: &mut Player,
-    armor: &[ItemSlot; ARMOR],
-    misc: &[ItemSlot; MISC],
-    world: &tr_core::World,
-) {
+///
+/// The armor scan carries the C# call-site gates: `IsItemSlotUnlockedAndUsable`
+/// (`:12922`), `(!expertOnly || Main.expertMode)` (`:12922`) and
+/// `UpdateEquips_CanItemGrantBenefits` (`:12869-12890`: head/body/leg class for
+/// slots 0-2, `item.accessory` for 3-9). The held scan is the
+/// `ApplyEquipFunctional` call site (`:12946-12951`): `IsItemSlotUnlockedAndUsable`
+/// plus that function's `expertOnly` early return (`:14370`). `miscEquips` is not
+/// a functional-accessory host in the C# and is not scanned.
+pub(crate) fn grant_summon_caps(p: &mut Player, armor: &[ItemSlot; ARMOR], world: &tr_core::World) {
     // `Main.tenthAnniversaryWorld` — the port reads the world's seed flag
     // (`World.seeds`, the `world_sim/npcs.rs:2895` stand-in pattern); the
     // save-header wiring lands with M5-SEED-1, so a loaded .wld carries it
@@ -297,7 +300,26 @@ pub(crate) fn grant_summon_caps(
         .contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY);
     // `GrantArmorBenefits` (`:13103+`): the armor-piece and accessory slots
     // 0..10, each row once per equipped kind.
-    for slot in &armor[..10] {
+    for (slot_index, slot) in armor[..10].iter().enumerate() {
+        if !p.is_item_slot_unlocked_and_usable(slot_index) {
+            continue; // `:12922`
+        }
+        let Some(def) = crate::registry::get(slot.kind) else {
+            continue;
+        };
+        if def.expert_only && !p.buffs.expert_mode {
+            continue; // `:12922`
+        }
+        // `UpdateEquips_CanItemGrantBenefits` (`:12869-12890`)
+        let grants = match slot_index {
+            0 => def.head_slot > -1,
+            1 => def.body_slot > -1,
+            2 => def.leg_slot > -1,
+            _ => def.accessory,
+        };
+        if !grants {
+            continue;
+        }
         match slot.kind {
             238 if tenth_anniversary => p.max_minions += 1, // :13256-13259
             3777 | 3778 | 4873 | 4899 | 5524 | 5068 | 2361 | 2362 | 3267 | 1832 | 1834 => {
@@ -334,7 +356,16 @@ pub(crate) fn grant_summon_caps(
     // `ApplyEquipFunctional`'s held summon items (`:15322-15331`): the
     // Pygmy Necklace (1845) and the Papyrus Scarab (1864) — the 1167 row's
     // minionKB/minionDamage halves carry no budget delta.
-    for slot in armor[3..10].iter().chain(misc.iter()) {
+    for (offset, slot) in armor[3..10].iter().enumerate() {
+        if !p.is_item_slot_unlocked_and_usable(3 + offset) {
+            continue; // `:12948`
+        }
+        let Some(def) = crate::registry::get(slot.kind) else {
+            continue;
+        };
+        if def.expert_only && !p.buffs.expert_mode {
+            continue; // `:14370-14373`
+        }
         match slot.kind {
             1864 | 1845 => p.max_minions += 1,
             _ => {}
@@ -1842,8 +1873,9 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 // (`Player.cs:10224-10238`): the roster scan the wiring
                 // deferred. Runs right after the frame fold set `p.inferno`
                 // / the cadence gate; the strike requests drain onto the
-                // hit-sound + probe seams below (the C# order: combat text
-                // inside the scan, sound + HitEffect after the strike).
+                // HitEffect/probe + hit-sound seams below (the C# order:
+                // combat text inside the scan, then `HitEffect`'s probe
+                // roll, then the sound).
                 let damage_tick = p.inferno_counter % 60 == 0;
                 let strikes = crate::buff_inferno_aura::inferno_aura_scan(
                     p,
@@ -1855,22 +1887,26 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                     app.lookups.combat_text_font.as_ref(),
                 );
                 for s in strikes {
+                    // `StrikeNPC_Inner`'s `HitEffect` tail (`NPC.cs:81488`)
+                    // runs BEFORE the hit sound: the Destroyer body's probe
+                    // gate rides the strike's stream (the melee/proj
+                    // precedent).
+                    let probe_rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+                    if let Some(anchor) = crate::npc_ai_style37::probe_launch_on_hit(
+                        &mut app.npcs[s.idx],
+                        probe_rng,
+                        false,
+                    ) {
+                        app.npcs[s.idx].wants_probe = Some(anchor);
+                    }
                     // `NPC.StrikeNPC`'s hit-sound arm (`NPC.cs:81544-81553`):
                     // the kind's `HitSound` at `base.position`, the pitch
-                    // draw on the same `UpdatePlayers` stream.
+                    // draw on the same `UpdatePlayers` stream, AFTER the
+                    // HitEffect probe roll.
                     let (nx, ny) = (app.npcs[s.idx].x, app.npcs[s.idx].y);
                     if let Some(cue) = app.npcs[s.idx].kind.hit_sound() {
                         let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
                         app.audio.play_npc_hit_sound(cue, nx, ny, rng);
-                    }
-                    // `StrikeNPC_Inner`'s `HitEffect` tail (`NPC.cs:81488`):
-                    // the Destroyer body's probe gate rides the strike's
-                    // stream (the melee/proj precedent).
-                    let probe_rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
-                    if let Some(anchor) = crate::npc_ai_style37::probe_launch_on_hit(
-                        &mut app.npcs[s.idx], probe_rng, false,
-                    ) {
-                        app.npcs[s.idx].wants_probe = Some(anchor);
                     }
                 }
             }
@@ -1935,7 +1971,7 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 || (app.mouse_item.count > 0 && app.mouse_item.kind == 4743);
             // The `UpdateEquips` summon-cap rows (`Player.cs:13254-13948`,
             // `:15324-15329`) — the armor/held half beside the ammo flags.
-            grant_summon_caps(p, &app.equip.armor, &app.equip.misc_equips, &app.world);
+            grant_summon_caps(p, &app.equip.armor, &app.world);
             // W4-f30 — `Player.UpdateSunScorch` (`Player.cs:25634`): the
             // vampire seed's sun-exposure scan + the 120-crossing burn, in
             // the C#'s `UpdateEquips` → `UpdateSunScorch` → `UpdateArmorSets`

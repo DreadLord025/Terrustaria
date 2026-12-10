@@ -24500,8 +24500,10 @@ impl ProjectilePool {
 
     /// The tile-fall spawn (`SpawnFallingBlockProjectile`'s
     /// `Projectile.NewProjectile(..., 0f, 0.41f, projType, dmg, ...)` +
-    /// `ai[0] = 1f`, `WorldGen.cs:86071-86073`): the 10Г—10 sand ball falls
-    /// with the tile-fall gravity and places its tile on landing.
+    /// `ai[0] = 1f`, `WorldGen.cs:86063-86064`): the 10×10 sand ball falls
+    /// with the tile-fall gravity and places its tile on landing. `x`/`y` are
+    /// the C# `NewProjectile` arguments — a box CENTRE — so the stored `pos`
+    /// subtracts the half box (`Projectile.cs:10876-10877`).
     pub fn spawn_falling(
         &mut self,
         tile_kind: u16,
@@ -24523,11 +24525,16 @@ impl ProjectilePool {
         // (the `projectile_ai_falling::step` arm owns the motion).
         let data = proj_data(proj_kind);
         let _ = tile_kind;
+        let w = data.map_or(10.0, |d| d.w);
+        let h = data.map_or(10.0, |d| d.h);
         self.slots[slot] = Projectile {
             active: true,
             kind: proj_kind,
             owner: 0,
-            pos: Vec2::new(x, y),
+            // `Projectile.cs:10876-10877`: `NewProjectile` takes a box CENTRE
+            // (`SpawnFallingBlockProjectile` passes `i*16+8, j*16+8`,
+            // `WorldGen.cs:86063`) and stores `position = centre - size*0.5`.
+            pos: Vec2::new(x - w * 0.5, y - h * 0.5),
             rot: 0.0,
             vel: Vec2::new(0.0, 0.41),
             damage,
@@ -24550,8 +24557,8 @@ impl ProjectilePool {
             light: data.map_or(0.0, |d| d.light),
             // The sand-ball box (`GetSandfallProjData`'s 10Г—10 family); the
             // flight is the custom falling-tile mode, not an aiStyle arm.
-            w: data.map_or(10.0, |d| d.w),
-            h: data.map_or(10.0, |d| d.h),
+            w,
+            h,
             tile_collide: data.is_some_and(|d| d.tile_collide),
             arrow: false,
             trap: false,

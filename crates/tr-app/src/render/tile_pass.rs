@@ -720,8 +720,13 @@ pub(crate) fn draw_layer(
     is_tile_draw_layer_solid: fn(u16) -> bool,
     seams: &mut impl TilePassSeams,
 ) -> ScreenDrawArea {
-    // TileDrawing.cs:469-470 — the emission gate + perspective player
-    // are inputs the per-cell seam reads; nothing to sequence here.
+    // TileDrawing.cs:469-470 — `_isActiveAndNotPaused` is the
+    // `allow_emit_effects` input; `_perspectivePlayer` itself is NOT
+    // carried in `DrawLayerInputs`. The port's fused per-cell pass
+    // (`tiles.rs`) reads the player's `find_treasure`/`danger_sense`/
+    // `biome_sight` flags from its own state (the Spelunker/danger/
+    // biome-sight gates), so this plan-only driver has nothing to
+    // sequence for either field.
     // TileDrawing.cs:472-475 — the non-solid head resets critterCage.
     if !inputs.solid_layer {
         seams.reset_critter_cage();

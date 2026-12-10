@@ -11,18 +11,18 @@
 //!
 //! RNG census: the scan itself draws NOTHING. The strike's combat-text
 //! placement (`CombatText.NewText`, `NPC.cs:81250-81264`) draws on the
-//! caller's `UpdatePlayers` stream BEFORE the life write; the `HitSound`
-//! pitch (`NPC.cs:81544-81553`) and the `HitEffect` probe roll
-//! (`NPC.cs:81488`) draw after — the caller drains the returned strike
-//! requests onto the audio / probe seams in that order.
+//! caller's `UpdatePlayers` stream BEFORE the life write; the `HitEffect`
+//! probe roll (`NPC.cs:81488`) then the `HitSound` pitch
+//! (`NPC.cs:81544-81553`) draw after — the caller drains the returned strike
+//! requests onto the probe / audio seams in that order.
 //!
 //! Code-only worker: witnesses WRITTEN, NOT RUN (no cargo/tests/graphify).
 
-use crate::npc::{Npc, NpcKind};
+use crate::npc::Npc;
 use crate::player::Player;
 
 /// One landed aura strike — the caller drains it onto the app seams (the
-/// hit sound + the Destroyer probe launch need `&mut App`, which the scan's
+/// Destroyer probe launch + the hit sound need `&mut App`, which the scan's
 /// `&mut [Npc]` borrow cannot hand over — the request-queue convention).
 pub struct InfernoStrike {
     /// The NPC slot struck (the probe-launch / sound reads).
@@ -35,25 +35,33 @@ pub struct InfernoStrike {
 /// UNLESS the critter has turned hostile (`IsCritterThatIsHostileToPlayers`,
 /// `NPC.cs:19810-19817`: `CritterThatCanTurnOnPlayers` && aiStyle 3).
 ///
-/// The ported `CountsAsCritter` member is the Goldfish (55, `NPCID.cs:
-/// 10460`); the rest of the 100-id set has no `NpcKind` yet and never
-/// reaches the scan. The Goldfish is NOT in `CritterThatCanTurnOnPlayers`
-/// (`NPCID.cs:10436`), so the hostile-turn exemption never fires for it.
+/// The 99-id `CountsAsCritter` set is the shared `projectile::
+/// COUNTS_AS_CRITTER` (`NPCID.cs:10460`) — the same set the FlamingJack's
+/// target gates read, not a Goldfish-only stand-in. The port does not model
+/// the critter turn-on transform (`npc_ai_critter.rs` header: the AI style is
+/// kind-static), so the hostile-turn exemption is currently always false for
+/// the critter kinds the port can build.
 fn can_npc_be_hit(n: &Npc, dont_hurt_critters: bool) -> bool {
     if !dont_hurt_critters {
         return true;
     }
-    if n.kind != NpcKind::Goldfish {
+    if is_critter_that_is_hostile_to_players(n) {
         return true;
     }
-    // `IsCritterThatIsHostileToPlayers` — the Goldfish cannot turn, so the
-    // book's refusal stands.
-    false
+    !crate::projectile::counts_as_critter(n)
+}
+
+/// `NPC.IsCritterThatIsHostileToPlayers` (`NPC.cs:19810-19817`):
+/// `CritterThatCanTurnOnPlayers[type] && aiStyle == 3`. The set is the ten-id
+/// `TURN_CRITTERS` (`NPCID.cs:10436`) shared with the aiStyle-3 chase gate;
+/// the port's `aiStyle` is kind-static, so a built critter is never `3`.
+fn is_critter_that_is_hostile_to_players(n: &Npc) -> bool {
+    crate::npc_ai3_speeds::TURN_CRITTERS.contains(&n.kind.to_u16()) && n.kind.ai_style() == 3
 }
 
 /// The Inferno aura ring (`Player.cs:10224-10238`): one pass over the NPC
 /// roster, in slot order. Returns the landed-strike requests the caller
-/// drains (hit sound + probe launch). `damage_tick` is the
+/// drains (probe launch + hit sound). `damage_tick` is the
 /// `infernoCounter % 60 == 0` gate the wave-B arm already computed.
 ///
 /// The `whoAmI != Main.myPlayer` early `continue` (`:10220-10223`) folds to
@@ -148,6 +156,17 @@ pub fn inferno_aura_scan(
         // `StrikeNPC_Inner`'s defence/crit line (`NPC.cs:81239`) — no
         // DamageVar here (the aura passes a flat 20, `:10219`).
         let amount = tr_core::damage::strike_npc_damage(dmg, n_defense, false);
+        // `StrikeNPC_Inner`'s `takenDamageMultiplier` (`NPC.cs:81244-81246`)
+        // scales `num` BEFORE the combat text, and `:81249` floors it at 1;
+        // the strike pool applies the same factor to the life write, so the
+        // displayed number matches the life removed (the Crawltipede tail).
+        let multiplier = npcs[idx].kind.taken_damage_multiplier();
+        let shown = (if multiplier > 1.0 {
+            ((amount as f32) * multiplier) as i32
+        } else {
+            amount
+        })
+        .max(1);
         // The combat text (`NPC.cs:81250-81264`): `lifeMax > 1` spawns the
         // hostile-coloured number at the hitbox, BEFORE the strike. The
         // placement draws ride the caller's `UpdatePlayers` stream (the C#
@@ -157,7 +176,7 @@ pub fn inferno_aura_scan(
         // the 8px/char stand-in otherwise.
         let (nx, ny) = (npcs[idx].x, npcs[idx].y);
         if npcs[idx].max_hp > 1 {
-            let text = amount.to_string();
+            let text = shown.to_string();
             let size = match font {
                 Some(f) => [crate::ui::text::font_width(f, &text, 1.0), f.line_spacing],
                 None => [text.chars().count() as f32 * 8.0, 10.0],
@@ -169,13 +188,22 @@ pub fn inferno_aura_scan(
             );
         }
         // The strike itself: the `realLife` pool arm + the interaction flag
-        // + the knockback (`Npc::strike_projectile` — the aura is not a
-        // melee swing, so no `hurt_cd` gate; knockback 0, direction 0,
-        // crit false, owner the local player).
+        // + the knockback (`Npc::strike_projectile_with_hit_direction` — the
+        // aura is not a melee swing, so no `hurt_cd` gate; knockback 0,
+        // crit false, owner the local player). `Player.cs:10235` passes
+        // `direction = 0`, so the hit dust is symmetric rather than the
+        // player-centre comparison's ±1.
         let me = 0u8; // `Main.myPlayer` folds to 0 in the single-player port
         let expert = p.buffs.expert_mode;
-        let landed = Npc::strike_projectile(
-            npcs, idx, amount, pcx, 0.0, false, Some(me), expert,
+        let landed = Npc::strike_projectile_with_hit_direction(
+            npcs,
+            idx,
+            amount,
+            0.0,
+            false,
+            Some(me),
+            expert,
+            0,
         );
         if landed {
             strikes.push(InfernoStrike { idx });
@@ -190,6 +218,7 @@ pub fn inferno_aura_scan(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::npc::NpcKind;
     use tr_core::{UnifiedRandom, World};
 
     fn player() -> Player {

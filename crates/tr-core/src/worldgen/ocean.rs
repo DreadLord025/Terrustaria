@@ -20,7 +20,10 @@
 //! read them from `GenVars` without redrawing.
 
 use crate::tiledata as td;
-use crate::tile::{Tile, FLAG_ACTIVE, FLAG_HALF_BRICK, FLAG_LIQUID_HONEY, FLAG_LIQUID_LAVA, FLAG_LIQUID_SHIMMER};
+use crate::tile::{
+    LiquidKind, Tile, FLAG_ACTIVE, FLAG_FULLBRIGHT, FLAG_HALF_BRICK, FLAG_LIQUID_HONEY,
+    FLAG_LIQUID_LAVA, FLAG_LIQUID_SHIMMER,
+};
 use crate::world::World;
 use super::biome_detail::empty_tile_check;
 use super::noise::Rng;
@@ -46,13 +49,43 @@ fn falling(kind: u16) -> bool {
     FALLING.contains(&kind)
 }
 
+/// Reads the three fields `Tile.BlockColorAndCoating` snapshots
+/// (`Tile.cs:874-882`): paint colour (`Tile.meta` high bits), the Echo
+/// (invisible) coating (`World.extras`) and the Glow (fullbright) coating
+/// (`Tile.flags`).
+#[inline]
+fn coating_at(world: &World, x: i32, y: i32) -> (u8, bool, bool) {
+    let t = &world.tiles[world.index(x, y)];
+    (t.paint(), t.fullbright_block(), world.invisible_block(x, y))
+}
+
+/// The write half of `Tile.UseBlockColors`/`CopyPaintAndCoating`
+/// (`Tile.cs:867-897`): apply a `coating_at` snapshot to another cell.
+#[inline]
+fn apply_coating(world: &mut World, x: i32, y: i32, coating: (u8, bool, bool)) {
+    let idx = world.index(x, y);
+    {
+        let t = &mut world.tiles[idx];
+        t.set_paint(coating.0);
+        if coating.1 {
+            t.flags |= FLAG_FULLBRIGHT;
+        } else {
+            t.flags &= !FLAG_FULLBRIGHT;
+        }
+    }
+    world.set_invisible_block(x, y, coating.2);
+}
+
 /// `WorldGen.SolidOrSlopedTile(Tile, includePlatforms: false)`
-/// (`WorldGen.cs:69985-70009`): active, `tileSolid` and not `tileSolidTop`
-/// and not wired-inactive. No wiring exists during generation, so the
-/// `inActive` arm never fires here.
+/// (`WorldGen.cs:69985-70009`): active, `tileSolid`, not `tileSolidTop` and
+/// not wired-inactive (`!tile.inActive()`).
 #[inline]
 fn solid_or_sloped(t: &Tile) -> bool {
-    t.active() && (t.kind as usize) < td::TILE_COUNT && td::TILE_SOLID.has(t.kind) && !td::TILE_SOLID_TOP.has(t.kind)
+    t.active()
+        && (t.kind as usize) < td::TILE_COUNT
+        && td::TILE_SOLID.has(t.kind)
+        && !td::TILE_SOLID_TOP.has(t.kind)
+        && !t.inactive()
 }
 
 /// `Ocean Sand` (`WorldGen.cs:11580-11687`). The per-iteration `num` draw and
@@ -70,7 +103,9 @@ pub(crate) fn ocean_sand(
     let (left_beach_end, right_beach_start) = (gv.left_beach_end, gv.right_beach_start);
     let (world_surface, rock_layer) = (layers.world_surface, layers.rock_layer);
     let (max_x, max_y) = (world.width, world.height);
-    let mid_scan = ((world_surface + rock_layer) / 2.0) as i32;
+    // `:11655`: the bound is a `double` comparison — an odd
+    // `worldSurface + rockLayer` scans one row further than a truncated int.
+    let mid_scan = (world_surface + rock_layer) / 2.0;
 
     for i in 0..3 {
         // The centre draw, re-rolled while inside (0.4, 0.6)·maxTilesX
@@ -122,10 +157,10 @@ pub(crate) fn ocean_sand(
             // The k-scan (`Main.tile[j, k].active()`) stops at the first
             // active tile, bounded by the mid-line (`:11655-11657`).
             let mut k = 0;
-            while k < mid_scan && !world.tile(j, k).is_some_and(|t| t.active()) {
+            while (k as f64) < mid_scan && !world.tile(j, k).is_some_and(|t| t.active()) {
                 k += 1;
             }
-            if k >= mid_scan {
+            if (k as f64) >= mid_scan {
                 continue;
             }
             let is_mid = j == (num4 + num5) / 2;
@@ -489,6 +524,7 @@ fn bad_ocean_cave_tiles(world: &World, x: i32, y: i32) -> bool {
 #[inline]
 fn solid_tile(t: &Tile) -> bool {
     t.active()
+        && !t.inactive()
         && (t.kind as usize) < td::TILE_COUNT
         && td::TILE_SOLID.has(t.kind)
         && !td::TILE_SOLID_TOP.has(t.kind)
@@ -1138,6 +1174,11 @@ pub(crate) fn place_oasis(
 /// throws below 1360 wide; the port skips the pass before any draw (the
 /// mining-explosives convention).
 pub(crate) fn oasis(world: &mut World, gv: &mut GenVars, world_surface: f64, rng: &mut Rng) {
+    // `GenVars.oasisHeight` is the readonly static 20 (`GenVars.cs:473`,
+    // static ctor `:469-473`); re-pin it here so the pass and the later
+    // CactusPalm oasis block always see it even if a caller built the
+    // `GenVars` with a zeroed default.
+    gv.oasis_height = 20;
     let margin = BEACH_DISTANCE + 300;
     if world.width <= margin * 2 || (world_surface as i32) <= 100 {
         return;
@@ -1949,6 +1990,71 @@ fn place_bamboo_gen(world: &mut World, x: i32, y: i32, rng: &mut Rng) -> bool {
     true
 }
 
+/// `WorldGen.CanUnderwaterPlantGrowHere` (`WorldGen.cs:58542-58576`): the
+/// `InWorld` fluff-50 gate, the self-occupancy gate, the three-row water
+/// column, the `nactive` floor to the `(Sand && TopEdgeCanBeAttachedTo) ||
+/// type` test and the wall-family gate `{0,63..69,80,81}`.
+fn can_underwater_plant_grow_here(
+    world: &World,
+    kind: u16,
+    x: i32,
+    y: i32,
+    ignore_self: bool,
+) -> bool {
+    if x < 50 || y < 50 || x >= world.width - 50 || y >= world.height - 50 {
+        return false;
+    }
+    if !ignore_self && world.tiles[world.index(x, y)].active() {
+        return false;
+    }
+    for i in 0..3 {
+        let t = &world.tiles[world.index(x, y - i)];
+        if t.liquid == 0 || t.liquid_kind() != LiquidKind::Water {
+            return false;
+        }
+    }
+    let below = &world.tiles[world.index(x, y + 1)];
+    if !(below.active() && !below.inactive()) {
+        return false;
+    }
+    if (!PALM_SOIL.contains(&below.kind) || !solid_tile_allow_bottom_slope(world, x, y + 1))
+        && kind != below.kind
+    {
+        return false;
+    }
+    // `:58570-58574`: `(uint)(wall - 63) > 6u && (uint)(wall - 80) > 1u` —
+    // the unsigned wrap makes this the allow-set `{0} | 63..=69 | 80..=81`.
+    let wall = world.tiles[world.index(x, y)].wall;
+    if wall != 0 && !(63..=69).contains(&wall) && !(80..=81).contains(&wall) {
+        return false;
+    }
+    true
+}
+
+/// `WorldGen.PlaceUnderwaterPlant` (`WorldGen.cs:58522-58540`): the guarded
+/// underwater-plant write — the floor's slope/half-brick clear, the floor's
+/// paint/coating snapshot, the active/type/frame-0 write and `UseBlockColors`.
+fn place_underwater_plant(world: &mut World, kind: u16, x: i32, y: i32) {
+    if !can_underwater_plant_grow_here(world, kind, x, y, false) {
+        return;
+    }
+    let below = world.index(x, y + 1);
+    world.tiles[below].set_slope(0);
+    world.tiles[below].flags &= !FLAG_HALF_BRICK;
+    let coating = coating_at(world, x, y + 1);
+    let idx = world.index(x, y);
+    {
+        let t = &mut world.tiles[idx];
+        t.flags |= FLAG_ACTIVE;
+        t.kind = kind;
+        t.frame_x = 0;
+        t.frame_y = 0;
+        t.set_slope(0);
+        t.flags &= !FLAG_HALF_BRICK;
+    }
+    apply_coating(world, x, y, coating);
+}
+
 /// `WorldGen.GrowCheckSeaweed(x, y)` (`WorldGen.cs:58917-58970`): the
 /// seaweed growth check — the dry-out kill arm (with `KillTile`'s
 /// generation-time strip), the density gate (30 in a 9×13 box), the floor
@@ -2000,9 +2106,9 @@ fn grow_check_seaweed(world: &mut World, layers: &Layers, x: i32, y: i32, rng: &
         k += 1;
     }
     if k - y < 17 - rng.range(0, 20) {
-        // `PlaceTile(x, y - 1, 549, mute: true)` (`:58964`).
-        world.tiles[above].kind = 549;
-        world.tiles[above].flags |= FLAG_ACTIVE;
+        // `PlaceTile(x, y - 1, 549, mute: true)` (`:58964`) → the case-549
+        // dispatch → `PlaceUnderwaterPlant` (`:58522-58540`).
+        place_underwater_plant(world, 549, x, y - 1);
     }
 }
 
@@ -2075,6 +2181,7 @@ fn solid_tile_allow_bottom_slope(world: &World, x: i32, y: i32) -> bool {
     }
     let t = &world.tiles[world.index(x, y)];
     t.active()
+        && !t.inactive()
         && ((t.kind as usize) < td::TILE_COUNT
             && (td::TILE_SOLID.has(t.kind) || td::TILE_SOLID_TOP.has(t.kind)))
         && (!t.top_slope()
@@ -2087,6 +2194,7 @@ fn solid_tile_allow_bottom_slope(world: &World, x: i32, y: i32) -> bool {
 #[inline]
 fn solid_tile_2(t: &Tile) -> bool {
     t.active()
+        && !t.inactive()
         && (t.kind as usize) < td::TILE_COUNT
         && td::TILE_SOLID.has(t.kind)
         && t.slope() == 0
@@ -2149,9 +2257,10 @@ fn oasis_plant_water_check(world: &World, x: i32, y: i32) -> bool {
 }
 
 /// `WorldGen.PlaceTile(81, …)`'s 1x1 coral slice (`WorldGen.cs:59431-59446`
-/// guards + the generic active/type/frame write): the tile above must be
-/// inactive, the tile below solid with no half brick or slope.
-fn place_coral(world: &mut World, x: i32, y: i32) -> bool {
+/// guards + the case-81 write `:60216-60220`): the tile above must be
+/// inactive, the tile below solid with no half brick or slope; the style is
+/// `frameX = 26 * Next(6)` — one RNG word per coral.
+fn place_coral(world: &mut World, x: i32, y: i32, rng: &mut Rng) -> bool {
     if x < 0 || y < 0 || x >= world.width || y >= world.height {
         return false;
     }
@@ -2171,7 +2280,7 @@ fn place_coral(world: &mut World, x: i32, y: i32) -> bool {
     let t = &mut world.tiles[idx];
     t.flags |= FLAG_ACTIVE;
     t.kind = TILE_CORAL;
-    t.frame_x = 0;
+    t.frame_x = (26 * rng.range(0, 6)) as i16;
     t.frame_y = 0;
     t.set_slope(0);
     true
@@ -2218,13 +2327,19 @@ fn plant_sea_oat(world: &mut World, x: i32, y: i32, rng: &mut Rng) -> bool {
     if !sea_oat_water_check(world, x, y) {
         return false;
     }
-    let t = &mut world.tiles[idx];
-    t.flags |= FLAG_ACTIVE;
-    t.set_slope(0);
-    t.flags &= !FLAG_HALF_BRICK;
-    t.kind = TILE_SEA_OATS;
-    t.frame_x = (rng.range(0, 5) * 18) as i16;
-    t.frame_y = 0;
+    // `:58313-58318`: the soil's paint/coating snapshot, applied after the
+    // active/type/frame write (`UseBlockColors`).
+    let coating = coating_at(world, x, y + 1);
+    {
+        let t = &mut world.tiles[idx];
+        t.flags |= FLAG_ACTIVE;
+        t.set_slope(0);
+        t.flags &= !FLAG_HALF_BRICK;
+        t.kind = TILE_SEA_OATS;
+        t.frame_x = (rng.range(0, 5) * 18) as i16;
+        t.frame_y = 0;
+    }
+    apply_coating(world, x, y, coating);
     true
 }
 
@@ -2429,6 +2544,9 @@ pub(crate) fn grow_cactus(world: &mut World, i: i32, j: i32, rng: &mut Rng) {
             t2.liquid > 0,
         )
     };
+    // `CopyPaintAndCoating(tile)` reads the seed cell (`WorldGen.cs:56583`)
+    // for every growth write below.
+    let tile_coating = coating_at(world, i, j);
     if tile_notactive
         || tile_half
         // `WorldGen.cs:56585`: `(!isGeneratingOrLoadingWorld && slope != 0)`
@@ -2447,7 +2565,9 @@ pub(crate) fn grow_cactus(world: &mut World, i: i32, j: i32, rng: &mut Rng) {
             }
         }
     }
-    if sum / 255 > CACTUS_WATER_LIMIT as u32 {
+    // `:56600`: `(!remixWorld || !(j > worldSurface)) && water > limit`.
+    let remix = world.seeds.contains(crate::seeds::SeedFlags::REMIX);
+    if (!remix || !((j as f64) > world.world_surface)) && sum / 255 > CACTUS_WATER_LIMIT as u32 {
         return;
     }
     // Tile 80 is style-driven — the retired scatter declared its boot static,
@@ -2505,6 +2625,8 @@ pub(crate) fn grow_cactus(world: &mut World, i: i32, j: i32, rng: &mut Rng) {
             let t = &mut world.tiles[idx];
             t.flags |= FLAG_ACTIVE;
             t.kind = TILE_CACTUS;
+            // `:56660`: `tile2.CopyPaintAndCoating(tile)`.
+            apply_coating(world, i, j - 1, tile_coating);
             // `WorldGen.SquareTileFrame(num, num2 - 1)` (`WorldGen.cs:56665`).
             crate::edit::square_tile_frame_gen_legacy(world, i, j - 1);
         }
@@ -2577,6 +2699,8 @@ pub(crate) fn grow_cactus(world: &mut World, i: i32, j: i32, rng: &mut Rng) {
                     let t = &mut world.tiles[idx];
                     t.flags |= FLAG_ACTIVE;
                     t.kind = TILE_CACTUS;
+                    // `:56726`: `CopyPaintAndCoating(tile)`.
+                    apply_coating(world, num, num2 - 1, tile_coating);
                     // `WorldGen.SquareTileFrame(num, num2 - 1)` (`:56710`).
                     crate::edit::square_tile_frame_gen_legacy(world, num, num2 - 1);
                 }
@@ -2608,6 +2732,8 @@ pub(crate) fn grow_cactus(world: &mut World, i: i32, j: i32, rng: &mut Rng) {
                 let t = &mut world.tiles[idx];
                 t.flags |= FLAG_ACTIVE;
                 t.kind = TILE_CACTUS;
+                // `:56753`: `CopyPaintAndCoating(tile)`.
+                apply_coating(world, num - 1, num2, tile_coating);
                 // `WorldGen.SquareTileFrame(num - 1, num2)` (`:56752`).
                 crate::edit::square_tile_frame_gen_legacy(world, num - 1, num2);
             } else if num12 == 1 && flag2 {
@@ -2615,6 +2741,8 @@ pub(crate) fn grow_cactus(world: &mut World, i: i32, j: i32, rng: &mut Rng) {
                 let t = &mut world.tiles[idx];
                 t.flags |= FLAG_ACTIVE;
                 t.kind = TILE_CACTUS;
+                // `:56764`: `CopyPaintAndCoating(tile)`.
+                apply_coating(world, num + 1, num2, tile_coating);
                 // `WorldGen.SquareTileFrame(num + 1, num2)` (`:56762`).
                 crate::edit::square_tile_frame_gen_legacy(world, num + 1, num2);
             } else if num6 < rng.range(2, 8) {
@@ -2627,6 +2755,8 @@ pub(crate) fn grow_cactus(world: &mut World, i: i32, j: i32, rng: &mut Rng) {
                     let t = &mut world.tiles[up];
                     t.flags |= FLAG_ACTIVE;
                     t.kind = TILE_CACTUS;
+                    // `:56775`: `CopyPaintAndCoating(tile)`.
+                    apply_coating(world, num, num2 - 1, tile_coating);
                     // `WorldGen.SquareTileFrame(num, num2 - 1)` (`:56772`).
                     crate::edit::square_tile_frame_gen_legacy(world, num, num2 - 1);
                 }
@@ -2645,6 +2775,8 @@ pub(crate) fn grow_cactus(world: &mut World, i: i32, j: i32, rng: &mut Rng) {
                 let t = &mut world.tiles[up];
                 t.flags |= FLAG_ACTIVE;
                 t.kind = TILE_CACTUS;
+                // `:56787`: `CopyPaintAndCoating(tile)`.
+                apply_coating(world, num, num2 - 1, tile_coating);
                 // `WorldGen.SquareTileFrame(num, num2 - 1)` (`:56789`).
                 crate::edit::square_tile_frame_gen_legacy(world, num, num2 - 1);
             }
@@ -2674,7 +2806,9 @@ pub(crate) fn cactus_palm_trees_and_coral(
     rng: &mut Rng,
 ) {
     let (num2, max_x, max_y) = (400i32, world.width, world.height);
-    let num = 8; // remix 2 — no remix seed yet
+    // `:21315-21319`: `int num = 8; if (remixWorldGen) num = 2;`.
+    let remix = world.seeds.contains(crate::seeds::SeedFlags::REMIX);
+    let num = if remix { 2 } else { 8 };
     let num3 = rng.range(3, 13);
     let num4 = rng.range(3, 13);
     let _num5 = rng.range(2, 6);
@@ -2724,7 +2858,12 @@ pub(crate) fn cactus_palm_trees_and_coral(
             }
         }
     }
-    let num13 = layers.world_surface - 1.0;
+    // `:21392-21395`: `worldSurface - 1`, or `maxTilesY - 50` on Remix.
+    let num13 = if remix {
+        (max_y - 50) as f64
+    } else {
+        layers.world_surface - 1.0
+    };
     for n in 0..3 {
         let (num11, num12, flag, max_value) = match n {
             0 => (5, num7, false, num3),
@@ -2774,7 +2913,7 @@ pub(crate) fn cactus_palm_trees_and_coral(
                             && world.tiles[w4].liquid == 255
                         {
                             if rng.chance(2) {
-                                place_coral(world, num14, num15 - 1);
+                                place_coral(world, num14, num15 - 1, rng);
                             } else {
                                 let style = roll_random_sea_shell_style(rng);
                                 place_beach_piles(world, num14, num15 - 1, style, rng);

@@ -660,7 +660,9 @@ pub enum StockWhen {
     /// the Witch Doctor's `:2667`).
     Halloween,
     /// W4-f39: `Main.xMas` — the Santa shop's holiday block
-    /// (`Chest.cs:2485-2494`, the 1948-1957 set).
+    /// (`Chest.cs:2485-2494` is actually the Painter's Decor 1948-1957 walk;
+    /// the Santa arm rides the same gate) and the Decor shop's Christmas
+    /// rows.
     Xmas,
     /// W4-f39: `Main.tenthAnniversaryWorld && !Main.getGoodWorld` — the
     /// Princess's anniversary block head (`Chest.cs:3436`).
@@ -811,9 +813,11 @@ pub enum StockWhen {
 /// (cases 1-11/14, `Chest.cs:1371-2442`) is complete with verbatim gates
 /// (W4-d122); the second-half indexes ride their lanes (d123 owns
 /// 12/13/15/16/17, the OOA/medal co-lanes 20/21). The order is the
-/// vanilla's `num` order (the UI fills the slots left to right). The
-/// shared tail — the pylon rows (`:3472-3537`) and the `isAShopItem`
-/// stamp (`:3538-3541`) — rides [`setup_shop_tail`].
+/// vanilla's `num` order (the UI fills the slots left to right) EXCEPT
+/// `case 21`, whose fixed `num` jumps are reproduced by
+/// [`setup_tavernkeep_shop`] (a slot-indexed stock). The shared tail — the
+/// pylon rows (`:3472-3537`) and the `isAShopItem` stamp (`:3538-3541`) —
+/// rides [`setup_shop_tail`] for every other index.
 ///
 /// The switch's gates are evaluated HERE, in source order: `Chest.SetupShop`
 /// keeps one running `num` that the tail's `num < 39` pylon guards read, so
@@ -826,6 +830,36 @@ pub fn setup_shop(
     flags: &ShopFlags,
     moon_phase: u32,
 ) -> Vec<ShopEntry> {
+    setup_shop_with_any(
+        shop_index,
+        inventory_ids,
+        inventory_ids,
+        flags,
+        moon_phase,
+    )
+}
+
+/// The [`setup_shop`] body with BOTH player inventory views. `inventory_ids`
+/// is the 58-slot carry scan `Player.HasItem` uses (`Player.cs:55894-55904`);
+/// `any_inventory_ids` is the wider `HasItemInAnyInventory` scan (inventory +
+/// armour + dye + miscEquips + miscDyes + the four banks,
+/// `Player.cs:55931-55969`) the Travelling Merchant's Pal-Metal gate reads
+/// (`Chest.cs:2794`). The id-only callers ([`setup_shop`]) pass the narrow
+/// view twice — only `case 19` reads the wider one.
+fn setup_shop_with_any(
+    shop_index: u32,
+    inventory_ids: &[u16],
+    any_inventory_ids: &[u16],
+    flags: &ShopFlags,
+    moon_phase: u32,
+) -> Vec<ShopEntry> {
+    // `case 21` writes at FIXED `num` slots (`:2989`/`:3007`/`:3026`/`:3045`/
+    // `:3058`/`:3071`/`:3084`/`:3100`/`:3113`/`:3126`/`:3139`), so it cannot
+    // ride the dense filter pass below: the 10x4 grid draws C# slot
+    // `i + j*10` (`Main.cs:41803-41817`), and the gaps are part of the layout.
+    if shop_index == 21 {
+        return setup_tavernkeep_shop(flags);
+    }
     let raw: Vec<ShopEntry> = match shop_index {
         // The Merchant (`Chest.cs:1371-1483`, the registry
         // `NPCInteractions.Shop(17, 1)`, `NPCInteractions.cs:488`): every
@@ -1767,65 +1801,6 @@ pub fn setup_shop(
             ]);
             rows
         }
-        // The Tavernkeep's medal shop (index 21, `Chest.cs:2963-3154`, the
-        // registry `NPCInteractions.Shop(550, 21)`, `NPCInteractions.cs:508`
-        // — `NPCID.DD2Bartender = 550`): the two-tier gates — flag =
-        // `hardMode && downedMechBossAny` (`:2965`), num7 = `hardMode &&
-        // downedGolemBoss` (`:2966`). The Ale 353 and the mug 3828 (its
-        // price ladder 4g/1g/25s, `:2970-2981`), the Worn Paddle 3816, the
-        // medal-priced Defenders Forge 3813 (50), the four 5-medal tier-1
-        // sentries (`:2990-3004`), the tier-2 15-medal sentries at flag
-        // (`:3005-3023`), the tier-3 60-medal sentries at num7
-        // (`:3024-3042`), the 15-medal armor pieces at flag (`:3043-3097`)
-        // and the 50-medal tier-3 armor at num7 (`:3098-3152`). The C#
-        // jumps `num` to the fixed slots 10/20/30/4/14/24/34/7/17/27/37 —
-        // the port's dense Vec keeps the WRITE order (the grid fills left
-        // to right). Every medal row rides `shopSpecialCurrency = 0` (the
-        // Defender Medals wallet, `custom_currency.rs`).
-        21 => {
-            let mut rows = vec![
-                row(353, StockWhen::Always), // `:2967` the Ale
-                // `:2969-2982` — the mug's price ladder: 4 gold at the
-                // Golem tier, 1 gold at the mech tier, 25 silver else
-                // (`Item.buyPrice`, `Item.cs:49417-49420`).
-                ShopEntry {
-                    shop_custom_price: Some(if flags.hard_mode && flags.downed_golem {
-                        40000
-                    } else if flags.hard_mode && flags.downed_mech_any {
-                        10000
-                    } else {
-                        2500
-                    }),
-                    ..row(3828, StockWhen::Always)
-                },
-                row(3816, StockWhen::Always), // `:2983` the Worn Paddle
-                medal_row(3813, StockWhen::Always, 50), // `:2985-2987`
-            ];
-            // `:2990-3004` — the tier-1 sentry quartet (5 medals each).
-            for id in [3818, 3824, 3832, 3829] {
-                rows.push(medal_row(id, StockWhen::Always, 5));
-            }
-            // `:3005-3023` — the tier-2 sentries (15 medals, flag).
-            for id in [3819, 3825, 3833, 3830] {
-                rows.push(medal_row(id, StockWhen::DownedMechAny, 15));
-            }
-            // `:3024-3042` — the tier-3 sentries (60 medals, num7).
-            for id in [3820, 3826, 3834, 3831] {
-                rows.push(medal_row(id, TAVERNKEEP_TIER3, 60));
-            }
-            // `:3043-3097` — the tier-2 armor: 3800/3801/3802, then
-            // 3797/3798/3799, then 3803/3804/3805, then 3806/3807/3808
-            // (15 medals each, all at flag).
-            for id in [3800, 3801, 3802, 3797, 3798, 3799, 3803, 3804, 3805, 3806, 3807, 3808] {
-                rows.push(medal_row(id, StockWhen::DownedMechAny, 15));
-            }
-            // `:3098-3152` — the tier-3 armor: 3871..3882 (50 medals
-            // each, all at num7).
-            for id in 3871..=3882u16 {
-                rows.push(medal_row(id, TAVERNKEEP_TIER3, 50));
-            }
-            rows
-        }
         // The Travelling Merchant (`Chest.cs:2791-2810`): the stock is
         // NOT a fixed row list — it rides the 40 `Main.travelShop` slots
         // the visit roll generated (`Chest.SetupTravelShop`).
@@ -1833,10 +1808,14 @@ pub fn setup_shop(
             let mut rows = Vec::new();
             // `:2794-2800`'s Palworld-collab rows: the items that gate the
             // Pal Metal armor's appearance — the Pal summons/orbs the
-            // player may carry (5663-5667, 6148-6151, 6174).
+            // player may carry (5663-5667, 6148-6151, 6174). C#
+            // `Player.HasItemInAnyInventory` (`:2794`) scans inventory,
+            // armour, dye, miscEquips, miscDyes and the four banks
+            // (`Player.cs:55931-55969`) — the wider view, not the 58-slot
+            // `HasItem` set the `PlayerHasItem` rows read.
             if TRAVEL_ARMOR_GATES
                 .iter()
-                .any(|id| inventory_ids.contains(id))
+                .any(|id| any_inventory_ids.contains(id))
             {
                 rows.push(row(5735, StockWhen::Always));
                 rows.push(row(5736, StockWhen::Always));
@@ -1850,133 +1829,22 @@ pub fn setup_shop(
             }
             rows
         }
-        // The Skeleton Merchant's shop (index 20, `Chest.cs:2811-2962`,
-        // W4-d123): the eight exact-phase head rows (the phase-2 pair
-        // splits on remixWorld, `:2822-2831`), the even/odd pair 3001/28
-        // (+ the odd+hardmode 188), the night-or-phase-0 arm (3002 + the
-        // carried-Flower-Boots 5377 restock) vs the day 282 else, the two
-        // clock/phase else-pairs (3004|8 `:2887`, 3003|40 `:2896`), the
-        // mod-4 ladder 3310/3313/3312/3311 (`:2905-2920`), the 5640/5641/
-        // 5642 phase pairs, the always 166/965, the hardmode block
-        // (3316/3334 + mech-any 5540 + blood-moon 3258), the phase-0 night
-        // 3043 and the artisan-bread 5326 tail.
-        20 => vec![
-            row(284, StockWhen::MoonPhaseIs(0)),
-            row(946, StockWhen::MoonPhaseIs(1)),
-            // `:2822-2831` — the phase-2 remix split.
-            row(3069, StockWhen::MoonPhase2NotRemix),
-            row(517, StockWhen::MoonPhase2Remix),
-            row(4341, StockWhen::MoonPhaseIs(3)),
-            row(285, StockWhen::MoonPhaseIs(4)),
-            row(953, StockWhen::MoonPhaseIs(5)),
-            row(3068, StockWhen::MoonPhaseIs(6)),
-            row(3084, StockWhen::MoonPhaseIs(7)),
-            // `:2857-2871` — the parity pair + the odd+hardmode row.
-            row(3001, StockWhen::MoonPhaseEven),
-            row(28, StockWhen::MoonPhaseOdd),
-            row(188, StockWhen::MoonPhaseOddHardMode),
-            // `:2872-2886` — the night-or-phase-0 arm (3002 + the 930
-            // restock 5377) vs the day 282 else.
-            row(3002, StockWhen::NightOrMoonPhase0),
-            row(5377, StockWhen::NightOrMoonPhase0HasBoots),
-            row(282, StockWhen::DayNotMoonPhase0),
-            // `:2887-2895` — the clock else-pair (ONE row slot).
-            row(3004, StockWhen::TimeEarly),
-            row(8, StockWhen::TimeLate),
-            // `:2896-2904` — the phase else-pair (ONE row slot).
-            row(3003, StockWhen::MoonPhase0145),
-            row(40, StockWhen::MoonPhaseNot0145),
-            // `:2905-2920` — the mod-4 ladder (ONE row slot).
-            row(3310, StockWhen::MoonPhaseMod4(0)),
-            row(3313, StockWhen::MoonPhaseMod4(1)),
-            row(3312, StockWhen::MoonPhaseMod4(2)),
-            row(3311, StockWhen::MoonPhaseMod4(3)),
-            // `:2921-2932` — the phase-pair trio (at most one row).
-            row(5640, StockWhen::MoonPhase1Or2),
-            row(5641, StockWhen::MoonPhase3Or5),
-            row(5642, StockWhen::MoonPhase6Or7),
-            // `:2933-2936` — the always pair.
-            row(166, StockWhen::Always),
-            row(965, StockWhen::Always),
-            // `:2937-2952` — the hardmode block.
-            row(3316, StockWhen::HardMode),
-            row(3334, StockWhen::HardMode),
-            row(5540, StockWhen::DownedMechAny),
-            row(3258, StockWhen::HardModeBloodMoon),
-            // `:2953-2957` — the phase-0 night row.
-            row(3043, StockWhen::MoonPhaseNight0),
-            // `:2958-2961` — the artisan-bread tail.
-            row(5326, StockWhen::ArtisanBreadPhases345),
-        ],
-        // The Tavernkeep's shop (index 21, `Chest.cs:2963-3154`, W4-d123):
-        // the two-tier gates — flag = hardMode && downedMechBossAny,
-        // num7 = hardMode && downedGolemBoss (`:2965-2966`). The Ale 353
-        // and the mug 3828 (its price ladder 4g/1g/25s, `:2970-2981`),
-        // the Worn Paddle 3816, the medal-priced Defender Medal 3813
-        // (50), the four 5-medal tier-1 sentries (`:2990-3004`), the
-        // tier-2 15-medal sentries at flag (`:3005-3023`), the tier-3
-        // 60-medal sentries at num7 (`:3024-3042`), the 15-medal armor
-        // pieces at flag (`:3043-3097`) and the 50-medal tier-3 armor at
-        // num7 (`:3098-3152`). The C# jumps `num` to the fixed slots
-        // 10/20/30/4/14/24/34/7/17/27/37 — the port's dense Vec keeps
-        // the WRITE order (the grid fills left to right).
-        21 => {
-            let mut rows = vec![
-                row(353, StockWhen::Always),
-                // `:2969-2982` — the mug's price ladder: 4 gold at the
-                // Golem tier, 1 gold at the mech tier, 25 silver else
-                // (`Item.buyPrice`, `Item.cs:49417-49420`).
-                ShopEntry {
-                    shop_custom_price: Some(if flags.hard_mode && flags.downed_golem {
-                        40000
-                    } else if flags.hard_mode && flags.downed_mech_any {
-                        10000
-                    } else {
-                        2500
-                    }),
-                    ..row(3828, StockWhen::Always)
-                },
-                row(3816, StockWhen::Always),
-                medal_row(3813, StockWhen::Always, 50),
-            ];
-            // `:2990-3004` — the tier-1 sentry quartet (5 medals each).
-            for id in [3818, 3824, 3832, 3829] {
-                rows.push(medal_row(id, StockWhen::Always, 5));
-            }
-            // `:3005-3023` — the tier-2 sentries (15 medals, flag).
-            for id in [3819, 3825, 3833, 3830] {
-                rows.push(medal_row(id, StockWhen::DownedMechAny, 15));
-            }
-            // `:3024-3042` — the tier-3 sentries (60 medals, num7).
-            for id in [3820, 3826, 3834, 3831] {
-                rows.push(medal_row(id, StockWhen::HardModeGolem, 60));
-            }
-            // `:3043-3097` — the tier-2 armor: 3800/3801/3802, then
-            // 3797/3798/3799, then 3803/3804/3805, then 3806/3807/3808
-            // (15 medals each, all at flag).
-            for id in [3800, 3801, 3802, 3797, 3798, 3799, 3803, 3804, 3805, 3806, 3807, 3808] {
-                rows.push(medal_row(id, StockWhen::DownedMechAny, 15));
-            }
-            // `:3098-3152` — the tier-3 armor: 3871..3882 (50 medals
-            // each, all at num7).
-            for id in 3871..=3882u16 {
-                rows.push(medal_row(id, StockWhen::HardModeGolem, 50));
-            }
-            rows
-        }
         // The Painter's Decor shop (index 25, `Chest.cs:2483-2614`,
         // W4-d123 — `Shop(227, 25, "GameUI.PainterDecor")`,
-        // `NPCInteractions.cs:512`): the Christmas walk 1948..1957 sits
-        // constants-off (no season, `:2485-2494`); the 2158..2160 and
-        // 2008..2014 walks are unconditioned (`:2495-2508`), then the
-        // !graveyard block (1490 + the <=1/<=3/<=5/else moon ladder
-        // 1481/1482/1483/1484, `:2509-2533`), the forest 5245, the biome
-        // rows (crimson 1492, corrupt 1488, hallow 1489, jungle 1486,
-        // snow 5491+1487, desert 1491), the blood-moon 1493, the
-        // !graveyard sky block (1485 + hardmode 1494), the storm 5251
-        // and the graveyard octet 4723..4729+5257 (`:2594-2612`).
+        // `NPCInteractions.cs:512`): the `Main.xMas` walk 1948..1957
+        // (`:2485-2494`, W4-f39: the live `World.xmas`), the 2158..2160 and
+        // 2008..2014 walks, then the !graveyard block (1490 + the <=1/<=3/
+        // <=5/else moon ladder 1481/1482/1483/1484, `:2509-2533`), the
+        // forest 5245, the biome rows (crimson 1492, corrupt 1488, hallow
+        // 1489, jungle 1486, snow 5491+1487, desert 1491), the blood-moon
+        // 1493, the !graveyard sky block (1485 + hardmode 1494), the storm
+        // 5251 and the graveyard octet 4723..4729+5257 (`:2594-2612`).
         25 => {
             let mut rows = Vec::new();
+            // `:2485-2494` — `if (Main.xMas) while (num8 <= 1957 && num < 39)`.
+            for id in 1948..=1957u16 {
+                rows.push(row(id, StockWhen::Xmas));
+            }
             // `:2495-2501` — `while (num9 <= 2160 && num < 39)`.
             for id in 2158..=2160u16 {
                 rows.push(row(id, StockWhen::Always));
@@ -2031,12 +1899,116 @@ pub fn setup_shop(
     rows
 }
 
+/// `Chest.SetupShop`'s `case 21` (`Chest.cs:2963-3154`) — the one shop that
+/// writes at FIXED `num` slots instead of `num++` from the start: the C#
+/// jumps to 10/20/30 (the three sentry tiers), then 4/14/24/34 (the tier-2
+/// armour blocks) and 7/17/27/37 (the tier-3 armour blocks). The 10x4 grid
+/// draws slot `num74 + num75 * 10` (`Main.cs:41803-41817`), so the port must
+/// return a SLOT-INDEXED stock (air in the gaps the C# leaves) rather than
+/// the dense write order. The tail's stamp is the C# final
+/// `num = num7 ? 40 : (flag ? 30 : 4)` (`:3153`), i.e. only slots `< num`
+/// are `isAShopItem` (`:3538-3541`).
+fn setup_tavernkeep_shop(flags: &ShopFlags) -> Vec<ShopEntry> {
+    // `Air` fills the slots the C# never writes (`Item.type = 0`,
+    // `Item.cs:385-395`); `stack = 0` keeps the hover/click air test true.
+    let air = || ShopEntry {
+        item: 0,
+        when: StockWhen::Always,
+        shop_custom_price: None,
+        shop_special_currency: -1,
+        buy_once: false,
+        is_a_shop_item: false,
+        prefix: 0,
+        stack: 0,
+        value: None,
+    };
+    let mut slots = vec![air(); 40];
+    // `:2965-2966`: flag = hardMode && downedMechBossAny; num7 = hardMode &&
+    // downedGolemBoss. The plain `row`/`medal_row` gates below are `Always`
+    // because the writes are already conditional here, exactly like the C#.
+    let flag = flags.hard_mode && flags.downed_mech_any;
+    let num7 = flags.hard_mode && flags.downed_golem;
+    // `:2967-2988` — slots 0..3.
+    slots[0] = row(353, StockWhen::Always);
+    // `:2970-2981` — the mug's price ladder: 4 gold at num7, 1 gold at
+    // flag, 25 silver else (`Item.buyPrice`, `Item.cs:49417-49420`).
+    let mug_price = if num7 {
+        40000
+    } else if flag {
+        10000
+    } else {
+        2500
+    };
+    slots[1] = ShopEntry {
+        shop_custom_price: Some(mug_price),
+        ..row(3828, StockWhen::Always)
+    };
+    slots[2] = row(3816, StockWhen::Always);
+    slots[3] = medal_row(3813, StockWhen::Always, 50);
+    // `:2989-3004` — `num = 10`; the tier-1 sentry quartet is UNCONDITIONAL
+    // (slots 10..14).
+    for (k, id) in [3818, 3824, 3832, 3829].into_iter().enumerate() {
+        slots[10 + k] = medal_row(id, StockWhen::Always, 5);
+    }
+    // `:3005-3023` — `num = 20`; the tier-2 sentries at flag.
+    if flag {
+        for (k, id) in [3819, 3825, 3833, 3830].into_iter().enumerate() {
+            slots[20 + k] = medal_row(id, StockWhen::Always, 15);
+        }
+    }
+    // `:3024-3042` — `num = 30`; the tier-3 sentries at num7.
+    if num7 {
+        for (k, id) in [3820, 3826, 3834, 3831].into_iter().enumerate() {
+            slots[30 + k] = medal_row(id, StockWhen::Always, 60);
+        }
+    }
+    // `:3043-3097` — the tier-2 armour blocks at 4/14/24/34 (flag).
+    if flag {
+        for (base, ids) in [
+            (4usize, [3800u16, 3801, 3802]),
+            (14, [3797, 3798, 3799]),
+            (24, [3803, 3804, 3805]),
+            (34, [3806, 3807, 3808]),
+        ] {
+            for (k, id) in ids.into_iter().enumerate() {
+                slots[base + k] = medal_row(id, StockWhen::Always, 15);
+            }
+        }
+    }
+    // `:3098-3152` — the tier-3 armour blocks at 7/17/27/37 (num7).
+    if num7 {
+        for (base, ids) in [
+            (7usize, [3871u16, 3872, 3873]),
+            (17, [3874, 3875, 3876]),
+            (27, [3877, 3878, 3879]),
+            (37, [3880, 3881, 3882]),
+        ] {
+            for (k, id) in ids.into_iter().enumerate() {
+                slots[base + k] = medal_row(id, StockWhen::Always, 50);
+            }
+        }
+    }
+    // `:3153`: the final `num` the shared tail stamps (`:3538-3541`).
+    let num = if num7 {
+        40
+    } else if flag {
+        30
+    } else {
+        4
+    };
+    for e in slots.iter_mut().take(num) {
+        e.is_a_shop_item = true;
+    }
+    slots
+}
+
 /// `Chest.SetupShop`'s shared tail (`Chest.cs:3472-3541`) — runs AFTER the
-/// switch for EVERY shop index: the pylon rows (gated on the two-housed-
-/// NPC scan + the !corrupt/!crimson zones, skipped for indexes 19/20/21)
-/// and the `isAShopItem = true` stamp on every row the switch wrote.
-/// The port's dense Vec carries only the WRITTEN rows (the C# walks
-/// `num13 < num` over the stamped slots; the air gaps never stamp).
+/// switch for EVERY shop index (case 21 returns its own slot-indexed stock
+/// and never reaches here): the pylon rows (gated on the two-housed-NPC scan
+/// + the !corrupt/!crimson zones, skipped for indexes 19/20/21) and the
+/// `isAShopItem = true` stamp on every row the switch wrote. The port's
+/// dense Vec carries only the WRITTEN rows (the C# walks `num13 < num` over
+/// the stamped slots; the air gaps never stamp).
 fn setup_shop_tail(shop_index: u32, flags: &ShopFlags, rows: &mut Vec<ShopEntry>) {
     // `:3472` — `(type != 19 && type != 20 && type != 21) &&
     // DoesPositionHaveEnoughNPCs(2, …) && !ZoneCorrupt && !ZoneCrimson`.
@@ -2121,11 +2093,6 @@ fn setup_shop_tail(shop_index: u32, flags: &ShopFlags, rows: &mut Vec<ShopEntry>
 /// `Chest.cs:2794`'s gate list — the Palworld-collab items that put the
 /// Pal Metal armor (5735/5736) into the merchant's stock.
 const TRAVEL_ARMOR_GATES: [u16; 10] = [5667, 5663, 5664, 5665, 5666, 6174, 6148, 6149, 6150, 6151];
-
-/// `Chest.cs:2966`'s num7 — `Main.hardMode && NPC.downedGolemBoss`: the
-/// Tavernkeep's tier-3 gate (the 60-medal sentries + the 50-medal armor).
-const TAVERNKEEP_TIER3: StockWhen =
-    StockWhen::All(&[StockWhen::HardMode, StockWhen::DownedGolem]);
 
 // — W4-d122: the Steampunker's compound gates (`Chest.cs:2135-2245`),
 // named once so the if/else arms share ONE condition object (the `Not`
@@ -2417,10 +2384,7 @@ pub fn setup_travel_shop(world: &World, luck: f32, rng: &mut UnifiedRandom) -> [
     let mut shop = [0u16; 40];
     // `:1282`: the slot count `Main.rand.Next(4, 7)`.
     let mut num = rng.next_range(4, 7);
-    // `:1283-1298`: the four `RollLuck` rows (the expert-mode `RollLuck(2)`
-    // at `:1299` and the tenth-anniversary rows sit constants-off).
-    // at `:1299` and the tenth-anniversary rows sit constants-off; the
-    // satchel's +1 at `:1303-1306` is world-flag-gated, W4-g90 lane 7).
+    // `:1283-1298`: the four `RollLuck` rows.
     if roll_luck(luck, 4, rng) == 0 {
         num += 1;
     }
@@ -2433,24 +2397,40 @@ pub fn setup_travel_shop(world: &World, luck: f32, rng: &mut UnifiedRandom) -> [
     if roll_luck(luck, 32, rng) == 0 {
         num += 1;
     }
+    // `:1299-1302`: `Main.expertMode && RollLuck(2)` — the expert difficulty
+    // spends the draw too; classic worlds skip it. `World.game_mode` is the
+    // `.wld` GameModeID (1 = Expert, `GameModeID.cs:15-22`).
+    if world.game_mode == 1 && roll_luck(luck, 2, rng) == 0 {
+        num += 1;
+    }
     // `:1303-1306` — the Peddler's Satchel's permanent extra slot (W4-a6:
-    // the 5343 use raises the flag, `powerups::use_peddlers_satchel`). No
-    // draw — a straight `num++`.
-    // `:1299-1302`: the expert-mode `RollLuck(2)` row stays constants-off
-    // (the port is single-difficulty — no expert worlds). `:1303-1306`:
-    // the Peddler's Satchel's +1 slot — a plain increment, NO RNG draw
-    // (W4-g90 lane 7; the 5343 use raises the world flag).
+    // the 5343 use raises the flag). No draw — a straight `num++`.
     if world.peddlers_satchel_was_used {
         num += 1;
     }
-    // `:1317-1318`: the base rarity denominators, rarest tier first.
-    let base: [u16; 6] = [100, 200, 300, 400, 500, 600];
+    // `:1307-1314` — `Main.tenthAnniversaryWorld`: +1 slot, plus +1 more
+    // when NOT `getGoodWorld` (For-the-Worthy). No RNG draw.
+    if world
+        .seeds
+        .contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY)
+    {
+        if !world
+            .seeds
+            .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
+        {
+            num += 1;
+        }
+        num += 1;
+    }
+    // `:1317-1318`: `int[] array = {...}; int[] rarity = array;` — the SAME
+    // array (C# aliases it), so the hardmode flattening below persists into
+    // the main and painting loops.
+    let mut rarity: [u16; 6] = [100, 200, 300, 400, 500, 600];
     let mut added = 0usize;
     let mut count = 0usize;
     // `:1320-1334`: the hardmode arm rolls ONE item at `minimumRarity = 2`
     // (so only the top two tiers can answer) before the main loop.
     if world.hard_mode {
-        let mut rarity = base;
         let mut attempts = 0;
         let mut it = 0u16;
         while attempts < 5000 {
@@ -2463,17 +2443,16 @@ pub fn setup_travel_shop(world: &World, luck: f32, rng: &mut UnifiedRandom) -> [
             }
         }
     }
-    // `:1335-1343`: the main loop — the base rarities, `minimumRarity = 0`.
+    // `:1335-1343`: the main loop — `array` (the same aliased rarity).
     while added < num as usize {
         let mut it = 0u16;
-        get_travel_item(luck, &base, &mut it, 0, world, rng);
+        get_travel_item(luck, &rarity, &mut it, 0, world, rng);
         if can_add_item_to_shop(&shop, it) {
             add_to_shop(&mut shop, &mut added, &mut count, it, rng);
         }
     }
-    // `:1344-1357`: the painting arm — a fresh rarity ramp and a fresh
-    // attempt counter (the C# resets both).
-    let mut rarity = base;
+    // `:1344-1357`: the painting arm — `rarity = array` (same array, NOT
+    // re-initialised) and a fresh attempt counter (the C# resets `num2`).
     let mut attempts = 0;
     let mut it = 0u16;
     while attempts < 5000 {
@@ -2607,6 +2586,9 @@ fn get_travel_item(
     );
     // `NPC.downedMechBossAny` (`NPC.cs:984`'s gates) — the port's three fields.
     let mech_any = world.downed_mech_boss1 || world.downed_mech_boss2 || world.downed_mech_boss3;
+    // `:1022`'s Pulse Bow gate needs ALL THREE (`MechBoss1 && 2 && 3`), not
+    // the `mechAny` the 3284 row uses (`:1186`).
+    let mech_all = world.downed_mech_boss1 && world.downed_mech_boss2 && world.downed_mech_boss3;
     let hit = |denom: u16, rng: &mut UnifiedRandom| roll_luck(luck, denom as i32, rng) == 0;
     // `:986-997`'s first three rows.
     if minimum_rarity <= 4 && hit(r4, rng) {
@@ -2638,7 +2620,7 @@ fn get_travel_item(
         return;
     }
     // `:1022-1085`'s rarity-3 tier.
-    if hit(r3, rng) && world.hard_mode && mech_any {
+    if hit(r3, rng) && world.hard_mode && mech_all {
         *it = 2223;
     }
     if hit(r3, rng) {
@@ -2854,35 +2836,40 @@ fn get_travel_painting(
 ) {
     let (r1, r2, r3) = (rarity[1], rarity[2], rarity[3]);
     let hit = |denom: u16, rng: &mut UnifiedRandom| roll_luck(luck, denom as i32, rng) == 0;
+    // `Main.dontStarveWorld` (`WorldGen.cs`'s DONT_STARVE seed): the painting
+    // 5121-5124 family sits in the rarity-3 tier on classic worlds and in the
+    // rarity-1 tier on Don't-Starve worlds — mutually exclusive.
+    let dont_starve = world
+        .seeds
+        .contains(tr_core::seeds::SeedFlags::DONT_STARVE);
     // `:823-838`'s rarity-3 rows (the C# rolls each of the four separately,
-    // so the last success wins).
-    if hit(r3, rng) {
+    // so the last success wins). `&& !Main.dontStarveWorld`.
+    if hit(r3, rng) && !dont_starve {
         *it = 5121;
     }
-    if hit(r3, rng) {
+    if hit(r3, rng) && !dont_starve {
         *it = 5122;
     }
-    if hit(r3, rng) {
+    if hit(r3, rng) && !dont_starve {
         *it = 5124;
     }
-    if hit(r3, rng) {
+    if hit(r3, rng) && !dont_starve {
         *it = 5123;
     }
     if minimum_rarity > 2 {
         return;
     }
-    // `:843-890`'s rarity-2 tier (the `dontStarveWorld` gate on 5121-5124 is
-    // constants-off — the port has no such seed).
-    if hit(r2, rng) && world.hard_mode {
+    // `:843-890`'s rarity-2 tier.
+    if hit(r2, rng) && world.hard_mode && world.downed_moon_lord {
         *it = 3596;
     }
-    if hit(r2, rng) && world.downed_martians {
+    if hit(r2, rng) && world.hard_mode && world.downed_martians {
         *it = 2865;
     }
-    if hit(r2, rng) && world.downed_martians {
+    if hit(r2, rng) && world.hard_mode && world.downed_martians {
         *it = 2866;
     }
-    if hit(r2, rng) && world.downed_martians {
+    if hit(r2, rng) && world.hard_mode && world.downed_martians {
         *it = 2867;
     }
     for id in [3055u16, 3056, 3057, 3058, 3059] {
@@ -2890,7 +2877,7 @@ fn get_travel_painting(
             *it = id;
         }
     }
-    if hit(r2, rng) && world.hard_mode {
+    if hit(r2, rng) && world.hard_mode && world.downed_moon_lord {
         *it = 5243;
     }
     if hit(r2, rng) {
@@ -2905,17 +2892,18 @@ fn get_travel_painting(
     if minimum_rarity > 1 {
         return;
     }
-    // `:895-953`'s rarity-1 tier.
-    if hit(r1, rng) {
+    // `:895-953`'s rarity-1 tier. The 5121-5124 family is the Don't-Starve
+    // arm (`&& Main.dontStarveWorld`) — the opposite of the rarity-3 rows.
+    if hit(r1, rng) && dont_starve {
         *it = 5121;
     }
-    if hit(r1, rng) {
+    if hit(r1, rng) && dont_starve {
         *it = 5122;
     }
-    if hit(r1, rng) {
+    if hit(r1, rng) && dont_starve {
         *it = 5124;
     }
-    if hit(r1, rng) {
+    if hit(r1, rng) && dont_starve {
         *it = 5123;
     }
     if hit(r1, rng) {
@@ -3023,6 +3011,25 @@ pub fn resolve_stock_entries_moon(
     // The switch gates (and the `num` the `NumBelow`/pylon guards read) are
     // evaluated inside [`setup_shop`], in the C# source order.
     setup_shop(shop_index, inventory_ids, flags, moon_phase)
+}
+
+/// The live shop-open view: `inventory_ids` is the 58-slot `HasItem` scan,
+/// `any_inventory_ids` the wider `HasItemInAnyInventory` scan the Travelling
+/// Merchant's Pal-Metal gate reads (`Chest.cs:2794`, `Player.cs:55931-55969`).
+pub fn resolve_stock_entries_moon_any(
+    shop_index: u32,
+    flags: &ShopFlags,
+    inventory_ids: &[u16],
+    any_inventory_ids: &[u16],
+    moon_phase: u32,
+) -> Vec<ShopEntry> {
+    setup_shop_with_any(
+        shop_index,
+        inventory_ids,
+        any_inventory_ids,
+        flags,
+        moon_phase,
+    )
 }
 
 /// One `StockWhen` gate against the live state — the `SetupShop` if-arms'
@@ -3766,8 +3773,11 @@ fn coin_tier_color(num2: i64, num3: i64, num4: i64) -> [f32; 4] {
 pub(crate) fn round_half_to_even(v: f32) -> i32 {
     let r = v.round();
     if (v - v.trunc()).abs() == 0.5 && r % 2.0 != 0.0 {
-        let down = (v - 0.5).round();
-        return down as i32;
+        // `Math.Round`'s midpoint goes to the EVEN side, which for a negative
+        // half means toward zero (`-2.5 -> -2`, `-0.5 -> 0`), not `f32::round`'s
+        // away-from-zero. Shift toward zero before rounding.
+        let shifted = if v > 0.0 { v - 0.5 } else { v + 0.5 };
+        return shifted.round() as i32;
     }
     r as i32
 }
