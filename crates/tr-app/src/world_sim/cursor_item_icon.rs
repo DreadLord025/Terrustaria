@@ -444,11 +444,13 @@ pub(crate) fn hover_icon_simple(
 
 /// `Player.TileInteractionsMouseOver_Containers` (`Player.cs:34755-34813`)
 /// — the chest hover TEXT arm (tiles 21/467). Returns the writes the
-/// caller applies: `(id, text, enabled, hovered_chest)`. `id` is the
+/// caller applies: `(id, text, enabled, found)`. `id` is the
 /// `-1` sentinel unless the style-name collapse finds an icon; `text` is
-/// the chest's name (or the style default); `hovered_chest` is the
-/// `Chest.FindChest` index (`Player.hoveredChestIndex`, `:34812` — the
-/// port has no field yet, returned for the caller's future use).
+/// the chest's name (or the style default); `found` is the port's
+/// `find_chest` STORE SLICE POSITION, not the C# `Chest.index` — the
+/// `Player.hoveredChestIndex` write at `:34812` is neither ported nor read
+/// (`WorldChest` has no `Chest.index` field), so the value is informational
+/// only.
 ///
 /// The C# order: the 2x2 origin decode (`frameX%36`/`frameY%36`), the
 /// `FindChest`, `ID = -1`, then: no chest → `text = array[0]`, enabled;
@@ -463,7 +465,9 @@ pub(crate) fn hover_icon_simple(
 /// for 21, `Lang.chestType2` (38) for 467. The port reads the live
 /// localization through `chest::default_chest_name`'s chain (the
 /// resource-less fallback names the style's placing item — the same
-/// string the C# table carries).
+/// string the C# table carries), except 467 style 4, where the hover
+/// chain carries `{$ItemName.GoldChest}` rather than the panel's
+/// `GetItemNameValue(3988)` (`Player.cs:34778` vs `ChestUI.cs:129-131`).
 pub(crate) fn container_hover(
     kind: u16,
     frame_x: i16,
@@ -485,8 +489,23 @@ pub(crate) fn container_hover(
     // The style default name (`Lang.chestType[style]` / `chestType2`):
     // the port's `default_chest_name` reads the live table + the
     // resource-less fallback; tile 21's 52.. alias folds to style 0
-    // inside it (`Lang.cs:503-506`).
-    let style_name = crate::chest::default_chest_name(kind, frame_x);
+    // inside it (`Lang.cs:503-506`). `Player.cs:34757-34762` selects
+    // `Lang.chestType2` for tile 467, whose style 4 is
+    // `{$ItemName.GoldChest}` ("Gold Chest") — NOT `ChestUI.DrawName`'s
+    // item-3988 special case ("Dead Man's Chest", `ChestUI.cs:129-131`).
+    // The collapse below compares against this array value, so a chest
+    // renamed exactly "Gold Chest" collapses to the icon in the hover
+    // chain, while the panel keeps the name.
+    let style_name = if kind == 467 && style == 4 {
+        if crate::lang::exists("LegacyChestType2.4") {
+            crate::lang::chest_type2(4)
+        } else {
+            // Resource-less fallback: `ItemName.GoldChest` is item 306.
+            crate::lang::item_name(306)
+        }
+    } else {
+        crate::chest::default_chest_name(kind, frame_x)
+    };
     let mut id: i32 = -1; // `:34774`
     let mut text = String::new();
     let mut enabled = false;

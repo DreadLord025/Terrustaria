@@ -141,11 +141,12 @@ fn is_removed(chest: &WorldChest) -> bool {
 
 impl WorldChest {
     /// `Chest.IsEmpty` (`Chest.cs:166-176`): every slot within `maxItems` is
-    /// air (`Item.IsAir`: type 0 and stack 0). The port's implicit airs
-    /// beyond `slots.len()` are air by construction, so the scan covers the
-    /// whole chest.
+    /// air. The predicate is `Item.IsAir` (`Item.cs:385-395`: type 0, or a
+    /// non-positive stack), so a `kind > 0, count == 0` slot is air too. The
+    /// port's implicit airs beyond `slots.len()` are air by construction, so
+    /// the scan covers the whole chest.
     pub(crate) fn is_empty(&self) -> bool {
-        self.slots.iter().all(|s| s.kind == 0 && s.count == 0)
+        self.slots.iter().all(ItemSlot::is_air)
     }
 }
 
@@ -474,7 +475,9 @@ pub(crate) fn place_dresser_direct(
                 t.frame_x = (base + 18 * (dx + 1)) as i16;
                 t.frame_y = (18 * (dy + 1)) as i16;
                 t.flags |= tr_core::tile::FLAG_ACTIVE;
-                t.flags &= !tr_core::tile::FLAG_HALF_BRICK;
+                // `WorldGen.cs:57883-57921` never calls `halfBrick(false)`
+                // (only `PlaceChestDirect` does, `:57880`), so a dresser
+                // placed over a half brick keeps that flag.
             }
         }
     }
@@ -497,8 +500,13 @@ fn create_chest_at(app: &mut App, x: i32, y: i32, id: i32) {
         return;
     }
     while app.world_chests.len() <= idx {
+        // The gap slots are the C# `new Chest[8000]`'s nulls (`Main.cs:66994`):
+        // padding with the removed tombstone (rather than a live
+        // `unplaced_tile` entry) keeps them out of `to_wld`,
+        // `find_empty_chest`'s reuse scan and `update_chest_frames`, exactly
+        // like a null array slot.
         app.world_chests.push(WorldChest {
-            tile: unplaced_tile(),
+            tile: REMOVED_TILE,
             max_items: DEFAULT_MAX_ITEMS as usize,
             ..Default::default()
         });
@@ -897,7 +905,11 @@ pub fn to_wld(chests: &[WorldChest]) -> Vec<WldChest> {
 /// count above `i16::MAX` wraps exactly as the C# unchecked cast does (no
 /// legit store reaches it: `maxStack` caps at 9999).
 fn slot_to_wld(slot: ItemSlot) -> WldChestSlot {
-    if slot.kind == 0 || slot.count == 0 {
+    // `SaveChests:1658-1660` — a null slot OR an
+    // `ItemsThatShouldNotBeInInventory` kind writes the bare `i16 0`
+    // (`ItemID.Sets.ItemsThatShouldNotBeInInventory`, the same
+    // [`banned_in_inventory`] set the loader's `FixAgainstExploit` drops).
+    if slot.kind == 0 || slot.count == 0 || banned_in_inventory(slot.kind) {
         return WldChestSlot::default();
     }
     WldChestSlot {
@@ -1074,10 +1086,12 @@ fn locked_key_id(world: &World, x: i32, y: i32) -> u16 {
 /// `plant_boss` is `NPC.downedPlantBoss` — the open path passes
 /// `World.downed_plant_boss` (tr-core/world.rs:207, S1-P-i43 retired the
 /// recorded `true` fallback). The sound (22,
-/// `Chest.cs:409`) and the achievement (`:366`/:383/:404) are the caller's —
-/// see [`unlock_progression`]; the 4-per-tile dust (`:419-422`) stays out
+/// `Chest.cs:409`) and the achievement (`:366`/:383/:404) are the caller's:
+/// the click path fires them itself, and the bare net callers use
+/// [`unlock_chest_and_notify`]; the 4-per-tile dust (`:419-422`) stays out
 /// (the tile-edit dust path, no spawn context on this route). Returns
-/// whether the unlock happened.
+/// whether the unlock happened — an unknown tile kind shifts by 0 and
+/// answers true (the C# outer switch has no `default`).
 pub(crate) fn unlock_chest(world: &mut World, x: i32, y: i32, plant_boss: bool) -> bool {
     for &(dx, dy) in &[(0, 0), (1, 0), (0, 1), (1, 1)] {
         if world.tile(x + dx, y + dy).is_none() {
@@ -1091,25 +1105,28 @@ pub(crate) fn unlock_chest(world: &mut World, x: i32, y: i32, plant_boss: bool) 
     };
     let shift = match kind {
         21 => match style {
-            2 | 4 | 36 | 38 | 40 => Some(36),
+            2 | 4 | 36 | 38 | 40 => 36,
             23..=27 => {
                 if !plant_boss {
                     return false; // `Chest.cs:376-379`
                 }
-                Some(180)
+                180
             }
-            _ => None,
+            _ => return false, // `Chest.cs:390-391`
         },
-        467 if style == 13 => {
+        467 => {
+            if style != 13 {
+                return false; // `Chest.cs:406`
+            }
             if !plant_boss {
                 return false; // `Chest.cs:397-400`
             }
-            Some(36)
+            36
         }
-        _ => None,
-    };
-    let Some(shift) = shift else {
-        return false;
+        // `Chest.cs:357-407` — the outer switch has no `default`: a tile kind
+        // other than 21/467 leaves `num` at 0, so the shift is a no-op and
+        // the call still answers true (the sound/loop run either way).
+        _ => 0,
     };
     // `Chest.cs:409-424` — every 2×2 tile of the chest's type shifts.
     shift_chest_frames(world, x, y, kind, -shift);
@@ -1121,6 +1138,9 @@ pub(crate) fn unlock_chest(world: &mut World, x: i32, y: i32, plant_boss: bool) 
 /// `Chest.cs:454`/:472). Its player-side caller (the lock-item use arm,
 /// `Player.cs:41651`) stays out — it is an `editing.rs` tile-use path
 /// (PHYS-7's file); the function is ported + tested for the DW-2.5 table.
+/// An unknown tile kind shifts by 0 and answers true (the C# outer switch
+/// has no `default`); the net callers fire the 467-style-12 progression
+/// through [`lock_chest_and_notify`].
 pub(crate) fn lock_chest(world: &mut World, x: i32, y: i32, plant_boss: bool) -> bool {
     for &(dx, dy) in &[(0, 0), (1, 0), (0, 1), (1, 1)] {
         if world.tile(x + dx, y + dy).is_none() {
@@ -1134,25 +1154,27 @@ pub(crate) fn lock_chest(world: &mut World, x: i32, y: i32, plant_boss: bool) ->
     };
     let shift = match kind {
         21 => match style {
-            1 | 3 | 35 | 37 | 39 => Some(36),
+            1 | 3 | 35 | 37 | 39 => 36,
             18..=22 => {
                 if !plant_boss {
                     return false; // `Chest.cs:454-457`
                 }
-                Some(180)
+                180
             }
-            _ => None,
+            _ => return false, // `Chest.cs:465-466`
         },
-        467 if style == 12 => {
+        467 => {
+            if style != 12 {
+                return false; // `Chest.cs:480`
+            }
             if !plant_boss {
                 return false; // `Chest.cs:472-475`
             }
-            Some(36)
+            36
         }
-        _ => None,
-    };
-    let Some(shift) = shift else {
-        return false;
+        // `Chest.cs:438-481` — the outer switch has no `default`: an unknown
+        // tile kind shifts by 0 and still answers true.
+        _ => 0,
     };
     // `Chest.cs:483-494` — every 2×2 tile of the chest's type shifts.
     shift_chest_frames(world, x, y, kind, shift);
@@ -1170,6 +1192,54 @@ fn unlock_progression(kind: u16, style: i16) -> Option<u32> {
         (467, 13) => Some(20),
         _ => None,
     }
+}
+
+/// The progression event `Chest.Lock` fires for this style
+/// (`Chest.cs:477` — the 467 style-12 Lihzahrd arm is Lock's only
+/// `NotifyProgressionEvent`; the 21 arms have none).
+fn lock_progression(kind: u16, style: i16) -> Option<u32> {
+    match (kind, style) {
+        (467, 12) => Some(20),
+        _ => None,
+    }
+}
+
+/// [`unlock_chest`] plus the achievement the C# fires INSIDE `Chest.Unlock`
+/// (`Chest.cs:365`/:382/:403). The bare function stays `&mut World` for the
+/// click path (which reads the pre-shift style and fires the id through its
+/// own loop) and the tests; the net `52` apply callers have no click path of
+/// their own, so they take this wrapper — the pre-shift style is read before
+/// the frames move, and the event fires only when the unlock actually ran
+/// (the Plantera-gate refusals return false before the C# event).
+pub(crate) fn unlock_chest_and_notify(app: &mut App, x: i32, y: i32, plant_boss: bool) -> bool {
+    let progression = app
+        .world
+        .tile(x, y)
+        .and_then(|t| unlock_progression(t.kind, t.frame_x / 36));
+    let unlocked = unlock_chest(&mut app.world, x, y, plant_boss);
+    if unlocked {
+        if let Some(id) = progression {
+            let _ = app.notify_progression_net(id);
+        }
+    }
+    unlocked
+}
+
+/// [`lock_chest`] plus `Chest.Lock`'s progression event
+/// (`Chest.cs:477`) — the net `52` apply callers' wrapper, the
+/// [`unlock_chest_and_notify`] twin.
+pub(crate) fn lock_chest_and_notify(app: &mut App, x: i32, y: i32, plant_boss: bool) -> bool {
+    let progression = app
+        .world
+        .tile(x, y)
+        .and_then(|t| lock_progression(t.kind, t.frame_x / 36));
+    let locked = lock_chest(&mut app.world, x, y, plant_boss);
+    if locked {
+        if let Some(id) = progression {
+            let _ = app.notify_progression_net(id);
+        }
+    }
+    locked
 }
 
 /// W4-f6 wiring — `Chest.Unlock`'s 4-per-tile dust (`Chest.cs:418-421`,
@@ -1635,8 +1705,10 @@ pub(crate) fn try_open_chest_at_cursor(app: &mut App, world_pos: Vec2) -> bool {
 /// (`:32906`) mean a dresser without a store entry consumes the click without
 /// opening (the entry is created at placement, `Chest.AfterPlacement_Hook`).
 /// The bottom row (`frameY != 0`) is the wardrobe/clothes window
-/// (`:32927-32937`) — out of scope (the clothes UI is unported); this helper
-/// returns `false` there so the click falls through. S1-P-i43.
+/// (`:32927-32937`): the storage window closes (`playerInventory = false`,
+/// `chest = -1`, the talk/chat clears) and the click is consumed; the clothes
+/// window itself is unported (the `OpenClothesWindow` state has no port
+/// surface). S1-P-i43.
 pub(crate) fn try_open_dresser_at_cursor(app: &mut App, world_pos: Vec2) -> bool {
     let x = (world_pos.x / TILE_PX).floor() as i32;
     let y = (world_pos.y / TILE_PX).floor() as i32;
@@ -1646,14 +1718,28 @@ pub(crate) fn try_open_dresser_at_cursor(app: &mut App, world_pos: Vec2) -> bool
     if !t.active() || t.kind != 88 {
         return false;
     }
+    let (frame_x, frame_y) = (t.frame_x, t.frame_y);
     // `:32869` — only the top row opens storage; the bottom row is the
-    // clothes window (out of scope, the click falls through).
-    if t.frame_y != 0 {
-        return false;
+    // clothes window.
+    if frame_y != 0 {
+        // `:32927-32937` — the bottom-row branch: it closes the storage
+        // window (`Main.playerInventory = false`, `chest = -1`, the talk/chat
+        // clears) and opens the unported clothes window
+        // (`Main.OpenClothesWindow`, no port surface). `flag2 = true` at
+        // `:32866` consumes the click. `Main.interactedDresserTopLeftX/Y`
+        // (`:32934-32935`) have no port field — the clothes window is their
+        // only consumer.
+        if let Some(p) = app.player.as_mut() {
+            p.chest = -1; // `:32930`
+        }
+        app.inventory_open = false; // `:32929`
+        app.set_talk_npc(None); // `:32931`
+        app.npc_chat_text.clear(); // `:32933`
+        return true; // `:32866`
     }
     // `:32867-32868` — the 3×2 anchor decode.
-    let ox = x - i32::from(t.frame_x) / 18 % 3;
-    let oy = y - i32::from(t.frame_y) / 18;
+    let ox = x - i32::from(frame_x) / 18 % 3;
+    let oy = y - i32::from(frame_y) / 18;
     // `:32871-32876` — the prologue: `CancelClothesWindow(quiet)` (no port
     // clothes window), the sign/talk/chat clears (the world route's
     // mapping). W4-e10: `CloseSign()` `:32873` is the default quiet=false.
@@ -1693,6 +1779,13 @@ pub(crate) fn try_open_dresser_at_cursor(app: &mut App, world_pos: Vec2) -> bool
             app.stack_split = 600; // `:32897`
         }
         return true;
+    }
+    // `:32903-32904` — the single-player branch clears the projectile
+    // trackers before `FindChest` (`piggyBankProjTracker.Clear()` /
+    // `voidLensChest.Clear()`). Only the Void Lens tracker has a port field
+    // (`Player.void_lens_chest`); the piggy tracker has no consumer here.
+    if let Some(p) = app.player.as_mut() {
+        p.void_lens_chest.clear(); // `:32904`
     }
     // `:32905-32906` — `FindChest` with NO create-on-miss: a dresser without
     // a store entry consumes the click without opening.
@@ -2124,22 +2217,34 @@ pub(crate) fn can_favorite_at(context: i32) -> bool {
     matches!(context, 0 | 1 | 2 | 32)
 }
 
-/// `ItemSlot.canShareAt` (`ItemSlot.cs:400-426`): the contexts whose
+/// `ItemSlot.canShareAt` (`ItemSlot.cs:400-436`): the contexts whose
 /// Alt/FavoriteKey hover with the chat open lights `cursorOverride = 2`
 /// (`ItemSlot.cs:611-615`) and appends the item tag (`:737-743`). The port's
 /// live contexts are the inventory grid (0), coins/ammo (1/2), chest (3),
-/// banks (4..12/32) and the equip cells.
+/// banks (4..12/32), the equip cells (15/16 and the 17-20 misc-equipment
+/// rows), the trash (22), the shop (23-27), the dresser/social cells and
+/// the loadout/shoe rows (29/30/33-35/38/39/41-43) — the full C# set.
 pub(crate) fn can_share_at(context: i32) -> bool {
     matches!(
         context,
-        0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 15 | 16 | 22 | 23 | 24 | 25
+        0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 15 | 16 | 17 | 18 | 19 | 20
+            | 22
+            | 23
+            | 24
+            | 25
             | 26
             | 27
+            | 29
+            | 30
             | 32
             | 33
+            | 34
             | 35
             | 38
             | 39
+            | 41
+            | 42
+            | 43
     )
 }
 
@@ -2385,11 +2490,10 @@ pub(crate) fn try_placing_from(app: &mut App, from: Source, just_check: bool) ->
 /// the cursor-8 arm of `ItemSlot.OverrideLeftClick` (`ItemSlot.cs:800-812`):
 /// `inv[slot] = player.GetItem(inv[slot], QuickTransferFromSlot)`.
 /// `GetItemSettings.QuickTransferFromSlot` (`GetItemSettings.cs:58`) is
-/// NoText-only. The remainder stays in the chest slot. Out: the
-/// `FitsAmmoSlot`/`FillAmmo` pre-pass (`Player.cs:39345-39352` — the
-/// `item::fits_ammo_slot` registry seam landed with S1-P-i43's `loot_all`;
-/// this cursor-8 single-slot take awaits the same pre-pass as a follow-up)
-/// and the void vault (`:39395-39398`); `DoCoins` (`:39567-39569`) landed
+/// NoText-only. The remainder stays in the chest slot. The
+/// `FitsAmmoSlot`/`FillAmmo` pre-pass (`Player.cs:39345-39352`) runs before
+/// the grid walk (ammo goes to the 4 ammo rows first); the void vault
+/// (`:39395-39398`) stays out; `DoCoins` (`:39567-39569`) landed
 /// with S1-P-i50 (immediate per-fill calls, the retry fix — not a deferred
 /// sweep).
 pub(crate) fn quick_transfer_from_slot(app: &mut App, chest_slot_idx: usize) {
@@ -2450,6 +2554,38 @@ pub(crate) fn quick_transfer_from_slot(app: &mut App, chest_slot_idx: usize) {
         world_chests,
         ..
     } = app;
+    // `Player.cs:39345-39352` — the `FitsAmmoSlot`/`FillAmmo` pre-pass: an
+    // ammo-fitting item merges into the 4 ammo rows (partial same-kind slots
+    // first, then the first EMPTY row when `CanFillEmptyAmmoSlot`) before
+    // the grid walk. Each accepted fill is one case-7 chime (`:39274`/
+    // `:39321`); a fully consumed stack leaves the chest slot air.
+    if crate::item::fits_ammo_slot(src.kind) {
+        let max = registry::max_stack(src.kind);
+        for slot in equip.ammo.iter_mut() {
+            if slot.kind == 0 || slot.count >= max || !can_stack(slot, &src) {
+                continue; // `:39268` — `type <= 0 || stack >= maxStack`
+            }
+            audio.play_pickup_sound(false, &mut pickup_rng); // `:39274`
+            let room = max - slot.count;
+            if remainder <= room {
+                slot.count += remainder;
+                remainder = 0;
+                break; // `:39289` — `new Item`
+            }
+            slot.count = max;
+            remainder -= room;
+        }
+        if remainder > 0 && crate::item::can_fill_empty_ammo_slot(src.kind) {
+            if let Some(slot) = equip.ammo.iter_mut().find(|s| s.kind == 0) {
+                *slot = ItemSlot {
+                    count: remainder,
+                    ..src
+                }; // `:39311`
+                remainder = 0;
+                audio.play_pickup_sound(false, &mut pickup_rng); // `:39321`
+            }
+        }
+    }
     // The occupied-slot pass (`Player.cs:39353-39364`): coins start at the C#
     // coin slots 50-53 (the `num2 = -4` arm, `:39340-39343`), then the grid.
     // `:39444` — `IsACoin ? 38 : 7` per accepted slot. S1-P-i50 retry: coins
