@@ -655,12 +655,12 @@ fn start_day_angler_swap(app: &mut App) {
 /// `fireFly*`/`stinkBugChance` have no `World` slot yet (the spawner bands are
 /// unported); `butterfly_chance` is written because the Ambience gate reads it.
 fn set_firefly_chances(world: &mut World, rng: &mut UnifiedRandom) {
-    let gen = &mut world.frame_rng;
-    if gen.next_max(9) == 0 {
+    let gen_rng = &mut world.frame_rng;
+    if gen_rng.next_max(9) == 0 {
         let _ = rng.next_range(5, 10);
         let _ = rng.next_range(1, 4);
         let _ = rng.next_range(3, 8);
-    } else if gen.next_max(3) == 0 {
+    } else if gen_rng.next_max(3) == 0 {
         // All three chances 999999: no `Main.rand` draws in this arm.
     } else {
         let _ = rng.next_range(10, 60);
@@ -669,10 +669,10 @@ fn set_firefly_chances(world: &mut World, rng: &mut UnifiedRandom) {
     }
     if rng.next_max(3) == 0 {
         let _ = rng.next_range(1, 14); // stinkBugChance
-        let _ = gen.next_max(5);
+        let _ = gen_rng.next_max(5);
     } else {
         world.butterfly_chance = rng.next_range(1, 21);
-        if gen.next_max(5) == 0 {
+        if gen_rng.next_max(5) == 0 {
             world.butterfly_chance = 999999;
         }
     }

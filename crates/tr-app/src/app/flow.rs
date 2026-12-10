@@ -3894,6 +3894,7 @@ impl App {
                 false
             }
             Some(FrontScreen::WorldSelect) => {
+                let cards = self.worlds.len();
                 if hit == ui::select_hit::BACK
                     || hit == ui::select_hit::NEW
                     || hit == ui::select_hit::SCROLLBAR

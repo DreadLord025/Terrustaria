@@ -3723,12 +3723,12 @@ fn spawn_dungeon_band(ctx: &SpawnContext, rng: &mut UnifiedRandom, x: i32, y: i3
     // `SpecialSeedFeatures.NoDungeonGuardian` skip is constants-off; the
     // port has no such seed flag).
     if !ctx.flags.downed_boss3 {
-        return Some(Npc::spawn_caster(
+        return Npc::spawn_caster(
             ctx.world,
             x,
             y,
             NpcKind::DungeonGuardian,
-        ));
+        );
     }
     // `:2653-2657`: the bound Mechanic (123). C# order:
     // `downedBoss3 && !savedMech && Next(5) == 0 && !waterTile &&

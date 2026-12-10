@@ -615,6 +615,14 @@ pub fn talk_to_npc(app: &mut App, prev_place_down: bool) -> Option<String> {
     let windy_day = app.wind.happy_windy_day;
     let storming = app.wind.storming;
     let lanterns_up = crate::world_events::lanterns_up(&app.world_events);
+    // `NPC.cs:93772-93773`: the head of every `GetChat` (after the
+    // `nextDialogue` early return) clears the Joja-cola / Dryad re-roll
+    // latches, so a reroll (the mood tick) does not keep the stale bit. The
+    // close handler also clears them (`:371`), but the C# resets on every
+    // call. Ordered BEFORE the RNG/ctx borrow below (the reset needs `&mut App`).
+    if !app.npcs[i].next_dialogue {
+        crate::dryad_stardew::reset_joja_latches(app);
+    }
     let rng = app.rngs.global();
     let mut draw = |n: i32| rng.next_max(n);
     let mut ctx = crate::npc_chat::ChatContext {
@@ -660,14 +668,7 @@ pub fn talk_to_npc(app: &mut App, prev_place_down: bool) -> Option<String> {
         angler_quests_finished: angler_quests,
         golfer_score,
     };
-    // `NPC.cs:93772-93773`: the head of every `GetChat` (after the
-    // `nextDialogue` early return) clears the Joja-cola / Dryad re-roll
-    // latches, so a reroll (the mood tick) does not keep the stale bit. The
-    // close handler also clears them (`:371`), but the C# resets on every
-    // call.
-    if !app.npcs[i].next_dialogue {
-        crate::dryad_stardew::reset_joja_latches(app);
-    }
+    // `NPC.cs:93772-93773`: cleared above, before the ctx build.
     let text = crate::npc_chat::get_chat(&app.npcs[i], &mut ctx);
     // The pending row clears at talk — the C# leaves `nextDialogue` set
     // until the next `CheckDialogue` tick clears it (the condition fell);
@@ -7812,6 +7813,21 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             hits.append(&mut n.wants_hit_dust);
         }
         if !hits.is_empty() {
+            // `NPC.cs:82174-82177` — the 551 Betsy percent gate runs BEFORE the
+            // strike's dust replay (`:82178-82183`): `CheckProgress(type)` when
+            // the strike crosses a whole-life percent (and `life > 0`). The
+            // call needs `&mut App`, so it runs before the RNG/ctx borrows
+            // below; `dd2_report_kill` is the `CheckProgress` body
+            // (`DD2Event.cs:366-392`).
+            for s in &hits {
+                if s.npc_type == 551
+                    && crate::npc_hit_effect_b::dd2_crystal_crossed_percent(
+                        s.life, s.life_max, s.dmg,
+                    )
+                {
+                    dd2_report_kill(app, crate::npc::NpcKind::DD2Betsy);
+                }
+            }
             // W4-g62 batch 35 — the 133 eye-pop latch write
             // (`NPC.cs:86531`) rode the STRIKE ENTRY (right after the
             // capture, the C# write order); this drain replays only
