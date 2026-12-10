@@ -18,9 +18,10 @@
 //!
 //! Deviations: `Player.TouchedTiles` (the movement-traced fallback in
 //! `GetHurtTile`) is not modelled — the port's hurt-tile scan covers the same
-//! box with the source's own ±1 margin;
-//! `Player.shimmering` (the C#'s gate around the whole pass) has no ported
-//! player state, so the pass always runs. M4-HAZARD-1 closed the
+//! box with the source's own ±1 margin. The C#'s `!Player.shimmering` gate
+//! around the whole pass (`Player.cs:27608-27615`) lives at the caller
+//! (`world_sim/player.rs`), which skips `apply_touch_damage` for a shimmering
+//! player. M4-HAZARD-1 closed the
 //! `ImmunityCooldownID.TileContactDamage` collapse: the lane rides its own
 //! `Player.hurt_cooldowns` slot (the C#'s per-source array).
 //!

@@ -61,7 +61,7 @@
 //! | 198-201 | `:82912-82915` | the 415 Solar Flare death (4 gores at Center, vel x0.8/x0.9) |
 //! | 202-207 | `:82949-82954` | the 417 Solar Sroller death: the first six gores (837/838x3/839x2) |
 //! | 208-209 | `:82955-82956` | the 417 Solar Sroller death: the 840/840 tail |
-//! | 210-214 | `:82987-82991` | the 418 Solar Corite death (5 gores at Center, vel x0.8/x0.9) |
+//! | 210-214 | `:82987-82991` | the 418 Solar Corite death (5 gores at Center, vel x0.8/x0.9) - KEPT OUT of the dispatch: `npc_death_dust::lane_covers` excludes 388/418 as `style74_death_feed`'s (`world_sim/npcs.rs`, W7 lane12 B2) |
 //! | 215-217 | `:83072-83074` | the 426 Nebula Floater death (3 gores, SelectRandom dust + NPC-428 spawn seam) |
 //! | 218-221 | `:83119-83122` | the 427 Nebula Soldier death (4 gores at Center, vel x0.8/x0.9) |
 //! | 222-226 | `:83156-83160` | the 429 Nebula Predictor death (5 gores, projectile-578 spawn seam) |
@@ -111,7 +111,7 @@
 //! | 451-453 | `:84420-84422` | the 387 MartianTurret death (3 gores 603/603/604, type-226 scale-0.5 dust) |
 //! | 454-458 | `:84443-84447` | the 520 MartianWalker death (5 gores 851/852/848/849/850, +80 Y tail) |
 //! | 459-461 | `:84465-84467` | the 389 GigaZapper death (3 gores 904/905/906, type-227 dust) |
-//! | 462-463 | `:84498-84499` | the 388 MartianDrone death (2 gores 605/606, ai[0]==3 rotation-vector velocity) |
+//! | 462-463 | `:84498-84499` | the 388 MartianDrone death (2 gores 605/606, ai[0]==3 rotation-vector velocity) - KEPT OUT of the dispatch: `npc_death_dust::lane_covers` excludes 388/418 as `style74_death_feed`'s (`world_sim/npcs.rs`, W7 lane12 B2) |
 //! | 464-465 | `:84530-84531` | the 399 MartianProbe death (2 gores 898/899, same rotation-vector shape) |
 //! | 466-468 | `:84549-84551` | the 391 Scutlix death (3 gores 607/608/609, width/2 X offset) |
 //! | 469-476 | `:84575-84588` | the 392/393/394/395 Martian Saucer family death (395 core 6 gores, 393/394 one each; 392 none) |
@@ -138,9 +138,11 @@
 //! | 560 | `:85334` | the 154 IceTortoise death (1 gore 180, type-67 vel-scaled dust) |
 //! | 561 | `:85451` | the 121 Slimer death (1 gore 94 + alpha copy, NPC-81 spawn seam; 81 spawns babies, no gore) |
 //!
-//! The hit (`life > 0`) halves are dmg-scaled dust loops with NO gore —
-//! they ride the wiring wave (wave A's "the death halves here use the flat
-//! counts" convention).
+//! The hit (`life > 0`) halves are dmg-scaled dust loops (no gore) and
+//! they ride the g62 strike lane (`npc_hit_dust`); the two NON-life-gated
+//! arms (the party confetti and the snail gores) now emit their bodies on
+//! that lane too (W7 lane12 B4), so only the dmg-scaled dust loops remain
+//! the strike lane's.
 //!
 //! ## RNG contract (the strike's stream)
 //!
@@ -1174,6 +1176,8 @@ fn solar_sroller_death(
 /// scale 1.5, fadeIn 1, velocity ×3), then the 5 gores 841/842/842/843/843
 /// at Center with velocity ×0.8 (841/842/842) and ×0.9 (843/843). Scale
 /// defaults to 1. Same shape as the Solar Flare, different types/counts.
+/// Dispatched by `world_sim/npcs.rs::style74_death_feed` (the W4-c12 arm),
+/// NOT by `hit_effect_c` - keep-one (W7 lane12 B2).
 fn solar_corite_death(
     npc: &Npc,
     dust: &mut DustPool,
@@ -2799,6 +2803,8 @@ fn martian_drone_velocity(npc: &Npc) -> Vec2 {
 /// 10-dust type-226 burst (SpeedX `-2.5*hitDirection`, SpeedY -2.5, scale
 /// 0.5 post-write), then the 2 gores 605/606 at `Center - (10,10)` with the
 /// [`martian_drone_velocity`].
+/// Dispatched by `world_sim/npcs.rs::style74_death_feed` (the W4-c12 arm),
+/// NOT by `hit_effect_c` - keep-one (W7 lane12 B2).
 fn martian_drone_death(
     npc: &Npc,
     dust: &mut DustPool,
@@ -3473,6 +3479,43 @@ fn snail_hit(
     }
 }
 
+/// W7 lane12 B4 - the snail arms' HIT-half gore bodies for the strike lane.
+/// `snail_hit` above runs from the death pass only; the g62 strike replay
+/// (`npc_hit_dust::replay_hit_dust`) owns the strike's dust but has no snail
+/// arm, so a living snail's every-strike gores never spawned. The C# draws
+/// nothing for them (`Gore.NewGore` at `:85271`/`:85292`/`:85313` has
+/// constant arguments - only the pool's two kicks), so this seam reads the
+/// snapshot's position/velocity/scale and spawns in C# order.
+///
+/// Only `life > 0` hits reach here: the killing blow's snapshot is replayed
+/// by the death pass (`snail_hit`'s dust + gores), so no double spawn.
+pub(crate) fn hit_half_gore_bodies(
+    npc_type: i32,
+    x: f32,
+    y: f32,
+    vx: f32,
+    vy: f32,
+    scale: f32,
+    gore: &mut GorePool,
+    rng: &mut UnifiedRandom,
+    world: &World,
+) {
+    let gore_types: &[i32] = match npc_type {
+        // `:85271-85272` - the 359 Snail: 547 + 548.
+        359 => &[547, 548],
+        // `:85292-85293` - the 360 GlowingSnail: 549 + 550.
+        360 => &[549, 550],
+        // `:85313` - the 655 MagmaSnail: 1256.
+        655 => &[1256],
+        _ => return,
+    };
+    let pos = Vec2::new(x, y);
+    let vel = Vec2::new(vx, vy);
+    for &ty in gore_types {
+        gore.new_gore(rng, world, pos, vel, ty, scale);
+    }
+}
+
 /// The 154 IceTortoise death (`NPC.cs:85328-85334`, site 560): the 50-dust
 /// type-67 burst (SpeedX/Y = `base.velocity`, alpha 90, scale 1.5, then
 /// noGravity + velocity ×0.2 post-writes), then the single gore 180 at
@@ -3532,8 +3575,11 @@ fn slimer_death(
         dust.slot_mut(idx).velocity *= 2.0;
     }
     // `:85447-85450` — the NPC-81 spawn seam (the anchor is the C#'s
-    // `(int)(pos.X + width/2), (int)(pos.Y + height)`).
-    outcome.slimer_spawn = Some((npc.x + w / 2.0, npc.y + h));
+    // `(int)(pos.X + width/2), (int)(pos.Y + height)`). The division is the
+    // INTEGER `width / 2` and BOTH coordinates truncate (W7 lane12 F5).
+    let anchor_x = (npc.x + (w as i32 / 2) as f32) as i32 as f32;
+    let anchor_y = (npc.y + h) as i32 as f32;
+    outcome.slimer_spawn = Some((anchor_x, anchor_y));
     // `:85451` — the gore 94 + the alpha copy (NewGoreDirect == new_gore).
     let idx = gore.new_gore(rng, world, pos, Vec2::new(npc.vx, npc.vy), 94, npc.scale);
     gore.slot_mut(idx).alpha = alpha;
@@ -3675,9 +3721,11 @@ pub fn hit_effect_c(
         solar_sroller_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
     // `:82959-82993` — the 418 Solar Corite arm (sites 210-214).
-    if npc_type == 418 && npc.hp <= 0 {
-        solar_corite_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
-    }
+    // W7 lane12 B2 - the 418 Solar Corite arm (sites 210-214) is OWNED by
+    // `world_sim/npcs.rs::style74_death_feed` (the W4-c12 aiStyle-74 feed,
+    // the same C# arm). `npc_death_dust::lane_covers` excludes 388/418 for
+    // exactly that reason; dispatching here too would double every draw.
+
     // `:83039-83085` — the 426 Nebula Floater arm (sites 215-217).
     if npc_type == 426 && npc.hp <= 0 {
         nebula_floater_death(npc, dust, dust_ctx, gore, rng, world, hit_direction, &mut outcome);
@@ -3858,9 +3906,11 @@ pub fn hit_effect_c(
         giga_zapper_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
     // `:84470-84501` — the 388 MartianDrone arm (sites 462-463).
-    if npc_type == 388 && npc.hp <= 0 {
-        martian_drone_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
-    }
+    // W7 lane12 B2 - the 388 MartianDrone arm (sites 462-463) is OWNED by
+    // `world_sim/npcs.rs::style74_death_feed` (the W4-c12 aiStyle-74 feed,
+    // the same C# arm). `npc_death_dust::lane_covers` excludes 388/418 for
+    // exactly that reason; dispatching here too would double every draw.
+
     // `:84502-84533` — the 399 MartianProbe arm (sites 464-465).
     if npc_type == 399 && npc.hp <= 0 {
         martian_probe_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);

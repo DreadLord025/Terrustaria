@@ -890,7 +890,13 @@ pub(crate) fn frost_mob_step(
                 s = state_from_npc(npc);
             }
             let discouraged = ai3_discouraged(npc, world);
-            if !discouraged {
+            // `:57336` — the stuck gate wraps the re-target: the condition
+            // is `ai[3] < num57` (60 for 348/349, `:57035`) AND the
+            // NotDiscouraged chain. The stuck-counter increment core stays
+            // S1-D-3p's scope, so `ai[3]` is 0 here today and the term
+            // passes; the term is carried so a later core wiring cannot
+            // silently re-target while stuck.
+            if s.ai[3] < 60.0 && !discouraged {
                 retarget_state(npc, world, player, &mut s, 3);
             } else {
                 // `:57375-57379` — the day-above-surface despawn nudge.
@@ -929,25 +935,30 @@ pub(crate) fn frost_mob_step(
 
 /// `DespawnEncouragement_AIStyle3_Fighters_NotDiscouraged`
 /// (`NPC.cs:60300-60330`) resolved to the frost walker terms: the gate
-/// is FALSE (discouraged) only on a non-eclipse day above the surface
-/// for a non-statue NPC outside the graveyard; the snowMoon exemption
-/// covers 343/350 only (neither rides this arm), the invasion/dontStarve
-/// terms cannot fire for 348/349, and neither id is on the always-active
-/// exclusion list. The graveyard/invasion fields have no port runtime
-/// yet (the zombie wiring's convention — they read false).
+/// is FALSE (discouraged) only on a non-eclipse, non-remix day above the
+/// surface for a non-statue NPC whose target is outside the graveyard;
+/// the snowMoon exemption covers 343/350 only (neither rides this arm),
+/// the invasion/dontStarve terms cannot fire for 348/349, and neither id
+/// is on the always-active exclusion list. `Main.IsItDay()` is false on a
+/// remix world (`Main.cs:62825-62832`), and the graveyard term rides the
+/// sim's `Npc::target_zone_graveyard` pre-stamp (`NPC.cs:60302`).
 fn ai3_discouraged(npc: &Npc, world: &World) -> bool {
     !world.eclipse
         && world.day_time
+        && !world.seeds.contains(tr_core::seeds::SeedFlags::REMIX)
         && !npc.spawned_from_statue
         && !((npc.y as f64) > world.world_surface * 16.0)
+        && !npc.target_zone_graveyard
 }
 
 /// The Nutcracker's `Transform(349)` (`NPC.cs:57031-57034` →
-/// `Transform` `:81084-81141`): the stats re-roll to the spinning twin
+/// `Transform` `:81084-81145`): the stats re-roll to the spinning twin
 /// (the same 28×76 box / 1800 lifeMax, `SetDefaults :13430-13443`), the
 /// hp fraction preserved (`life = num * lifeMax / num2`, floored at 1),
-/// the ai[] slots zeroed (the call's default ai0..ai3 = 0), the
-/// `TargetClosest()` re-pick, and the frame reset. The C#'s
+/// the ai[] slots zeroed (the call's default ai0..ai3 = 0), and the
+/// `TargetClosest()` re-pick. `Transform`/`SetDefaults` reset
+/// `frameCounter` (`:8529`) but never the `frame` source rect (the C#
+/// `frame` is a `Rectangle`; `:81084-81145` has no frame write). The C#'s
 /// `position.Y += height` / `-= height` reposition pair is a no-op for
 /// the equal-height twins; `TransformVisuals` has no 348→349 arm
 /// (`:80963-81033`) so it draws NOTHING. `value == 0` stays 0 (the
@@ -967,11 +978,10 @@ fn transform_nutcracker(npc: &mut Npc, world: &World, player: &Player, new_type:
     npc.hp = life;
     // `:81110-81113` — the ai[] slots reset to the call's defaults (0).
     npc.ai = [0.0; 4];
-    // `SetDefaults`' frame reset (`:8529`) + the localAI reset
-    // (`:8503-8506`); the knockBackResist row changes 0.4 → 0.1
+    // `SetDefaults`' `frameCounter` reset (`:8529`) plus the ai[]/localAI[]
+    // zeroing (`:8564-8571`); the knockBackResist row changes 0.4 → 0.1
     // (`:13426`/`:13440`) — the kind table reads it live.
     npc.local_ai = [0.0; 4];
-    npc.frame = 0;
     npc.frame_counter = 0.0;
     // `:81101` — TargetClosest() after the re-roll.
     let cand = session_candidate(player);
@@ -982,8 +992,8 @@ fn transform_nutcracker(npc: &mut Npc, world: &World, player: &Player, new_type:
 /// (`npc_ai_frost_mob_b.rs::elf_archer_ai`) over the `Npc` fields. The
 /// shooter block runs INSIDE `AI_003_Fighters` after the shared core;
 /// the port runs it at the kind-arm position (the shared stuck/jump core
-/// stays S1-D-3p). `justHit` folds onto `hurt_cd > 0` (the Poltergeist
-/// precedent, `npc_ai_poltergeist.rs:71`); `confused` reads the buff
+/// stays S1-D-3p). `justHit` reads the one-tick `Npc::just_hit` flag
+/// (`NPC.cs:59091`, not the ~11-tick `hurt_cd`); `confused` reads the buff
 /// engine (buff 31, `NPC.cs:92029-92032`). The two-entry draws ride
 /// `rng` in the module's witnessed order; the FlamingArrow 82 request
 /// rides `wants_hostile_shot` (45 dmg, KnockBack 0).
@@ -1024,10 +1034,16 @@ fn archer_step(npc: &mut Npc, world: &World, player: &mut Player, rng: &mut Unif
         height: crate::player::HEIGHT,
         dead: player.dead,
         stealth,
-        item_animation: player.frame_inputs.swing_anim as i32,
+        // `Player.itemAnimation` is a TICK count; `swing_anim` holds the
+        // same raw counter in seconds (`player.rs`'s field doc), so scale
+        // back to ticks. The raw seconds cast read 0 for every swing
+        // shorter than a second, i.e. most of them.
+        item_animation: (player.frame_inputs.swing_anim * 60.0) as i32,
     };
     let tick = ArcherTick {
-        just_hit: npc.hurt_cd > 0.0,
+        // `NPC.justHit` (`:59091`) is the ONE-TICK strike flag; `hurt_cd`
+        // is the ~11-tick damage cooldown (`npc.rs`'s field contract).
+        just_hit: npc.just_hit,
         confused: npc.buffs.find_buff_index(31).is_some(),
     };
     let mut shots: Vec<FrostArcherShot> = Vec::new();

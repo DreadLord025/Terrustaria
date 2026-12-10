@@ -717,10 +717,12 @@ impl App {
     // `Main.UpdateTimeRate` (`Main.cs:64960`) computes `Main.dayRate` at the
     // top of `UpdateTime`, BEFORE the day/night boundary clears a dial's
     // fast-forward flag; the tax pump (`:64997`) reads that pre-boundary
-    // value. Capture it here, ahead of `advance_time_with_events`'s boundary
-    // cross — otherwise a fast-forward crossing tick clears the flag first
-    // and the pump would add 1 instead of 60 (B9).
-    let tax_day_rate = self.world.day_rate();
+    // value. Capture the FULL rate here — the Journey `ModifyTimeRate`/
+    // `FreezeTime` fold included, exactly `Main.dayRate` (F3) — ahead of
+    // `advance_time_with_events`'s boundary cross, otherwise a fast-forward
+    // crossing tick clears the flag first and the pump would add 1 instead of
+    // 60 (B9).
+    let tax_day_rate = crate::world_sim::weather::weather_day_rate(self);
     // `CreditsRollEvent.UpdateTime` (`Main.cs:64968` →
     // `CreditsRollEvent.cs:35-38`): one decrement per UpdateTime call,
     // independent of the day rate — the C# runs UpdateTime even while
@@ -730,8 +732,15 @@ impl App {
     if !crate::env::day_pinned() {
         // `FreezeTime`/`ModifyTimeRate` (`CreativePowers.cs:861-1000`/
         // `:1441`): the powers' multiplier folds into the clock tick
-        // (the freeze stops the advance entirely).
-        let rate = self.creative_powers.time_rate();
+        // (the freeze stops the advance entirely). `Main.UpdateTimeRate`
+        // returns 60 for a dial fast-forward BEFORE it reads the powers
+        // (`Main.cs:6201-6206`), so the slider/FreezeTime must not multiply
+        // the fast-forward (`60 × rate`, F3): use a neutral 1.0 there.
+        let rate = if self.world.is_fast_forwarding() {
+            1.0
+        } else {
+            self.creative_powers.time_rate()
+        };
         if rate > 0.0 {
             // The dawn/dusk event rolls ride the clock's own named
             // stream (`Main.SwapRandom("UpdateTime")`, `Main.cs:17795`)
@@ -753,11 +762,7 @@ impl App {
                 );
             }
             if eclipse {
-                crate::chat::broadcast_death_text(
-                    &mut self.chat,
-                    &crate::lang::text("LegacyMisc.20"),
-                    crate::chat::COLOR_WORLD,
-                );
+                crate::world_sim::clock::broadcast_eclipse_start(self);
             }
         }
     }

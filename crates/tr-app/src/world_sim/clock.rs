@@ -125,6 +125,42 @@ pub(crate) fn advance_time_with_bosses(
     boss: NightBossCtx,
     stop_events: bool,
 ) -> ((bool, bool), NightBossEvents) {
+    // The bare-World seam (unit tests, the net tick) has no App pre-roll: the
+    // dusk/dawn app preludes are the caller's [`advance_time_with_events`] /
+    // [`skip_to_time`] work, so both flags stay false here.
+    advance_time_with_bosses_inner(
+        world,
+        dt,
+        rng,
+        any_player_life_over_120,
+        can_start_invasion,
+        date,
+        boss,
+        stop_events,
+        false,
+        false,
+    )
+}
+
+/// [`advance_time_with_bosses`] with the app prelude flags: `dusk_prelude_done`
+/// says [`start_night_prelude`] already ran the C# `:65222-65237` block (so
+/// [`start_night`] must not re-roll `Star.NightSetup`), and `dawn_prelude_done`
+/// says [`start_day_angler_swap`] already ran `AnglerQuestSwap` and the app
+/// caller will run the `CheckMorning` pair + the eclipse/invasion cluster after
+/// the body (so [`start_day`] must not re-arm the angler request or roll).
+#[allow(clippy::too_many_arguments)]
+fn advance_time_with_bosses_inner(
+    world: &mut World,
+    dt: f32,
+    rng: &mut UnifiedRandom,
+    any_player_life_over_120: bool,
+    can_start_invasion: bool,
+    date: (u32, u32),
+    boss: NightBossCtx,
+    stop_events: bool,
+    dusk_prelude_done: bool,
+    dawn_prelude_done: bool,
+) -> ((bool, bool), NightBossEvents) {
     let mut blood_moon_started = false;
     let mut eclipse_started = false;
     let mut boss_events = NightBossEvents::default();
@@ -145,16 +181,33 @@ pub(crate) fn advance_time_with_bosses(
         // boss spawns too (`spawnHardBoss = 0; spawnEye = false;`).
         world.spawn_hard_boss = 0;
         world.spawn_eye = false;
+        // `Main.cs:65147`: `Main.bloodMoon = false;` runs on EVERY day tick.
+        // The dawn boundary already cleared it (`:65387`), so this is the
+        // redundant-but-faithful C# line (B8).
+        world.blood_moon = false;
         // `Main.cs:65148`: `if (Main.time > 54000.0)` — STRICT, so a clock
         // resting exactly on 54000.0 is still the day.
         if t > 54000.0 {
-            (blood_moon_started, boss_events) =
-                start_night(world, rng, any_player_life_over_120, boss, stop_events);
+            (blood_moon_started, boss_events) = start_night(
+                world,
+                rng,
+                any_player_life_over_120,
+                boss,
+                stop_events,
+                dusk_prelude_done,
+            );
             t = 0.0;
         }
     // `Main.cs:65137`: `if (Main.time > 32400.0)` — STRICT the other way too.
     } else if t > 32400.0 {
-        eclipse_started = start_day(world, rng, date, can_start_invasion, stop_events);
+        eclipse_started = start_day(
+            world,
+            rng,
+            date,
+            can_start_invasion,
+            stop_events,
+            dawn_prelude_done,
+        );
         t = 0.0;
     }
     world.time = t;
@@ -173,6 +226,7 @@ fn start_night(
     any_player_life_over_120: bool,
     boss: NightBossCtx,
     stop_events: bool,
+    prelude_done: bool,
 ) -> (bool, NightBossEvents) {
     // `Main.cs:65210-65220`: the moondial's flag clears and its cooldown
     // ticks down before the clock reset.
@@ -187,11 +241,15 @@ fn start_night(
     // starfall-boost roll runs BEFORE the blood-moon roll in the C#
     // StartNight (W4-d15 final — the growth pass's starfall gate consumes
     // `world.starfall_boost`). 1-3 `UpdateTime` draws per dusk (the gate +
-    // the taken band's range roll).
-    let tenth = world
-        .seeds
-        .contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY);
-    world.roll_starfall_night_setup(tenth, rng);
+    // the taken band's range roll). The app path rolls this in
+    // [`start_night_prelude`] at the C# position ahead of the party/lantern
+    // pair (B4), so `prelude_done` skips the duplicate draw here.
+    if !prelude_done {
+        let tenth = world
+            .seeds
+            .contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY);
+        world.roll_starfall_night_setup(tenth, rng);
+    }
     // `UpdateTime_StartNight`'s natural EoC/mech rolls (`Main.cs:65251-
     // 65332`) run between `Star.NightSetup` and the blood-moon roll. Each
     // draw is the C#'s short-circuit order:
@@ -292,6 +350,7 @@ fn start_day(
     date: (u32, u32),
     can_start_invasion: bool,
     stop_events: bool,
+    prelude_done: bool,
 ) -> bool {
     // `Main.cs:65366`: `WorldGen.ResetTreeShakes()` (the port re-rolls shakes
     // through the random pass; no world field).
@@ -330,13 +389,23 @@ fn start_day(
         world.crimson = !world.crimson;
     }
     // `UpdateTime_StartDay`'s `Main.AnglerQuestSwap()` (`Main.cs:65373`) —
-    // the day's quest re-roll is the FIRST call in the C#'s StartDay; the port
-    // arms the request and the app pass rolls it (the clock carries no RNG).
-    world.angler_swap_pending = true;
+    // the day's quest re-roll is the FIRST call in the C#'s StartDay; the
+    // bare-World seam arms the request and the app pass rolls it. The app
+    // path ([`start_day_angler_swap`]) already ran the swap at the C#
+    // position, so `prelude_done` must not re-arm the deferred request (it
+    // would roll a second time in the next NPC pass) (B3).
+    if !prelude_done {
+        world.angler_swap_pending = true;
+    }
     // `UpdateTime_StartDay`'s dawn event cluster (`Main.cs:65420-65466`):
     // `if (stopEvents) return;` at `:65416-65419` precedes the eclipse roll
     // and the invasion block. I9-17.
     if stop_events {
+        return false;
+    }
+    if prelude_done {
+        // The app caller rolls the eclipse/invasion cluster after this body
+        // (the C# position, after the moon-phase/drunk writes); return false.
         return false;
     }
     // The C# `if/else` - on hardmode-with-a-mech the eclipse roll is one
@@ -394,15 +463,18 @@ pub(crate) fn advance_time_with_events(
     // `UpdateTime_StartNight`'s natural boss rolls (`Main.cs:65251-65332`)
     // read the live player/town-census/boss flags.
     let boss = night_boss_ctx(app);
-    // `Main.cs:65222-65226`: on a dusk cross the freeCake clear and the
-    // BirthdayParty/LanternNight `CheckNight()` pair run BEFORE the natural
-    // rolls (`:65251+`) — the C# order, and the lantern draw must precede the
-    // EoC/mech draws on the one UpdateTime stream (I9-17b). `stopEvents` is
-    // seeded at the top of `UpdateTime` (`:65063`) and overridden by
-    // `if (LanternNight.LanternsUp) stopEvents = true;` at `:65238-65241`
-    // AFTER `CheckNight` (I9-17).
+    // `Main.cs:65063`: `stopEvents = ShouldNormalEventsBeAbleToStart()` at the
+    // top of `UpdateTime`, BEFORE either boundary half; `StartNight` then ORs
+    // `LanternNight.LanternsUp` after its `CheckNight` (`:65238-65241`).
     let mut stop_events = should_normal_events_be_able_to_start(app);
-    if crosses_dusk(&app.world, dt) {
+    // `Main.cs:65222-65237`: on a dusk cross the whole StartNight pre-roll runs
+    // before the natural cluster — freeCake (`:65222`), `Star.NightSetup`
+    // (`:65223`), `NPC.setFireFlyChance` (`:65224`), the BirthdayParty/
+    // LanternNight `CheckNight` pair (`:65225-65226`) and the meteor
+    // `Next(50)` (`:65230-65237`). `start_night` then skips its duplicate
+    // Star roll (`dusk_prelude_done`).
+    let dusk_prelude_done = crosses_dusk(&app.world, dt);
+    if dusk_prelude_done {
         start_night_prelude(app);
         if crate::world_events::lanterns_up(&app.world_events) {
             stop_events = true;
@@ -414,12 +486,19 @@ pub(crate) fn advance_time_with_events(
     // (`app/frame/world.rs`) skips that tick because `day_time` has already
     // flipped; run the C# position here as well (the external call is then a
     // no-op — the flags are cleared / `day_time` is true).
-    if crosses_dawn(&app.world, dt) {
+    //
+    // `Main.cs:65373`: on the same dawn cross, `AnglerQuestSwap` draws BEFORE
+    // the `BirthdayParty.CheckMorning` pair and the eclipse/invasion cluster —
+    // the C# order (B3). The angler prelude runs after the pending spawns
+    // (C# `:65069-65119` precede `:65373`).
+    let dawn_prelude_done = crosses_dawn(&app.world, dt);
+    if dawn_prelude_done {
         spawn_pending_night_bosses(app);
+        start_day_angler_swap(app);
     }
-    let ((blood_moon_started, eclipse_started), boss_events) = {
+    let ((blood_moon_started, mut eclipse_started), boss_events) = {
         let rng = app.rngs.stream(crate::app::RngKey::UpdateTime);
-        advance_time_with_bosses(
+        advance_time_with_bosses_inner(
             &mut app.world,
             dt,
             rng,
@@ -428,12 +507,25 @@ pub(crate) fn advance_time_with_events(
             date,
             boss,
             stop_events,
+            dusk_prelude_done,
+            dawn_prelude_done,
         )
     };
     if was_day && !app.world.day_time {
         apply_start_night(app, eclipse_was_up, blood_moon_started);
     } else if !was_day && app.world.day_time {
-        apply_start_day(app, blood_moon_was_up, eclipse_started, force_seasons_before);
+        // `Main.cs:65374-65387`: the party draw and the achievement fan-out
+        // run before the eclipse/invasion cluster (B3); the cluster is the
+        // LAST statement in `StartDay` (`:65416-65466`), so roll it after this
+        // tail when the dawn prelude ran. `stopEvents` keeps it draw-free.
+        apply_start_day(app, blood_moon_was_up, false, force_seasons_before);
+        if dawn_prelude_done && !stop_events {
+            let rng = app.rngs.stream(crate::app::RngKey::UpdateTime);
+            eclipse_started = app.world.roll_dawn_events(rng, can_start_invasion);
+            if eclipse_started {
+                let _ = app.notify_progression_net(2);
+            }
+        }
         // `Main.cs:65388-65389`: the moon-score row, then the season-flip rows,
         // ride AFTER the party row and the achievement fan-out (the C# order).
         moon_event_score(app, moon_score.0, moon_score.1, moon_score.2);
@@ -481,19 +573,37 @@ fn apply_start_night(app: &mut App, eclipse_was_up: bool, blood_moon_started: bo
     app.world.eclipse = false;
 }
 
-/// `UpdateTime_StartNight`'s app-side pre-roll block (`Main.cs:65222-65229`):
-/// the `NPC.freeCake` clear, the `BirthdayParty.CheckNight()` /
-/// `LanternNight.CheckNight()` pair, then the daily town-spawn reset. Called
-/// BEFORE [`advance_time_with_bosses`]'s natural rolls: the C# runs the pair
-/// at `:65225-65226`, before the EoC draw at `:65269`, so the lantern draw
-/// and the party farewell precede the roll outcomes on the one `UpdateTime`
-/// stream (I9-17b, S1-F-14).
+/// `UpdateTime_StartNight`'s app-side pre-roll block (`Main.cs:65222-65237`):
+/// the `NPC.freeCake` clear, `Star.NightSetup`, `NPC.setFireFlyChance`, the
+/// `BirthdayParty.CheckNight()` / `LanternNight.CheckNight()` pair, the daily
+/// town-spawn reset and the meteor `Next(50)`. Called BEFORE
+/// [`advance_time_with_bosses`]'s natural rolls in the C# order: the pair runs
+/// at `:65225-65226` after `Star.NightSetup` (`:65223`) and the firefly picks
+/// (`:65224`), before the EoC draw at `:65269`, so the star/firefly/lantern
+/// draws precede the roll outcomes on the one `UpdateTime` stream (I9-17b,
+/// S1-F-14, B2/B4). The meteor roll at `:65230` follows the pair (B1).
 fn start_night_prelude(app: &mut App) {
     // `Main.cs:65222` — `NPC.freeCake = false` on EVERY dusk (W4-d120): the
     // cake gift only lives for the party day it was earned on; the
     // FreeCakeDialogue's talk arm (`world_sim/npcs.rs`) consumes it before
     // then, else the latch dies here.
     app.world_events.free_cake = false;
+    // `Main.cs:65223` — `Star.NightSetup()` runs FIRST under the `UpdateTime`
+    // swap, ahead of setFireFlyChance/the party pair (B4).
+    let tenth = app
+        .world
+        .seeds
+        .contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY);
+    {
+        let rng = app.rngs.stream(crate::app::RngKey::UpdateTime);
+        app.world.roll_starfall_night_setup(tenth, rng);
+    }
+    // `Main.cs:65224` — `NPC.setFireFlyChance()` (B2): its `WorldGen.genRand`
+    // gates + `Main.rand` picks. Two or five `UpdateTime` samples per dusk.
+    {
+        let rng = app.rngs.stream(crate::app::RngKey::UpdateTime);
+        set_firefly_chances(&mut app.world, rng);
+    }
     // `Main.cs:65225-65226`: `BirthdayParty.CheckNight()` then
     // `LanternNight.CheckNight()` — S1-F-14. The party half clears the
     // genuine/manual party and broadcasts the keyed `Lang.misc[99]` farewell;
@@ -509,12 +619,86 @@ fn start_night_prelude(app: &mut App) {
         &mut |lo, hi| rng.next_range(lo, hi),
     );
     // `WorldGen.prioritizedTownNPCType = 0` / `Main.checkForSpawns = 0`
-    // (`Main.cs:65228-65229`): the daily town-spawn scheduler restarts. The
-    // starfall boost was already rolled by `start_night` (`Star.NightSetup`,
-    // `:65223`) into `World.starfall_boost` — the app-side `StarField` copy
-    // was a dead second roll (never read) and is gone (review P2).
+    // (`Main.cs:65228-65229`): the daily town-spawn scheduler restarts.
     app.town_arrival.prioritized = None;
     app.town_arrival.check_for_spawns = 0;
+    // `Main.cs:65230-65237` — the nightly meteor roll. It sits AFTER the
+    // party/lantern pair and BEFORE the natural EoC/mech/blood cluster, and
+    // draws on EVERY dusk (`Main.rand.Next(50)` is the leftmost operand), even
+    // when `spawnMeteor` is already up or the dial is fast-forwarding (B1).
+    // The gate lives in `weather::meteor_night_bookend` (the cited fix site);
+    // it delegates to [`meteor_night_roll`].
+    crate::world_sim::weather::meteor_night_bookend(app);
+}
+
+/// `Main.cs:65373-65375` — the `UpdateTime_StartDay` angler half:
+/// `Main.AnglerQuestSwap()`. It draws on the `UpdateTime` stream BEFORE the
+/// `BirthdayParty.CheckMorning` pair and the eclipse/invasion cluster, the C#
+/// order (B3). Split out of [`apply_start_day`] so the app path can run it
+/// before [`start_day`]'s body.
+fn start_day_angler_swap(app: &mut App) {
+    // The port's resolver is request-driven (`world.angler_swap_pending`), so
+    // arm it for this call; the resolver clears the flag after the roll, and
+    // `start_day`'s `prelude_done` arm must not re-arm it for the next NPC
+    // pass.
+    app.world.angler_swap_pending = true;
+    crate::world_sim::npcs::resolve_angler_swap(app);
+}
+
+/// `Star.NightSetup`'s `WorldGen.genRand` siblings — `NPC.setFireFlyChance`
+/// (`NPC.cs:93352-93399`, called at `Main.cs:65224`): the per-dusk firefly /
+/// butterfly / stinkbug chances. The genRand gates (a separate xorshift
+/// stream in vanilla) read the port's `World::frame_rng` stand-in; the picks
+/// read the caller's `UpdateTime` stream. Exactly 2 or 5 `UpdateTime` samples
+/// per dusk, in the C# branch order (`Next(9)` gate → 3 draws or 0 when the
+/// `Next(3)` arm hits → else 3 draws; then the `Next(3)` arm + one pick).
+/// `fireFly*`/`stinkBugChance` have no `World` slot yet (the spawner bands are
+/// unported); `butterfly_chance` is written because the Ambience gate reads it.
+fn set_firefly_chances(world: &mut World, rng: &mut UnifiedRandom) {
+    let gen = &mut world.frame_rng;
+    if gen.next_max(9) == 0 {
+        let _ = rng.next_range(5, 10);
+        let _ = rng.next_range(1, 4);
+        let _ = rng.next_range(3, 8);
+    } else if gen.next_max(3) == 0 {
+        // All three chances 999999: no `Main.rand` draws in this arm.
+    } else {
+        let _ = rng.next_range(10, 60);
+        let _ = rng.next_range(2, 15);
+        let _ = rng.next_range(6, 30);
+    }
+    if rng.next_max(3) == 0 {
+        let _ = rng.next_range(1, 14); // stinkBugChance
+        let _ = gen.next_max(5);
+    } else {
+        world.butterfly_chance = rng.next_range(1, 21);
+        if gen.next_max(5) == 0 {
+            world.butterfly_chance = 999999;
+        }
+    }
+    // `NPC.cs:93394-93397`: the tenth-anniversary halving of the two chances.
+    if world
+        .seeds
+        .contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY)
+    {
+        world.butterfly_chance = (world.butterfly_chance / 2).max(1);
+    }
+}
+
+/// `Main.cs:65230-65237` — `UpdateTime_StartNight`'s nightly meteor roll:
+/// `Main.rand.Next(50) == 0 && netMode != 1 && NPC.downedBoss2` raises
+/// `WorldGen.spawnMeteor`, then `!isThereAWorldSurface` cancels it. The draw is
+/// unconditional (`Next(50)` is the leftmost operand), so it runs on every dusk
+/// whether or not the flag is already up or the dial is fast-forwarding.
+pub(crate) fn meteor_night_roll(world: &mut World, rng: &mut UnifiedRandom, is_client: bool) {
+    let rolled = tr_core::worldgen::meteor::night_roll(rng, world.downed_eow);
+    if rolled && !is_client {
+        world.spawn_meteor = true;
+    }
+    // `Main.cs:2788` `isThereAWorldSurface = worldSurface > 50.0`.
+    if world.world_surface <= 50.0 {
+        world.spawn_meteor = false;
+    }
 }
 
 /// The dusk boundary this call is about to cross: `Main.time`'s `> 54000`
@@ -546,10 +730,9 @@ fn crosses_dawn(world: &World, dt: f32) -> bool {
 /// The dawn row order is the C# one: the `Game.BirthdayParty_{n}` start row
 /// (`:65374`, achievement 25) comes FIRST, then the blood-moon `BLOODBATH`
 /// (`:65385`, id 5), `YOU_CAN_DO_IT` (`:65415`, id 1) and the eclipse id 2.
-/// The `CheckForMoonEventsScoreDisplay` row (`:65388`) and the
-/// `CheckForMoonEventsStartingTemporarySeasons` flips (`:65389`) ride after
-/// this tail via the caller, so the net chat order is party → moon score →
-/// season flips (the C# order), not the old flips-first one.
+/// The caller runs the eclipse/invasion rolls after this tail (they were
+/// moved out of [`start_day`] so the party draw precedes them, B3), then emits
+/// the moon-score row (`:65388`) and the season flips (`:65389`).
 fn apply_start_day(
     app: &mut App,
     blood_moon_was_up: bool,
@@ -558,9 +741,8 @@ fn apply_start_day(
 ) {
     // `UpdateTime_StartDay`'s event pair (`Main.cs:65374-65375`):
     // `BirthdayParty.CheckMorning()` then `LanternNight.CheckMorning()` — the
-    // FIRST dawn rows in the C#, ahead of the blood-moon/moon-score/flip rows.
-    // The event schedulers' draws ride the same UpdateTime stream the boundary
-    // rolls consumed.
+    // FIRST dawn draws, ahead of the eclipse/invasion cluster the caller runs
+    // next.
     let rng = app.rngs.stream(crate::app::RngKey::UpdateTime);
     let party_girl = app
         .npcs
@@ -580,14 +762,11 @@ fn apply_start_day(
             .contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY),
         &mut |lo, hi| rng.next_range(lo, hi),
     );
-    // `Main.cs:65375` → `BirthdayParty.CheckMorning` → `:141`'s
-    // `CheckForAchievement`: a natural party coming up credits THROW_A_PARTY
-    // (25).
+    // `Main.cs:65374` → `BirthdayParty.cs:127-139`: the start broadcast —
+    // `Game.BirthdayParty_{n}` over the celebrants' `GetGivenOrTypeNetName`,
+    // in `new Color(255, 0, 160)`; then `:141`'s `CheckForAchievement` credits
+    // THROW_A_PARTY (25).
     if party_up {
-        // `BirthdayParty.cs:127-139`: the start broadcast —
-        // `Game.BirthdayParty_{n}` over the celebrants' `GetGivenOrTypeNetName`,
-        // in `new Color(255, 0, 160)`, BEFORE the
-        // `SendData(7)`/`CheckForAchievement` tail.
         let names: Vec<String> = app
             .world_events
             .celebrating_npcs
@@ -682,6 +861,26 @@ pub(crate) fn broadcast_night_boss_events(app: &mut App, events: NightBossEvents
     }
 }
 
+/// `UpdateTime_StartDay`'s eclipse broadcast (`Main.cs:65428-65436`):
+/// `Lang.misc[106]` on a remix world, `Lang.misc[20]` otherwise (B5). Shared by
+/// the natural dawn wrap (`app/frame/world.rs`) and `SkipToTime`.
+pub(crate) fn broadcast_eclipse_start(app: &mut App) {
+    let index = if app
+        .world
+        .seeds
+        .contains(tr_core::seeds::SeedFlags::REMIX)
+    {
+        106
+    } else {
+        20
+    };
+    crate::chat::broadcast_death_text(
+        &mut app.chat,
+        &crate::lang::misc(index),
+        crate::chat::COLOR_WORLD,
+    );
+}
+
 /// `Main.UpdateTime`'s night spawn block (`Main.cs:65069-65119`): once
 /// `Main.time > 4860` the pending `WorldGen.spawnEye` / `spawnHardBoss`
 /// spawn on a qualifying player.
@@ -704,11 +903,18 @@ pub(crate) fn spawn_pending_night_bosses(app: &mut App) {
     if app.world.is_fast_forwarding() || should_normal_events_be_able_to_start(app) {
         return;
     }
-    let player_ok = app.player.as_ref().is_some_and(|p| {
-        p.hp > 0
-            && (p.y < app.world.world_surface as f32 * 16.0
-                || app.world.spawn_y as f64 > app.world.world_surface)
-    });
+    // `Main.cs:65073`/`:65095`: the spawn candidate must be active, alive, on
+    // the right side of the surface AND pass `NPC.Spawner.CanSpawnEnemiesNear`
+    // (the Journey spawn-rate disable + the Moon-Lord proximity check) (F5).
+    let player_ok = match app.player.as_ref() {
+        Some(p) => {
+            p.hp > 0
+                && (p.y < app.world.world_surface as f32 * 16.0
+                    || app.world.spawn_y as f64 > app.world.world_surface)
+                && crate::world_sim::npcs::can_spawn_enemies_near(app, p)
+        }
+        None => false,
+    };
     if !player_ok {
         return;
     }
@@ -844,16 +1050,24 @@ pub(crate) fn skip_to_time(app: &mut App, day: bool, time: f64) {
             app.world.total_invasion_points,
         );
         if app.world.day_time {
-            // `Main.cs:65222-65226`: the freeCake clear + the CheckNight pair
-            // run before `start_night`'s rolls (I9-17b); the `boss` snapshot
-            // above is read-only and unaffected.
+            // `Main.cs:65222-65237`: the full StartNight pre-roll (freeCake,
+            // Star, setFireFlyChance, the CheckNight pair, the meteor roll)
+            // runs before `start_night`'s natural cluster; `prelude_done`
+            // suppresses the duplicate Star roll inside `start_night`.
             start_night_prelude(app);
             if crate::world_events::lanterns_up(&app.world_events) {
                 stop_events = true;
             }
             let (blood_moon_started, boss_events) = {
                 let rng = app.rngs.stream(crate::app::RngKey::UpdateTime);
-                start_night(&mut app.world, rng, any_over_120, boss, stop_events)
+                start_night(
+                    &mut app.world,
+                    rng,
+                    any_over_120,
+                    boss,
+                    stop_events,
+                    true,
+                )
             };
             apply_start_night(app, eclipse_was_up, blood_moon_started);
             // `UpdateTime_StartNight`'s natural EoC/mech broadcasts, then the
@@ -869,21 +1083,33 @@ pub(crate) fn skip_to_time(app: &mut App, day: bool, time: f64) {
                 );
             }
         } else {
-            let eclipse_started = {
+            // `Main.cs:65373`: AnglerQuestSwap draws first (B3).
+            start_day_angler_swap(app);
+            let _ = {
                 let rng = app.rngs.stream(crate::app::RngKey::UpdateTime);
-                start_day(&mut app.world, rng, date, can_start_invasion, stop_events)
+                start_day(&mut app.world, rng, date, can_start_invasion, stop_events, true)
             };
-            apply_start_day(app, blood_moon_was_up, eclipse_started, force_seasons_before);
+            // `Main.cs:65374-65387`: the party draw and the fan-out run before
+            // the eclipse/invasion cluster.
+            apply_start_day(app, blood_moon_was_up, false, force_seasons_before);
+            // `Main.cs:65416-65466`: the eclipse/invasion cluster is the LAST
+            // statement in StartDay; `stopEvents` keeps it draw-free.
+            let eclipse_started = if stop_events {
+                false
+            } else {
+                let rng = app.rngs.stream(crate::app::RngKey::UpdateTime);
+                let eclipse = app.world.roll_dawn_events(rng, can_start_invasion);
+                if eclipse {
+                    let _ = app.notify_progression_net(2);
+                }
+                eclipse
+            };
             moon_event_score(app, moon_score.0, moon_score.1, moon_score.2);
             apply_force_season_rows(app, force_seasons_before);
             // `UpdateTime_StartDay`'s eclipse broadcast
-            // (`Main.cs:65428-65436`, `Lang.misc[20]` / `LegacyMisc.20`).
+            // (`Main.cs:65428-65436`).
             if eclipse_started {
-                crate::chat::broadcast_death_text(
-                    &mut app.chat,
-                    &crate::lang::text("LegacyMisc.20"),
-                    crate::chat::COLOR_WORLD,
-                );
+                broadcast_eclipse_start(app);
             }
         }
         app.net_world_repush();

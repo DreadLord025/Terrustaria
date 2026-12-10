@@ -1718,9 +1718,12 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 &mut app.items,
                 app.local_id as u8,
             );
-            // `Player.cs:28274-28275`: the switch-tile bridge — the player's
+            // `Player.cs:28273-28276`: the switch-tile bridge — the player's
             // box reaching a pressure plate trips the wiring (the C#'s call
-            // sits right after `FloorVisuals`, inside `Player.Update`).
+            // sits right after `FloorVisuals`, inside `Player.Update`). The
+            // whole `Collision.SwitchTiles` call is inside
+            // `whoAmI == Main.myPlayer && !this.shimmering`;
+            // `PressurePlateHelper.UpdatePlayerPosition` below still runs.
             // The §8.1 stamp (parts form — inside the player borrow): the
             // trip can shift a wired trapdoor/gate.
             app.wiring.set_entity_boxes(
@@ -1730,57 +1733,59 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                     &app.remote_players,
                 ),
             );
-            let switch = crate::collision::switch_tiles(
-                &mut app.wiring,
-                &mut app.world,
-                p.x,
-                p.y,
-                p.old_x,
-                p.old_y,
-                p.width as i32,
-                p.height as i32,
-                5, // the player's objType (`Collision.SwitchTiles`)
-                // W4-g83: the plate kill's framing dispatch rides the
-                // UpdatePlayers stream (the active genRand of the tick).
-                rng,
-            );
-            if let Some((item, x, y)) = switch.dropped {
-                // `WorldGen.KillTile`'s drop for the broken plate.
-                crate::world_sim::items::spawn_item_drop_fields(
-                    &mut app.items,
+            if !p.shimmering {
+                let switch = crate::collision::switch_tiles(
+                    &mut app.wiring,
+                    &mut app.world,
+                    p.x,
+                    p.y,
+                    p.old_x,
+                    p.old_y,
+                    p.width as i32,
+                    p.height as i32,
+                    5, // the player's objType (`Collision.SwitchTiles`)
+                    // W4-g83: the plate kill's framing dispatch rides the
+                    // UpdatePlayers stream (the active genRand of the tick).
                     rng,
-                    item,
-                    1,
-                    x,
-                    y,
                 );
-            }
-            // The `59 HitSwitch` send sites (`Collision.cs:3304`/`:3318`/
-            // `:3324`/`:3347`).
-            switch_sends.extend(switch.switches.iter().copied());
-            // S1-E-21i — the tripped switches' Mech-28 clicks
-            // (`Wiring.cs:267` et al.): the pitch draws ride the
-            // `UpdatePlayers` stream — `Collision.SwitchTiles` runs inside
-            // `Player.Update` under the `Main.cs:17754` swap.
-            for (px, py) in app.wiring.take_switch_clicks() {
-                app.audio.play_switch_click(
-                    px as f32,
-                    py as f32,
-                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                );
-            }
-            // W4-c42 — the player-tripped wired door cues (same stream).
-            for (open, px, py) in app.wiring.take_door_cues() {
-                app.audio.play_door_sound(
-                    open,
-                    px as f32,
-                    py as f32,
-                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                );
-            }
-            // The §8.2 echoes: SP discards (the netMode-0 return).
-            for (n, x, y, d) in app.wiring.take_door_echoes() {
-                door_echoes.push((n as u8, x, y, d));
+                if let Some((item, x, y)) = switch.dropped {
+                    // `WorldGen.KillTile`'s drop for the broken plate.
+                    crate::world_sim::items::spawn_item_drop_fields(
+                        &mut app.items,
+                        rng,
+                        item,
+                        1,
+                        x,
+                        y,
+                    );
+                }
+                // The `59 HitSwitch` send sites (`Collision.cs:3304`/`:3318`/
+                // `:3324`/`:3347`).
+                switch_sends.extend(switch.switches.iter().copied());
+                // S1-E-21i — the tripped switches' Mech-28 clicks
+                // (`Wiring.cs:267` et al.): the pitch draws ride the
+                // `UpdatePlayers` stream — `Collision.SwitchTiles` runs inside
+                // `Player.Update` under the `Main.cs:17754` swap.
+                for (px, py) in app.wiring.take_switch_clicks() {
+                    app.audio.play_switch_click(
+                        px as f32,
+                        py as f32,
+                        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                    );
+                }
+                // W4-c42 — the player-tripped wired door cues (same stream).
+                for (open, px, py) in app.wiring.take_door_cues() {
+                    app.audio.play_door_sound(
+                        open,
+                        px as f32,
+                        py as f32,
+                        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                    );
+                }
+                // The §8.2 echoes: SP discards (the netMode-0 return).
+                for (n, x, y, d) in app.wiring.take_door_echoes() {
+                    door_echoes.push((n as u8, x, y, d));
+                }
             }
             // `PressurePlateHelper.UpdatePlayerPosition(this)`
             // (`Player.cs:28276`): the weighted pressure plates (428) the
@@ -2117,43 +2122,46 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 input.down,
                 reversed_armor_bonuses,
             );
-            // `Player.cs:27608-27614`: right after the NPC collision pass,
+            // `Player.cs:27608-27615`: right after the NPC collision pass,
             // the tile-contact damage check (`GetHurtTile` +
             // `ApplyTouchDamage`) — the spike hazard the dungeon pass paints,
             // the hellstone's burn, the sands' suffocation and the thorns
-            // that break under a touch.
+            // that break under a touch. A shimmering player (buff 353) skips
+            // the whole pass (`if (!this.shimmering)`).
             // `Player.Update` runs under the `UpdatePlayers` swap
             // (`Main.cs:17754`): the roll rides `stream(UpdatePlayers)`.
-            let touch = crate::touch_damage::apply_touch_damage(
-                &mut app.world,
-                p,
-                app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                p.width as i32,
-                // `Player.GetHurtTile` (`Player.cs:28956`): the cart's body
-                // sits 16 px higher, so the scan's box is that much shorter.
-                if p.cart_mounted {
-                    p.body_height() as i32 - 16
-                } else {
-                    p.body_height() as i32
-                },
-            );
-            // `WorldGen.KillTile`'s item drop (`Player.cs:29013`) — the
-            // thorns drop nothing in the vanilla, but the drop path is the
-            // source's own (`registry::tile_drop`).
-            if let Some((x, y, Some(item))) = touch.destroyed {
+            if !p.shimmering {
+                let touch = crate::touch_damage::apply_touch_damage(
+                    &mut app.world,
+                    p,
+                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                    p.width as i32,
+                    // `Player.GetHurtTile` (`Player.cs:28956`): the cart's body
+                    // sits 16 px higher, so the scan's box is that much shorter.
+                    if p.cart_mounted {
+                        p.body_height() as i32 - 16
+                    } else {
+                        p.body_height() as i32
+                    },
+                );
                 // `WorldGen.KillTile`'s item drop (`Player.cs:29013`) — the
                 // thorns drop nothing in the vanilla, but the drop path is the
-                // source's own (`registry::tile_drop`); the roll rides the same
-                // `UpdatePlayers` stream as the touch pass above.
-                let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
-                crate::world_sim::items::spawn_item_drop_fields(
-                    &mut app.items,
-                    rng,
-                    item,
-                    1,
-                    x,
-                    y,
-                );
+                // source's own (`registry::tile_drop`).
+                if let Some((x, y, Some(item))) = touch.destroyed {
+                    // `WorldGen.KillTile`'s item drop (`Player.cs:29013`) — the
+                    // thorns drop nothing in the vanilla, but the drop path is the
+                    // source's own (`registry::tile_drop`); the roll rides the same
+                    // `UpdatePlayers` stream as the touch pass above.
+                    let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+                    crate::world_sim::items::spawn_item_drop_fields(
+                        &mut app.items,
+                        rng,
+                        item,
+                        1,
+                        x,
+                        y,
+                    );
+                }
             }
             // `Player.cs:28237-28241` + `Minecart.HitTrackSwitch`
             // (`Minecart.cs:1281-1288`): the pressure-track trip fires

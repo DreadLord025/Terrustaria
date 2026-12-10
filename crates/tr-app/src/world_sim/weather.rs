@@ -173,12 +173,14 @@ fn post_tick_time(app: &App, dt: f32) -> f64 {
 /// `World::day_rate`'s fast-forward-60 / all-asleep-5 / fallback-1 base
 /// folded with the Journey creative powers exactly as `Main.UpdateTimeRate`
 /// (`Main.cs:6199-6219`). `World::day_rate` deliberately keeps the creative
-/// branches on `creative_powers` (its own doc), so every consumer here must
-/// combine them or the per-iteration counts, the slime/rain clocks and the
+/// branches on `creative_powers` (its own doc), so every consumer must combine
+/// them or the per-iteration counts, the slime/rain clocks and the
 /// `27000/dayRate` / `450000/dayRate` roll denominators ignore Journey's
 /// `ModifyTimeRate` slider and keep ticking while `FreezeTime` holds
-/// `Main.dayRate == 0` (`Main.cs:6207-6219`).
-fn weather_day_rate(app: &App) -> i32 {
+/// `Main.dayRate == 0` (`Main.cs:6207-6219`). The dial fast-forward wins first
+/// (60, before the powers); otherwise the creative slider × the all-asleep
+/// factor, 0 under `FreezeTime`.
+pub(crate) fn weather_day_rate(app: &App) -> i32 {
     let base = app.world.day_rate();
     // `Main.cs:6201-6205`: the dial fast-forward wins before the powers —
     // 60 regardless of the slider or FreezeTime.
@@ -831,27 +833,15 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
             crate::world_sim::weather::spawn_deerclops(app, at);
         }
     }
-    // The meteorite trio (`Main.cs:65230`'s night bookend roll +
-    // `:65490-65501`'s resolution): the flag raises on the 54000
-    // `UpdateTime_StartNight` crossing (the `Next(50)` after the boss-2
-    // downing); the resolution lands the ore at the 16200 morning
-    // boundary (the fn self-gates on the tick's time).
-    if !app.world.spawn_meteor {
-        // E3-3 half-close: the roll lives in `UpdateTime_StartNight`
-        // (`Main.cs:65230`), called by the day branch when `Main.time >
-        // 54000` (`:65149`) — STRICT: a post-add clock resting exactly on
-        // 54000.0 is still the day. Compare the pre-add clock with the
-        // predicted post-add one.
-        let dusk = app.world.day_time && post > 54000.0;
-        if dusk {
-            meteor_night_bookend(app);
-        }
-    } else if !app.world.day_time {
-        // `Main.HandleMeteorFall` is called only inside `UpdateTime`'s
-        // `if (!Main.dayTime)` branch (`Main.cs:65064-65142`, the call at
-        // `:65141`), after the time add. A `spawn_meteor` raised by a
-        // daytime orb-boss death therefore waits for the next night's
-        // `time > 16200` window instead of landing in daylight.
+    // `Main.HandleMeteorFall` (`Main.cs:65469-65501`) is called only inside
+    // `UpdateTime`'s `if (!Main.dayTime)` branch (`:65064-65142`, the call at
+    // `:65141`), after the time add. A `spawn_meteor` raised by the dusk
+    // `UpdateTime_StartNight` roll (`:65230`, now in
+    // `clock::start_night_prelude`) or a daytime orb-boss death therefore
+    // waits for the next night's `time > 16200` window instead of landing in
+    // daylight. The roll itself is NOT here — it must sit inside StartNight
+    // before the natural EoC/mech/blood draws (B1).
+    if app.world.spawn_meteor && !app.world.day_time {
         tr_core::worldgen::meteor::resolve(
             &mut app.world,
             post,
@@ -882,16 +872,9 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
 ///   immediately after the roll. Boundary-only: a mid-day boss-death
 ///   flag survives to the next morning's `HandleMeteorFall`.
 pub(crate) fn meteor_night_bookend(app: &mut App) {
-    let rolled = tr_core::worldgen::meteor::night_roll(
-        app.rngs.stream(crate::app::RngKey::UpdateTime),
-        app.world.downed_eow,
-    );
-    if rolled && !app.is_client() {
-        app.world.spawn_meteor = true;
-    }
-    if app.world.world_surface <= 50.0 {
-        app.world.spawn_meteor = false;
-    }
+    let is_client = app.is_client();
+    let rng = app.rngs.stream(crate::app::RngKey::UpdateTime);
+    crate::world_sim::clock::meteor_night_roll(&mut app.world, rng, is_client);
 }
 
 /// `Main.cs:64932-64947`'s roll shape: `num3 = (int)(450000.00000000006 /

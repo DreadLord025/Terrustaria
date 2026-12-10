@@ -981,14 +981,26 @@ pub fn replay_hit_dust(
                     d.scale *= 1.0 + rng.next_range(-30, 31) as f32 * 0.01; // `:84733`
                     d.velocity.x += rng.next_range(-50, 51) as f32 * 0.05; // `:84734`
                 }
-                // `:84736-84741` — the 5 gore siblings: the ARGUMENT
+                // `:84736-84741` - the 5 gore siblings: the ARGUMENT
                 // draw (Next(276,283)) + the two post-write draws ride
-                // here in order; the NewGore bodies are f10's legit
-                // `party_slime_confetti` (its window ≤ :85559).
+                // here in order, and the NewGore bodies are EMITTED here
+                // on the strike lane too (W7 lane12 B4: the old comment
+                // deferred them to f10's `party_slime_confetti`, which
+                // only the DEATH pass reaches, so a living confetti
+                // slime's 5 bodies and their pool kicks were lost).
                 for _ in 0..5 {
-                    let _ = rng.next_range(276, 283); // `:84738`
-                    let _ = rng.next_range(-20, 21); // `:84739`
-                    let _ = rng.next_range(-50, 51); // `:84740`
+                    let ty = rng.next_range(276, 283); // `:84738`
+                    let idx = gore.new_gore(
+                        rng,
+                        world,
+                        Vec2::new(s.x, s.y),
+                        Vec2::new(0.0, -10.0),
+                        ty,
+                        1.0,
+                    );
+                    let g = gore.slot_mut(idx);
+                    g.scale *= 1.0 + rng.next_range(-20, 21) as f32 * 0.01; // `:84739`
+                    g.velocity.x += rng.next_range(-50, 51) as f32 * 0.05; // `:84740`
                 }
             }
             // `:84745-84748` — ×100 dust 4, this.alpha, this.color.
