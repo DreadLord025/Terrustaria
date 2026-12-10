@@ -108,8 +108,8 @@
 //! picked slot as [`FrostArcherTarget`] (which widens the sibling's
 //! `FrostTarget` box with `dead`/`stealth`/`item_animation` — the entry
 //! gates read them; `Player.stealth` defaults to 1f, `Player.cs:1562`).
-//! `justHit`/`confused` ride [`ArcherTick`] — the wiring maps the port's
-//! hurt flag/buff onto them (`Npc::hurt_cd` / the confusion debuff).
+//! `justHit`/`confused` ride [`ArcherTick`] — the wiring feeds the
+//! one-tick `Npc::just_hit` strike flag and the confusion debuff.
 
 // The wiring lands with the defaults workers; until then the dispatch is
 // exercised by this module's tests only.
@@ -242,8 +242,8 @@ impl FrostArcherTarget {
 /// The per-tick NPC flags the block reads outside `FrostMobState`.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ArcherTick {
-    /// `NPC.justHit` (`NPC.cs:59091`) — the wiring maps the port's hurt
-    /// edge (`Npc::hurt_cd` freshly set) onto it.
+    /// `NPC.justHit` (`NPC.cs:59091`) — the one-tick strike flag
+    /// (`Npc::just_hit`, cleared after the AI tail).
     pub just_hit: bool,
     /// `NPC.confused` (`NPC.cs:59197`) — the Confused debuff (24).
     pub confused: bool,
