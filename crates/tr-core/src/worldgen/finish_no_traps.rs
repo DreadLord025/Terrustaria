@@ -2,8 +2,10 @@
 //! `WorldGen.FinishNoTraps` (`WorldGen.cs:25986-26224`), dispatched from
 //! `GenerateWorld`'s tail FIRST (`:22423-22426`, before the anniversary
 //! tail). Seam: `pipeline.rs::step_seed_finish`'s no-traps slot; the pass
-//! draws from its own `pass_rng("FinishNoTraps")` stream, so a classic
-//! world's pipeline is untouched (the `finish_seeds.rs` contract).
+//! continues the ONE FinalCleanup stream (`gv.final_cleanup_rng`,
+//! `WorldGen.cs:22141-22490`), so a classic world's pipeline is untouched
+//! only because the seed gate returns before any draw (the
+//! `finish_seeds.rs` contract).
 //!
 //! What the pass ports, arm by arm:
 //!
@@ -23,22 +25,27 @@
 //!   style Next(2,4))`, the style draw runs EVERY attempt), the 467-only
 //!   (`!tenth || remix`) 64-attempt ±8 explosives placement on
 //!   `{0, 1, Ore, 59, 151}` cells with a fully-solid 3×3 (`:26114-26178`)
-//!   and the **`else { j++; }`** row-skip (`:26180-26183` — it fires for
-//!   statue cells AND for 467 cells under `tenth && !remix`).
+//!   and the **`else { j++; }`** row-skip (`:26180-26183` — it fires only
+//!   for gate-passing cells: a statue cell AND a 467 cell under
+//!   `tenth && !remix`; a gate-failed cell takes the C# `continue`'s one
+//!   `j++` and no extra skip).
 //! - The 20-border unwired plate-chest sweep (`:26187-26203`): a 467
 //!   frameX 144 frameY 0 whose 2×2 cells are all wire-free becomes the 2×2
 //!   chest 21 at frameX 36/54.
+//! - The 8000-chest 1-in-15 item-5346 add-on (`:26204-26223`): one
+//!   `Next(15)` draw per chest on the shared FinalCleanup stream, then the
+//!   first empty slot from index 1 gets item 5346 (the gas trap).
 //!
 //! Deviations (the census `docs/research/95-finish-no-traps-remix-census.md`):
 //!
-//! - **The chest 5346 add-on** (`:26204-26223`) ports to nothing — the
-//!   port's chests carry no item stacks, so the 8000-chest loop iterates
-//!   nothing: no RNG draws, no writes (the `finish_seeds.rs` module note).
-//! - **The plate/explosives placements** ride the port's `Place1x1` slice
+//! - **The plate placement** rides the port's `Place1x1` slice
 //!   (`:45188-45235` — the `mini_biomes.rs::place_explosives_tile`
-//!   precedent): `InWorld(x, y, 2)`, the mechanism-on-boulder floor veto
-//!   (plates only), a `SolidTile2` floor and an empty cell. `forced: true`
-//!   bypasses the `PlaceTile` occupancy gate (`:59373`) only, not this one.
+//!   precedent): `InWorld(x, y, 2)`, the mechanism-on-boulder floor veto,
+//!   a `SolidTile2` floor and an empty cell. `forced: true` bypasses the
+//!   `PlaceTile` occupancy gate (`:59373`) only, not this one. The
+//!   explosives arm does NOT: the C# overwrites the seat tile directly
+//!   (`:26140-26145`), and the 3×3 `SolidTile` gate already proves the seat
+//!   is an active solid cell, so there is no empty-cell/floor gate to apply.
 //! - **`TileFrame(resetFrame: true)`** (`:26145`) rides the post-pipeline
 //!   framer (the M5-STRUCT-5 idiom); the kind-141 recheck (`:26146`) reads
 //!   the written kind.
@@ -162,21 +169,22 @@ fn place_plate(world: &mut World, x: i32, y: i32, style: i32) {
     t.frame_y = (18 * style) as i16;
 }
 
-/// `WorldGen.Place1x1(x, y, 141, style 0)` (`:45188-45235`) — the
-/// explosives write (the `mini_biomes.rs::place_explosives_tile` verbatim
-/// slice): no boulder veto (141 is not a mechanism), `frameY = 0`.
+/// `:26140-26145` — the C# overwrites the **seat** directly: `type = 141`,
+/// `frameX = frameY = 0`, `slope(0)`, `halfBrick(false)`. The 3×3
+/// `SolidTile` gate already proves the cell is an active solid tile, so
+/// there is deliberately no `!active`/floor gate (the `Place1x1` slice the
+/// earlier port borrowed refuses exactly the cell the C# overwrites).
+/// The `TileFrame(resetFrame: true)` validity check (`:26145`) rides the
+/// post-pipeline framer (the M5-STRUCT-5 idiom); `:26146` rechecks the kind.
 fn place_explosives(world: &mut World, x: i32, y: i32) {
-    if x < 2 || y < 2 || x >= world.width - 2 || y >= world.height - 2 {
+    let Some(t) = world.tile_mut(x, y) else {
         return;
-    }
-    if !solid_tile2(world, x, y + 1) || active_at(world, x, y) {
-        return;
-    }
-    let i = world.index(x, y);
-    let t = &mut world.tiles[i];
-    t.flags |= FLAG_ACTIVE;
+    };
     t.kind = TILE_EXPLOSIVES;
+    t.frame_x = 0;
     t.frame_y = 0;
+    t.set_slope(0);
+    t.flags &= !crate::tile::FLAG_HALF_BRICK;
 }
 
 // --- the pass body ----------------------------------------------------------
@@ -225,13 +233,17 @@ pub(crate) fn finish_no_traps(world: &mut World, rng: &mut Rng, opts: &GenOption
                 });
             if gate {
                 statue_chest_cell(world, rng, i, j, tenth, remix);
+                // `:26114/:26180-26183` — the `else { j++; }` row-skip is
+                // bound to the 467 test INSIDE the gate: a gate-failed cell
+                // takes the C# `continue` (one `j++`, below) and no extra
+                // skip; only a gate-passing cell that is not the
+                // `!tenth || remix` 467 takes it (a statue cell too).
+                if !(kind_at(world, i, j) == TILE_PLATE_CHEST && (!tenth || remix)) {
+                    j += 1;
+                }
             }
-            // `:26114/:26180-26183` — the row-skip: the `else` binds to the
-            // 467 test, so a statue cell skips a row too, and a 467 cell
-            // under `tenth && !remix` takes the else as well.
-            if !(kind_at(world, i, j) == TILE_PLATE_CHEST && (!tenth || remix)) {
-                j += 1;
-            }
+            // The `for`-loop update: reached by every cell (a `continue` is
+            // exactly one `j++`).
             j += 1;
         }
     }
@@ -264,8 +276,38 @@ pub(crate) fn finish_no_traps(world: &mut World, rng: &mut Rng, opts: &GenOption
             }
         }
     }
-    // `:26204-26223` — the 8000-chest 1-in-15 item-5346 add-on ports to
-    // nothing: the port's chests carry no item stacks (the module note).
+    // `:26204-26223` — the 8000-chest 1-in-15 item-5346 add-on. The C#
+    // iterates `Main.chest[]` and breaks at the first null; `world.chests`
+    // is that dense prefix. The draw runs for EVERY chest (before the slot
+    // gate), and a hit with slot 1 non-empty fills the first empty slot
+    // from index 1 with item 5346 (`Item.SetDefaults`, stack 1).
+    let max_items = crate::wld::sections::chests::DEFAULT_MAX_ITEMS as usize;
+    for chest in world.chests.iter_mut().take(8000) {
+        if rng.range(0, 15) != 0 {
+            continue;
+        }
+        if chest.slots.get(1).is_none_or(|s| s.stack == 0) {
+            continue;
+        }
+        let empty = (1..max_items).find(|&k| chest.slots.get(k).is_none_or(|s| s.stack == 0));
+        if let Some(k) = empty {
+            if k >= chest.slots.len() {
+                chest.slots.resize(
+                    k + 1,
+                    crate::save::ChestItem {
+                        stack: 0,
+                        kind: 0,
+                        prefix: 0,
+                    },
+                );
+            }
+            chest.slots[k] = crate::save::ChestItem {
+                stack: 1,
+                kind: 5346,
+                prefix: 0,
+            };
+        }
+    }
 }
 
 /// The gated statue/plate-chest cell (`:26010-26178`): the 3×3 wire veto,
@@ -345,13 +387,10 @@ fn statue_chest_cell(world: &mut World, rng: &mut Rng, i: i32, j: i32, tenth: bo
             if !all_solid {
                 continue;
             }
-            // `:26140-26145` — the C# writes 141 over the seat DIRECTLY,
-            // then `TileFrame(resetFrame: true)` validates it: an
-            // explosives needs a solid floor (`CheckExplosives`), so the
-            // port models the write + the check as the `Place1x1` slice
-            // (the `mini_biomes.rs` precedent). A failed placement keeps
-            // the seat — the C# would pop the unsupported 141 back to air;
-            // the seat-keeping is the documented framer-seam deviation.
+            // `:26140-26145` — the C# writes 141 over the seat DIRECTLY (the
+            // fully-solid 3×3 above proves the cell is active solid). The
+            // `TileFrame(resetFrame: true)` validity check rides the
+            // post-pipeline framer; `:26146-26149` rechecks the kind.
             place_explosives(world, num10, num11);
             // `:26146-26149` — the kind recheck after the frame check.
             if kind_at(world, num10, num11) != TILE_EXPLOSIVES {

@@ -3085,18 +3085,19 @@ fn step_liquids(
 /// (`WorldGen.cs:11441-11466`: the two dungeon-location rolls + the safe
 /// constant) and the Dunes-slot style setup (`:11519-11524`:
 /// `SetupDungeonGenVarVariables` per dungeon, the colour roll
-/// `DungeonCrawler.cs:56` + the dual style lists `:111-127`) — rides this
-/// step's own `pass_rng("Dual Dungeons Dither Snake")` stream (the port's
-/// recorded per-pass isolation; the port's dungeon side is fixed Right —
-/// M5-BIOME — so dungeon 0 draws the right-side location and dungeon 1 the
-/// left, `:11447`/`:11456`). The bounds come from
-/// `DungeonUtils.CreatePotentialDungeonBounds` (`:2067-2087`) with the
-/// crawler's call args (`DungeonCrawler.cs:109`).
+/// `DungeonCrawler.cs:56` + the dual style lists `:111-127`) — is the
+/// producer chain `gv.dual_dungeons` built by `step_dunes`
+/// (`dungeon_genvars::setup_dual_dungeons`, on the Dunes pass stream). This
+/// step consumes that stored result instead of re-rolling it: the actual
+/// dungeon colour/side/location and the entrance-aware
+/// `DungeonUtils.CreatePotentialDungeonBounds` (`:2067-2087`) bounds, with
+/// the crawler's call args (`DungeonCrawler.cs:109`). The snake's own radius
+/// walks still draw from this step's `pass_rng` stream.
 fn step_dither_snake(
     world: &mut World,
     gv: &mut GenVars,
     streams: &mut Streams,
-    opts: &GenOptions,
+    _opts: &GenOptions,
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
@@ -3116,46 +3117,42 @@ fn step_dither_snake(
         return;
     }
     let safe = dither_snake::normalized_distance_safe_from_dither(height);
-    let world_surface = gv.layers().world_surface;
-    // The C# draw order on the shared `genRand`: the Reset dual block draws
-    // dungeon 0's location (`:11443`/`:11447`) then dungeon 1's
-    // (`:11456`/`:11460`); the Dunes slot rolls the colours afterwards,
-    // dungeon 0 then dungeon 1 (`:11519-11524`). The port keeps that
-    // relative order on the isolated pass stream. The port's dungeon side
-    // is fixed Right for dungeon 0 (M5-BIOME); the dual block flips it for
-    // dungeon 1 (`WorldGen.cs:11454`).
-    let locations = [
-        dither_snake::roll_dungeon_location(
-            &mut rng,
-            width,
-            gv.left_beach_end,
-            gv.right_beach_start,
-            false,
-        ),
-        dither_snake::roll_dungeon_location(
-            &mut rng,
-            width,
-            gv.left_beach_end,
-            gv.right_beach_start,
-            true,
-        ),
-    ];
-    let mut dungeons = Vec::new();
-    for current_dungeon in 0..2 {
-        // `SetupDungeonGenVarVariables`'s colour roll (`DungeonCrawler.cs:56-60`
-        // — `genRand.Next(3)` then the remix pin `crimson ? 2 : 0`).
-        let color = dungeon::DungeonColor::roll(
-            &mut |n| rng.range(0, n as i32) as u32,
-            world.seeds.contains(crate::seeds::SeedFlags::REMIX),
-            opts.crimson,
-        );
-        let styles = dither_snake::dual_style_list(current_dungeon, opts.crimson, color);
-        let side_left = current_dungeon == 1;
-        let (bounds, hitbox) =
-            dither_snake::create_potential_dungeon_bounds(width, height, world_surface, side_left);
-        dungeons.push((styles, bounds, hitbox, side_left, locations[current_dungeon as usize]));
+    // Consume the Dunes-pass producer chain (`gv.dual_dungeons`, built by
+    // `dungeon_genvars::setup_dual_dungeons` at `WorldGen.cs:11519-11525`):
+    // the per-dungeon colour/style quads, the entrance-aware potential bounds
+    // and the Reset/Dunes dungeon locations. The C# reads the single
+    // `GenVars.CurrentDungeonGenVars` values here; re-rolling them on the
+    // snake stream was the divergence (the style-0 colour, the side and the
+    // row-0 location clamp must come from the actual dungeon).
+    let Some(setup) = gv.dual_dungeons.clone() else {
+        // Unreachable in production: this step is registration-gated on
+        // `MicroSeedFlags::DUAL_DUNGEONS`, the same flag that drives the setup.
+        log::debug!("dither snake skipped (dual-dungeon setup missing)");
+        return;
+    };
+    let mut dungeons = Vec::with_capacity(setup.dungeons.len());
+    for (style_quad, d) in setup.styles.iter().zip(&setup.dungeons) {
+        let outer = d.outer;
+        let bounds = (outer.x(), outer.y(), outer.width(), outer.height());
+        let hitbox = if outer.has_hitbox() {
+            let h = outer.hitbox();
+            // The half-open `DungeonBounds.Hitbox` rect: the paint walk uses
+            // `i <= Right`, `j <= Bottom` (`DungeonControlLine.cs:227-231`).
+            Some((h.x, h.y, h.x + h.width, h.y + h.height))
+        } else {
+            None
+        };
+        let side_left = d.dungeon_side < 0;
+        dungeons.push((
+            style_quad.clone(),
+            bounds,
+            hitbox,
+            side_left,
+            d.dungeon_location,
+        ));
     }
-    gv.dither_snakes = dither_snake::apply_dither_snake_pass(world, &mut rng, width, &dungeons, safe);
+    gv.dither_snakes =
+        dither_snake::apply_dither_snake_pass(world, &mut rng, width, &dungeons, safe);
 }
 
 fn step_dungeon(
