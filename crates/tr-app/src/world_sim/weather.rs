@@ -173,14 +173,13 @@ fn post_tick_time(app: &App, dt: f32) -> f64 {
 /// `World::day_rate`'s fast-forward-60 / all-asleep-5 / fallback-1 base
 /// folded with the Journey creative powers exactly as `Main.UpdateTimeRate`
 /// (`Main.cs:6199-6219`). `World::day_rate` deliberately keeps the creative
-/// branches on `creative_powers` (its own doc), so every consumer here must
-/// combine them or the per-iteration counts, the slime/rain clocks and the
+/// branches on `creative_powers` (its own doc), so every consumer must combine
+/// them or the per-iteration counts, the slime/rain clocks and the
 /// `27000/dayRate` / `450000/dayRate` roll denominators ignore Journey's
 /// `ModifyTimeRate` slider and keep ticking while `FreezeTime` holds
-/// `Main.dayRate == 0` (`Main.cs:6207-6219`).
-/// `Main.dayRate` with the Journey `ModifyTimeRate`/`FreezeTime` fold
-/// (`Main.cs:6199-6219`): the dial fast-forward wins (60), otherwise the
-/// creative slider (× the all-asleep factor), 0 under `FreezeTime`.
+/// `Main.dayRate == 0` (`Main.cs:6207-6219`). The dial fast-forward wins first
+/// (60, before the powers); otherwise the creative slider × the all-asleep
+/// factor, 0 under `FreezeTime`.
 pub(crate) fn weather_day_rate(app: &App) -> i32 {
     let base = app.world.day_rate();
     // `Main.cs:6201-6205`: the dial fast-forward wins before the powers —

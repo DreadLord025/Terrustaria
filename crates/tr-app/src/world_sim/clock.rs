@@ -496,7 +496,7 @@ pub(crate) fn advance_time_with_events(
         spawn_pending_night_bosses(app);
         start_day_angler_swap(app);
     }
-    let ((blood_moon_started, eclipse_started), boss_events) = {
+    let ((blood_moon_started, mut eclipse_started), boss_events) = {
         let rng = app.rngs.stream(crate::app::RngKey::UpdateTime);
         advance_time_with_bosses_inner(
             &mut app.world,
@@ -519,16 +519,13 @@ pub(crate) fn advance_time_with_events(
         // LAST statement in `StartDay` (`:65416-65466`), so roll it after this
         // tail when the dawn prelude ran. `stopEvents` keeps it draw-free.
         apply_start_day(app, blood_moon_was_up, false, force_seasons_before);
-        let eclipse_started = if dawn_prelude_done && !stop_events {
+        if dawn_prelude_done && !stop_events {
             let rng = app.rngs.stream(crate::app::RngKey::UpdateTime);
-            let eclipse = app.world.roll_dawn_events(rng, can_start_invasion);
-            if eclipse {
+            eclipse_started = app.world.roll_dawn_events(rng, can_start_invasion);
+            if eclipse_started {
                 let _ = app.notify_progression_net(2);
             }
-            eclipse
-        } else {
-            eclipse_started
-        };
+        }
         // `Main.cs:65388-65389`: the moon-score row, then the season-flip rows,
         // ride AFTER the party row and the achievement fan-out (the C# order).
         moon_event_score(app, moon_score.0, moon_score.1, moon_score.2);
