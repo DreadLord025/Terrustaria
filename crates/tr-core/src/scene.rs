@@ -1672,6 +1672,18 @@ impl Sandstorm {
     }
 }
 
+/// `Utils.CenteredRectangle(center, size).Contains(point)` (`Utils.cs:952`) in
+/// the form the Moonlord draw gates use: `half` are the rect's half extents,
+/// and the containment is left/top-inclusive, right/bottom-exclusive on the
+/// truncated point (`(int)(center - size/2)`, `(int)size`).
+fn in_centred_rect(centre: [f32; 2], half: [f32; 2], point: [i32; 2]) -> bool {
+    let left = (centre[0] - half[0]) as i32;
+    let top = (centre[1] - half[1]) as i32;
+    let width = (half[0] * 2.0) as i32;
+    let height = (half[1] * 2.0) as i32;
+    point[0] >= left && point[0] < left + width && point[1] >= top && point[1] < top + height
+}
+
 /// `MoonlordDeathDrama.MoonlordPiece` (`MoonlordDeathDrama.cs:11-85`): one
 /// flung boss part. `tr-core` stays render-free, so the field carries the
 /// sheet name instead of a texture.
@@ -1712,11 +1724,19 @@ impl MoonlordPiece {
     /// `Utils.CenteredRectangle(screenPosition + screen/2, (screenW + 1000,
     /// screenH + 1000))` (`:197`): the view rect grown by 500 px per side.
     /// `centre` is the port's view centre in world pixels and the half extents
-    /// convert the screen size through the zoom.
+    /// convert the screen size through the zoom. `Rectangle.Contains(Point)`
+    /// truncates `position` toward zero and is left/top-inclusive but
+    /// right/bottom-exclusive (`Utils.cs:952`, XNA `Rectangle.Contains`).
     pub fn in_draw_range(&self, centre: [f32; 2], screen: [f32; 2], zoom: f32) -> bool {
-        let half = [screen[0] * 0.5 / zoom + 500.0, screen[1] * 0.5 / zoom + 500.0];
-        (self.position[0] - centre[0]).abs() < half[0]
-            && (self.position[1] - centre[1]).abs() < half[1]
+        let half = [
+            screen[0] * 0.5 / zoom + 500.0,
+            screen[1] * 0.5 / zoom + 500.0,
+        ];
+        in_centred_rect(
+            centre,
+            half,
+            [self.position[0] as i32, self.position[1] as i32],
+        )
     }
 }
 
@@ -1750,9 +1770,15 @@ impl MoonlordExplosion {
 
     /// `MoonlordExplosion.InDrawRange` (`:134-137`), same rect as the piece.
     pub fn in_draw_range(&self, centre: [f32; 2], screen: [f32; 2], zoom: f32) -> bool {
-        let half = [screen[0] * 0.5 / zoom + 500.0, screen[1] * 0.5 / zoom + 500.0];
-        (self.position[0] - centre[0]).abs() < half[0]
-            && (self.position[1] - centre[1]).abs() < half[1]
+        let half = [
+            screen[0] * 0.5 / zoom + 500.0,
+            screen[1] * 0.5 / zoom + 500.0,
+        ];
+        in_centred_rect(
+            centre,
+            half,
+            [self.position[0] as i32, self.position[1] as i32],
+        )
     }
 
     /// `MoonlordExplosion`'s draw-time frame index (`:126`):
@@ -2009,6 +2035,13 @@ impl SceneState {
         self.graveyard_visual_intensity = 0.0;
         self.deerclops_blizzard_smoothed = 0.0;
         self.blizzard_sound_volume = 0.0;
+        // `SceneState.cs:53`: `_shimmerBrightenDelay = 0f`.
+        self.shimmer_brighten_delay = 0.0;
+        // The world-init clears (`Main.cs:66771-66772`) — not part of
+        // `SceneState.Reset`, but the port's reset is the world-reload seam,
+        // so the previous world's shimmer overlay must not bleed through.
+        self.shimmer_alpha = 0.0;
+        self.shimmer_darken = 0.0;
         self.skip_transitions = true;
         self.blood_moon = false;
         self.for_the_worthy = false;
@@ -2789,7 +2822,24 @@ impl StormShader {
     /// componentwise × `(20, 0.1)`, normalized, × `(2, 0.2)`; the texture
     /// position advances by direction × elapsed, wrapped mod 10
     /// (`FocusHelper.UpdateVisualEffects` is true in a focused window).
+    ///
+    /// This two-argument form is the focused-window call (`UpdateVisualEffects
+    /// == true`), which is what the live filter driver uses today; the
+    /// unfocused gate is [`Self::update_sandstorm_at`].
     pub fn update_sandstorm(&mut self, wind_speed_current: f32, dt: f32) {
+        self.update_sandstorm_at(wind_speed_current, dt, true);
+    }
+
+    /// `SandstormShaderData.Update` (`:10-23`) with the `FocusHelper.UpdateVisualEffects`
+    /// gate: the direction is always recomputed and `UseDirection` applied, but
+    /// `_texturePosition` only advances while the window is focused; the
+    /// `%= 10` wrap runs regardless.
+    pub fn update_sandstorm_at(
+        &mut self,
+        wind_speed_current: f32,
+        dt: f32,
+        update_visual_effects: bool,
+    ) {
         let mut vector = [-wind_speed_current * 20.0, -0.1];
         let len = (vector[0] * vector[0] + vector[1] * vector[1]).sqrt();
         if len > 0.0 {
@@ -2799,14 +2849,29 @@ impl StormShader {
         vector[0] *= 2.0;
         vector[1] *= 0.2;
         self.direction = vector;
-        self.texture_pos[0] = (self.texture_pos[0] + vector[0] * dt) % 10.0;
-        self.texture_pos[1] = (self.texture_pos[1] + vector[1] * dt) % 10.0;
+        if update_visual_effects {
+            self.texture_pos[0] += vector[0] * dt;
+            self.texture_pos[1] += vector[1] * dt;
+        }
+        self.texture_pos[0] %= 10.0;
+        self.texture_pos[1] %= 10.0;
     }
 
     /// `BlizzardShaderData.Update` (`:12-36`): the wind clamps to ±0.1 at
     /// rest, smooths at 0.05/0.95, and the direction is `(-windSpeed, -1)` ×
     /// `(10, 2)` normalized × `(0.8, 0.6)`; the scroll wraps mod 10.
     pub fn update_blizzard(&mut self, wind_speed_current: f32, dt: f32) {
+        self.update_blizzard_at(wind_speed_current, dt, true);
+    }
+
+    /// `BlizzardShaderData.Update` (`:12-36`) with the
+    /// `FocusHelper.UpdateVisualEffects` gate on the texture scroll.
+    pub fn update_blizzard_at(
+        &mut self,
+        wind_speed_current: f32,
+        dt: f32,
+        update_visual_effects: bool,
+    ) {
         let mut num = wind_speed_current;
         if (0.0..=0.1).contains(&num) {
             num = 0.1;
@@ -2823,8 +2888,12 @@ impl StormShader {
         vector[0] *= 0.8;
         vector[1] *= 0.6;
         self.direction = vector;
-        self.texture_pos[0] = (self.texture_pos[0] + vector[0] * dt) % 10.0;
-        self.texture_pos[1] = (self.texture_pos[1] + vector[1] * dt) % 10.0;
+        if update_visual_effects {
+            self.texture_pos[0] += vector[0] * dt;
+            self.texture_pos[1] += vector[1] * dt;
+        }
+        self.texture_pos[0] %= 10.0;
+        self.texture_pos[1] %= 10.0;
     }
 }
 
