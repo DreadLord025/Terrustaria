@@ -16170,6 +16170,14 @@ impl Npc {
     /// not model — the follow-up.
     fn humanoid_town_frame(&mut self) {
         if self.vy == 0.0 {
+            // `:68649-68656` — the grounded sprite flip: only `direction`
+            // ±1 writes (`direction == 0` leaves the sprite alone).
+            if self.facing == 1 {
+                self.sprite_dir = 1;
+            }
+            if self.facing == -1 {
+                self.sprite_dir = -1;
+            }
             // `:68680-68917` — the pose zone: no case block matches the
             // regular town kinds, so `frame.Y = num62 * num` re-writes the
             // row it already had and the counter is untouched.
@@ -39270,7 +39278,10 @@ mod tests {
 
     #[test]
     fn wof_dies_crossing_the_world_edge() {
-        // `position.X < 160 || > (maxTilesX - 10) * 16` → `active = false`.
+        // `NPC.cs:25637-25640` — `position.X < 160 || > (maxTilesX - 10) *
+        // 16` → `this.active = false` with `life` intact (NOT a death). The
+        // port models the deactivation request as `despawn_timer = 0` (the
+        // no-loot/no-gore cull), so the wall survives the edge with hp untouched.
         let mut w = ground_air();
         w.day_time = false;
         let mut player = surface_player(&w);
@@ -39284,7 +39295,8 @@ mod tests {
         eoc_wall.hp = eoc_wall.max_hp;
         eoc_wall.x = 100.0; // inside the 160 kill line
         eoc_wall.update_rng(&w, &mut player, 1.0 / 60.0, &mut UnifiedRandom::new(0));
-        assert!(eoc_wall.hp <= 0, "the edge crossing kills the wall");
+        assert_eq!(eoc_wall.hp, eoc_wall.max_hp, "active=false keeps life");
+        assert_eq!(eoc_wall.despawn_timer, 0, "the deactivation request");
     }
 
     #[test]
@@ -43307,7 +43319,10 @@ mod tests {
             !crate::bestiary::all_town_kinds_present(&empty),
             "no one home"
         );
-        // The full roster: one of each ported town kind.
+        // The full roster: one of each of the C#'s 24 counters
+        // (`Main.cs:65607-65717`: 17/18/19/20/22/38/54/107/108/124/160/178/
+        // 207/208/209/227/228/229/353/369/441/550/588/633). The Travelling
+        // Merchant 368 is NOT one of them.
         let mut roster: Vec<crate::npc::Npc> = Vec::new();
         for kind in [
             crate::npc::NpcKind::Guide,
@@ -43318,16 +43333,22 @@ mod tests {
             crate::npc::NpcKind::Demolitionist,
             crate::npc::NpcKind::Clothier,
             crate::npc::NpcKind::GoblinTinkerer,
-            crate::npc::NpcKind::TravellingMerchant,
             crate::npc::NpcKind::Wizard,
             crate::npc::NpcKind::Mechanic,
-            crate::npc::NpcKind::Stylist,
-            crate::npc::NpcKind::TaxCollector,
-            crate::npc::NpcKind::Golfer,
-            crate::npc::NpcKind::Zoologist,
-            crate::npc::NpcKind::Angler,
+            crate::npc::NpcKind::Truffle,
+            crate::npc::NpcKind::Steampunker,
+            crate::npc::NpcKind::DyeTrader,
+            crate::npc::NpcKind::PartyGirl,
+            crate::npc::NpcKind::Cyborg,
             crate::npc::NpcKind::Painter,
             crate::npc::NpcKind::WitchDoctor,
+            crate::npc::NpcKind::Pirate,
+            crate::npc::NpcKind::Stylist,
+            crate::npc::NpcKind::Angler,
+            crate::npc::NpcKind::TaxCollector,
+            crate::npc::NpcKind::DD2Bartender,
+            crate::npc::NpcKind::Golfer,
+            crate::npc::NpcKind::Zoologist,
         ] {
             let mut n = crate::npc::Npc::new(kind, 32.0, 32.0, 1, 0.0);
             n.hp = n.max_hp;
@@ -44248,12 +44269,15 @@ mod tests {
         g.vx = 0.0;
         g.find_frame();
         assert_eq!(g.frame, 0, "standing still is row 0");
-        // The air leaves the row untouched (the vanilla writes only while grounded).
+        // The air tail: the counter resets and the C# snaps the row to 1
+        // (`NPC.cs:69642-69645`); no pin-list type here, so row 1 stands.
         g.vx = 0.5;
         g.frame = 7;
+        g.frame_counter = 3.0;
         g.vy = -4.0;
         g.find_frame();
-        assert_eq!(g.frame, 7, "the airborne row is left as-is");
+        assert_eq!(g.frame, 1, "the airborne row snaps to 1");
+        assert_eq!(g.frame_counter, 0.0, "the airborne counter resets");
         // The goblins share the machine with their own counts.
         let mut p = bare(NpcKind::GoblinPeon);
         p.vx = 0.5;
@@ -53721,19 +53745,17 @@ mod s1_f_13d_tests {
         assert_eq!(b.frame, 6, "the bunny fall row 6");
     }
 
-    /// W4-d38 FINAL sheet 2 (research/293 §7) — the 7 humanoid-group
-    /// `humanoid_town_frame` stand-ins are the wiring-round gap list.
-    /// The C# fighter group (`NPC.cs:68647-69655`) flips spriteDirection
-    /// grounded, walks with the |vx|*2+1 accumulator, and pins the air
-    /// row 1 (`:69642-69645`) then the `:69647` pin list snaps 294/295/296
-    /// to row 0. The stand-in (`npc.rs:6600-6626`) has NO grounded flip
-    /// and NO air tail — this witness pins that CURRENT behavior so the
-    /// wiring round's replacement is a deliberate, witnessed edit (the
-    /// d44 master table's keep-one: 287/295 → extra6 WIRED(d44),
-    /// 294/296 → the wave-B module, 322/323/324 → extra7; the module
-    /// hook precedes the body match at merge). The dedicated 27 arms'
-    /// faithfulness is witnessed per batch (b1-b7 above); the 328 row-0
-    /// pin is correct by construction (NO FindFrame case, count 1).
+    /// W4-d38 FINAL sheet 2 (research/293 §7) — the 7 humanoid-group kinds
+    /// now ride the shared `humanoid_town_frame` (`NPC.cs:68647-69655`): the
+    /// grounded flip (`:68649-68656`), the |vx|*2+1 accumulator walk and the
+    /// air tail (counter 0, row 1, then the `:69647` pin list snaps
+    /// 294/295/296 to row 0). The d44 wiring retired the old stand-in
+    /// (287/295 → extra6, 322/323/324 → extra7); this witness pins the
+    /// wired behaviour. The function name is HISTORICAL (the anchors canary
+    /// pins it); the "wiring gap" it used to describe is closed. The
+    /// dedicated 27 arms' faithfulness is witnessed per batch (b1-b7
+    /// above); the 328 row-0 pin is correct by construction (NO FindFrame
+    /// case, count 1).
     #[test]
     fn w4_d38_final_the_seven_town_standins_are_the_wiring_gap() {
         for kind in [
@@ -53745,24 +53767,30 @@ mod s1_f_13d_tests {
             NpcKind::SkeletonAstonaut,   // 323 — extra7
             NpcKind::SkeletonAlien,      // 324 — extra7
         ] {
-            // The air tail is MISSING: the C# pins row 1 (then 0 for
-            // 294/295/296); the stand-in leaves the row untouched.
+            // The air tail: counter 0 and row 1; the `:69647` pin list
+            // zeroes 294/295/296 only.
             let mut n = bare(kind);
             n.frame = 5;
             n.frame_counter = 3.0;
             n.vy = 2.0;
             n.find_frame();
-            assert_eq!(n.frame, 5, "{kind:?}: the stand-in has no air tail");
-            assert_eq!(n.frame_counter, 3.0, "{kind:?}: counter untouched in air");
-            // The grounded flip is MISSING: the C# copies direction ±1
-            // (`:68649-68656`); the stand-in never writes sprite_dir.
+            let pinned = matches!(
+                kind,
+                NpcKind::AngryBonesBig
+                    | NpcKind::AngryBonesBigMuscle
+                    | NpcKind::AngryBonesBigHelmet
+            );
+            let want = if pinned { 0 } else { 1 };
+            assert_eq!(n.frame, want, "{kind:?}: the wired air row");
+            assert_eq!(n.frame_counter, 0.0, "{kind:?}: the air counter resets");
+            // The grounded flip copies direction ±1 (`:68649-68656`).
             let mut g = bare(kind);
             g.facing = -1;
             g.sprite_dir = 1;
             g.vx = -2.0;
             g.vy = 0.0;
             g.find_frame();
-            assert_eq!(g.sprite_dir, 1, "{kind:?}: the stand-in has no grounded flip");
+            assert_eq!(g.sprite_dir, -1, "{kind:?}: the grounded flip");
             // The walk band itself IS right (extra_frames_count 0 for all
             // seven — the wrap rides the full npcFrameCount).
             assert_eq!(kind.extra_frames_count(), 0, "{kind:?}");
@@ -57145,19 +57173,17 @@ mod w4_d32_seal_tests {
         assert_eq!(b.frame, 6, "the bunny fall row 6");
     }
 
-    /// W4-d38 FINAL sheet 2 (research/293 §7) — the 7 humanoid-group
-    /// `humanoid_town_frame` stand-ins are the wiring-round gap list.
-    /// The C# fighter group (`NPC.cs:68647-69655`) flips spriteDirection
-    /// grounded, walks with the |vx|*2+1 accumulator, and pins the air
-    /// row 1 (`:69642-69645`) then the `:69647` pin list snaps 294/295/296
-    /// to row 0. The stand-in (`npc.rs:6600-6626`) has NO grounded flip
-    /// and NO air tail — this witness pins that CURRENT behavior so the
-    /// wiring round's replacement is a deliberate, witnessed edit (the
-    /// d44 master table's keep-one: 287/295 → extra6 WIRED(d44),
-    /// 294/296 → the wave-B module, 322/323/324 → extra7; the module
-    /// hook precedes the body match at merge). The dedicated 27 arms'
-    /// faithfulness is witnessed per batch (b1-b7 above); the 328 row-0
-    /// pin is correct by construction (NO FindFrame case, count 1).
+    /// W4-d38 FINAL sheet 2 (research/293 §7) — the 7 humanoid-group kinds
+    /// now ride the shared `humanoid_town_frame` (`NPC.cs:68647-69655`): the
+    /// grounded flip (`:68649-68656`), the |vx|*2+1 accumulator walk and the
+    /// air tail (counter 0, row 1, then the `:69647` pin list snaps
+    /// 294/295/296 to row 0). The d44 wiring retired the old stand-in
+    /// (287/295 → extra6, 322/323/324 → extra7); this witness pins the
+    /// wired behaviour. The function name is HISTORICAL (the anchors canary
+    /// pins it); the "wiring gap" it used to describe is closed. The
+    /// dedicated 27 arms' faithfulness is witnessed per batch (b1-b7
+    /// above); the 328 row-0 pin is correct by construction (NO FindFrame
+    /// case, count 1).
     #[test]
     fn w4_d38_final_the_seven_town_standins_are_the_wiring_gap() {
         for kind in [
@@ -57169,24 +57195,30 @@ mod w4_d32_seal_tests {
             NpcKind::SkeletonAstonaut,   // 323 — extra7
             NpcKind::SkeletonAlien,      // 324 — extra7
         ] {
-            // The air tail is MISSING: the C# pins row 1 (then 0 for
-            // 294/295/296); the stand-in leaves the row untouched.
+            // The air tail: counter 0 and row 1; the `:69647` pin list
+            // zeroes 294/295/296 only.
             let mut n = bare(kind);
             n.frame = 5;
             n.frame_counter = 3.0;
             n.vy = 2.0;
             n.find_frame();
-            assert_eq!(n.frame, 5, "{kind:?}: the stand-in has no air tail");
-            assert_eq!(n.frame_counter, 3.0, "{kind:?}: counter untouched in air");
-            // The grounded flip is MISSING: the C# copies direction ±1
-            // (`:68649-68656`); the stand-in never writes sprite_dir.
+            let pinned = matches!(
+                kind,
+                NpcKind::AngryBonesBig
+                    | NpcKind::AngryBonesBigMuscle
+                    | NpcKind::AngryBonesBigHelmet
+            );
+            let want = if pinned { 0 } else { 1 };
+            assert_eq!(n.frame, want, "{kind:?}: the wired air row");
+            assert_eq!(n.frame_counter, 0.0, "{kind:?}: the air counter resets");
+            // The grounded flip copies direction ±1 (`:68649-68656`).
             let mut g = bare(kind);
             g.facing = -1;
             g.sprite_dir = 1;
             g.vx = -2.0;
             g.vy = 0.0;
             g.find_frame();
-            assert_eq!(g.sprite_dir, 1, "{kind:?}: the stand-in has no grounded flip");
+            assert_eq!(g.sprite_dir, -1, "{kind:?}: the grounded flip");
             // The walk band itself IS right (extra_frames_count 0 for all
             // seven — the wrap rides the full npcFrameCount).
             assert_eq!(kind.extra_frames_count(), 0, "{kind:?}");
