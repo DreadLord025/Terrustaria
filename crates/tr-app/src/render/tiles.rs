@@ -1789,6 +1789,18 @@ pub(crate) fn draw_tiles(
                     inactive,
                     params.shimmer_alpha,
                 );
+                // `drawData.tileLight` is `Lighting.GetColor` — the
+                // `GlobalBrightness`-scaled bytes (`Lighting.cs:222-238`), so
+                // the sliced-block tier test compares the BRIGHTNESS-APPLIED
+                // bytes, not the raw pre-1.2 cell light (F5).
+                let tier_light = tr_render::quality_light::tile_light_bytes(
+                    [
+                        override_bytes[0] as f32 / 255.0,
+                        override_bytes[1] as f32 / 255.0,
+                        override_bytes[2] as f32 / 255.0,
+                    ],
+                    style.brightness,
+                );
                 // W4-g85 — `DrawSingleTile`'s `DrawTiles_EmitParticles` entry
                 // (`TileDrawing.cs:965-968`), the orb-family slice only. The
                 // C# slot is BEFORE the visibility/black gates (`:975-991`):
@@ -2125,6 +2137,39 @@ pub(crate) fn draw_tiles(
                         tile.paint(),
                     );
                     stats.quads += 1;
+                    // `DrawAnyDirectionalGrass`'s `DrawNatureGlowmask`
+                    // (`TileDrawing.cs:8475`): the same position/origin/
+                    // rotation/effects as the sprite, tinted by the column's
+                    // moss colour (110/132/154/176/198/220). Without this the
+                    // `continue` skips the generic glow bind below.
+                    if let Some(g) = glow {
+                        if g.mask != 0 {
+                            if let Some(guv) = lookups.glow_uv(
+                                &format!("Glow_{}", g.mask),
+                                g.src[0] as i32,
+                                g.src[1] as i32,
+                                g.src[2].max(1) as u32,
+                                g.src[3].max(1) as u32,
+                            ) {
+                                let tint = [
+                                    g.color[0] as f32 / 255.0,
+                                    g.color[1] as f32 / 255.0,
+                                    g.color[2] as f32 / 255.0,
+                                    g.color[3] as f32 / 255.0,
+                                ];
+                                r.push_sprite_origin_rot_paint(
+                                    p,
+                                    [g.src[2] as f32, g.src[3] as f32],
+                                    flip_uv(guv, dd.flip),
+                                    tint,
+                                    cycle * 0.1,
+                                    origin,
+                                    tile.paint(),
+                                );
+                                stats.quads += 1;
+                            }
+                        }
+                    }
                     continue;
                 }
                 // S1-G-1f: `DrawTile_BackRope` (`TileDrawing.cs:3766-3784`),
@@ -2615,12 +2660,12 @@ pub(crate) fn draw_tiles(
                     // J1-15: per-channel byte thresholds (`:3524`/`:3605`) —
                     // ANY channel above high => 9 slices, above medium => 4,
                     // else one flat quad.
-                    && (override_bytes[0] > quality_tiers.high[0]
-                        || override_bytes[1] > quality_tiers.high[1]
-                        || override_bytes[2] > quality_tiers.high[2]
-                        || override_bytes[0] > quality_tiers.medium[0]
-                        || override_bytes[1] > quality_tiers.medium[1]
-                        || override_bytes[2] > quality_tiers.medium[2])
+                    && (tier_light[0] > quality_tiers.high[0]
+                        || tier_light[1] > quality_tiers.high[1]
+                        || tier_light[2] > quality_tiers.high[2]
+                        || tier_light[0] > quality_tiers.medium[0]
+                        || tier_light[1] > quality_tiers.medium[1]
+                        || tier_light[2] > quality_tiers.medium[2])
                 {
                     stats.quads += push_sliced(
                         r,
@@ -2842,6 +2887,65 @@ pub(crate) fn draw_tiles(
     // and black coverage, before the solid cells
     // (`Main.cs:63280` → `:63281` → `:63295`).
     if split_solid && !pass_solid {
+        // `DoDraw_Tiles_NonSolid` → `DrawTileEntities(solidLayer: false)`
+        // (`Main.cs:63374`) = `PostDrawTiles(solidLayer: false)`
+        // (`TileDrawing.cs:414-434`): DrawTrees → DrawVines → DrawReverseVines
+        // run AFTER the non-solid composite and BEFORE the waterfalls
+        // (`Main.cs:63281`), the behind-tiles NPCs (`:63293`) and the solid
+        // composite (`:63295`). The old tail site put them after the solid
+        // pass, so trunks/canopies and vine strips painted over solid tiles.
+        if !crate::env::no_foliage() {
+            stats.foliage = draw_tree_foliage(
+                r,
+                world,
+                lookups,
+                light,
+                style,
+                anim_time,
+                wind,
+                tree_wind_counter,
+                &mut leaf_rng,
+                main_rand,
+                gore,
+                emit_effects,
+                params.mouse_text_color,
+                &mut scratch.tree_lights,
+                x0,
+                y0,
+                x1,
+                y1,
+            );
+        }
+        if !vine_roots.is_empty() {
+            stats.quads += crate::render::vines::draw_vines(
+                r,
+                world,
+                lookups,
+                atlas,
+                light,
+                style,
+                anim_time,
+                wind,
+                vine_wind_counter,
+                &vine_roots,
+                show_invisible_blocks,
+            );
+        }
+        if !reverse_vine_roots.is_empty() {
+            stats.quads += crate::render::vines::draw_reverse_vines(
+                r,
+                world,
+                lookups,
+                atlas,
+                light,
+                style,
+                anim_time,
+                wind,
+                vine_wind_counter,
+                &reverse_vine_roots,
+                show_invisible_blocks,
+            );
+        }
         emit_waterfall_quads(
             r,
             lookups,
@@ -2896,7 +3000,10 @@ pub(crate) fn draw_tiles(
         return stats;
     }
 
-    if tile_filter != TileFilter::Screen && !crate::env::no_foliage() {
+    // Direct-screen extras only: the fused `All` path already emitted these at
+    // the `PostDrawTiles(false)` seam above (after the non-solid composite);
+    // this tail site is the `TR_LAYER_TARGETS` `ScreenExtras` half.
+    if tile_filter == TileFilter::ScreenExtras && !crate::env::no_foliage() {
         stats.foliage = draw_tree_foliage(
             r,
             world,
@@ -2922,20 +3029,15 @@ pub(crate) fn draw_tiles(
         );
     }
     // `TileDrawing.PostDrawTiles`' `DrawTrees` → `DrawVines` →
-    // `DrawReverseVines` order (`TileDrawing.cs:428-430`): the vine strips
-    // draw right after the tree canopies (S1-G-1), then the rising seaweed
-    // strips (W4-g83, `DrawReverseVines` `:8903-8914`). The multi-tile-vine
-    // pass (`:421`) is the furniture lane (d57 / g31 drains).
-    // `TileDrawing.PostDrawTiles`' `DrawTrees` → `DrawVines` order
-    // (`TileDrawing.cs:428-429`): the vine strips draw right after the tree
-    // canopies (S1-G-1). `DrawReverseVines` (`:430`) and the multi-tile-vine
-    // pass (`:421`) are separate passes, still unported. S1-G-13 consumers:
-    // the direct-screen extras block reads the roots the tile2 callback
-    // parked.
+    // `DrawReverseVines` order (`TileDrawing.cs:428-430`) runs at the
+    // `PostDrawTiles(false)` seam above for the fused path; this tail site is
+    // only the opt-in `ScreenExtras` half, which reads the roots the tile2
+    // callback parked. The multi-tile-vine pass (`:421`) is the furniture lane
+    // (d57 / g31 drains).
     if tile_filter == TileFilter::ScreenExtras {
         vine_roots = std::mem::take(&mut scratch.vine_roots);
     }
-    if !vine_roots.is_empty() {
+    if tile_filter == TileFilter::ScreenExtras && !vine_roots.is_empty() {
         stats.quads += crate::render::vines::draw_vines(
             r,
             world,
@@ -2995,24 +3097,6 @@ pub(crate) fn draw_tiles(
         log::info!("TILEPASS shadow: {}", shadow.summary());
     }
     // Main.cs:22320,63305 — normal NPC pass (non-behind-tiles).
-    if !reverse_vine_roots.is_empty() {
-        stats.quads += crate::render::vines::draw_reverse_vines(
-            r,
-            world,
-            lookups,
-            atlas,
-            light,
-            style,
-            anim_time,
-            wind,
-            vine_wind_counter,
-            &reverse_vine_roots,
-            // W4-g83 seam 4: the sight override threads the caller's
-            // `show_invisible_blocks` (the g31 keep-one delta — the strip's
-            // IsVisible read now matches the union's full form).
-            show_invisible_blocks,
-        );
-    }
     // PP4: the `DrawNPCDirect` bone-arm tip puffs (`Main.cs:22740-22745` /
     // `:22816-22821`) are draw-path spawns. They ride the frame's
     // `main_rand` (the `Main.rand` stand-in) and the `emit_effects` gate
@@ -3802,11 +3886,15 @@ fn tile_hides_wall(world: &World, x: i32, y: i32, show_invisible: bool) -> bool 
     }
 }
 
-/// `WorldGen.SolidTile`: active, solid, not a platform, and a full block.
+/// `WorldGen.SolidTile`: `nactive` (= `active && !inactive`), solid, not a
+/// platform, and a full block. A null cell is unrepresentable in the port's
+/// dense tile buffer; an out-of-bounds `None` is the C# `catch` path and
+/// returns false, like the original indexer.
 #[inline]
 pub(crate) fn solid_full(world: &World, x: i32, y: i32) -> bool {
     world.tile(x, y).is_some_and(|t| {
         t.active()
+            && !t.inactive()
             && td::TILE_SOLID.has(t.kind)
             && !td::TILE_SOLID_TOP.has(t.kind)
             && !t.half_brick()
@@ -4362,14 +4450,14 @@ fn push_sliced(
     // `:1019`'s `GetFinalLight` assigns `finalColor` and never touches
     // `tileLight`, so the ghost must not be applied here twice.
     let mut quads = 0;
-    let own_bytes = [
-        (own[0] * 255.0) as u8,
-        (own[1] * 255.0) as u8,
-        (own[2] * 255.0) as u8,
-    ];
-    if own_bytes[0] > tiers.high[0]
-        || own_bytes[1] > tiers.high[1]
-        || own_bytes[2] > tiers.high[2]
+    // `drawData.tileLight` is `Lighting.GetColor`'s brightness-scaled byte
+    // (`Lighting.cs:222-238`); `own` is the per-cell raw light, so the tier
+    // comparison must run on the ×1.2 bytes or near-threshold cells take the
+    // flat/4-slice arm instead of 9 slices (F5).
+    let tier_light = tr_render::quality_light::tile_light_bytes(own, style.brightness);
+    if tier_light[0] > tiers.high[0]
+        || tier_light[1] > tiers.high[1]
+        || tier_light[2] > tiers.high[2]
     {
         // F1/B1: `GetColor9Slice` returns the RAW neighbour samples
         // (`Lighting.cs:274-284`); the single `(slice + own) * 0.5`
@@ -4393,9 +4481,9 @@ fn push_sliced(
             );
             quads += 1;
         }
-    } else if own_bytes[0] > tiers.medium[0]
-        || own_bytes[1] > tiers.medium[1]
-        || own_bytes[2] > tiers.medium[2]
+    } else if tier_light[0] > tiers.medium[0]
+        || tier_light[1] > tiers.medium[1]
+        || tier_light[2] > tiers.medium[2]
     {
         // Same as the 9-slice arm: RAW darker-neighbour samples
         // (`Lighting.cs:530-586`), averaged once by `sliced_light`
@@ -4521,7 +4609,15 @@ fn draw_tile_flames(
             ),
         };
         let Some(uv) = uv else { continue };
-        r.push_sprite([anchor[0] + g.dx, anchor[1] + g.dy], size, uv, g.color);
+        // `TileDrawing.cs:2686-2692`/`:3463-3491`: every flame/glow draw
+        // passes `drawData.tileSpriteEffect`, so a flipped frame mirrors the
+        // source rect here too.
+        r.push_sprite(
+            [anchor[0] + g.dx, anchor[1] + g.dy],
+            size,
+            flip_uv(uv, dd.flip),
+            g.color,
+        );
         quads += 1;
     }
 
@@ -4552,7 +4648,7 @@ fn draw_tile_flames(
             r.push_sprite(
                 [anchor[0] + q.dx, anchor[1] + q.dy],
                 [dd.width as f32, dd.height as f32],
-                uv,
+                flip_uv(uv, dd.flip),
                 q.color,
             );
             quads += 1;
