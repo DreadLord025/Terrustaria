@@ -376,8 +376,19 @@ fn apply_status_slot(p: &mut Player, pool: &mut ProjectilePool, e: &StatusEffect
         let cy = p.y + p.height * 0.5;
         // H2-7 — use the `SetDefaults` row when one exists (the 226 CrystalLeaf
         // needs its 22×42 box + aiStyle 42); the raw `spawn` left it 0×0.
-        if crate::projectile::proj_data(proj).is_some() {
-            pool.spawn_with_data(proj, cx, cy, 0.0, 0.0, 0, 0.0);
+        // `Projectile.NewProjectile` treats `X`/`Y` as the CENTRE and stores
+        // `position = (X - width/2, Y - height/2)` (`Projectile.cs:10876-10877`),
+        // so the half is subtracted here; `spawn*` take the top-left.
+        if let Some(data) = crate::projectile::proj_data(proj) {
+            pool.spawn_with_data(
+                proj,
+                cx - data.w as f32 * 0.5,
+                cy - data.h as f32 * 0.5,
+                0.0,
+                0.0,
+                0,
+                0.0,
+            );
         } else {
             pool.spawn(proj, 0, glam::Vec2::new(cx, cy), glam::Vec2::ZERO, 0, 0.0, false);
         }
