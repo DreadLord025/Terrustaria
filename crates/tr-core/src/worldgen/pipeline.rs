@@ -13,7 +13,7 @@
 //!   the `AddGenerationPass` anchor and the conditional-registration gate.
 //!   It is the model and the slot registry future passes register into —
 //!   it is never walked at runtime.
-//! - [`EXECUTED_PIPELINE`] — the port's pipeline: today's 44 steps in
+//! - [`EXECUTED_PIPELINE`] - the port's pipeline: today's 120 steps in
 //!   today's exact call order, each an adapter that calls the existing
 //!   `pub(crate)` pass fn unchanged. The order is NOT the vanilla order (the
 //!   deviations are pinned by the world contract — see the per-step
@@ -1581,8 +1581,8 @@ pub(crate) const EXECUTED_PIPELINE: &[Step] = &[
     // M5-OCEAN phase-2 insertion.
     step!("ocean sand", "Ocean Sand", step_ocean_sand),
     // The vanilla Grass slot (`WorldGen.cs:12423`): the M5-SEED-2 micro-seed
-    // bodies the C# runs there (`DoDigExtraHoles` `:12427-12430`) — a classic
-    // world's step draws nothing.
+    // bodies the C# runs there (`DoDigExtraHoles` `:12427`, `DoRoundLandMasses`
+    // `:12431`) plus the unconditional grass scatter (`:12435-12461`).
     step!("micro grass", "Grass", step_micro_grass),
     step!("jungle", "Jungle", step_jungle),
     step!(
@@ -4010,8 +4010,8 @@ fn step_cave_houses(
     // `:16986-16989`: the four `WorldGenRange` counts, in this order:
     // CaveHouse (35-40 ×WorldArea), UnderworldChest (10-15 ×WorldWidth),
     // CaveChest (35-40 ×WorldArea), AdditionalDesertHouse (2 ×WorldArea).
-    // The display-name view (`step.name` = "cave houses") is empty, so the
-    // step reads the vanilla "Buried Chests" section (the Thin Ice precedent).
+    // `apply_step` hands the vanilla "Buried Chests" view; the step re-parses
+    // it explicitly so the split adapter's contract is visible here.
     let pass_config = super::config::WorldGenConfig::parse().pass("Buried Chests");
     let mut rng = streams.pass_rng();
     let cave_house_count = pass_config
@@ -4224,14 +4224,13 @@ fn step_thin_ice(
         return;
     }
     // `WorldGen.cs:20945`: the ThinIcePatchCount config roll (Min 3 /
-    // Max 5 / WorldWidth). The view keys on the vanilla pass name
-    // ("Micro Biomes") — `apply_step` hands the display-name view, so
-    // the step reads its own section, the `step_mahogany_trees`
-    // precedent. The count and the placement draws share one fresh
-    // per-pass stream — `pass_rng` returns a NEW `Rng(seed ^ fnv(name))`
-    // per call (the port's per-pass re-seed model), so the mahogany
-    // step's own fresh copy of the same key replays its wave-A ledger
-    // untouched by this insertion.
+    // Max 5 / WorldWidth). `apply_step` now hands the vanilla-name view
+    // ("Micro Biomes"); this step still re-parses its own section because
+    // the split step's display name differs from the vanilla pass name.
+    // The count and the placement draws share one fresh per-pass stream —
+    // `pass_rng` is seed-only `Rng(seed)` (the port's per-pass re-seed
+    // model), so the mahogany step's own fresh copy replays its wave-A
+    // ledger untouched by this insertion.
     let pass_config = super::config::WorldGenConfig::parse().pass("Micro Biomes");
     let mut rng = streams.pass_rng();
     let count = pass_config
@@ -4325,11 +4324,10 @@ fn step_mining_explosives(
         return;
     }
     // `:21067`: the ExplosiveTrapCount config roll (Min 14 / Max 29 /
-    // WorldArea). The step reads its own "Micro Biomes" section (the
-    // display-name view `apply_step` hands is the same here) and draws
-    // from a fresh `pass_rng("Micro Biomes")` copy — the per-pass re-seed
-    // model; the mahogany ledger stays untouched (the wave-C thin-ice
-    // precedent).
+    // WorldArea). The step reads its own "Micro Biomes" section (the split
+    // step re-parses it explicitly) and draws from a fresh per-pass
+    // `Rng(seed)` — the per-pass re-seed model; the mahogany ledger stays
+    // untouched (the wave-C thin-ice precedent).
     let pass_config = super::config::WorldGenConfig::parse().pass("Micro Biomes");
     let mut rng = streams.pass_rng();
     let count = pass_config
@@ -4359,10 +4357,9 @@ fn step_mahogany_trees(
     _pass_config: &ConfigSection,
 ) {
     // `WorldGen.cs:21106`: the LivingTreeCount config roll
-    // (`WorldGenRange.GetRandom`, Min 6 / Max 11 / WorldWidth). The view
-    // keys on the vanilla pass name ("Micro Biomes") — `apply_step` hands
-    // the display-name view, so the step reads its own section, the
-    // `config.pass("Jungle Temple")` precedent. The count and the
+    // (`WorldGenRange.GetRandom`, Min 6 / Max 11 / WorldWidth). The step
+    // re-parses the vanilla "Micro Biomes" section explicitly (the split
+    // step's display name is not a config key). The count and the
     // placement draws share one fresh per-pass stream.
     let pass_config = super::config::WorldGenConfig::parse().pass("Micro Biomes");
     let mut rng = streams.pass_rng();
@@ -6116,7 +6113,8 @@ pub enum GenStep {
 /// thread (`WorldGen.CreateNewWorld`'s `Task.Factory.StartNew`,
 /// `WorldGen.cs:6621-6624`); the port advances it on the frame thread between
 /// draws, which is behaviour-equivalent for the deterministic pipeline (the
-/// steps draw from their own name-mixed streams, so the interleaving with
+/// steps draw from their own seed-keyed `Rng(seed)` streams, so the
+/// interleaving with
 /// draws changes no generated byte — proven by
 /// `s1_e_17_the_runner_matches_the_one_shot_world`).
 ///
