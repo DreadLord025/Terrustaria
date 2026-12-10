@@ -48,8 +48,12 @@ pub fn ui_scale_globals(screen: [f32; 2], scale: f32, time: f32, texel: [f32; 2]
 /// top-left maps to `position + R·(q − origin)`. The pipeline rotates about the
 /// instance top-left `tl` (`tl + R·q`), so `tl = position − R·origin`. Pure so
 /// the anchor math is test-pinned without a GPU. (The WORLD-range helper
-/// `push_sprite_origin_rot` keeps the other convention: its callers pass the
-/// pre-rotation top-left, `TileDrawing.cs:8181/8197`.)
+/// `push_sprite_origin_rot` implements the other form, `pos + origin − R·origin`
+/// — correct for callers passing the pre-rotation top-left. Callers that pass
+/// the C# `position` anchor must therefore pass `position − origin`; the known
+/// anchor call sites (WoF rope, Moon Lord pieces/blasts, rope coils, kite
+/// strings, `Utils.DrawLine` rects) are tracked as audit B1 and are **not**
+/// migrated here, because their files are outside this cluster's file lock.)
 pub fn fx_origin_top_left(pos: [f32; 2], origin: [f32; 2], rot: f32) -> [f32; 2] {
     let (s, c) = rot.sin_cos();
     [
@@ -374,6 +378,15 @@ const RING: usize = 3;
 /// at sub-pixel offsets — the smear the user reported (fix/player-motion-blur
 /// investigated it; the actual culprit was the invented draw interpolation).
 /// Pure fn so the state is test-pinned without a GPU (`tests` below).
+///
+/// Not ported (audit F3 / B-pass AMBIGUOUS 3): the `drawToScreen` branch,
+/// `Main.DefaultSamplerState`'s `LinearClamp` (`Main.cs:2778-2782`) when
+/// `Lighting.UpdateEveryFrame` (`= !RenderTargetsRequired && !NotRetro`).
+/// The port bakes this one sampler into every atlas bind group at
+/// construction, so selecting the filter per presentation mode needs a
+/// second sampler + bind-group family (a structural change with no GPU test
+/// available here). Every mode other than Retro-without-targets uses
+/// `PointClamp` and is unaffected.
 pub(crate) fn atlas_sampler_descriptor() -> wgpu::SamplerDescriptor<'static> {
     wgpu::SamplerDescriptor {
         label: Some("atlas-sampler"),
@@ -688,6 +701,14 @@ impl SpriteRenderer {
                 }),
                 primitive: wgpu::PrimitiveState {
                     topology: wgpu::PrimitiveTopology::TriangleList,
+                    // Deliberate deviation from `Main.Rasterizer`
+                    // (`CullCounterClockwise`, `Main.cs:56690`/`:62002`):
+                    // every quad is emitted front-facing (the corner walk in
+                    // `sprite.wgsl:103-110` is clockwise in clip space), and
+                    // flips are UV swaps, never negative-size geometry, so
+                    // culling would be output-neutral for every current
+                    // caller. `None` also keeps the UV-swap convention safe
+                    // for a future mirrored draw XNA would cull.
                     cull_mode: None,
                     ..Default::default()
                 },
@@ -1460,12 +1481,13 @@ impl SpriteRenderer {
         });
     }
 
-    /// Rotated screen-space sprite. Used by rain, which the original draws rotated by
-    /// `atan2(velocity.x, -velocity.y)` around the top-left origin. Rain lives in the
-    /// `SpriteBatch.Draw` with an arbitrary origin: `pos` is the unrotated
-    /// top-left and `origin` the sprite-local anchor the rotation keeps in
-    /// place. The instance pipeline rotates about the top-left, so the
-    /// top-left is shifted by `origin − R(rot)·origin`.
+    /// Rotated screen-space sprite, top-left convention. `pos` is the
+    /// unrotated top-left and `origin` the sprite-local anchor the rotation
+    /// keeps in place; the instance pipeline rotates about the top-left, so
+    /// the top-left is shifted by `origin − R(rot)·origin` (the function name
+    /// predates this clarified contract). Callers must pass `position − origin`
+    /// (the pre-rotation top-left), NOT the XNA `position` anchor; callers
+    /// still passing the anchor are displaced by `+origin` (audit B1).
     pub fn push_sprite_origin_rot(
         &mut self,
         pos: [f32; 2],
@@ -1804,6 +1826,11 @@ impl SpriteRenderer {
     /// calls this.
     pub fn begin_world_batch(&mut self) {
         self.world.clear();
+        // `TileBatch.End` resets the pass state (`TileBatch.cs:538-547`,
+        // `:717-724`): a new per-callback batch cannot inherit the previous
+        // pass's armed layer stack, so the next unarmed push starts at layer 0
+        // instead of `previous + 1`.
+        self.world_cursor = None;
     }
 
     /// S1-G-13 consumers: clear ONLY the background range — the
@@ -1882,12 +1909,26 @@ impl SpriteRenderer {
     /// Main.UIScaleMatrix)`).
     pub fn push_clip(&mut self, rect: ClipRect) {
         let s = self.ui_scale;
-        let rect = if (s - 1.0).abs() > 1e-6 {
+        let scaled = if (s - 1.0).abs() > 1e-6 {
             [rect[0] * s, rect[1] * s, rect[2] * s, rect[3] * s]
         } else {
             rect
         };
-        self.clip.push(rect);
+        // `GetClippingRectangle` truncates every transformed coordinate to
+        // `(int)` before building the `Rectangle` (`UIElement.cs:256-260`):
+        // the origin is `(int)vector` and the size is
+        // `(int)(position - vector)` = `trunc(far) - trunc(origin)`. Testing
+        // the untruncated floats instead would keep/drop a differing 1 px
+        // edge row/column at fractional `UIScale` (1.2 / 1.5 / 2).
+        //
+        // The `screenWidth/Height * UIScale` clamp (`:261-264`) is not
+        // reproduced: the fragment test already discards off-screen pixels
+        // and callers pass in-frame logical rects, so it is inert here.
+        let x = scaled[0] as i32 as f32;
+        let y = scaled[1] as i32 as f32;
+        let right = (scaled[0] + scaled[2]) as i32 as f32;
+        let bottom = (scaled[1] + scaled[3]) as i32 as f32;
+        self.clip.push([x, y, right - x, bottom - y]);
     }
 
     /// `UIElement.Draw`'s restore (`:231-237`): back to the enclosing scissor.
@@ -2103,7 +2144,12 @@ impl SpriteRenderer {
             + self.map_back.len()
             + self.map.len()
             + self.ui.len();
-        if total == 0 {
+        if total == 0 && clear.is_none() {
+            // Nothing to draw and no clear requested (the half renders): no
+            // pass is needed. With `clear == Some` the pass below still runs
+            // (empty) so the target is cleared — `Main.cs:61984` clears
+            // unconditionally, and skipping it would leave the previous
+            // frame's pixels on a zero-sprite frame.
             return stats;
         }
         if total as u32 > self.capacity {

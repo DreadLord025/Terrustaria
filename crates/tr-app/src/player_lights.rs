@@ -68,6 +68,8 @@
 //!   `accSnappingStoneLightUp`), and the phase-blade held light
 //!   (`:44916`, needs `Item.GetPhaseColor`). The gemspark `essScale`
 //!   rows are WorldItem's (already documented).
+//!   `Mount.UpdateFrame`'s row `emitsLight` (`Mount.cs:3632-3636`, W7) is now
+//!   fed by [`mount_light`] above.
 //! * `happyFunTorchTime` (the Torch God event, W4-f33) now has a port field
 //!   (`p.torch_god.happy_fun_torch_time`): the held-torch light gate
 //!   (`Player.cs:49817`) reads it — during the event the held torch emits
@@ -662,7 +664,27 @@ pub(crate) fn player_lights(
     let mut out = player_buff_lights(p);
     out.extend(player_accessory_lights(p));
     out.extend(held_item_lights(p, held_kind, held_frame_w, zones, world, params));
+    out.extend(mount_light(p));
     out
+}
+
+/// `Mount.UpdateFrame`'s `emitsLight` block (`Mount.cs:3632-3636`): the active
+/// mount row's `lightColor` at the player's `Center` tile. Rows 8 (Drill),
+/// 45 (Spooky Wood) and 49 (LavaShark) set it. RNG-free.
+fn mount_light(p: &Player) -> Option<(i32, i32, [f32; 3])> {
+    if !p.mount.is_active() {
+        return None;
+    }
+    let row = crate::mount::mount_data(p.mount.kind())?;
+    if !row.emits_light {
+        return None;
+    }
+    let (cx, cy) = p.center();
+    Some((
+        (cx / 16.0) as i32,
+        (cy / 16.0) as i32,
+        [row.light_color.0, row.light_color.1, row.light_color.2],
+    ))
 }
 
 #[cfg(test)]

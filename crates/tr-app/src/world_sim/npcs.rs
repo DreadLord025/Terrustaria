@@ -504,7 +504,10 @@ pub fn talk_to_npc(app: &mut App, prev_place_down: bool) -> Option<String> {
     // `Main.cs:64649/:64725` writers); `world.raining` only mirrors it at
     // save (`saveglue.rs:99`), so the talk reads the event state.
     let raining = app.rain.is_raining();
-    let (life, life_max, deaths, defense, head) = app
+    // `statLifeMax2` is the effective cap (`ResetEffects` rebases it to
+    // `max_hp`, then Lifeforce's `+=` raises it — `buff_frame_wiring.rs:570`);
+    // `max_hp` stays the BASE `statLifeMax` the Merchant/Old Man arms read.
+    let (life, life_max, base_life_max, deaths, defense, head) = app
         .player
         .as_ref()
         .map(|p| {
@@ -519,9 +522,16 @@ pub fn talk_to_npc(app: &mut App, prev_place_down: bool) -> Option<String> {
             } else {
                 crate::registry::get(p.equipped[0]).map_or(-1, |d| d.head_slot)
             };
-            (p.hp, p.max_hp, p.deaths_pve as i32, p.stat_defense, head)
+            (
+                p.hp,
+                p.stat_life_max2,
+                p.max_hp,
+                p.deaths_pve as i32,
+                p.stat_defense,
+                head,
+            )
         })
-        .unwrap_or((0, 0, 0, 0, -1));
+        .unwrap_or((0, 0, 0, 0, 0, -1));
     // `Player.NormalizedLuck` (`Player.cs:4107-4122`) — the clamped ±cap
     // ratio the wizard's luck-band gate reads.
     let luck = app
@@ -529,26 +539,27 @@ pub fn talk_to_npc(app: &mut App, prev_place_down: bool) -> Option<String> {
         .as_ref()
         .map_or(0.0, |p| crate::npc_chat::normalized_luck(p.luck()));
     // `Player.Male` (`Player.cs:3405-3409` — `PlayerVariantID.Sets.Male`):
-    // the session draft's cloth style decides; a fresh spawn is variant 0
-    // (male), the same default the render pass documents.
-    let male = app
-        .session_draft
-        .as_ref()
-        .map_or(true, |d| crate::ui::char_creation::is_male(d.skin_variant));
+    // the loaded `.plr`'s `skin_variant` decides (`player.rs:5098` hydrates
+    // it, `Player::male` reads the same set); a fresh spawn is variant 0
+    // (male), the same default the render pass documents. The creation
+    // draft is NOT the source — `session_draft` is `None` for a loaded
+    // character, so its `map_or(true, …)` default mis-gendered every
+    // female save (audit 285 F1).
+    let male = app.player.as_ref().map_or(true, |p| p.male());
     let angler_quests = app
         .player
         .as_ref()
         .map(|p| p.angler_quests_finished)
         .unwrap_or(0);
     let golfer_score = app.player.as_ref().map(|p| p.golfer_score).unwrap_or(0);
-    // `Player.HasItem(5275)` (`Player.cs:55894-55904`): the inventory
-    // 0..58 walk with `stack > 0` — the port's grid + trash (the cola is
-    // neither coin nor ammo, so those slots can never hold it).
-    let has_cola = app
-        .inventory
-        .iter()
-        .chain(std::iter::once(&app.equip.trash))
-        .any(|s| s.kind == 5275 && s.count > 0);
+    // `Player.HasItem(5275)` (`Player.cs:55894-55904`): the 0..58 walk
+    // with `stack > 0`. The vanilla range covers the 50-item grid, the
+    // coins (50-53) and ammo (54-57) slots but stops BEFORE the trash
+    // (`Inventory0..57`, `TrashItem` = a separate slot), so the port must
+    // not chain `equip.trash` — a cola parked in the trash is invisible to
+    // `HasItem` (audit 285 B1). The coin/ammo omits are harmless: 5275 is
+    // neither.
+    let has_cola = app.inventory.iter().any(|s| s.kind == 5275 && s.count > 0);
     // `DD2Event.DownedInvasionT1/2` — the persisted tier-victory latches
     // (S1-E-12c), NOT the per-run wave-boss death latches.
     let dd2_t1 = app.world.dd2_downed_t1;
@@ -596,10 +607,10 @@ pub fn talk_to_npc(app: &mut App, prev_place_down: bool) -> Option<String> {
         dd2_ongoing,
         lanterns_up, // `LanternNight.LanternsUp` (S1-F-14)
         player_life: life,
-        player_life_max: life_max,
-        player_base_life_max: life_max, // `Player.statLifeMax` — the port keeps one max
+        player_life_max: life_max, // `Player.statLifeMax2` — the effective cap
+        player_base_life_max: base_life_max, // `Player.statLifeMax` — the base cap
         player_defense: defense, // `Player.statDefense` (M3-EQUIP-2)
-        player_male: male,       // `Player.Male` — the session draft's cloth style
+        player_male: male,       // `Player.Male` — the loaded `.plr`'s skin variant
         player_head: head,       // `Player.head` — the vanity/armor head slot
         player_deaths_pve: deaths,
         player_luck: luck,       // `Player.NormalizedLuck` — the clamped ±cap ratio
@@ -622,30 +633,14 @@ pub fn talk_to_npc(app: &mut App, prev_place_down: bool) -> Option<String> {
     // unobservable either way (the same-NPC re-talk declines `:43077`),
     // the port's early clear is the recorded timing note (research/70 §3).
     app.npcs[i].next_dialogue = false;
-    // `FreeCakeDialogue.GetChatAndClearCondition`'s side effects
-    // (`ConditionalDialogue.cs:58-66`), AFTER the text draw: the condition
-    // clears (`NPC.freeCake = false`), the pending row with it, and the
-    // Slice Of Cake (3750) gift rides `QuickSpawnItem(GiftRecieved)` →
-    // `GetOrDropItem` — the inventory fills first, the overflow drops at
-    // the player centre (the bobber-catch seam, `Player.cs:7187-7200`).
-    // The `SendData(51, …, 10f)` net sync has no single-player consumer.
-    if app.npcs[i].next_dialogue {
-        app.world_events.free_cake = false;
-        app.npcs[i].next_dialogue = false;
-        let pending = app.fill_pickup(3750, 0, 1);
-        if pending > 0 {
-            if let Some(p) = app.player.as_ref() {
-                let (cx, cy) = p.center();
-                crate::world_sim::items::spawn_item_drop_px(
-                    &mut app.items,
-                    app.rngs.stream(RngKey::UpdateItems),
-                    3750,
-                    pending,
-                    glam::Vec2::new(cx, cy),
-                );
-            }
-        }
-    }
+    // The `FreeCakeDialogue.GetChatAndClearCondition` side effects
+    // (`ConditionalDialogue.cs:58-66`) ride the `kind == PartyGirl &&
+    // free_cake` arm earlier in this function: it clears `NPC.freeCake` and
+    // gifts the Slice Of Cake (3750) through `QuickSpawnItem` →
+    // `GetOrDropItem` (`Player.cs:7186-7200`) BEFORE `get_chat` draws the
+    // `Next(1, 4)` text. A post-text drain block used to live here, but the
+    // `next_dialogue = false` above always preceded its `if`, so it was
+    // dead code (audit 285 B2) — removed.
     app.npc_chat_text = text.clone(); // `:43082` — `Main.npcChatText = GetChat()`
     // `:43083` — `SoundEngine.PlaySound(24)` (`SoundID.Chat`) AFTER the
     // `GetChat` answer, inside the fresh-talk arm (`talkNPC != i`).

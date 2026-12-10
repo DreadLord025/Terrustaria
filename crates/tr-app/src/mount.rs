@@ -2349,6 +2349,11 @@ pub(crate) struct MountState {
     idle_time_next: i32,
     fatigue: f32,
     fatigue_max: f32,
+    /// `Player.MountFishronSpecial` cached for the Cute Fishron's (12) hover
+    /// multiplier (`Mount.cs:3384-3387`). The getter needs world/rain, so the
+    /// player computes it in its tick and hands it in; not part of `Reset`
+    /// (it is recomputed every tick).
+    fishron_special: bool,
     ability_charging: bool,
     ability_charge: i32,
     ability_cooldown: i32,
@@ -2391,9 +2396,9 @@ pub(crate) struct MountState {
     pending_mount_dust: Vec<MountDustRequest>,
     /// W4-f6 wiring — the Pirate Ship (44) / Spooky Wood (45) dash-start
     /// latch: the bool half of `_mountSpecificData` (`Mount.cs:3922-3934`
-    /// / `:3983-3994`). The rising edge fires the 20-dust ring; cleared
-    /// by [`MountState::reset`] (`Dismount` nulls the payload, `:6151`).
-    /// The `SetMount` swap branch (`:6212`) nulls it too.
+    /// / `:3983-3994`). The rising edge fires the 20-dust ring; `Dismount`
+    /// nulls the payload (`:6151`) and the `SetMount` swap branch nulls it
+    /// too (`:6212`); `Reset` never touches it.
     dash_latch: bool,
 
     #[cfg(test)]
@@ -2426,6 +2431,7 @@ impl Default for MountState {
             idle_time_next: -1,
             fatigue: 0.0,
             fatigue_max: 0.0,
+            fishron_special: false,
             ability_charging: false,
             ability_charge: 0,
             ability_cooldown: 0,
@@ -2492,19 +2498,11 @@ impl MountState {
         self.aiming = false;
         self.should_super_cart = false;
         self.walking_grace_time_left = 0;
-        // `SetMount` builds a fresh `SelectiveFlyingMountData`
-        // (`Mount.cs:6295-6298` → `:76-80`, `allowedToFly = false`); the
-        // reset mirrors the fresh-payload default.
-        self.selective_allowed_to_fly = false;
-        // `SetMount` news a fresh `_mountSpecificData` bool payload for the
-        // wolf/witch dash latch (`Mount.cs:3922-3925`/`:3983-3986` default
-        // false); the reset mirrors it. The pending dust queue clears with
-        // the mount (a dismount drops the tick's unspawned requests).
-        self.dash_ring_latch = false;
+        // `Mount.Reset` (`Mount.cs:675-694`) never touches `_mountSpecificData`
+        // or its mirrors: the payload survives a dismount (only `SetMount`
+        // news it). The pending queue is the port's own drain channel, so a
+        // dismount still drops the tick's unspawned requests.
         self.pending_mount_dust.clear();
-        // `Dismount`/`SetMount` null `_mountSpecificData` (`:6151`/`:6212`)
-        // — the 44/45 dash latch dies with it (W4-f6 wiring).
-        self.dash_latch = false;
     }
 
     /// W4-f6 wiring — `Mount._frameExtra` read for the dash-ring emitters
@@ -2523,10 +2521,9 @@ impl MountState {
     /// moment; the emitters queue onto `dust_out` (the
     /// `pending_mount_dust` channel — the drain draws on `UpdatePlayers`).
     /// Returns the possibly re-routed state for the frame-table switch.
-    /// The non-dust extras (drill rotation :3505-3533, bee wings, the
-    /// case-47 WoF-Goat particle request :3903-3915 — e4's orch lane) stay
-    /// with their machines. The `cMount == 0` FloorVisuals hop
-    /// (`:4110-4115`) is returned by [`Self::update_frame_extras`] (the
+    /// The non-dust extras (drill rotation `:3505-3533`, the 8/17/43/54
+    /// extras tails) stay with their machines. The `cMount == 0` FloorVisuals
+    /// hop (`:4110-4115`) is returned by [`Self::update_frame_extras`] (the
     /// caller applies it around its `FloorVisuals` pass).
     pub(crate) fn frame_extras(
         &mut self,
@@ -2718,6 +2715,31 @@ impl MountState {
         dash_delay: i32,
         grappling: bool,
     ) {
+        self.update_frame_with_state(
+            state, state, vx, vy, just_jumped, control_down, sliding, dash, dash_delay, grappling,
+            false, false,
+        );
+    }
+
+    /// [`Self::update_frame`] with the incoming state split from the frame-table
+    /// branch: the C# stores `_frameState = state` once (`Mount.cs:3589`) and the
+    /// per-type extras may rewrite only the LOCAL `state` (`:3646`, `:3855`).
+    /// `wet` is `Player.wet` (the LavaShark (49) extras head, `:3704`).
+    pub(crate) fn update_frame_with_state(
+        &mut self,
+        state: i32,
+        frame_branch: i32,
+        vx: f32,
+        vy: f32,
+        just_jumped: bool,
+        control_down: bool,
+        sliding: bool,
+        dash: i32,
+        dash_delay: i32,
+        grappling: bool,
+        wet: bool,
+        is_display_doll_or_inanimate: bool,
+    ) {
         let Some(row) = self.data() else { return };
         // `:3583-3611`: a state change resets the counter — unless the row is
         // one of the four that keep their counter across the switch (48/56/61
@@ -2753,6 +2775,10 @@ impl MountState {
         if state != FRAME_STANDING {
             self.idle_time = 0;
         }
+        // `:3616-3619`: a display doll / inanimate mount never idles.
+        if is_display_doll_or_inanimate {
+            self.idle_time = 0;
+        }
         // `:3620-3631`: the walking grace — full on any rest tick, decays in
         // the air, zeroed by a jump or a held downward fall.
         if vy == 0.0 {
@@ -2763,13 +2789,185 @@ impl MountState {
         if just_jumped || (control_down && vy > 0.0) {
             self.walking_grace_time_left = 0;
         }
-        // `:3632-3636`: `emitsLight` — no row in this table sets it.
-        // `:3638-3648` — the Pixie (61) head converts a state-4 tick back to
-        // the in-air state 2 before the frame table runs (the C# `case 61`
-        // arm; its fairy-light request is the player-side half and stays with
-        // the caller).
-        if self.kind == 61 && self.frame_state == 4 {
-            self.frame_state = FRAME_IN_AIR;
+        // `:3632-3636`: `emitsLight` — the row's `light_color` is fed to the
+        // tile-light pass (rows 8/45/49 set it); the feed itself is the
+        // player-light lane (see the note in [`Self::update_frame`]).
+        // `:3637-3841` — the per-type extras head, pure subset: the state
+        // re-routes (55 sliding/4/1/5, 56 dash/2, 52 4, 5 reset, 7 force 2,
+        // 48 force 1, 49 wet, 61 4→2) and the 9/17/39/46/50 `_frameExtra`
+        // ramps. The rotation/world tails (8/43/54) need player state the
+        // animator does not receive — blocked (see the report).
+        let mut state = frame_branch;
+        match self.kind {
+            55 => {
+                if sliding {
+                    self.frame_state = FRAME_RUNNING;
+                    state = FRAME_RUNNING;
+                } else if state == FRAME_SWIMMING {
+                    self.frame_state = FRAME_IN_AIR; // `:3658-3660`
+                    state = FRAME_IN_AIR;
+                } else if (state == FRAME_RUNNING || state == FRAME_DASHING)
+                    && vx.abs() > 4.0
+                {
+                    self.frame_state = FRAME_DASHING; // `:3661-3667`
+                    state = FRAME_DASHING;
+                }
+            }
+            56 => {
+                if dash > 0 && dash_delay < 0 {
+                    self.frame_state = FRAME_DASHING; // `:3670-3674`
+                    state = FRAME_DASHING;
+                } else if state != FRAME_STANDING && state != FRAME_RUNNING {
+                    self.frame_state = FRAME_IN_AIR; // `:3675-3678`
+                    state = FRAME_IN_AIR;
+                }
+            }
+            52 => {
+                if state == FRAME_SWIMMING {
+                    state = FRAME_IN_AIR; // `:3680-3685` (branch only)
+                }
+            }
+            5 => {
+                if state != FRAME_IN_AIR {
+                    self.frame_extra = 0; // `:3692-3698`
+                    self.frame_extra_counter = 0.0;
+                }
+            }
+            7 => {
+                state = FRAME_IN_AIR; // `:3699-3701`
+            }
+            48 => {
+                state = FRAME_RUNNING; // `:4044-4046` (branch only)
+            }
+            17 => {
+                // `Mount.cs:4570-4589` — the Golf Cart's idle exhaust frames.
+                if state != FRAME_IN_AIR {
+                    if self.frame_extra_counter != 0.0 || self.frame_extra != 0 {
+                        if self.frame_extra_counter == -1.0 {
+                            self.frame_extra_counter = 0.0;
+                            self.frame_extra = 1;
+                        }
+                        self.frame_extra_counter += 1.0;
+                        if self.frame_extra_counter >= 6.0 {
+                            self.frame_extra_counter = 0.0;
+                            if self.frame_extra > 0 {
+                                self.frame_extra -= 1;
+                            }
+                        }
+                    } else {
+                        self.frame_extra = 0;
+                        self.frame_extra_counter = 0.0;
+                    }
+                } else if vy >= 0.0 {
+                    if self.frame_extra < 1 {
+                        self.frame_extra = 1;
+                    }
+                    if self.frame_extra == 2 {
+                        self.frame_extra_counter = -1.0;
+                    } else {
+                        self.frame_extra_counter += 1.0;
+                        if self.frame_extra_counter >= 6.0 {
+                            self.frame_extra_counter = 0.0;
+                            if self.frame_extra < 2 {
+                                self.frame_extra += 1;
+                            }
+                        }
+                    }
+                }
+            }
+            49 => {
+                if state != FRAME_SWIMMING && wet {
+                    self.frame_state = FRAME_SWIMMING; // `:3702-3707`
+                    state = FRAME_SWIMMING;
+                }
+            }
+            9 => {
+                // `:3733-3748` — the Scutlix idle turret band.
+                if !self.aiming {
+                    self.frame_extra_counter += 1.0;
+                    if self.frame_extra_counter >= 12.0 {
+                        self.frame_extra_counter = 0.0;
+                        self.frame_extra += 1;
+                        if self.frame_extra >= 6 {
+                            self.frame_extra = 0;
+                        }
+                    }
+                }
+            }
+            39 => {
+                // `:4047-4058` — the 39 row's 0-5 `_frameExtra` ramp.
+                self.frame_extra_counter += 1.0;
+                if self.frame_extra_counter > 6.0 {
+                    self.frame_extra_counter = 0.0;
+                    self.frame_extra += 1;
+                    if self.frame_extra > 5 {
+                        self.frame_extra = 0;
+                    }
+                }
+            }
+            46 => {
+                // `:3749-3792` — the Santank turret band (12-23 idle, 24-26 aim).
+                if state != FRAME_STANDING {
+                    state = FRAME_RUNNING;
+                }
+                if !self.aiming {
+                    if state == FRAME_STANDING {
+                        self.frame_extra = 12;
+                        self.frame_extra_counter = 0.0;
+                    } else {
+                        if self.frame_extra < 12 {
+                            self.frame_extra = 12;
+                        }
+                        self.frame_extra_counter += vx.abs();
+                        if self.frame_extra_counter >= 8.0 {
+                            self.frame_extra_counter = 0.0;
+                            self.frame_extra += 1;
+                            if self.frame_extra >= 24 {
+                                self.frame_extra = 12;
+                            }
+                        }
+                    }
+                } else {
+                    if self.frame_extra < 24 {
+                        self.frame_extra = 24;
+                    }
+                    self.frame_extra_counter += 1.0;
+                    if self.frame_extra_counter >= 3.0 {
+                        self.frame_extra_counter = 0.0;
+                        self.frame_extra += 1;
+                        if self.frame_extra >= 27 {
+                            self.frame_extra = 24;
+                        }
+                    }
+                }
+            }
+            50 => {
+                // `:4059-4080` — the Queen Slime's flight fan.
+                if vy == 0.0 {
+                    self.frame_extra_counter = 0.0;
+                    self.frame_extra = 3;
+                } else {
+                    self.frame_extra_counter += 1.0;
+                    if self.fly_time > 0 {
+                        self.frame_extra_counter += 1.0;
+                    }
+                    if self.frame_extra_counter > 7.0 {
+                        self.frame_extra_counter = 0.0;
+                        self.frame_extra += 1;
+                        if self.frame_extra > 3 {
+                            self.frame_extra = 0;
+                        }
+                    }
+                }
+            }
+            61 => {
+                // `:3639-3648` — the Pixie's fairy-light head + 4→2.
+                if self.frame_state == FRAME_SWIMMING {
+                    self.frame_state = FRAME_IN_AIR;
+                    state = FRAME_IN_AIR;
+                }
+            }
+            _ => {}
         }
         let state = if self.kind == 61 && state == FRAME_SWIMMING {
             FRAME_IN_AIR
@@ -2778,31 +2976,48 @@ impl MountState {
         };
         match state {
             FRAME_STANDING => {
-                // `:4145-4181`: the idle timer. The per-type ranges are the
-                // C#'s (`Main.rand.Next(min, max)`): 17 → 120-300, 2 → 600-900
-                // (the pigron row is absent from this table), 55 → 120-420;
-                // every other row picks 900-1500. The stand-in stream
-                // replaces `Main.rand` (docs/ANALYSIS.md "the port-wide RNG
-                // deviation"), so the extra vanilla draw of the per-type
-                // overrides is not reproduced.
+                // `:4145-4183`: the idle timer. The per-type ranges are the
+                // C#'s (`Main.rand.Next(min, max)`): 17 → 120-300, 2 → 600-900,
+                // 55 → 120-420, 62-65 → 900-1500; every other row picks
+                // 900-1500. The stand-in stream replaces `Main.rand`
+                // (docs/ANALYSIS.md "the port-wide RNG deviation"), so the
+                // extra vanilla draw of the per-type overrides is not
+                // reproduced. The Bee (5) overrides the whole pick: fatigue
+                // gates a one-tick delay, a rested bee idles after two.
                 if row.idle.count != 0 && self.idle_time == 0 {
-                    let (lo, hi) = match self.kind {
-                        17 => (120, 300),
-                        55 => (120, 420),
-                        _ => (900, 1500),
-                    };
-                    self.idle_time_next = idle_range(&mut self.idle_rng, lo, hi);
+                    if self.kind == 5 {
+                        if self.fatigue != 0.0 {
+                            self.idle_time_next = self.idle_time + 1; // `:4150-4155`
+                        } else {
+                            self.idle_time = 0; // `:4157-4161`
+                            self.idle_time_next = 2;
+                        }
+                    } else {
+                        let (lo, hi) = match self.kind {
+                            17 => (120, 300),
+                            2 => (600, 900),
+                            55 => (120, 420),
+                            _ => (900, 1500),
+                        };
+                        self.idle_time_next = idle_range(&mut self.idle_rng, lo, hi);
+                    }
                 }
                 if row.idle.count != 0 {
                     self.idle_time += 1;
                 }
                 self.frame_counter += 1.0;
+                // `:4188-4192`: the idle band's delay; the Bee's stretches as
+                // fatigue builds (`2 - fatigue/fatigueMax`).
+                let mut idle_delay = row.idle.delay as f32;
+                if self.kind == 5 && self.fatigue_max > 0.0 {
+                    idle_delay *= 2.0 - self.fatigue / self.fatigue_max;
+                }
                 if row.idle.count != 0 && self.idle_time >= self.idle_time_next {
                     // `:4194-4208`: the rat (55) walks its own idle-frame table
                     // instead of the linear band.
                     if self.kind == 55 {
                         let num32 = ((self.idle_time - self.idle_time_next) as f32
-                            / row.idle.delay as f32
+                            / idle_delay
                             / row.idle.count as f32
                             * RAT_IDLE_FRAMES.len() as f32) as i32;
                         if num32 >= RAT_IDLE_FRAMES.len() as i32 {
@@ -2816,23 +3031,29 @@ impl MountState {
                     }
                     // `:4198-4214`: the idle band; type 55's rat table is
                     // outside this set.
-                    let num33 = ((self.idle_time - self.idle_time_next) as f32
-                        / row.idle.delay as f32) as i32;
+                    let num33 = ((self.idle_time - self.idle_time_next) as f32 / idle_delay) as i32;
                     if num33 >= row.idle.count {
                         if row.idle.loops {
-                            // `:4208-4211`: loop back (the chillet re-pick
-                            // `Main.rand.Next(20)` is outside this set).
+                            // `:4208-4221`: loop back; the Chillet family
+                            // (62-65) breaks the loop 1-in-20 so it stands up.
                             self.idle_time = self.idle_time_next;
                             self.frame = row.idle.start;
+                            if matches!(self.kind, 62..=65)
+                                && idle_next(&mut self.idle_rng) % 20 == 0
+                            {
+                                self.frame_counter = 0.0;
+                                self.frame = row.standing.start;
+                                self.idle_time = 0;
+                            }
                         } else {
-                            // `:4212-4217`: back to standing.
+                            // `:4223-4228`: back to standing.
                             self.frame_counter = 0.0;
                             self.frame = row.standing.start;
                             self.idle_time = 0;
                         }
                     } else {
                         self.frame = row.idle.start + num33;
-                        // `:4222-4236`: the out-of-range guards.
+                        // `:4230-4244`: the out-of-range guards.
                         if self.frame < row.idle.start
                             || self.frame >= row.idle.start + row.idle.count
                         {
@@ -2842,6 +3063,16 @@ impl MountState {
                                 row.standing.start
                             };
                         }
+                    }
+                    // `:4245-4253`: the Bee mirrors the idle frame into
+                    // `_frameExtra` (its wing band), the GolfCart zeroes the
+                    // body frame instead.
+                    if self.kind == 5 {
+                        self.frame_extra = self.frame;
+                    }
+                    if self.kind == 17 {
+                        self.frame_extra = self.frame;
+                        self.frame = 0;
                     }
                 } else {
                     // `:4242-4250`: the standing loop.
@@ -2857,25 +3088,55 @@ impl MountState {
                 }
             }
             FRAME_RUNNING => {
-                // `:4262-4321`: the counter speed — the Queen Slime (50)
-                // half-speed override fires here; the 9/46/44/48/55/56 arms
-                // reference rows outside this table.
-                let num25 = if self.kind == 50 {
-                    vx.abs() * 0.5
-                } else {
-                    vx.abs()
+                // `:4268-4295`: the counter speed per type. The Scutlix/Santank
+                // (9/46) reverse under `flipDraw`; PirateShip (44) paces at a
+                // quarter with a 1 floor; DarkMageBook (48) an eighth with a
+                // 0.5 floor; QueenSlime (50) half; Rat (55) uses the vector
+                // length while sliding; Bat (56) clamps to 1..2.
+                let vel_len = (vx * vx + vy * vy).sqrt();
+                let num25 = match self.kind {
+                    9 | 46 => {
+                        if self.flip_draw {
+                            -vx.abs()
+                        } else {
+                            vx.abs()
+                        }
+                    }
+                    44 => (vx.abs() * 0.25).max(1.0),
+                    48 => (vel_len * 0.125).max(0.5),
+                    50 => vx.abs() * 0.5,
+                    55 => {
+                        if sliding {
+                            vel_len
+                        } else {
+                            vx.abs()
+                        }
+                    }
+                    56 => (vel_len * 0.5).clamp(1.0, 2.0),
+                    _ => vx.abs(),
                 };
                 self.frame_counter += num25;
-                // `num25 >= 0` always holds without the Scutlix flipDraw
-                // reversal (`:4299-4320`'s negative branch).
-                if self.frame_counter > row.running.delay as f32 {
-                    self.frame_counter -= row.running.delay as f32;
-                    self.frame += 1;
-                }
-                if self.frame < row.running.start
-                    || self.frame >= row.running.start + row.running.count
-                {
-                    self.frame = row.running.start;
+                if num25 >= 0.0 {
+                    if self.frame_counter > row.running.delay as f32 {
+                        self.frame_counter -= row.running.delay as f32;
+                        self.frame += 1;
+                    }
+                    if self.frame < row.running.start
+                        || self.frame >= row.running.start + row.running.count
+                    {
+                        self.frame = row.running.start;
+                    }
+                } else {
+                    // `:4299-4320` — the reversed band (Scutlix flipDraw).
+                    if self.frame_counter < 0.0 {
+                        self.frame_counter += row.running.delay as f32;
+                        self.frame -= 1;
+                    }
+                    if self.frame < row.running.start
+                        || self.frame >= row.running.start + row.running.count
+                    {
+                        self.frame = row.running.start + row.running.count - 1;
+                    }
                 }
             }
             FRAME_IN_AIR => {
@@ -2971,11 +3232,21 @@ impl MountState {
                 }
             }
             FRAME_FLYING => {
-                // `:4323-4345`: the flight loop (the 56/61 speed clamp and
-                // the 54 budget shortcut are outside this set).
-                self.frame_counter += 1.0;
-                if self.frame_counter > row.flying.delay as f32 {
-                    self.frame_counter -= row.flying.delay as f32;
+                // `:4323-4345`: the flight loop. The Bat/Pixie (56/61) pace on
+                // `velocity.Length()*0.5` clamped 1..2; the Velociraptor (54)
+                // shortens its delay by 2 while `_flyTime > 0`.
+                let vel_len = (vx * vx + vy * vy).sqrt();
+                let mut num29 = 1.0;
+                if self.kind == 56 || self.kind == 61 {
+                    num29 = (vel_len * 0.5).clamp(1.0, 2.0);
+                }
+                self.frame_counter += num29;
+                let mut delay = row.flying.delay;
+                if self.kind == 54 && self.fly_time > 0 {
+                    delay -= 2;
+                }
+                if self.frame_counter > delay as f32 {
+                    self.frame_counter -= delay as f32;
                     self.frame += 1;
                 }
                 if self.frame < row.flying.start
@@ -2985,8 +3256,9 @@ impl MountState {
                 }
             }
             FRAME_SWIMMING => {
-                // `:4460-4475`: the swim loop paces on the speed average.
-                self.frame_counter += (vx.abs() + vy.abs()) / 2.0;
+                // `:4460-4474`: the swim loop paces on the integer-truncated
+                // speed average; the Flamingo (37) pins frame 4 at rest.
+                self.frame_counter += ((vx.abs() + vy.abs()) / 2.0) as i32 as f32;
                 if self.frame_counter > row.swim.delay as f32 {
                     self.frame_counter -= row.swim.delay as f32;
                     self.frame += 1;
@@ -2995,6 +3267,9 @@ impl MountState {
                     || self.frame >= row.swim.start + row.swim.count
                 {
                     self.frame = row.swim.start;
+                }
+                if self.kind == 37 && vx == 0.0 {
+                    self.frame = 4;
                 }
             }
             FRAME_DASHING => {
@@ -3034,23 +3309,9 @@ impl MountState {
                 }
             }
             _ => {
-                // `:4476-4505` — the dashing loop (W4-f6: the case-10/47
-                // extras re-route the running state to 5). The Scutlix (9)
-                // flipDraw reversal has no producer in this table (the
-                // ability machine is M2-MOUNT-4), so `num25 >= 0` holds.
-                let num25 = vx.abs();
-                self.frame_counter += num25;
-                if self.frame_counter > row.dashing.delay as f32 {
-                    self.frame_counter -= row.dashing.delay as f32;
-                    self.frame += 1;
-                }
-                if self.frame < row.dashing.start
-                    || self.frame >= row.dashing.start + row.dashing.count
-                {
-                    self.frame = row.dashing.start;
-                }
+                // `:4143-4506` — no default arm: a state outside 0..=5 does
+                // nothing in the C# (the port never emits one).
             }
-            _ => {}
         }
         // `:4507-4510` — the Chillet family's dash window pins frame 5 after
         // the switch (`dashDelay` in -5..-1).
@@ -3207,6 +3468,13 @@ impl MountState {
         }
         let buff = self.data().map(|d| d.buff);
         self.active = false; // :6149
+        // `:6151` — `_mountSpecificData = null`: the wolf/witch dash latches,
+        // the Velociraptor's fly permission and the queued requests die with
+        // the payload (Reset itself never touches them).
+        self.dash_ring_latch = false;
+        self.dash_latch = false;
+        self.selective_allowed_to_fly = false;
+        self.pending_mount_dust.clear();
         self.reset(); // :6171
         buff
     }
@@ -3432,6 +3700,35 @@ impl MountState {
         control_down: bool,
         gravity: f32,
     ) -> f32 {
+        // The port-only callers (tests) keep the pre-W7 signature; the live
+        // call site uses [`Self::hover_integrate_ex`] with the player flags.
+        self.hover_integrate_ex(
+            vy,
+            control_up,
+            control_jump,
+            control_down,
+            gravity,
+            false,
+            self.fishron_special,
+        )
+    }
+
+    /// `Player.MountFishronSpecial` for the Cute Fishron's hover multiplier
+    /// (`Mount.cs:3384-3387`); recomputed by the player each tick.
+    pub(crate) fn set_fishron_special(&mut self, value: bool) {
+        self.fishron_special = value;
+    }
+
+    pub(crate) fn hover_integrate_ex(
+        &mut self,
+        vy: f32,
+        control_up: bool,
+        control_jump: bool,
+        control_down: bool,
+        gravity: f32,
+        slow_fall: bool,
+        fishron_special: bool,
+    ) -> f32 {
         let Some(row) = self.data() else { return vy };
         // `:3553` — the flag: the free-hover set never drains fatigue.
         let flag = self.does_hover_ignore_fatigue();
@@ -3451,15 +3748,18 @@ impl MountState {
         if flag {
             num3 = 0.0;
         }
-        let num = if self.kind == 12 { 0.5 } else { 1.0 };
+        let num = if self.kind == 12 && !(fishron_special || self.fishron_special) {
+            0.5
+        } else {
+            1.0
+        };
         if flag2 {
             // `:3360-3368` — the fatigue rate: `gravity / defaultGravity`,
-            // divided by 3 under `slowFall`, floored at 0.25. The `slowFall`
-            // divisor still needs the player flag (the caller's signature
-            // carries `gravity` only) — the normalisation and the floor are
-            // faithful, so the Space layer's gravity fade (`gravity * 0.25`,
-            // `Player.cs:24668-24690`) no longer builds 4x the fatigue.
+            // divided by 3 under `slowFall`, floored at 0.25.
             let mut num2 = gravity / DEFAULT_GRAVITY;
+            if slow_fall {
+                num2 /= 3.0;
+            }
             if num2 < 0.25 {
                 num2 = 0.25;
             }
@@ -3553,8 +3853,20 @@ impl MountState {
             }
             return vy;
         }
-        // `:3472-3486` — not hovering.
-        vy + gravity
+        // `:3481-3495` — not hovering: the fatigue-free set adds gravity; the
+        // rest keep the velocity (the 0.001 pins need the tile probe, which
+        // the animator cannot run — see the report's NOTES).
+        if !flag {
+            return vy + gravity;
+        }
+        if vy == 0.0 {
+            if control_down {
+                return 0.001;
+            }
+        } else if vy == -0.001 {
+            return vy + 0.001;
+        }
+        vy
     }
 
     /// `Mount.AbilityRecovery` (`Mount.cs:2938-2959`): the charge fills while

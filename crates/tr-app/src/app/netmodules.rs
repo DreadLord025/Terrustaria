@@ -740,6 +740,14 @@ impl App {
                     // produces broadcast as the server (author 255), like the
                     // C#'s own Broadcast calls.
                     other => {
+                        // `RPS`/`Emoji` have an empty `ProcessIncomingMessage`
+                        // (`RockPaperScissorsCommand.cs:8-10`,
+                        // `EmojiCommand.cs:42-44`): the outgoing side already
+                        // made/requested the bubble, so a relayed copy is a
+                        // no-op on the host.
+                        if crate::chat::command_runs_on_outgoing_side(other) {
+                            return;
+                        }
                         let before = self.chat.messages.len();
                         // The relayed commands draw the bare-`Main.rand`
                         // stand-in (outside every swap — `app/rng.rs`'s

@@ -386,8 +386,8 @@ pub(crate) fn death_alpha(immune_alpha: i32) -> [f32; 4] {
 /// centered 60 px above the screen's midpoint), the softcore
 /// "Dropped coins: X" line 50 px lower (the small `MouseText` font), and
 /// the respawn countdown 70 px below the broadcast (`Game.RespawnInSuffix`
-/// — the vanilla's "Respawn in {0} seconds" key resolves to "{0}" so the
-/// port draws the seconds with the prefix the same way; BUG-06). Every line
+/// resolves to "{0}" — the countdown is the bare seconds, no prefix;
+/// `en-US.json`). Every line
 /// rides `GetDeathAlpha(Color.Transparent)` — the `immuneAlpha` death fade
 /// (the W4-c46 residual; the old fixed full-bright drew the text before the
 /// fade-in). The countdown draws at the C#'s `num2 = 0.7` scale (`:45384`).
@@ -413,8 +413,9 @@ pub(crate) fn draw_death_screen(
     // `if (Main.LocalPlayer.AllowsRespawnTimerSkip())` (`Main.cs:45348-45378`):
     // the "{InputTrigger_Jump} to skip" prompt, ramped in by
     // `_framesWithRespawnSkipAvailable` (see [`respawn_skip_ramp`]). The C#
-    // tints the parsed snippets by `GetDeathAlpha(...) * num4` — the port's
-    // plain label multiplies the fade's alpha by the ramp.
+    // tints the parsed snippets by `GetDeathAlpha(...) * num4` — XNA's
+    // `Color * float` scales every channel (RGB *and* alpha), which is what a
+    // multi-fragment label needs to fade as one colour.
     if let Some(y) = layout.prompt_y {
         let label = respawn_skip_text();
         let y = y + text::death_line_height(lookups) * 0.5 * 0.7;
@@ -424,7 +425,12 @@ pub(crate) fn draw_death_screen(
             screen.x,
             y,
             layout.prompt_scale,
-            [color[0], color[1], color[2], color[3] * layout.prompt_alpha],
+            [
+                color[0] * layout.prompt_alpha,
+                color[1] * layout.prompt_alpha,
+                color[2] * layout.prompt_alpha,
+                color[3] * layout.prompt_alpha,
+            ],
             &label,
         );
     }
@@ -433,8 +439,7 @@ pub(crate) fn draw_death_screen(
     // scale (`:45384` — the old port drew it full-size).
     if let Some(y) = layout.countdown_y {
         let seconds = (1 + respawn_timer / 60).to_string();
-        let suffix = crate::lang::text_args("Game.RespawnInSuffix", &[seconds]);
-        let line = format!("Respawn in {suffix}");
+        let line = crate::lang::text_args("Game.RespawnInSuffix", &[seconds]);
         text::draw_death_string_scaled(r, lookups, screen.x, y, 0.7, color, &line);
     }
 }
@@ -656,22 +661,36 @@ pub(crate) fn draw_invasion_progress(
     // `Utils.DrawInvBG(sb, r, c)` (`:47837`) — the group-coloured plate.
     tooltip::draw_inv_bg(r, lookups, plate, panel_color);
     // `sb.Draw(value, Utils.Left(r) + UnitX * num * 8f, null, White*alpha, 0f,
-    // new Vector2(0f, value.Height / 2), num * 0.8f, ...)` (`:47838`): the icon's
-    // origin is `(0, h/2)`, so its vertical centre sits on the plate's top edge.
+    // new Vector2(0f, value.Height / 2), num * 0.8f, ...)` (`:47843`): the icon's
+    // origin is `(0, h/2)`, so its vertical centre sits on the plate's
+    // vertical centre (`Utils.Left` = `(X, Y + Height/2)`).
     if let Some(uv) = lookups.hud_uv(icon_sheet.as_ref()) {
         let icon_scale = num * 0.8;
         r.push_ui_sprite(
-            [plate[0] + num * 8.0, plate[1] - icon_h / 2.0 * icon_scale],
+            [
+                plate[0] + num * 8.0,
+                plate[1] + plate_h / 2.0 - icon_h / 2.0 * icon_scale,
+            ],
             [icon_w * icon_scale, icon_h * icon_scale],
             uv,
             [1.0, 1.0, 1.0, alpha],
         );
     }
     // `DrawBorderString(text, Utils.Right(r) + UnitX * num * -22f, White*alpha,
-    // num * 0.9f, 1f, 0.4f)` (`:47839`): right-aligned, 40% of the height above
-    // the anchor y.
+    // num * 0.9f, 1f, 0.4f)` (`:47844`): right-aligned, 40% of the height above
+    // the anchor y. `Utils.Right` is `(r.X + r.Width, r.Y + r.Height / 2)`, so
+    // the label sits on the plate's vertical centre like the icon.
     let right = plate[0] + plate[2] - num * 22.0;
-    draw_anchored_text(r, lookups, &label, [right, plate[1]], num * 0.9, alpha, 1.0, 0.4);
+    draw_anchored_text(
+        r,
+        lookups,
+        &label,
+        [right, plate[1] + plate_h / 2.0],
+        num * 0.9,
+        alpha,
+        1.0,
+        0.4,
+    );
 }
 
 /// `Main.DrawInvasionProgress`'s two early returns (`Main.cs:47698` and
@@ -806,7 +825,7 @@ fn draw_anchored_text(
         x,
         y,
         scale,
-        &[[1.0, 1.0]],
+        &text::BORDER_STRING_SHADOW,
         [1.0, 1.0, 1.0, alpha],
         text,
     );
@@ -835,6 +854,12 @@ pub fn draw_hud(
     equip: &inv::EquipSlots,
     equip_page: i32,
     selected: usize,
+    // `Player.selectedItemState.HasActiveOverride` (`Player.cs:444`) — the
+    // smart-cursor/mouse-item override. The closed hotbar paints the selected
+    // slot without its yellow frame while an override is active, and adds the
+    // extra context-36 cell for the overridden slot (`Main.cs:43601`,
+    // `:43640-43648`).
+    selected_override: bool,
     hotbar_scales: &[f32; HOTBAR],
     // `Main.npc[]` — the housing page's source (`Main.cs:42008-42023`).
     npcs: &[crate::npc::Npc],
@@ -1177,17 +1202,20 @@ pub fn draw_hud(
     npc_chat::draw_bubble(r, lookups, npcs, player, camera, zoom, screen, mouse_pos, pulse);
     // `DrawInterface_19_SignTileBubble` (`Main.cs:44804-44808`,
     // `:45739-45760`): the placed-sign bubble rides the same world→UI
-    // transform, BEFORE the dialog (layer 19 < 23). W4-f22.
-    npc_chat::draw_sign_bubble(
-        r,
-        lookups,
-        player,
-        camera,
-        zoom,
-        screen,
-        sign_bubble_anchor,
-        pulse,
-    );
+    // transform, BEFORE the dialog (layer 19 < 23). W4-f22. Layer 19 sits
+    // after the layer-11 options stop, so the window skips it.
+    if !options_window_open {
+        npc_chat::draw_sign_bubble(
+            r,
+            lookups,
+            player,
+            camera,
+            zoom,
+            screen,
+            sign_bubble_anchor,
+            pulse,
+        );
+    }
     // `DrawInterface_25_...` (`Main.cs:43181`): the classic life / mana / breath
     // resources are the first interface layer AFTER the world-anchored bubbles
     // (1_1/2/19), before the inventory (27) and the hotbar (30). The breath
@@ -1264,8 +1292,9 @@ pub fn draw_hud(
     // dialogue panel while `CanHoldConversation` holds — `talkNPC >= 0`
     // OR a sign is open (`:276-283`). W4-f22: the sign half draws through
     // the same panel — the read display, the Edit/Save interaction and
-    // the edit caret.
-    if (talk_npc.is_some() || sign_open) && !chest_editing {
+    // the edit caret. Layer 23 is after the layer-11 options stop, so the
+    // window skips it.
+    if !options_window_open && (talk_npc.is_some() || sign_open) && !chest_editing {
         // `GUIChatDraw` → `NPCChatPanel.Draw` (`NPCChatPanel.cs:52-86`): the
         // dialogue panel while `talkNPC >= 0` OR a sign is open
         // (`CanHoldConversation`, `:276-283`). The union spliced three
@@ -1663,66 +1692,12 @@ pub fn draw_hud(
             shop_hover = inventory::shop_slot_at(mouse_pos, cell)
                 .and_then(|idx| stock.get(idx))
                 .filter(|e| e.stack > 0);
-        }
-        // The reforge menu (`Main.DrawInventory`'s inline block,
-        // `Main.cs:41557-41685`): the (50, 270) input slot, the (120, 310)
-        // button centre, the cost label beside the slot (`Lang.inter[46]`
-        // + the coin breakdown — the port prints the copper total), the
-        // `Lang.inter[20]` "place an item here" hint on the empty slot and
-        // the held item's name; the cooldown greys the label. The C# draws
-        // at the literal coordinates — neither rides `Main.mH` (only the
-        // equipment column's `num20` does, `Main.cs:41146`) — so the labels
-        // align with the click hit boxes (`ui::inventory::reforge_*_hit`).
-        if let Some((slot, cost, cooldown, _)) = reforge {
-            text::hud_text(r, lookups, 50.0, 250.0, 0.85, [1.0; 4], "Reforge");
-            if slot.count > 0 {
-                let def = &crate::itemdata::ITEMS[slot.kind as usize];
-                text::hud_text(
-                    r,
-                    lookups,
-                    76.0,
-                    274.0,
-                    0.85,
-                    [1.0; 4],
-                    &format!("{} x{}", def.name, slot.count),
-                );
-            } else {
-                text::hud_text(r, lookups, 76.0, 274.0, 0.85, [0.8; 4], "place an item here");
-            }
-            let label = if cooldown > 0.0 {
-                "cooling down".to_string()
-            } else {
-                format!("Reforge - {} copper", cost)
-            };
-            let ready = cooldown == 0.0;
-            let tint: [f32; 4] = if ready { [1.0; 4] } else { [0.55; 4] };
-            text::hud_text(r, lookups, 120.0, 316.0, 0.85, tint, &label);
-            // W4-g12 doc-sweep: `ItemSlot.DrawSavings(sb, 504f,
-            // this.invBottom)` (`Main.cs:41791`) — the savings coin pile
-            // beside the shop grid, vertical, before the happiness
-            // chrome (`:41792-41797`, the g58 lane). The four banks ride
-            // the local player (`Main.player[Main.myPlayer]`,
-            // `ItemSlot.cs:3706`). W4-d122: the currency latch rides the
-            // pile (the medal arm when a Tavernkeep row was hovered).
-            if let Some(p) = player {
-                savings::draw_savings(
-                    r,
-                    lookups,
-                    chest_panel.coin_slot,
-                    &[&p.banks[0], &p.banks[1], &p.banks[2], &p.banks[3]],
-                    504.0,
-                    258.0,
-                    false,
-                    pulse.text,
-                    *custom_currency_for_savings,
-                );
-            }
-            // `ItemSlot.MouseHover` (`ItemSlot.cs:3175-3177`) on the
-            // hovered shop row: the row's `shopSpecialCurrency` latches
-            // `_customCurrencyForSavings` (a Tavernkeep medal row → 0,
-            // a plain row → −1). The C#'s shop-grid Handle (`Main.cs:
-            // 41814`) runs AFTER this frame's DrawSavings (`:41791`),
-            // so the stamp lands here — the NEXT frame's pile reads it.
+            // `ItemSlot.MouseHover` (`ItemSlot.cs:3175-3177`) on the hovered
+            // shop row: the row's `shopSpecialCurrency` latches
+            // `_customCurrencyForSavings` (a Tavernkeep medal row → 0, a plain
+            // row → −1). The C#'s shop-grid Handle (`Main.cs:41814`) runs AFTER
+            // this frame's DrawSavings (`:41791`), so the stamp lands here — the
+            // NEXT frame's pile reads it.
             if let Some(entry) = shop_hover {
                 if entry.item > 0 && entry.stack > 0 {
                     *custom_currency_for_savings = entry.shop_special_currency;
@@ -1999,7 +1974,9 @@ pub fn draw_hud(
                     y,
                     13,
                     i as i32,
-                    i == selected,
+                    // `slot == selectedItem && !HasActiveOverride`
+                    // (`ItemSlot.cs:2122`).
+                    i == selected && !selected_override,
                     scale,
                     [1.0; 4],
                     pulse,
@@ -2020,8 +1997,9 @@ pub fn draw_hud(
             // (`GUIHotbarDrawInner`, `Main.cs:43590-43598`): `text` defaults to
             // `Lang.inter[37]` ("Items"); a non-air item replaces it with its
             // `AffixName()` (`Item.cs:338` — `Name` is non-empty for id > 0).
-            // Drawn unconditionally (no `count > 0` gate). K10-30.
-            let item = &inventory[selected.min(HOTBAR - 1)];
+            // The C# indexes `inventory[selectedItem]` with the RAW selected
+            // slot (it is not clamped to the ten hotbar cells). K10-30.
+            let item = &inventory[selected];
             let label = if item.kind > 0 {
                 crate::lang::prefixed_item_name(item.kind, item.prefix)
             } else {
@@ -2030,6 +2008,40 @@ pub fn draw_hud(
             let tw = text::hud_text_width(r, lookups, &label, 1.0);
             let t = pulse.text;
             text::hud_text(r, lookups, 236.0 - tw * 0.5, 0.0, 1.0, [t, t, t, t], &label);
+            // `if ((selectedItemState.HasActiveOverride || selectedItem >= 10)
+            // && selectedItem != 58 && !HeldItem.IsAir)` (`Main.cs:43640-43648`):
+            // the overridden / inventory-selected item also gets a context-36
+            // cell immediately after the row. Context 36 is the C#'s
+            // `flag = true; context = 13;` alias (`ItemSlot.cs:2117-2120`), so
+            // it draws like the selected hotbar slot at scale 1.
+            let held = &inventory[selected];
+            if (selected_override || selected >= HOTBAR) && selected != 58 && !held.is_air() {
+                let hotbar_count =
+                    slot::hotbar_ammo_count(held.kind, inventory, &equip.coins, &equip.ammo);
+                slot::draw_closed_hotbar_slot(
+                    r,
+                    lookups,
+                    held,
+                    x,
+                    20.0,
+                    13,
+                    selected as i32,
+                    true,
+                    1.0,
+                    [1.0; 4],
+                    pulse,
+                    None,
+                    selected as i32,
+                    mouse_item_is_air,
+                    mouse_item_is_dye,
+                    hotbar_count,
+                    player.map_or_else(slot::PotionDelays::default, |p| slot::PotionDelays {
+                        delay: p.potion_delay,
+                        time: crate::potions::PotionDelayTimes::rebuild(p.p_stone).potion,
+                        mana: p.mana_potion_delay,
+                    }),
+                );
+            }
         }
     }
     // `Main.DrawInterface`'s chat tail (`Main.cs:40928-40997`): layer 34, after
@@ -2099,36 +2111,41 @@ pub fn draw_hud(
     // `inventoryScale = Main.cursorScale`, so the icon centres on
     // `position + InventoryBack.Size() / 2 * cursorScale` and keeps the 32 px clamp.
     // (The vanilla `DoGlowingMouseItemDraw` shader pass is not ported.)
-    if mouse_item.count > 0 {
-        slot::draw_slot(
-            r,
-            lookups,
-            mouse_item,
-            mouse_pos.x,
-            mouse_pos.y,
-            21,
-            0,
-            false,
-            pulse.cursor_scale,
-            [1.0; 4],
-            pulse,
-            None,
-            0,
-            mouse_item_is_air,
-            mouse_item_is_dye,
-        );
-    } else if mouse_npc.carried() {
-        // `DrawInterface_38_MouseCarriedObject`'s else arm
-        // (`Main.cs:45198-45216`): the carried housing head at cursorScale.
-        let (_, head) = housing::carried_head(mouse_npc, npcs);
-        if let Some(head) = head {
-            housing::draw_carried(
+    // Layer 38 sits after the layer-11 options stop (`IngameOptions.Draw`
+    // redraws only the settings button / bars / mouse-over / cursor), so the
+    // window skips the carried object.
+    if !options_window_open {
+        if mouse_item.count > 0 {
+            slot::draw_slot(
                 r,
                 lookups,
-                head,
-                [mouse_pos.x, mouse_pos.y],
+                mouse_item,
+                mouse_pos.x,
+                mouse_pos.y,
+                21,
+                0,
+                false,
                 pulse.cursor_scale,
+                [1.0; 4],
+                pulse,
+                None,
+                0,
+                mouse_item_is_air,
+                mouse_item_is_dye,
             );
+        } else if mouse_npc.carried() {
+            // `DrawInterface_38_MouseCarriedObject`'s else arm
+            // (`Main.cs:45198-45216`): the carried housing head at cursorScale.
+            let (_, head) = housing::carried_head(mouse_npc, npcs);
+            if let Some(head) = head {
+                housing::draw_carried(
+                    r,
+                    lookups,
+                    head,
+                    [mouse_pos.x, mouse_pos.y],
+                    pulse.cursor_scale,
+                );
+            }
         }
     }
 
@@ -2580,19 +2597,22 @@ pub fn draw_hud(
         }
     }
     // `Main.DrawInterface_35_YouDied` (`Main.cs:44884-44892`): the death text
-    // sits after the chat (34) and before the cursor (36). K10-12.
-    if let Some(d) = death {
-        draw_death_screen(
-            r,
-            lookups,
-            screen,
-            d.death_text,
-            d.lost_coins,
-            d.lost_coin_string,
-            d.respawn_timer,
-            d.skip_frames,
-            d.immune_alpha,
-        );
+    // sits after the chat (34) and before the cursor (36). K10-12. Layer 35 is
+    // after the layer-11 options stop, so the window skips it.
+    if !options_window_open {
+        if let Some(d) = death {
+            draw_death_screen(
+                r,
+                lookups,
+                screen,
+                d.death_text,
+                d.lost_coins,
+                d.lost_coin_string,
+                d.respawn_timer,
+                d.skip_frames,
+                d.immune_alpha,
+            );
+        }
     }
     // `Main.DrawPendingMouseText` (`Main.cs:45021-45035`): after the pending
     // mouse text (`MouseTextInner`) the tail re-runs `DrawInterface_36_Cursor`,
@@ -2643,7 +2663,13 @@ fn hover_context(hit: inventory::HoverRef) -> i32 {
             }
         }
         H::Dye(_) => 12,
-        H::MiscEquip(i) => 16 + i as i32,
+        H::MiscEquip(i) => {
+            // `ItemSlot.Draw`'s misc-equip contexts, the canonical table
+            // (`ui/inventory.rs` — pet 19, light 20, minecart 18, mount 17,
+            // grapple 16). The old `16 + i` permuted five of them.
+            const MISC_CONTEXT: [i32; crate::inv::MISC] = [19, 20, 18, 17, 16];
+            MISC_CONTEXT[i]
+        }
         H::MiscDye(_) => 33,
         H::BankButton(_) | H::HideAccessory(_) => -1,
         // The button/tick refs carry no item (their tooltip arms return

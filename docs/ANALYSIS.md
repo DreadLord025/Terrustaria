@@ -1934,10 +1934,12 @@ The port (`crates/tr-render/src/batch.rs` + `sprite.rs`, three commits on
   edges for the `(x0+sx)/aw` round-trip, exclusive high edges, lowest-id
   wins on overlap).
 - `sprite.rs` — `SpriteInstance` gains a CPU-only `sort: [u32; 2]` (the u64
-  key's words; stride 84 → 92, the vertex attrs stop at `blend` — the GPU
-  skips the trailing 8 bytes). `set_tile_layer`/`end_tile_batch` arm/reset
-  the world range's `BatchCursor`; every world push resolves its key through
-  `world_sort` (the `sheet_id_at` last-hit cache rides the tile runs).
+  key's words; the struct is 156 bytes, `corners` at offset 84 (J5-11) and
+  `sort` the trailing 8 bytes at offset 148 — the vertex attrs stop at the
+  fourth corner colour, location 14, and the GPU skips `sort`).
+  `set_tile_layer`/`end_tile_batch` arm/reset the world range's `BatchCursor`;
+  every world push resolves its key through `world_sort` (the `sheet_id_at`
+  last-hit cache rides the tile runs).
   `draw_ranges` runs `reorder_layered` before upload: each contiguous
   same-blend run is stably sorted by the key, **never across a blend-run
   boundary** — the C# flushes each `Begin` blend batch before re-beginning

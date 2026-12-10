@@ -10454,8 +10454,10 @@ impl Player {
     /// `(DamageDealt, DamageReceived)` when the NPC's banner stands in the
     /// scene window, `None` otherwise. Reads the per-tick
     /// `npc_banner_buff` snapshot (`Player.SceneMetrics.NPCBannerBuff`,
-    /// `:44197-44199`); the classic `BannerEffect(1f)` sample is the port's
-    /// 1.5/0.75 pair (`tr_core::bestiary`, the `ItemID.cs:23-32` ctor).
+    /// `:44197-44199`); the strength is the per-banner `BannerEffect` Classic
+    /// sample — `1.5/0.75` for the default `BannerEffect(1f)`, `1.1/0.9167`
+    /// for the DD2 `Reduced` (0.2) banners (`ItemID.cs:23-31,44,1301-1302`,
+    /// [`tr_core::bestiary::banner_effect_classic`]).
     /// W4-g4 P1 (the W4-d22 reconcile fold).
     pub fn banner_buff_for_npc(&self, net_id: i32) -> Option<(f32, f32)> {
         let banner = tr_core::bestiary::npc_to_banner(net_id);
@@ -10466,12 +10468,7 @@ impl Player {
             .get(banner as usize)
             .copied()
             .filter(|b| *b)
-            .map(|_| {
-                (
-                    tr_core::bestiary::BANNER_DAMAGE_DEALT,
-                    tr_core::bestiary::BANNER_DAMAGE_RECEIVED,
-                )
-            })
+            .map(|_| tr_core::bestiary::banner_effect_classic(banner))
     }
 
     /// S1-P-i35 — `Player.GetFishingConditions` (`Player.cs:42176-42206`)
@@ -16352,10 +16349,13 @@ impl Player {
             basilisk_charge: self.basilisk_charge,
         };
         let mut reqs = Vec::new();
-        let state = self.mount.frame_extras(state, self.vx, self.vy, &snap, &mut reqs);
+        let branch = self.mount.frame_extras(state, self.vx, self.vy, &snap, &mut reqs);
         self.pending_mount_dust.extend(reqs);
-        self.mount.update_frame(
+        // `Mount.cs:3589` stores the incoming state; the extras rewrite only
+        // the local branch (`:3646`, `:3855`).
+        self.mount.update_frame_with_state(
             state,
+            branch,
             self.vx,
             self.vy,
             self.just_jumped,
@@ -16364,6 +16364,8 @@ impl Player {
             self.dash,
             self.dash_delay,
             self.grappling_active,
+            self.wet,
+            false, // no display-doll/mannequin player path in the port
         );
     }
 
@@ -20411,10 +20413,15 @@ impl Player {
             self.run_acceleration = self.mount.acceleration();
         }
         // `:26655-26659`: the Cute Fishron runs at half acceleration/top
-        // speed unless `MountFishronSpecial` is true.
-        if self.mount.kind() == 12 && !self.mount_fishron_special(world, raining, wind) {
-            self.run_acceleration /= 2.0;
-            self.max_run_speed /= 2.0;
+        // speed unless `MountFishronSpecial` is true. Cache the special state
+        // on the mount for the hover multiplier (`:3384-3387`).
+        if self.mount.kind() == 12 {
+            let special = self.mount_fishron_special(world, raining, wind);
+            self.mount.set_fishron_special(special);
+            if !special {
+                self.run_acceleration /= 2.0;
+                self.max_run_speed /= 2.0;
+            }
         }
         // `Mount.UpdateEffects`'s Drill (8) case (`Mount.cs:5010-5015`,
         // W4-d8 FINAL-PHASE (1)): no live 453 crosshair → the mining flag
@@ -21234,12 +21241,14 @@ impl Player {
             // — the branch carries the vertical move itself, so it is
             // consumed like the vanilla `else if` chain.
             if self.mount.can_hover() {
-                self.vy = self.mount.hover_integrate(
+                self.vy = self.mount.hover_integrate_ex(
                     self.vy,
                     self.control_up,
                     self.control_jump,
                     self.control_down,
                     gravity,
+                    self.slow_fall,
+                    false, // the tick's `MountFishronSpecial` is cached on the mount
                 );
                 // `Mount.cs:3479`: the fall origin refreshes every hover tick
                 // (no fall damage accrues while hovering).

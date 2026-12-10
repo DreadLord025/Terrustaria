@@ -176,8 +176,12 @@ impl BannerSystem {
     /// claimable[banner])` is granted (the count decrements, the new-banner
     /// flag clears at zero), the remainder is refused. Returns
     /// `(granted, refused)` — the two `WriteClaimResponse` payloads the C#
-    /// sends (`granted: true` for `num`, `granted: false` for the remainder).
-    /// The single-player loopback applies both halves back to back.
+    /// sends: `granted: true` for `num` through `SendToClientOrLoopback`
+    /// (`:318`) and `granted: false` for the remainder through the
+    /// server-only `SendToClient` (`:322`). Only the granted payload loops
+    /// back in single player (`NetManager.cs:164-174`); `SendToClient`
+    /// asserts server mode and writes no local client (`:154-162`), so the
+    /// refused remainder never reaches `HandleBannerClaimResponse` there.
     pub fn handle_banner_claim_request(&mut self, banner: i32, amount: u16) -> (u16, u16) {
         let mut amount = amount.max(1);
         let num = amount.min(self.claimable(banner));
@@ -309,6 +313,24 @@ pub fn banner_id(net_id: i32, npc_type: i32) -> i32 {
         net_id
     } else {
         npc_type
+    }
+}
+
+/// The live NPC's `NPC.BannerID()` net id — the key the banner readers need
+/// (`Player.GetBannerBuffEffect` routes through
+/// `BannerSystem.NPCtoBanner(npc.BannerID())`, `Player.cs:20478-20481`).
+/// The kind's `cs_id` is NOT enough: every slime shares `NpcKind::Slime` and
+/// `cs_id == 1` (Blue Slime), while the vanilla `netID` is the variant's
+/// -1..-10 (`NPCID.cs:10659-10671`), one banner each (`NPCtoBanner`). Every
+/// other kind's `cs_id` IS its vanilla `NPCID`, so `BannerID`'s `netID >=
+/// -10` arm reads that. (The bestiary net id is not used here: it folds
+/// worm segments onto their head's credit, a different id than the segment's
+/// own `netID`, which has no banner.)
+pub fn npc_banner_net_id(npc: &crate::npc::Npc) -> i32 {
+    if matches!(npc.kind, crate::npc::NpcKind::Slime) {
+        npc.slime.net_id()
+    } else {
+        npc.kind.cs_id() as i32
     }
 }
 
@@ -498,21 +520,27 @@ pub fn banner_buff_for(
 pub fn request_banner_claim(app: &mut crate::app::App, banner: i32, amount: u16) {
     let item = bestiary::banner_to_item(banner);
     app.fake_cursor.add(item, amount as i32, 0);
-    // The loopback: the server grants/refuses, then the client applies the
-    // response — both halves back to back (the C# `SendToServerOrLoopback`
-    // + `SendToClientOrLoopback` collapse to one call in single-player).
+    // The loopback: the server half runs, then only the GRANTED response
+    // loops back (the C# `SendToServerOrLoopback` + `SendToClientOrLoopback`,
+    // `BannerSystem.cs:283,318`). The refused remainder leaves through the
+    // server-only `SendToClient` (`:322`), which has no local client to
+    // write to in single player — the fake cursor keeps those units.
     claim_banner(app, banner, amount);
 }
 
 /// The single-player claim loopback — `HandleBannerClaimRequest`
-/// (`BannerSystem.cs:295-324`, the server half) followed by
-/// `HandleBannerClaimResponse` (`:326-339`, the client half) for both the
-/// granted and refused payloads. The granted units fill the mouse item first
-/// (`Main.mouseItem.TryAddStack`, only while the inventory is open and the
-/// player is alive), the overflow drops at the player centre
-/// (`Player.QuickSpawnItem(GetItemSource_InventoryOverflow(), ...)`); the
-/// refused units only clear the fake-cursor overlay. Returns the granted
-/// count (the caller's sound/UX hook).
+/// (`BannerSystem.cs:295-324`, the server half) followed by the GRANTED
+/// `HandleBannerClaimResponse` (`:326-339`, the client half). In single player
+/// only the granted payload is sent with `SendToClientOrLoopback` (`:318`);
+/// the refused remainder goes through `SendToClient` (`:322`), which has no
+/// connected client to write to (`NetManager.cs:154-162`), so the C# never
+/// processes the refused response here and those units stay in
+/// `FakeCursorItem` (the rare over-request state; `BannerClaimingUI` passes
+/// the claimable stack, so `refused == 0` on the normal path). The granted
+/// units fill the mouse item first (`Main.mouseItem.TryAddStack`, only while
+/// the inventory is open and the player is alive), the overflow drops at the
+/// player centre (`Player.QuickSpawnItem(GetItemSource_InventoryOverflow(),
+/// ...)`). Returns the granted count (the caller's sound/UX hook).
 ///
 /// RNG: the overflow drop's velocity/prefix draws ride the `UpdatePlayers`
 /// stream (the claim is a player-inventory action, the `Player.ItemCheck`
@@ -520,7 +548,7 @@ pub fn request_banner_claim(app: &mut crate::app::App, banner: i32, amount: u16)
 /// `world_sim/extract.rs`); the C# `Item.NewItem` under `QuickSpawnItem`
 /// reads the active swap, which for a UI claim is the player stage.
 pub fn claim_banner(app: &mut crate::app::App, banner: i32, amount: u16) -> u16 {
-    let (granted, refused) = app.banners.handle_banner_claim_request(banner, amount);
+    let (granted, _refused) = app.banners.handle_banner_claim_request(banner, amount);
     let item = bestiary::banner_to_item(banner);
     // `HandleBannerClaimResponse(banner, granted, true)`: remove the granted
     // units from the fake cursor, then deliver them.
@@ -528,11 +556,12 @@ pub fn claim_banner(app: &mut crate::app::App, banner: i32, amount: u16) -> u16 
         app.fake_cursor.remove(item, granted as i32);
         deliver_claimed_banner(app, item as u16, granted);
     }
-    // `HandleBannerClaimResponse(banner, refused, false)`: the refused units
-    // only clear the fake cursor (no delivery).
-    if refused > 0 {
-        app.fake_cursor.remove(item, refused as i32);
-    }
+    // `BannerSystem.cs:320-323`: the refused remainder is sent with the
+    // server-only `SendToClient`, which does NOT loop back in single player
+    // (`NetManager.cs:154-174`) — `HandleBannerClaimResponse(banner, refused,
+    // false)` never runs here, so the fake cursor keeps those units exactly
+    // like vanilla SP. (A multiplayer client receives the packet and clears
+    // them in [`handle_banner_claim_response`].)
     granted
 }
 
