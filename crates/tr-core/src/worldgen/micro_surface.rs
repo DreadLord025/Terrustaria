@@ -5,8 +5,9 @@
 //! flag-gated and draws from its own `pass_rng` stream; a classic world's
 //! pipeline is untouched.
 //!
-//! Seam: `pipeline.rs`'s `step_seed_finish` dispatches [`run`] after
-//! `micro_finish::run` (the C# order inside `FinalizeSecretSeeds`).
+//! Seam: `pipeline.rs`'s `step_seed_finish` interleaves [`run_head`], [`run`]
+//! and [`frozen_finish`] with `micro_finish::run_no_traps`/`run` in the C#
+//! `FinalizeSecretSeeds` order (`WorldGen.cs:589-693`).
 //!
 //! Deviations from the C# are marked inline; the big ones, once:
 //! - `DoWorldIsInfected`/`DoHallowOnSurface`/`DoNoInfection` call
@@ -34,13 +35,13 @@ use super::pipeline::Streams;
 use super::GenOptions;
 use crate::seeds::{MicroSeedFlags, SeedFlags, active_secret_seed_count};
 
-/// The `FinalizeSecretSeeds` surface-conversion arms, in the C# dispatch
-/// order (`WorldGen.cs:589-693`): the order matters because the arms read
-/// the state the earlier arms write (e.g. `worldIsFrozen` re-typing the
-/// stone the desert arm just sandstoned).
-pub(crate) fn run(world: &mut World, rng: &mut Rng, opts: &GenOptions) {
+/// The head of the `FinalizeSecretSeeds` surface block (`WorldGen.cs:591-602`):
+/// the desert/extra-liquid/in-space arms that run before `DoActuallyNoTraps`.
+/// (`DoExtraLiquidFinish` has no port body; the extra-liquid flag is read by
+/// the passes that model it.) The order matters because the later arms read
+/// the state the earlier arms write.
+pub(crate) fn run_head(world: &mut World, rng: &mut Rng, opts: &GenOptions) {
     let micro = opts.micro_flags;
-    let active = active_secret_seed_count(micro);
     if micro.contains(MicroSeedFlags::SURFACE_IS_DESERT) {
         // W4-d106 R6: the C#'s `FinalizeSecretSeeds` desert arm is
         // `DoSurfaceIsDesertFinish` only (`WorldGen.cs:591-594`); the body
@@ -52,6 +53,13 @@ pub(crate) fn run(world: &mut World, rng: &mut Rng, opts: &GenOptions) {
     if micro.contains(MicroSeedFlags::SURFACE_IS_IN_SPACE) {
         surface_is_in_space(world);
     }
+}
+
+/// The rest of the `FinalizeSecretSeeds` surface-conversion arms, in the C#
+/// dispatch order (`WorldGen.cs:604-637`, after `DoActuallyNoTraps`).
+pub(crate) fn run(world: &mut World, rng: &mut Rng, opts: &GenOptions) {
+    let micro = opts.micro_flags;
+    let active = active_secret_seed_count(micro);
     if micro.contains(MicroSeedFlags::SURFACE_IS_MUSHROOMS) {
         // `FinalizeSecretSeeds` (`WorldGen.cs:607-613`): `if (!noSurface)
         // DoSurfaceIsMushrooms(); DoSurfaceIsMushrooms();` — the second call
@@ -79,11 +87,15 @@ pub(crate) fn run(world: &mut World, rng: &mut Rng, opts: &GenOptions) {
     if micro.contains(MicroSeedFlags::POO_EVERYWHERE) {
         poo_everywhere(world, rng, micro, active);
     }
-    // `WorldGen.cs:667-670`: `DoWorldIsFrozenFinish` runs at the TAIL of the
-    // dispatch (after noSurface/coat/paint/randomSpawn/rainbow/portalGun),
-    // not immediately after `DoWorldIsFrozen` (A4-18). The port has no
-    // bodies for the between arms, so the tail is the faithful slot.
-    if micro.contains(MicroSeedFlags::WORLD_IS_FROZEN) {
+}
+
+/// `WorldGen.cs:667-670`: `DoWorldIsFrozenFinish` runs at the TAIL of
+/// `FinalizeSecretSeeds` (after noSurface/coat/paint/randomSpawn/rainbow/
+/// portalGun), not immediately after `DoWorldIsFrozen` (A4-18). The pipeline
+/// calls this after `micro_finish::run`; the port has no bodies for the
+/// between arms, so the tail is the faithful slot.
+pub(crate) fn frozen_finish(world: &mut World, rng: &mut Rng, opts: &GenOptions) {
+    if opts.micro_flags.contains(MicroSeedFlags::WORLD_IS_FROZEN) {
         world_is_frozen_finish(world, rng);
     }
 }
@@ -120,7 +132,7 @@ fn solid(world: &World, x: i32, y: i32) -> bool {
 /// `WorldGen.SolidTile3` (`WorldGen.cs:70474-70485`): `nactive &&
 /// tileSolid[type] && !tileSolidTop[type]` — a full solid block, not a
 /// platform/top tile. (The old `solid_top` helper read the wrong bit.)
-fn solid_tile3(world: &World, x: i32, y: i32) -> bool {
+pub(crate) fn solid_tile3(world: &World, x: i32, y: i32) -> bool {
     world.tile(x, y).is_some_and(|t| {
         t.active()
             && crate::tiledata::TILE_SOLID.has(t.kind)
@@ -135,7 +147,7 @@ const FENCE_WALLS: [u16; 12] =
 
 /// `Main.tileDungeon` (`Main.cs:7992-7997`): the dungeon brick types the
 /// `DoPooEverywhere` guard excludes (`WorldGen.cs:2988`).
-const TILE_DUNGEON: [u16; 6] = [41, 43, 44, 677, 678, 679];
+pub(crate) const TILE_DUNGEON: [u16; 6] = [41, 43, 44, 677, 678, 679];
 /// `Main.wallDungeon` (`Main.cs:10598-10606`): the dungeon wall types the
 /// same guard excludes.
 const WALL_DUNGEON: [u16; 9] = [7, 8, 9, 94, 95, 96, 97, 98, 99];

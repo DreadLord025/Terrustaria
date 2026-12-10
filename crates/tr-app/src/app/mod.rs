@@ -640,8 +640,14 @@ pub(crate) struct App {
     /// `Main.stackSplit` (`Main.cs:1693`): the slot stack-split's repeat
     /// cooldown — 0 idle, >1 gating the next transfer (`ItemSlot.cs:1700`).
     /// Ticked per drawn frame by `app::frame` (the Main.cs:61781-61807
-    /// accelerator + the :62466-62473 decay).
+    /// accelerator + the :62466-62477 decay).
     pub(crate) stack_split: i32,
+    /// `Main.quickCraftStackSplit` (`Main.cs:1695`): armed by the gamepad
+    /// quick-craft instructions (`ItemSlot.cs:4562-4569`, requires the Grapple
+    /// trigger) and cleared by the decay once `stackSplit` reaches 0
+    /// (`Main.cs:62474-62476`). Dead today (the port has no gamepad craft
+    /// path), carried so the decay keeps the C# shape.
+    pub(crate) quick_craft_stack_split: bool,
     /// `Main.stackDelay` (`Main.cs:1694`): the repeat delay between
     /// right-click transfers, decaying 7 → 2 by the accelerator ladder.
     pub(crate) stack_delay: i32,
@@ -6872,6 +6878,7 @@ impl App {
             // (`Main.cs:1693-1697`); the first idle tick installs the
             // `stackDelay` 7 (`Main.cs:61781-61807`).
             stack_split: 0,
+            quick_craft_stack_split: false,
             stack_delay: 0,
             stack_counter: 0,
             super_fast_stack: 0,

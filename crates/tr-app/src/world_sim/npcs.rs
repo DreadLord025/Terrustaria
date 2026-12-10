@@ -466,17 +466,12 @@ pub fn talk_to_npc(app: &mut App, prev_place_down: bool) -> Option<String> {
     // the Nurse's heal cost (`Main.cs:40100`) and the Stylist's prices
     // read this latch, not a per-frame re-scan. The shop-open re-capture
     // (`try_open_town_shop_at_cursor`) stays for the collapsed chat-button
-    // entry (the recorded #9 deviation).
-    let (pcx, pcy) = app.player.as_ref().map(|p| p.center()).unwrap_or((0.0, 0.0));
-    let mood = crate::happiness::process_mood(
-        &app.world,
-        &app.npcs,
-        &app.npcs[i],
-        (pcx, pcy),
-        app.world.raining,
-        app.rngs.global(),
-    );
-    app.shop_mood = mood.multiplier;
+    // entry (the recorded #9 deviation); this talk's capture already ran in
+    // the `app.set_talk_npc(Some(i))` seam above (the ONLY production caller
+    // besides that gated open). The stale inline second pass that sat here
+    // re-ran `process_mood` and re-drew the Princess's global-RNG loves on
+    // every talk; the mirror now reads the latch.
+    app.shop_mood = app.shopping_settings.price_adjustment;
     // The context off the live state. The world flags the port does not
     // carry yet (`Main.remixWorld`, `WorldGen.crimson`) default off —
     // each noted at its field.
@@ -5252,18 +5247,24 @@ fn dd2_report_kill(app: &mut App, kind: NpcKind) {
         completed = true;
         // `:381`: the second `GetInvasionStatus(currentlyInCheckProgress:
         // true)` — the sentinel wave's arm (tier 1's 6 `:998-1005`, tier
-        // 2/3's 8 `:1186-1193`/`:1496-1503`) rewrites `waveNumber` back to
-        // the last wave, `currentKillCount` to 1, returns the budget 1 and
-        // runs `StartVictoryScene` (`:481-505`): `WonThisRun` latches, the
-        // first crystal (548) flips to `(ai0, ai1) = (2, 2)` and every live
-        // portal (549) to `(0, 1)`. S1-E-12c: the scene's ai flips ride
+        // 2/3's 8 `:1186-1193`/`:1496-1503`) rewrites the `ref` locals
+        // (`currentWave` to the last wave, `currentKillCount` to 1), returns
+        // the budget 1 and runs `StartVictoryScene` (`:481-505`):
+        // `WonThisRun` latches, the first crystal (548) flips to
+        // `(ai0, ai1) = (2, 2)` and every live portal (549) to `(0, 1)`.
+        // S1-E-12c: the scene's ai flips ride
         // `tr_core::dd2_victory::victory_scene`'s plan here.
         let sentinel = match tier {
             2 | 3 => 8,
             _ => 6,
         };
         if app.world.dd2_wave == sentinel {
-            app.world.dd2_wave = sentinel - 1; // `:999` / `:1187` / `:1497`
+            // `:999` / `:1187` / `:1497`: the sentinel arm rewrites only
+            // `GetInvasionStatus`'s `ref`-local `currentWave` (to sentinel-1)
+            // and `currentKillCount` (to 1); `NPC.waveNumber` itself keeps
+            // the incremented sentinel wave (`:379`). The report below rides
+            // the local, the world's wave stays at the sentinel.
+            let report_wave = sentinel - 1;
             let crystal = app
                 .npcs
                 .iter()
@@ -5297,7 +5298,7 @@ fn dd2_report_kill(app: &mut App, kind: NpcKind) {
                 app.invasion_progress = 1;
                 app.invasion_progress_max = 1;
                 app.invasion_progress_icon = 3;
-                app.invasion_progress_wave = app.world.dd2_wave;
+                app.invasion_progress_wave = report_wave;
                 app.invasion_progress_display_left = 160;
             }
             return;
@@ -5487,8 +5488,8 @@ fn dd2_crystal_drop(app: &mut App, dead: &Npc) {
 /// broadcast's text: `Game.FirstWave` at wave 1, `Game.Wave` (with the
 /// number) otherwise, joined with the wave roster's NPC names through the
 /// `Game.InvasionWave_Type<roster len>` row. The `wave == -1`
-/// `Game.FinalWave` arm is unreachable from `UpdateTime` (the sentinel
-/// rewrites the wave before any broadcast).
+/// `Game.FinalWave` arm is unreachable: the wave always comes from
+/// `GetInvasionStatus`'s `NPC.waveNumber` read (`>= 0`).
 fn dd2_wave_text(wave: i32, roster: &[u16]) -> String {
     let head = if wave == 1 {
         crate::lang::text("Game.FirstWave")
@@ -5812,8 +5813,10 @@ pub(crate) fn update_dd2_event(app: &mut App, _dt: f32) {
         app.world.dd2_spawn_hold -= 1;
         if app.world.dd2_spawn_hold == 0 {
             if !app.world.dd2_lost {
-                // `:224`: `GetInvasionStatus` — the live wave (the win
-                // sentinel already rewrote it back to the last wave).
+                // `:224`: `GetInvasionStatus` reads `NPC.waveNumber` — this
+                // expiry is an ordinary wave start; the win arm never sets
+                // the 1800 hold (`:395` returns before `:404`), so the
+                // sentinel wave is never broadcast from here.
                 let tier = dd2_tier(app);
                 let wave = app.world.dd2_wave;
                 let (roster, _) = match tier {

@@ -38,27 +38,25 @@
 //!   `localAI[1]` slot latch is kept as inert state (`SlotId.Invalid` =
 //!   `f32::from_bits(65535)`, `ReLogic.Utilities/SlotId.cs:5`/`:75-78`),
 //!   zero draws.
-//! - `AI_144`'s `Utils.PlotTileLine` light casts (`:70087-70091`), the
-//!   `Opacity` write (`:70155`, no port field — the Last Prism fold) and
-//!   the dead `Hitbox.Intersects` read (`:70143-70144`, result discarded).
+//! - `AI_144`'s four `Utils.PlotTileLine` light casts (`:70087-70091`,
+//!   the per-tile `CastLightOpen` walk has no queue) and the dead
+//!   `Hitbox.Intersects` read (`:70143-70144`, result discarded). The
+//!   764 `Opacity` write (`:70155`) and the 708 `Lighting.AddLight`
+//!   (`:69885`) ARE ported (alpha view / `wants_ai_light`).
 //! - `AI_144`'s 1050 tree-shake `KillTile_MakeTileDust`/`PlaySounds`
 //!   (`:70217-70219`) — the dust body is the d54/g14 lane's
-//!   (`worldgen_dust_tile::kill_tile_make_tile_dust`, the cross-note in
-//!   the drain: the `:70218` call site is unclaimed by either dust
-//!   lane, the integrate wires their body on this stream) and the
-//!   sound plays through the break-cue table in the pass drain; the
-//!   `KillTile_DropItems` (`:70228`) rides the queued [`Dd2Shake`]
-//!   request (the pass resolves the per-cell rolls WITHOUT killing the
-//!   tile — `editing::dd2_shake_tile_drops`). The walk + ALL its
-//!   `Main.rand` draws stay (`Next(100)`, the conditional `Next(20)`,
-//!   the conditional `Next(5)`). `KillTile_MakeTileDust`'s own rolls
-//!   for the shakeable kinds ride `WorldGen.genRand` (the same swapped
-//!   stream — `WorldGen.cs:4445`) or `Main.rand` (the pool): while the
-//!   body stays skipped they are CENSUSED, not drawn; at the integrate
-//!   the gem `Next(10)` / 634 `Next(10)`+`Next(12)` draws join this
-//!   stream ahead of the drop resolver's (the cross-note's order).
-//!   `TileID.Sets.IsShakeable`
-//!   (`TileID.cs:488`) rides the generated
+//!   (`worldgen_dust_tile::kill_tile_make_tile_dust`) and the pass drain
+//!   now CALLS it at `:70218`; the sound plays through the break-cue
+//!   table in the same drain; the `KillTile_DropItems` (`:70228`) rides
+//!   the queued [`Dd2Shake`] request (the pass resolves the per-cell
+//!   rolls WITHOUT killing the tile — `editing::dd2_shake_tile_drops`).
+//!   The walk + ALL its `Main.rand` draws stay (`Next(100)`, the
+//!   conditional `Next(20)`, the conditional `Next(5)`).
+//!   `KillTile_MakeTileDust`'s own rolls for the shakeable kinds ride
+//!   the `frame_rng` mirror (C# aliases `WorldGen.genRand => Main.rand`,
+//!   `WorldGen.cs:4445`) or `Main.rand` (the pool), in the C# order dust
+//!   (`:70218`) -> sounds (`:70219`) -> drops (`:70228`).
+//!   `TileID.Sets.IsShakeable` (`TileID.cs:488`) rides the generated
 //!   `tr_core::tiledata::SET_IS_SHAKEABLE`.
 //! - `AI_148`'s `Star.StarFall` (`Star.cs:63-84`) picks a BACKGROUND star
 //!   and `Star.Fall()` rolls `Next(700,1001)` then `Next(-400,401)`. The
@@ -92,7 +90,7 @@ use crate::bow_launch::rotated_by;
 use crate::projectile::{
     AXE_FAIRY_PET, DD2_APPRENTICE_STORM, DD2_PET_DRAGON, DD2_PET_GATO, DD2_PET_GHOST,
     MONK_STAFF_T2, MONK_STAFF_T2_GHAST, MONK_STAFF_T3_ALT, MONK_STAFF_T3_ALT_SHOT, Projectile,
-    UPBEAT_STAR, proj_frames, safe_normalize_or, solid_collision, solid_tile,
+    UPBEAT_STAR, alpha_of, proj_frames, safe_normalize_or, solid_collision, solid_tile,
 };
 
 /// The owner state the 142/144/148 arms read off `Main.player[owner]`
@@ -124,13 +122,15 @@ pub(crate) struct Dd2Owner {
     /// `:70164`) — the port's `Player.pet_flags[kind]` (the buff rows
     /// `buff_effects_accessory.rs` index by PET PROJECTILE id). The
     /// `:70241` hover-shift term reads `petFlagDD2Ghost` for EVERY 144
-    /// kind (the `suspiciouslookingTentacle` half has no port field and
-    /// folds false, recorded).
+    /// kind; the `suspiciouslookingTentacle` half is buff 190's flag
+    /// (`Player.cs:11257`, `pet_flags[650]`).
     pub pet_flag_dd2_dragon: bool,
     pub pet_flag_dd2_ghost: bool,
     pub pet_flag_dd2_gato: bool,
     pub pet_flag_upbeat_star: bool,
     pub pet_flag_axe_fairy: bool,
+    /// `player.suspiciouslookingTentacle` (`:70241`, `Player.cs:11257`).
+    pub suspicious_looking_tentacle: bool,
     /// `player.position` — the 148 surface gate (`:53105`).
     pub player_pos: Vec2,
 }
@@ -212,8 +212,8 @@ fn direction_to(origin: Vec2, target: Vec2) -> Vec2 {
 /// overwrite (`:69911-69922`) keeps the draws spent; the two dust gates
 /// (`k = 0, 2`, `:69926`) roll `Next(6)` each and the taken branch one
 /// `NextFloat` (`:69948`) + one `Next(3)` (`:69954`). The dust bodies
-/// themselves are the pool skip; `Lighting.AddLight` (`:69885`) is the
-/// light skip.
+/// themselves are the pool skip; `Lighting.AddLight` (`:69885`) queues
+/// through `Projectile::wants_ai_light`.
 pub(crate) fn ai_monk_staff_t2_and_3(
     p: &mut Projectile,
     who_am_i: usize,
@@ -318,7 +318,14 @@ fn swing_t3_alt(
     rng: &mut dyn DropRng,
     tick: &mut Dd2Tick,
 ) {
-    // `:69885` — Lighting.AddLight: the light skip.
+    // `:69885` — `Lighting.AddLight(player.Center, 0.75f, 0.9f, 1.15f)`:
+    // the truncated tile rides the pool's `wants_ai_light` queue (the
+    // pass drains it into `EntityLights` after the step).
+    p.wants_ai_light = Some((
+        (o.center.x / 16.0) as i32,
+        (o.center.y / 16.0) as i32,
+        [0.75, 0.9, 1.15],
+    ));
     // `:69886-69891` — the facing pin and the −127 alpha fade.
     p.sprite_direction = o.direction;
     p.direction = o.direction;
@@ -407,11 +414,12 @@ fn kill(p: &mut Projectile) {
 /// and the tick-1 arm runs both impact helpers. The `scanAreaStart.X / 2`
 /// discards (`:69606-69607`) are C# dead reads — not carried.
 pub(crate) fn ai_monk_staff_t1_explosion(p: &mut Projectile, world: &World, rng: &mut dyn DropRng) {
-    // `:69604-69609` — the tile span (`ToTileCoordinates` = `(int)(X/16)`).
-    let x0 = (p.pos.x / 16.0) as i32;
-    let y0 = (p.pos.y / 16.0) as i32;
-    let x1 = ((p.pos.x + p.w) / 16.0) as i32;
-    let y1 = ((p.pos.y + p.h) / 16.0) as i32 + 1;
+    // `:69604-69609` — the tile span (`ToTileCoordinates` =
+    // `(int)vec.X >> 4`, `Utils.cs:1807-1810`).
+    let x0 = (p.pos.x as i32) >> 4;
+    let y0 = (p.pos.y as i32) >> 4;
+    let x1 = ((p.pos.x + p.w) as i32) >> 4;
+    let y1 = (((p.pos.y + p.h) as i32) >> 4) + 1;
     let explosion_range = p.w;
     // `:69610-69614` — the counter and the 20-tick kill.
     p.ai[0] += 1.0;
@@ -587,13 +595,14 @@ pub(crate) fn ai_monk_staff_t2_ghast(p: &mut Projectile, rng: &mut dyn DropRng) 
 /// `:70085`). The 764's slow arm rolls `Next(30)` only above 0.1 speed
 /// (`:70134`), the fast arm `Next(15)` (`:70145`). The 1050's tree-shake
 /// rolls `Next(100)` + the conditional `Next(20)` + the conditional
-/// `Next(5)` (`:70220-70225`) — the `KillTile_*` effects are the recorded
-/// skip (their own rolls ride `WorldGen.genRand`, not `Main.rand`).
-/// Skips: the 702's `PlotTileLine` light casts (`:70087-70091`), the
-/// 764's `Opacity` write (`:70155`, no port field) and the dead
-/// `Hitbox.Intersects` read (`:70143-70144`); the
-/// `suspiciouslookingTentacle` half of `:70241` folds false (no port
-/// field).
+/// `Next(5)` (`:70220-70225`) — the `KillTile_*` effects resolve in the
+/// pass drain (the dust body on `UpdateProjectiles`, the sound and the
+/// drop cascade; their genRand rolls ride the `frame_rng` mirror).
+/// Skips: the 702's four `PlotTileLine` light casts (`:70087-70091`, the
+/// per-tile `CastLightOpen` walk has no queue) and the dead
+/// `Hitbox.Intersects` read (`:70143-70144`). The 764 `Opacity`
+/// (`:70155`, the alpha view) and the `suspiciouslookingTentacle` half of
+/// `:70241` are ported.
 pub(crate) fn ai_dd2_pet(
     p: &mut Projectile,
     o: &Dd2Owner,
@@ -690,9 +699,15 @@ pub(crate) fn ai_dd2_pet(
                     // `:70147` — the fast sparkle: the dust skip.
                 }
             }
-            // `:70150-70155` — the opacity triangle: the Opacity write
-            // has no port field (the Last Prism fold) — the value feeds
-            // nothing else, skipped whole.
+            // `:70150-70155` — the opacity triangle: `num11 =
+            // localAI[0]/120 * 2`, folded back past 1, then `Opacity =
+            // Lerp(0.4, 0.75, num11)`. Opacity is the alpha view
+            // (`Projectile.cs:540-549`), so the setter writes alpha.
+            let mut num11 = p.local_ai[0] / 120.0 * 2.0;
+            if num11 > 1.0 {
+                num11 = 2.0 - num11;
+            }
+            p.alpha = alpha_of(0.4 + (0.75 - 0.4) * num11);
             vector.y += (p.local_ai[0] / 120.0 * (std::f32::consts::PI * 2.0)).cos() * 2.0;
             if o.pet_flag_upbeat_star {
                 p.time_left = 2;
@@ -721,8 +736,9 @@ pub(crate) fn ai_dd2_pet(
                     // `:70182-70208` — the tree scan: 12 steps along the
                     // facing, stopping on a shakeable or full-solid tile.
                     let num8 = p.direction;
-                    let mut px = (center.x / 16.0) as i32;
-                    let py = (center.y / 16.0) as i32;
+                    // `base.Center.ToTileCoordinates()` = `(int)X >> 4`.
+                    let mut px = (center.x as i32) >> 4;
+                    let py = (center.y as i32) >> 4;
                     let mut num9 = 12i32;
                     let mut flag3 = false;
                     while !flag3
@@ -785,9 +801,9 @@ pub(crate) fn ai_dd2_pet(
         }
         _ => {}
     }
-    // `:70241-70244` — the ghost hover shift (the suspiciousTentacle
-    // half folds false — no port field).
-    if flag2 && o.pet_flag_dd2_ghost {
+    // `:70241-70244` — the hover shift: `flag2 && (suspiciouslookingTentacle
+    // || petFlagDD2Ghost)`.
+    if flag2 && (o.suspicious_looking_tentacle || o.pet_flag_dd2_ghost) {
         vector.x += -o.direction as f32 * 64.0;
     }
     // `:70245-70251` — the facing pin, the hover point and the 1000-px
@@ -1244,6 +1260,7 @@ mod tests {
             pet_flag_dd2_gato: false,
             pet_flag_upbeat_star: false,
             pet_flag_axe_fairy: false,
+            suspicious_looking_tentacle: false,
             player_pos: Vec2::new(1600.0, 800.0),
         }
     }

@@ -2191,10 +2191,15 @@ fn step_seed_finish(
     }
     // M5-SEED-2: the `SecretSeed.FinalizeSecretSeeds` arms
     // (`WorldGen.cs:589-693`) — the C# calls them from `Finish()` after the
-    // classic tails (`:22467`), the same order here. The paint/coat/trap
-    // sweeps run before the surface conversions (the C#'s dispatch order).
-    micro_finish::run(world, &mut fc_rng, opts);
+    // classic tails (`:22467`). Dispatch order follows the C#: the surface
+    // head (`:591-602`), `DoActuallyNoTraps` (`:603-606`), the rest of the
+    // surface conversions (`:607-637`), the coat/paint/rainbow block
+    // (`:639-662`), then `DoWorldIsFrozenFinish` (`:667-670`).
+    micro_surface::run_head(world, &mut fc_rng, opts);
+    micro_finish::run_no_traps(world, &mut fc_rng, opts);
     micro_surface::run(world, &mut fc_rng, opts);
+    micro_finish::run(world, &mut fc_rng, opts);
+    micro_surface::frozen_finish(world, &mut fc_rng, opts);
     // WorldGen.cs:22472 — ShimmerCleanUp (g36's gap-fill arm, composed here
     // per matrix-88 §6.4), continuing the same FinalCleanup stream.
     shimmer::shimmer_clean_up(

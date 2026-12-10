@@ -68,9 +68,9 @@ pub struct BuffFrameInputs<'a> {
 /// effect is applied twice). Verbatim from the `player.rs` effect match.
 const INLINE_OWNED: &[i32] = &[
     1, 3, 4, 5, 6, 7, 8, 9, 10, 12, 13, 14, 15, 17, 18, 21, 22, 23, 25, 26, 29,
-    30, 31, 32, 33, 35, 46, 47, 59, 69, 94, 104, 105, 107, 114, 120, 121, 122,
-    123, 131, 146, 149, 158, 159, 160, 165, 168, 205, 206, 207, 215, 257, 265,
-    279, 305, 308, 311, 312, 314, 343, 365, 383,
+    30, 31, 32, 33, 35, 43, 46, 47, 59, 69, 94, 104, 105, 107, 114, 120, 121,
+    122, 123, 131, 146, 149, 158, 159, 160, 165, 168, 194, 198, 205, 206, 207,
+    215, 257, 265, 279, 305, 308, 311, 312, 314, 343, 365, 383,
 ];
 
 /// The ids the live accessory pass owns (`buff_effects_accessory.rs`).
@@ -161,7 +161,7 @@ pub fn update_buff_frame(
     };
     let mut orb_e = OrbEffects::default();
 
-    let booster_ctx = BoosterEffectContext {
+    let mut booster_ctx = BoosterEffectContext {
         stat_life: p.hp,
         stat_life_max2: p.stat_life_max2,
         latest_mana_potion_damage_bonus: p.latest_mana_potion_damage_bonus,
@@ -169,6 +169,10 @@ pub fn update_buff_frame(
         ..Default::default()
     };
     let mut booster_e = BoosterEffects::default();
+    // `:10200` writes `statLifeMax2` inside the same slot pass; the Ice
+    // Barrier gate (`:10464`) reads the live value, so track the running cap
+    // instead of the pre-loop snapshot.
+    let mut live_stat_life_max2 = booster_ctx.stat_life_max2;
     // The ice frame pair persists across ticks -- seed it from the live fields.
     let mut booster_s = BoosterState {
         ice_barrier_frame_counter: p.ice_barrier_frame_counter,
@@ -266,6 +270,10 @@ pub fn update_buff_frame(
                 next = n;
             }
         } else if matches!(buff, 192 | 321 | 396 | 62) {
+            // `:10464` reads the LIVE `statLifeMax2`: the Lifeforce arm
+            // (`:10199-10200`) may have raised it earlier in this same slot
+            // pass, so refresh the snapshot before the booster arm.
+            booster_ctx.stat_life_max2 = live_stat_life_max2;
             // `:9935-9946` / `:10328-10341` / `:10462-10485` -- d73 non-orb ids.
             if let BoosterArmResult::NextSlot(n) = apply_booster_effect_arm(
                 &mut booster_e,
@@ -276,13 +284,18 @@ pub fn update_buff_frame(
             ) {
                 next = n;
             }
-        } else if DEBUFF_DISPATCH.contains(&buff)
-            && apply_debuff_effect_arm(&mut debuff_e, buff, time, &debuff_ctx)
-        {
+        } else if DEBUFF_DISPATCH.contains(&buff) {
             // `:10049-10317` -- the wave-B debuff ids the inline match lacks.
             // 110/150/348 are NOT here: the live summon pass owns the cap rows
             // (`update_summon_buff_arms`), so the debuff module's copy is not
             // dispatched (no double grant).
+            let before = debuff_e.stat_life_max2;
+            if apply_debuff_effect_arm(&mut debuff_e, buff, time, &debuff_ctx) {
+                // `:10199-10200` writes the cap immediately (the debuff fold
+                // runs after the loop); carry the delta so a later Ice Barrier
+                // slot sees it, like the C# chain.
+                live_stat_life_max2 += debuff_e.stat_life_max2 - before;
+            }
         } else {
             // The status/misc blocks: per-slot accumulators (the arms delete /
             // pin the CURRENT slot, so the fold runs immediately).
@@ -355,17 +368,22 @@ fn apply_status_slot(p: &mut Player, pool: &mut ProjectilePool, e: &StatusEffect
         }
     }
     // The pet spawn requests (`:11417` etc.) -- only when the owned count is 0
-    // (the arm already gated). Spawn at the entity centre, damage 0, kb 0.
+    // (the arm already gated). C# `NewProjectile` sets the projectile's
+    // top-left from the passed position, so the position is the player's
+    // CENTRE (`base.position + width/2, height/2`) -- not a centred sprite.
     for &proj in &e.pet_spawns {
         let cx = p.x + p.width * 0.5;
         let cy = p.y + p.height * 0.5;
         // H2-7 — use the `SetDefaults` row when one exists (the 226 CrystalLeaf
         // needs its 22×42 box + aiStyle 42); the raw `spawn` left it 0×0.
-        if let Some(row) = crate::projectile::proj_data(proj) {
+        // `Projectile.NewProjectile` treats `X`/`Y` as the CENTRE and stores
+        // `position = (X - width/2, Y - height/2)` (`Projectile.cs:10876-10877`),
+        // so the half is subtracted here; `spawn*` take the top-left.
+        if let Some(data) = crate::projectile::proj_data(proj) {
             pool.spawn_with_data(
                 proj,
-                cx - row.w * 0.5,
-                cy - row.h * 0.5,
+                cx - data.w as f32 * 0.5,
+                cy - data.h as f32 * 0.5,
                 0.0,
                 0.0,
                 0,
@@ -406,11 +424,10 @@ fn apply_status_slot(p: &mut Player, pool: &mut ProjectilePool, e: &StatusEffect
     p.frozen |= e.frozen;
     p.headcovered |= e.headcovered;
     p.bleed |= e.bleed;
-    // `:11831-11834` — buff 164 (`vortexDebuff`) has no `Player` field in the
-    // port; the `WetStaticsFlags.vortex_debuff` gravity pin is only fed by
-    // the debuff probe, so the flag is recorded nowhere live yet (the
-    // status module still computes it). Kept out of the fold instead of
-    // inventing a field here.
+    // `:11831-11834` — buff 164 (`vortexDebuff`) sets the `Player.vortexDebuff`
+    // field, cleared by `ResetEffects` (`:18738`) and read by the wet statics
+    // rebase's gravity pin (`:24433`).
+    p.vortex_debuff |= e.vortex_debuff;
     p.wind_pushed |= e.wind_pushed;
     p.withered_armor |= e.withered_armor;
     p.withered_weapon |= e.withered_weapon;

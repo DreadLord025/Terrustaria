@@ -481,6 +481,10 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             pet_flag_dd2_gato: p.pet_flags[usize::from(crate::projectile::DD2_PET_GATO)],
             pet_flag_upbeat_star: p.pet_flags[usize::from(crate::projectile::UPBEAT_STAR)],
             pet_flag_axe_fairy: p.pet_flags[usize::from(crate::projectile::AXE_FAIRY_PET)],
+            // `player.suspiciouslookingTentacle` (`:70241`) — buff 190's
+            // flag, indexed by its pet projectile 650 (`Player.cs:11257`).
+            suspicious_looking_tentacle: p
+                .pet_flags[usize::from(crate::projectile::SUSPICIOUS_TENTACLE)],
             player_pos: Vec2::new(p.x, p.y),
         }
     });
@@ -930,21 +934,18 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // (`Projectile.cs:70217-70229`): the arm's three `Main.rand` draws
     // ran inline on the `UpdateProjectiles` stream; the effects resolve
     // here on the SAME stream (the `drain_catches` precedent). The dust
-    // body (`KillTile_MakeTileDust`, `:70218`) is the recorded layer
-    // skip — CROSS-NOTE (final phase): the BODY is the d54/g14 lane's
+    // body (`KillTile_MakeTileDust`, `:70218`) is the d54/g14 lane's
     // (`tr_core::worldgen_dust_tile::kill_tile_make_tile_dust`, d54 tip
     // `ac132be1` — the full `:66687-69169` ladder incl. every shakeable
     // kind's arm: the 5 trunk ground-walk `:68160`, the 323 palm
     // `:68235` + frameY-offset tail `:69118`, the 72 mushroom `:68778`,
     // the 583-589 gem `Next(10)` rolls `:67031-67049`, 596/616 → 78,
-    // the 634 `Next(10)`+`Next(12)` pair `:67071`). Neither dust lane
-    // claims the `:70218` CALL SITE (d54's census is WorldGen/Main
-    // sites; g17 is gore) — at the integrate this drain calls their
-    // body with (rng = UpdateProjectiles, gen = the SAME stream — the
-    // `genRand == Main.rand` swap, `WorldGen.cs:4445`), app.dust +
-    // spawn_ctx + app.disco; the gem/634 genRand draws then join this
-    // stream AHEAD of the drop resolver's rolls (the C# order: dust
-    // `:70218` → sounds `:70219` → drops `:70228`). The sound plays
+    // the 634 `Next(10)`+`Next(12)` pair `:67071`) and this drain now
+    // CALLS it with app.dust + spawn_ctx + app.disco; the explicit
+    // `rng` draws ride `UpdateProjectiles`, the ladder's `genRand` arms
+    // ride the `frame_rng` mirror (the `editing::break_tile`
+    // convention). The C# order stays dust `:70218` → sounds `:70219` →
+    // drops `:70228`. The sound plays
     // through the break-cue table (`fail: true`, `:70219`); the drop
     // gate runs the `KillTile_DropItems` per-cell rolls WITHOUT killing
     // the tile.
@@ -953,6 +954,28 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             continue;
         };
         let (px, py) = (shake.x as f32 * 16.0, shake.y as f32 * 16.0);
+        // `KillTile_MakeTileDust(x, y, tileCache)` (`:70218`): the full
+        // d54/g14 body NOW SPAWNS (the tree-shake dust was previously
+        // censused but never emitted). The explicit draws ride
+        // `UpdateProjectiles`; the ladder's `genRand` arms ride the
+        // `frame_rng` mirror (`WorldGen.genRand == Main.rand` at runtime,
+        // but the port keeps the worldgen draws on their own mirror — the
+        // `editing::break_tile` convention).
+        let ctx = app.spawn_ctx();
+        let mut gen_rng = app.world.frame_rng.clone();
+        let rng = app.rngs.stream(crate::app::RngKey::UpdateProjectiles);
+        let _ = tr_core::worldgen_dust_tile::kill_tile_make_tile_dust(
+            shake.x,
+            shake.y,
+            &tile,
+            (app.disco[0], app.disco[1], app.disco[2]),
+            rng,
+            &mut gen_rng,
+            &mut app.dust,
+            &ctx,
+            &app.world,
+        );
+        app.world.frame_rng = gen_rng;
         // `KillTile_PlaySounds(x, y, fail: true, tileCache)` (`:70219`).
         let sounds = tr_core::edit::kill_tile_sound(tile.kind, tile.frame_x, true);
         for cue in [sounds.primary, sounds.extra, sounds.shatter].into_iter().flatten() {

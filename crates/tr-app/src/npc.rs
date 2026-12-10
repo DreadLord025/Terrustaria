@@ -24692,6 +24692,11 @@ impl Npc {
         } else {
             1.0
         };
+        // `GetTileCollisionParameters`'s type-594 arm (`NPC.cs:92812-92820`):
+        // the balloon's tile probe is the string-extended box (down over
+        // the string, narrowed), not the plain body, so `collideX`/
+        // `collideY` match the C# `ApplyTileCollision` probe.
+        let balloon = ext.is_some();
         let nx = self.x + self.vx * slow;
         let bx_n = bx + (nx - self.old_x);
         self.collide_x = collides_rect(world, bx_n, by, bw, bh);
@@ -24704,14 +24709,20 @@ impl Npc {
         let by_n = by + (ny - self.old_y);
         self.collide_y = collides_rect(world, bx + (self.x - self.old_x), by_n, bw, bh);
         if self.collide_y {
-            if self.vy > 0.0 {
-                let ty = ((by_n + bh) / TILE_PX).floor() as i32;
-                self.y += (ty as f32 * TILE_PX - bh) - by;
-                self.on_ground = true;
-            } else if self.vy < 0.0 {
-                let ty = (by_n / TILE_PX).floor() as i32;
-                self.y += (ty + 1) as f32 * TILE_PX - by;
+            if !balloon {
+                // The body snap is the port's `Collision.TileCollision` stand-in
+                // and only valid when the probe IS the body (not the 594 string box).
+                if self.vy > 0.0 {
+                    let ty = ((by_n + bh) / TILE_PX).floor() as i32;
+                    self.y += (ty as f32 * TILE_PX - bh) - by;
+                    self.on_ground = true;
+                } else if self.vy < 0.0 {
+                    let ty = (by_n / TILE_PX).floor() as i32;
+                    self.y += (ty + 1) as f32 * TILE_PX - by;
+                }
             }
+            // The C# only zeroes the blocked velocity component; the
+            // virtual string probe must not drag the body to its edge.
             self.vy = 0.0;
         } else {
             self.y = ny;
