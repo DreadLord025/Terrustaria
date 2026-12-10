@@ -52345,8 +52345,13 @@ new witnesses are written, not run.
   Bottom-placed, `NPC.cs:80770`, `timeLeft = 750`); `transform` →
   `wants_transform` (a resolve pass runs `Npc::transform_to_kind`, the
   `NPC.Transform` maths `:81084-81114`); `sounds` → `Audio::play_use_sound`
-  drained at the C# call position on the `UpdateNPCs` stream (the case-2
-  `Next(-6,7)` pitch draw, `LegacySoundPlayer.cs:632`); `died` → hp already
+  on the `UpdateNPCs` stream (the case-2 `Next(-6,7)` pitch draw,
+  `LegacySoundPlayer.cs:632`) — the pooled arm drains the cues as soon as
+  `style75_step` returns, so the pitch draw lands AFTER that arm's dust
+  draws, not at the C# call position (a recorded deviation: the 392
+  `Item39` plays sit between the emitter and dust blocks,
+  `NPC.cs:35987-36024` vs `:36027-36054`; the solo `update_rng` path
+  defers them further, to the post-tick `wants_item_sounds` drain); `died` → hp already
   0, the death pass owns HitEffect + deactivation. Dust spawns through the
   REAL `DustPool::new_dust` on `app.dust` with `app.spawn_ctx()`.
 
@@ -52383,7 +52388,9 @@ witnesses pin (per-slot battery gates + hit chains + dust gates, the real
 `DustPool::new_dust` internals, the sentinel velocity writes). The only
 new stream consumers are the Item12/Item39 sound drains, which the module
 already accounts for via `Style75Out::sounds` (the audio seam owns the one
-`Next(-6,7)` pitch draw per audible play, at the C# call position). The
+`Next(-6,7)` pitch draw per audible play; the pooled arm drains them right
+after `style75_step`, so the pitch lands after that arm's dust — the
+recorded order deviation). The
 carrier-spawn/Transform resolves draw nothing (`NewNPC`/`Transform`/
 `TargetClosest` are RNG-free). The `the_wired_style75_path_is_rng_parity_deterministic`
 witness pins two identical apps to byte-identical NPC state + the
@@ -82144,9 +82151,9 @@ POST-write snapshots ride the state structs.
    mote, every animation tick. The melee rect resolves through the
    shared `melee_swing`/`thrust` ports (useStyle 1/3).
 **Documented remainders (the wiring's scope):**
-* The sandstorm hold (`sandstorm_jump_gore`) and the hair-dye arms
-  stay unwired: the port has no `DoubleJumpVisuals` dispatch and no
-  team-dye state (`Player.hairDye` unported — the dye cache's recorded
+* The sandstorm hold (`sandstorm_jump_gore`) stays unwired (the port has no
+  `DoubleJumpVisuals` dispatch); the hair-dye arms are WIRED in the tick-tail
+  drain (item 3 below).
 * The `MessageBuffer.cs:3828` net arm drops (single-player port).
 * The `ShakeTree` loot ladder (`WorldGen.cs:63163-63403`) is WIRED (wiring
   wave 2, `world_sim/editing/shake_loot.rs`): the axe fail tick resolves the
@@ -82231,8 +82238,10 @@ per-tick `UpdateHairDyeDust` drain (`Player.cs:24268-24294`, called from
 `Player.Update` `:24593`) in `world_sim/player.rs`'s tick-tail: the
 `!gamePaused && !dead && !ghost && !stoned && !frozen && hairDye ==
 TeamDyeShaderIndex` gate (stoned = buff 156, frozen = `p.frozen`, ghost
-false), then `player_gore_b::hair_dye_dust_arm` + `hair_dye_gore_arm` on
-`UpdatePlayers` (both gates ALWAYS draw, the dust arm first). The team-dye
+false), then `player_dust2::hair_dye_puff` (the `:24272-24282` dust half) +
+`player_gore_b::hair_dye_gore_arm` (the `:24283-24293` gore half — the gate,
+the argument draws, the `NewGore` kicks and the gore spawn) on
+`UpdatePlayers` (both gates ALWAYS draw, the dust half first). The team-dye
 shader id resolves from item 1984's `ItemDef.hair_dye` (8,
 `ID/ContentSamples.cs:19`). The `NetMessage.SendData(4)` sync is MP-only.
 The hair-dye DRAW tint (the legacy CPU `GameShaders.Hair.GetColor` →
