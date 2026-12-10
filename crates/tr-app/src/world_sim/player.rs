@@ -2643,24 +2643,11 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                     &b,
                 );
             }
-            // W4-e4 — the mount dust drain (`Mount.UpdateFrame`'s per-type
-            // extras + `UpdateEffects`' cases): the unicorn/wolf/witch/
-            // basilisk dash dust, the WoF goat's tile-gated flames and the
-            // minecart/trinket/drill effects. The state machines ran inline
-            // in the player tick; the emitter bodies roll here on the SAME
-            // `UpdatePlayers` stream (the `pending_sticky_dust` convention).
-            // The `&Player` snapshot is the tick-moment one the minecart
-            // anchors read; the requests keep the C# queue order.
-            for req in p.mount.take_mount_dust() {
-                crate::mount_dust::drain_mount_request(
-                    req,
-                    p,
-                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                    &mut app.dust,
-                    &spawn_ctx,
-                    &app.world,
-                );
-            }
+            // W4-e4's duplicate mount-dust channel (the first-generation
+            // `MountState::MountDustRequest` set) was removed in wave 7
+            // (c0648 B6): its producer `queue_mount_effect_dust_w4_e4` was
+            // dead, so the live path is the W4-f6 `take_mount_dust` drain
+            // below. Nothing queues `MountState::take_mount_dust` any more.
             // `Player.DoEyebrellaRainEffect` (`Player.cs:14308-14331`): the
             // queued drip spawns through `Rain.NewRainForced` (`Rain.cs:135-164`)
             // with the live `windSpeedCurrent * 3, 9` velocity — the scale +
@@ -3302,8 +3289,46 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             // splash block, before `PlayerFrame`'s draws (`:28286`). The
             // landing Item177 cue drains separately above; F8-2 keeps f3's
             // drain (integer half) as the single floor consumer.
+            //
+            // Wave 7, c0648 B4 — the basilisk `FloorVisuals` sandwich
+            // (`Mount.cs:4110-4115`): the request carries both dust batches,
+            // so take it here and split it around the floor burst. C# order:
+            // run (`:4103-4109`) -> FloorVisuals (`:4113`) -> trail
+            // (`:4117-4139`).
+            let mut mount_dust = p.take_mount_dust();
+            let split_basilisk = p.take_basilisk_floor_split();
+            let mut basilisk_dust: Vec<crate::mount_dust::MountDustRequest> = Vec::new();
+            if split_basilisk {
+                basilisk_dust = mount_dust
+                    .iter()
+                    .copied()
+                    .filter(|r| matches!(r, crate::mount_dust::MountDustRequest::Basilisk { .. }))
+                    .collect();
+                mount_dust
+                    .retain(|r| !matches!(r, crate::mount_dust::MountDustRequest::Basilisk { .. }));
+                for req in &basilisk_dust {
+                    crate::mount_dust::drain_basilisk_run(
+                        req,
+                        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                        &mut app.dust,
+                        &spawn_ctx,
+                        &app.world,
+                    );
+                }
+            }
             if let Some(burst) = p.take_floor_dust() {
                 crate::player_dust::drain_floor_dust(app, burst);
+            }
+            if split_basilisk {
+                for req in &basilisk_dust {
+                    crate::mount_dust::drain_basilisk_trail(
+                        req,
+                        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                        &mut app.dust,
+                        &spawn_ctx,
+                        &app.world,
+                    );
+                }
             }
             // W4-e10 — the hive/honey landing cue (`Player.cs:23830`,
             // `MakeFloorDust` via `FloorVisuals` `:28271`): the
@@ -3373,13 +3398,16 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             // `Player.cs:6058`): the tick queued snapshots in C# call order
             // (the `pending_sticky_dust` convention); the emitters draw on
             // the same `UpdatePlayers` stream AFTER the tink's case-0 draws
-            // above (`:6057` precedes `:6058`).
-            let mount_dust = p.take_mount_dust();
+            // above (`:6057` precedes `:6058`). `mount_dust` was taken at the
+            // FloorVisuals slot above (wave 7, c0648 B4) so the basilisk run
+            // half could precede the sandwich's floor burst; the remainder
+            // (Spawn/FailedDismount and the non-basilisk effects) drains here.
             if !mount_dust.is_empty() {
                 crate::mount_dust::drain_mount_dust(
                     mount_dust,
                     &app.player_name,
                     p,
+                    &mut app.gore,
                     app.rngs.stream(crate::app::RngKey::UpdatePlayers),
                     &mut app.dust,
                     &spawn_ctx,

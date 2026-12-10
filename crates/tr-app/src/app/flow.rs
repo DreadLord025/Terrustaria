@@ -762,6 +762,9 @@ pub(crate) struct FrontDraw<'a> {
     /// the draw lifts the rows by it (`UIList.cs:181`) and paints the handle at
     /// it (`UIScrollbar.cs:93`), so the painted list is the clickable list.
     pub(crate) scroll: f32,
+    /// `App.front_scroll_drag.is_some()` — `UIScrollbar._isDragging`, which
+    /// paints the handle full white (`UIScrollbar.cs:122`).
+    pub(crate) scroll_drag: bool,
     /// `TR_VK_GRID=1` — the keyboard's 50-key grid layer (Review Focus 6).
     pub(crate) vk_grid: bool,
     /// The caret's `UITextBox._frameCount`.
@@ -969,6 +972,7 @@ impl FrontScreenBehaviours for FrontScreen {
                     d.scroll,
                     d.mouse,
                     d.anim_time,
+                    d.scroll_drag,
                 );
             }
             FrontScreen::WorldSelect => {
@@ -3707,12 +3711,39 @@ impl App {
     /// other id the hit-test answers is a sounding element.
     pub(crate) fn front_hit_sounds(&self, hit: u32) -> bool {
         match self.front.as_ref() {
-            Some(FrontScreen::CharSelect | FrontScreen::WorldSelect) => {
+            Some(FrontScreen::CharSelect) => {
                 if hit == ui::select_hit::BACK
                     || hit == ui::select_hit::NEW
                     || hit == ui::select_hit::SCROLLBAR
                 {
                     return true; // `FadedMouseOver` (`:124`/`:126`) / `UIScrollbar.cs:117-119`
+                }
+                // The header and the card's extra preview/label children have
+                // no `OnMouseOver` subscription (`UICharacterSelect.cs:59-64`,
+                // `UICharacterListItem.cs:66-133`).
+                if hit == ui::select_hit::HEADER {
+                    return false;
+                }
+                if hit >= ui::select_hit::CARD_BASE {
+                    let extra_base = ui::select_hit::CARD_BASE
+                        + self.players.len() as u32 * ui::select_hit::PARTS;
+                    if hit >= extra_base {
+                        return false;
+                    }
+                    let part = (hit - ui::select_hit::CARD_BASE) % ui::select_hit::PARTS;
+                    return part != ui::select_hit::PART_BODY;
+                }
+                false
+            }
+            Some(FrontScreen::WorldSelect) => {
+                if hit == ui::select_hit::BACK
+                    || hit == ui::select_hit::NEW
+                    || hit == ui::select_hit::SCROLLBAR
+                {
+                    return true;
+                }
+                if hit == ui::select_hit::HEADER {
+                    return false;
                 }
                 if hit >= ui::select_hit::CARD_BASE {
                     let part = (hit - ui::select_hit::CARD_BASE) % ui::select_hit::PARTS;

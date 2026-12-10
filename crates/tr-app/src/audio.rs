@@ -1995,6 +1995,12 @@ impl Audio {
         }
         let (lo, hi) = cue.pitch_roll.unwrap_or((-20, 1));
         let pitch = self.style_random.next_range(lo, hi) as f32 * 0.01;
+        // `:896-909` — the 4↔5 cross-guard: the variant-4 instance is only
+        // returned while its variant-5 sibling is null/stopped. The pitch
+        // draw above already ran, matching the C#'s draw-before-guard order.
+        if self.splash_slots[5].as_ref().is_some_and(|s| !s.empty()) {
+            return;
+        }
         self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let Some(prepared) = self.prepare(cue.cue, x, y, cue.volume_scale, pitch) else {
             return;

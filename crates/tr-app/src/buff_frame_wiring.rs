@@ -40,8 +40,8 @@ use crate::buff_effects_boosters::{
     apply_booster_effect_arm, BoosterArmResult, BoosterEffectContext, BoosterEffects, BoosterState,
 };
 use crate::buff_effects_frame::{
-    lava_opacity_ladder, luck_potion_diff_tail, update_hunger_buffs_frame, update_starving_state,
-    FrameContext, FrameEffects,
+    lava_opacity_ladder, luck_potion_diff_tail, tick_new_head_grants,
+    update_hunger_buffs_frame, update_starving_state, FrameContext, FrameEffects,
 };
 use crate::buff_effects_misc::{apply_misc_effect_arm, MiscEffectContext, MiscEffects};
 use crate::buff_effects_orbs::{apply_orb_arm, OrbArmResult, OrbContext, OrbEffects};
@@ -137,18 +137,26 @@ pub fn update_buff_frame(
     // The frame HEAD (`Player.cs:9857-9864`), BEFORE the arm chain: the
     // soulDrain 151 grant + the DontStarve 332 re-grant.
     let mut frame_e = FrameEffects::default();
-    if frame_ctx.soul_drain > 0 {
+    let soul_drain_granted = frame_ctx.soul_drain > 0;
+    if soul_drain_granted {
         p.buffs.add_buff(151, 2); // `:9859`
     }
-    if frame_ctx.dont_starve {
+    let starving_granted = if frame_ctx.dont_starve {
         update_starving_state(
             &mut p.buffs,
             &mut frame_e,
             frame_ctx.dont_starve,
             frame_ctx.remix,
             true,
-        ); // `:9863`
-    }
+        ) // `:9863`
+    } else {
+        false
+    };
+    // C# `:9865-9874`: the SAME `UpdateBuffs` runs the timer loop right after
+    // this head, so the slots it just granted are decremented once on their
+    // grant tick. The live timer head (`buffs.rs::update_buffs_tick`) already
+    // ran earlier in the tick, so apply that owed tick to the head grants now.
+    tick_new_head_grants(&mut p.buffs, soul_drain_granted, starving_granted);
 
     // The live set flags (`beetleDefense`/`beetleOffense`/`setSolar`, armed
     // by `UpdateArmorSets` before this scan, `Player.cs:16499-16532`,

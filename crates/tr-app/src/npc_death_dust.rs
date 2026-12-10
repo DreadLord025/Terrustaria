@@ -53,13 +53,17 @@
 //! nothing outside the pool. The `SoundEngine...Stop()` calls
 //! (572-575, `:82230-82231`/`:82255`) draw nothing.
 //!
-//! # Keep-one census vs the d55/e5/f10 gore dispatchers (wiring wave)
+//! # Keep-one census vs the d55/e5/f10/f5 gore dispatchers (wiring EXECUTED)
 //!
-//! The gore lanes' `hit_effect`/`hit_effect_b`/`hit_effect_c` re-run
-//! death DUST loops for kinds this lane already covers. When their
-//! dispatch claims the strike/death slot, the wiring MUST strip those
-//! loops for exactly the overlap kinds (keep this feed, keep the gore
-//! BODIES — one draw per C# statement):
+//! The gore lanes' `hit_effect`/`hit_effect_b`/`hit_effect_c`/`hit_effect_d`
+//! re-run death DUST loops for kinds this lane already covers. When their
+//! dispatch claims the strike/death slot, those loops are now gated off for
+//! exactly the overlap kinds via [`dust_lane_owns`] (keep this feed, keep the
+//! gore BODIES — one draw per C# statement). The f5 wave-D dispatcher
+//! (`hit_effect_d`) IS WIRED (called by
+//! `world_sim/npcs.rs::death_hit_effect_dispatch`); its dust loops for the
+//! overlap kinds are gated there (c0842 B1 — the re-drawn dust is the only
+//! thing stripped; the bodies + kicks stay f5's):
 //! * d55 wave A: 668 (`deerclops_death`'s 120-burst — g60 owns it; the
 //!   7 gores stay d55's, constant-argument). 636 is NOT in this lane
 //!   (census-ineligible, hit half + gore mix): d55/e5 own it whole —
@@ -87,7 +91,8 @@
 //! claim (`97c70c97`, tip `b33ba0a9`) owns the WHOLE
 //! `NPC.cs:85560-89835` classic-mob chain — gore bodies AND the dust
 //! census ("this module ports the death-half dust loops ONLY as the
-//! gore bodies' draw census … keep-one at merge"). Of the 66: **24
+//! gore bodies' draw census … keep-one at merge"); the keep-one is now
+//! enforced by [`dust_lane_owns`]. Of the 66: **24
 //! kinds are f10-owned (gore pushed), 32 f5-owned (11 pushed + 21
 //! claimed), 10 have NO gore sites at all** (261/265/288/326/330/352/
 //! 384/402/410/533 — dust-only arms no gore lane carries because there
@@ -407,16 +412,16 @@
 //! ungated gore-156 + the Next(2) gate wrap the 10×31 + 5×(6+6)
 //! burst) and stays UNWIRED in this lane**: f5 wave D `1b6a1979`
 //! ports `destroyer_death`/`probe_death` (`npc_hit_effect_d.rs`,
-//! sites 776-786) INCLUDING the dust census — the keep-one at merge
-//! (f5's dispatcher is unwired, `#![allow(dead_code)]`, the strike-
-//! path claim is their wiring wave). The 139 Probe arm (`:89210-
-//! 89244`) is the same shape (10×31 + 5 pairs + 4×Next(61,64) ARG
-//! draws). Both stay row-gated here; no double-consume.
+//! sites 776-786) INCLUDING the dust census. f5's dispatcher
+//! `hit_effect_d` IS wired now (`death_hit_effect_dispatch`); 134/139 are
+//! NOT in this lane's match, so their dust is f5's own (no gating, no
+//! double-consume). The 139 Probe arm (`:89210-89244`) is the same shape
+//! (10×31 + 5 pairs + 4×Next(61,64) ARG draws). Both stay row-gated here.
 //!
 //! **40 census kinds stay row-gated UNWIRED** (the S1-F-9b convention):
 //! 13 base-present folds riding wired heads (8/9/11/12/14/15/88-92/
 //! 118/119 — no new activation needed; 105 activated batch 16) + 139
-//! Probe (the unwired Destroyer head, f5's keep-one) + 112 (g62's
+//! Probe (the Destroyer head's own f5 death arm) + 112 (g62's
 //! every-hit re-own) + 25 no-row kinds (68 DungeonGuardian + the d36
 //! band 141/148/149/153/154/155/159/163/167/168/170/171/176/
 //! 180/185/197/198/199/201-206 — d36's census `0eb4fee9` pushes
@@ -707,6 +712,24 @@ pub(crate) fn lane_covers(ty: u16) -> bool {
             | 518 | 416 | 419 | 412..=414 | 415 | 417 | 427 | 425
             | 428 | 424 | 423 | 421 | 420 | 409 | 410 | 407 | 411 | 402
     )
+}
+
+/// Whether one of the two death-dust lanes owns `ty`'s C# death-half dust
+/// burst (g59's match below, or g60's [`lane_covers`]). The gore lanes run
+/// the same C# arms for the overlap kinds and re-draw those dust loops; the
+/// wired dispatcher uses this predicate to gate their dust off so each C#
+/// statement draws exactly once (the keep-one contract, research/110 §3/§12.4).
+pub(crate) fn dust_lane_owns(ty: i32) -> bool {
+    ty >= 0 && ty <= u16::MAX as i32 && lane_covers(ty as u16)
+        || matches!(
+            ty,
+            2 | 5..=7 | 10 | 13 | 17..=24 | 26..=29 | 31 | 32 | 34..=39 | 42..=45
+                | 47..=49 | 51 | 54 | 56..=58 | 61..=66 | 69 | 73 | 75 | 77..=80
+                | 82..=87 | 93..=101 | 103 | 105..=108 | 110 | 111 | 117 | 120
+                | 122..=124 | 137 | 138 | 140 | 142..=145 | 147 | 150 | 152 | 157
+                | 158 | 160 | 164..=166 | 169 | 173..=175 | 177..=179 | 181..=184
+                | 190..=196 | 207..=222 | 225..=229 | 629
+        )
 }
 
 /// The per-kind death halves, in C# source order. Every arm cites its

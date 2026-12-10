@@ -6502,12 +6502,11 @@ fn check_on_table_1x1(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
         return None;
     }
     Some(CheckPlan {
-        drop: Some(ObjectDrop {
-            style: 0, tile_kind: kind,
-            x,
-            y,
-            item: None,
-        }),
+        // `CheckOnTable1x1` never calls `Item.NewItem` (`WorldGen.cs:43503-
+        // 43546`); its `KillTile` drops the 1x1 object through the per-cell
+        // `KillTile_DropItems` arm, which the app resolves from the
+        // `CellKillEvent`. An object drop here would double the 222 clay pot.
+        drop: None,
         cells: killable_cells(world, &[(x, y)], kind),
         pot_event: None,
         herb_event: None,
@@ -6584,15 +6583,11 @@ fn check_alch_plan(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
         drop: None,
         cells: killable_cells(world, &[(x, y)], herb.kind),
         pot_event: None,
-        // The killed cell's per-cell drop rolls (`KillTile_GetItemDrops`,
-        // `WorldGen.cs:65674-65698`) ride the herb event; the app resolves
-        // them with the RNG streams and the harvest predicates.
-        herb_event: Some(HerbEvent {
-            kind: herb.kind,
-            style: i32::from(herb.frame_x) / 18,
-            x,
-            y,
-        }),
+        // `CheckAlch`'s `KillTile` drops the herb once through the killed
+        // cell's `KillTile_DropItems` arm (`WorldGen.cs:65674-65698`). The
+        // app resolves that from the `CellKillEvent`; a `HerbEvent` as well
+        // would roll the herb+seed pair twice.
+        herb_event: None,
         pile_event: None,
         pigronata_event: None,
         ring: None,

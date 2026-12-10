@@ -265,10 +265,12 @@ pub fn anyone_near_cultists(app: &App) -> bool {
     let Some((px, py)) = app.player.as_ref().map(|p| p.center()) else {
         return false;
     };
+    // `NPC.FindFirstNPC(437)` (`NPC.cs:80292`) — the **Cultist Tablet**, not
+    // the Lunatic Cultist boss (439).
     let Some(c) = app
         .npcs
         .iter()
-        .find(|n| n.kind == NpcKind::AncientCultist && n.hp > 0)
+        .find(|n| n.kind == NpcKind::CultistTablet && n.hp > 0)
     else {
         return false;
     };

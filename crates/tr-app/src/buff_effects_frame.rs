@@ -127,13 +127,18 @@ fn is_fed_state(buff_type: i32) -> bool {
 /// remix+dontStarve `:12169-12171`, else 18000 `:12175`) and — with
 /// `withEmote` — request emote 146 (`:12177-12180`). The myPlayer gate
 /// (`:12154`) always holds in the single-player port.
+///
+/// Returns true when the grant was made. The grant carries the FULL
+/// `:12171`/`:12175` time, exactly like the C# before its `:9865-9874` loop
+/// tick: a caller whose timer head already ran (the live wiring) must call
+/// [`tick_new_head_grants`] so the just-granted slot is decremented once.
 pub fn update_starving_state(
     slots: &mut BuffSlots,
     e: &mut FrameEffects,
     dont_starve: bool,
     remix: bool,
     with_emote: bool,
-) {
+) -> bool {
     let mut fed = false;
     for i in 0..MAX_BUFFS {
         // `:12161`: `buffTime[i] > 0 && IsFedState[buffType[i]]` — the C#
@@ -153,6 +158,34 @@ pub fn update_starving_state(
         if with_emote {
             e.emotes.push(146); // `:12179`
         }
+        true
+    } else {
+        false
+    }
+}
+
+/// The `UpdateBuffs` loop's effect on the two HEAD grants (`:9865-9874`):
+/// after the soulDrain 151 / starving 332 grants (`:9857-9864`), the C#
+/// loop decrements every live non-`TimeLeftDoesNotDecrease` slot. The live
+/// wiring's timer head (`buffs.rs::update_buffs_tick`) already ran before
+/// this module, so those two grants are the only live slots it has not
+/// ticked; decrementing them here keeps their lifetime identical to the
+/// source (151: 2 → 1 on the grant tick, 332: 18000 → 17999). Neither id is
+/// in `BuffID.Sets.TimeLeftDoesNotDecrease` (`BuffID.cs:47`).
+pub fn tick_new_head_grants(
+    slots: &mut BuffSlots,
+    soul_drain_granted: bool,
+    starving_granted: bool,
+) {
+    if soul_drain_granted {
+        if let Some(i) = slots.find_buff_index(151) {
+            slots.buff_time[i] -= 1; // `:9873`
+        }
+    }
+    if starving_granted {
+        if let Some(i) = slots.find_buff_index(332) {
+            slots.buff_time[i] -= 1; // `:9873`
+        }
     }
 }
 
@@ -161,30 +194,19 @@ pub fn update_starving_state(
 /// `try_to_reset_hunger_to_neutral` already calls it — no second copy);
 /// this wrapper adds the emote/sound REQUESTS the potions port deferred
 /// ("the emote/sound halves are UI/audio seams", `potions.rs:231-232`).
-/// The requests mirror the helper's expiry gates exactly: a live 332 at
-/// time <= 2 → emote 147 (`:12118`); a live 333 at time <= 2 → emote 148
-/// + the Hungry sound (`:12137-12138`). The snapshot runs BEFORE the
-/// ladder so the gates read the pre-expiry timers, like the C# loop.
+///
+/// The requests are emitted from INSIDE the mutating ladder at the exact
+/// C# statement slot (`:12118` / `:12137-12138`, right after each expiry's
+/// `AddBuff`), not from a pre-ladder snapshot: an earlier iteration's
+/// fed-state `AddBuff` can delete a later fed slot (`:5277-5286`), and the
+/// C# only emits for the slots the loop actually visits.
 pub fn update_hunger_buffs_frame(
     slots: &mut BuffSlots,
     e: &mut FrameEffects,
     dont_starve: bool,
     remix: bool,
 ) {
-    for i in 0..MAX_BUFFS {
-        let bt = slots.buff_type[i];
-        let t = slots.buff_time[i];
-        if bt <= 0 || t <= 0 {
-            continue; // `:12102-12105`
-        }
-        if bt == 332 && t <= 2 {
-            e.emotes.push(147); // `:12118` (myPlayer gate always true)
-        } else if bt == 333 && t <= 2 {
-            e.emotes.push(148); // `:12137`
-            e.hungry_sounds += 1; // `:12138`
-        }
-    }
-    crate::potions::update_hunger_buffs_slots(slots, dont_starve, remix);
+    crate::potions::update_hunger_buffs_slots_effects(slots, dont_starve, remix, e);
 }
 
 /// The luckPotion diff tail (`Player.cs:12047-12051`): on a tier change,
@@ -221,9 +243,16 @@ pub fn lava_opacity_ladder(ctx: &FrameContext, s: &mut FrameState) {
 /// the soulDrain head (`:9857-9860`), the DontStarve head (`:9861-9864`),
 /// [the arm chain — owned by waves A-H, NOT here], the per-tick hunger
 /// tail (`:12046`), the luck diff (`:12047-12051`), the lava fade
-/// (`:12052-12067`). The loop preamble's timer decrement
-/// (`buffs.rs::update_buffs_tick`) runs BEFORE this in the wiring, like
-/// the C# `for j` head precedes the tails.
+/// (`:12052-12067`).
+///
+/// The live wiring runs the loop-preamble timer decrement
+/// (`buffs.rs::update_buffs_tick`) BEFORE this helper, so the C# head
+/// (`:9857-9864`) lands after it and the two just-granted slots would skip
+/// their first decrement. `buff_frame_wiring::update_buff_frame` therefore
+/// calls [`tick_new_head_grants`] immediately after the grants to apply the
+/// `:9865-9874` loop tick they are owed. This test-only fold models the head
+/// statements alone (the grant + the emote request), not that caller-side
+/// tick.
 pub fn run_buff_frame(ctx: &FrameContext, slots: &mut BuffSlots, s: &mut FrameState) -> FrameEffects {
     let mut e = FrameEffects::default();
     if ctx.soul_drain > 0 {

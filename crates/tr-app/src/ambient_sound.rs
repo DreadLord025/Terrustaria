@@ -12,9 +12,12 @@
 //! * **Critter sounds** (`NPC.cs:92244-92340`, `UpdateNPC_CritterSounds`) —
 //!   the one-shot bird/frog/ambient cues with the type gates and the
 //!   per-type variation. The table lives here and the caller rides the NPC
-//!   update loop (`world_sim/npcs.rs`, the `NPC.cs:90323` position — after
-//!   the AI's draws, per NPC); the legacy zombie-family voice resolution
-//!   ([`critter_legacy_voice`]) consumes the same stream in the C#'s order.
+//!   update loop (`world_sim/npcs.rs`). The C# calls the emitter at
+//!   `NPC.cs:90323`, BEFORE `AI()` (`:90423`); the port defers it to the sim
+//!   tail after the machine's draws — a latent RNG-order inversion once a
+//!   critter kind lands (none matches the table today). The legacy
+//!   zombie-family voice resolution ([`critter_legacy_voice`]) consumes the
+//!   same stream in the C#'s order.
 //! * **Liquid-change sounds** (`WorldGen.cs:4632-4650`,
 //!   `PlayLiquidChangeSound`) — the water/lava/honey merge cues fired from
 //!   `Liquid.CreateLiquidMergeTile` (`Liquid.cs:1345-1347`). The cue table
@@ -86,9 +89,13 @@ pub fn move_towards(original: f32, target: f32, amount: f32) -> f32 {
 /// `blizzard` = `metrics.ZoneRain && metrics.ZoneSnow` (`SceneState.cs:80`);
 /// `cloud_alpha` = `Main.cloudAlpha` (`:211`'s `num11`);
 /// `outside_weather_intensity` = `SceneState.outsideWeatherEffectIntensity`
-/// (`:175`, the behind-backwall fade). Vanilla always ramps the volume and
-/// only spells the split out while it is above 0 (`:214-228`); the zeros are
-/// returned the same way.
+/// (`:175`, the behind-backwall fade). `SceneState.MoveTowards` SNAPS to the
+/// target while `skipTransitions` is set (`:479-491`, true on the load frame
+/// after `Reset`); the caller (`world_sim/scene_scan.rs`) implements that by
+/// feeding the already-snapped start, so this ramp runs from 1.0/0.0 on the
+/// load frame. Otherwise vanilla always ramps the volume and only spells the
+/// split out while it is above 0 (`:214-228`); the zeros are returned the
+/// same way.
 pub fn blizzard_loop_volumes(
     blizzard: bool,
     cloud_alpha: f32,
@@ -174,7 +181,7 @@ pub fn liquid_change_cue(event: TileChangeType) -> Option<LiquidChangeCue> {
             // as the splash variant). Variant 4 cuts the volume ×0.75 and
             // jitters the pitch `Next(-20, 1)` (`:880-884`); the playing
             // guard (`:872-874`) and the 4↔5 cross-guard (`:896-909`) are
-            // the caller's seam.
+            // both wired in `Audio::play_liquid_change`.
             cue: "Splash_4",
             sound_type: 19,
             variations: 1,
@@ -679,6 +686,28 @@ pub(crate) fn zombie_asset(slot: usize) -> &'static str {
         85 => "Zombie_85",
         86 => "Zombie_86",
         87 => "Zombie_87",
+        // S1-E-21e — case 29's Style-is-the-slot rows 88-102 (the
+        // `LegacySoundPlayer.cs:1009-1049` per-style volume switch:
+        // 88-91 ×0.7, 92 ×0.5, 93-99 ×0.4, 100-101 ×0.25, 102 ×0.4).
+        // `critter_legacy_voice(29, style)` already resolves those arms;
+        // the bank rows are named here so a future caller cannot fall back
+        // to the `Zombie_0` catch-all. Their `SFX_CUES` registration lives
+        // in `audio.rs` (the bank table's owner).
+        88 => "Zombie_88",
+        89 => "Zombie_89",
+        90 => "Zombie_90",
+        91 => "Zombie_91",
+        92 => "Zombie_92",
+        93 => "Zombie_93",
+        94 => "Zombie_94",
+        95 => "Zombie_95",
+        96 => "Zombie_96",
+        97 => "Zombie_97",
+        98 => "Zombie_98",
+        99 => "Zombie_99",
+        100 => "Zombie_100",
+        101 => "Zombie_101",
+        102 => "Zombie_102",
         // W4-f2 closeout (e9b tail union) — the Queen Slime moan's case-65
         // slots (`LegacySoundPlayer.cs:1396`'s `Next(115, 118)`).
         115 => "Zombie_115",
@@ -1001,13 +1030,17 @@ pub fn fighter_idle_counter(
 /// 630, the face monster 181, 110, 31/77/291-296) are NOT discouraged even
 /// on a non-eclipse day above the surface. `npcInstance` is never null at
 /// the moan call site, so the null arms fold to the instance reads.
+///
+/// `is_it_day` is the C# `Main.IsItDay()` (`Main.cs:62825-62832`): false on
+/// a remix world regardless of the clock, so the caller must fold the seed
+/// check into this argument rather than passing raw `day_time` (B1).
 #[allow(clippy::too_many_arguments)]
 pub fn fighter_not_discouraged(
     npc_type: i32,
     y: f64,
     world_surface_px: f64,
     eclipse: bool,
-    day_time: bool,
+    is_it_day: bool,
     spawned_from_statue: bool,
     zone_graveyard: bool,
     snow_moon: bool,
@@ -1018,7 +1051,7 @@ pub fn fighter_not_discouraged(
 ) -> bool {
     // `:60302` — the whole condition, term for term.
     let cond = !eclipse
-        && day_time
+        && is_it_day
         && !spawned_from_statue
         && !(y > world_surface_px)
         && !zone_graveyard
@@ -1451,9 +1484,9 @@ pub struct WaterWetState {
 /// The dust bursts (`:93096-93118` etc.) are the documented visual skip
 /// (the dust lanes' territory, the E21f player-splash precedent); the
 /// exit velocity.X halving (`:93179`) rides [`WaterWetState::vx`] (the
-/// e9b union, research/94 §9); the type-620 exit jump (`:93181-93184`)
-/// is staged as [`water_exit_jump`] (the reconcile doc-sweep,
-/// research/94 §8a — the 620 kind is unported).
+/// e9b union, research/94 §9); the type-620 exit jump (`:93181-93184`) is
+/// [`water_exit_jump`], applied by the sim caller at the exit edge (the
+/// 620 kind is ported; its aiStyle-107 target machine is not).
 ///
 /// `wet_now`/`honey_now`/`shimmer_now` are THIS tick's
 /// `Collision.WetCollision` results (`npc_ai_slime::wet_collision`);
@@ -1630,14 +1663,12 @@ pub fn water_collision_sounds(
 /// velocity.Y -= 8f` — the GoblinShark leaps when its target sits ABOVE
 /// it. Census: type 620 ONLY (`NPCID.GoblinShark`, `NPCID.cs:11917`;
 /// SetDefaults `NPC.cs:16950-16968`, the aiStyle-107 improved walker).
-/// Returns the velocity.Y delta (−8 or 0); the caller adds it at the
-/// exit edge. STAGED: the 620 kind is unported, and 620 is in
-/// `NPCID.Sets.UsesNewTargeting` (`NPCID.cs:10434`) — its `GetTargetData`
-/// (`NPC.cs:6901-6912`) can return an NPC target, an axis the port lacks;
-/// the caller passes the RESOLVED target centre when the kind lands
-/// (the default-invalid centre is (0,0), `NPCAimedTarget.cs:20-22`).
-/// The strict `<` is verbatim — equal centres do NOT jump. RNG-free.
-#[allow(dead_code)] // the GoblinShark 620 kind's wiring consumes the leap
+/// Returns the velocity.Y delta (−8 or 0); the sim caller adds it at the
+/// exit edge. The 620 kind is ported, but its `AI_107_ImprovedWalkers`
+/// target machine is not — the caller supplies `GetTargetData().Center.Y`
+/// through the same slot mapping (the default-invalid centre is (0,0),
+/// `NPCAimedTarget.cs:20-22`). The strict `<` is verbatim — equal centres
+/// do NOT jump. RNG-free.
 pub fn water_exit_jump(npc_type: i32, target_center_y: f32, center_y: f32) -> f32 {
     if npc_type == 620 && target_center_y < center_y {
         -8.0 // `:93183`

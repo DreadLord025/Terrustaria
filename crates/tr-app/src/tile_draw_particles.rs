@@ -45,11 +45,9 @@
 //! `main_rand` = `Main.rand`) and draws in C# order. TILE-DRAW-3 folded
 //! the two streams into one pinned `FastRandom` for the inline leaf arm
 //! (ANALYSIS "Wind sway and tree leaves"); this module keeps them
-//! separate — the wiring wave must reconcile the inline 192 arm
-//! (`render/tiles.rs:1078-1122`) with [`emit_living_tree_leaf`] (the
-//! inline arm gates on `sway_enabled`, which the C# does NOT, and draws
-//! the sideways `Next(2)` only when the wind pick is non-zero — the C#
-//! draws it unconditionally after the below-spawn).
+//! separate. The inline 192/384 arm in `render/tiles.rs` has since been
+//! reconciled with [`emit_living_tree_leaf`]: the sideways `Next(2)` is
+//! unconditional and there is no `sway_enabled` gate on the roll.
 //!
 //! `WorldGen.genRand` appears only inside `KillTile_MakeTileDust`
 //! (`WorldGen.cs:67032` passim) — the rubble arm's spawn body is the
@@ -1042,8 +1040,7 @@ fn balloon_machine(
 
 /// `EmitLivingTreeLeaf` (`TileDrawing.cs:7549-7556`): the below-spawn
 /// first, then the 1/2 sideways roll (UNCONDITIONAL — the inline
-/// `render/tiles.rs` arm gates it on the wind pick, a deviation the
-/// wiring must reconcile).
+/// `render/tiles.rs` arm draws it the same way, with no wind-pick gate).
 #[allow(clippy::too_many_arguments)]
 pub fn emit_living_tree_leaf(
     world: &World,

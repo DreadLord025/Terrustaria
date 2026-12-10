@@ -4078,6 +4078,11 @@ pub struct Player {
     /// per-type extras, the `pending_sticky_dust` convention): the drain
     /// calls `mount_dust::drain_mount_dust` on the `UpdatePlayers` stream.
     pending_mount_dust: Vec<crate::mount_dust::MountDustRequest>,
+    /// W4-f6 wiring (wave 7, c0648 B4) — the basilisk `FloorVisuals` sandwich
+    /// tick (`Mount.cs:4110-4115`) set `pending_mount_dust`'s request to be
+    /// split around the floor drain so the stream order is C#'s
+    /// run -> FloorVisuals -> trail.
+    pending_basilisk_floor_split: bool,
     /// W4-f6 wiring — `Player.basiliskCharge` (`Player.cs:842`): the
     /// Basilisk's charge accumulator (`Mount.cs:4089-4093` folds it,
     /// `:4121-4133` reads it). PLAYER state — survives the dismount (the
@@ -6033,6 +6038,7 @@ impl Player {
             pending_wing_glide_dust: None,
             pending_splash_dust: None,
             pending_mount_dust: Vec::new(),
+            pending_basilisk_floor_split: false,
             time_for_visuals: 0.0,
             wind_for_visuals: 0.0,
             wind_in_place: false,
@@ -7598,6 +7604,7 @@ impl Player {
         self.pending_dash_dust = None;
         self.pending_fast_run_dust = None;
         self.pending_mount_dust.clear();
+        self.pending_basilisk_floor_split = false;
         self.pending_double_jump_dust = None;
         self.pending_floor_dust = None;
         self.pending_wing_air_dust = None;
@@ -16708,6 +16715,9 @@ impl Player {
                     &ctx,
                     &mut self.basilisk_charge,
                 );
+                // Wave 7, c0648 B4 — the drain splits the basilisk request
+                // around the floor burst (run -> floor -> trail).
+                self.pending_basilisk_floor_split = sandwich.is_some();
                 if let Some(shift) = sandwich {
                     // `Mount.cs:4110-4115` — the FloorVisuals sandwich: shift
                     // ±24, sample the floor, shift back. The C# passes
@@ -19187,6 +19197,7 @@ impl Player {
                 is_cart: crate::mount::is_cart(kind),
                 is_dismounting,
                 pos,
+                facing: self.facing,
                 width: self.width as i32,
                 height: self.height as i32,
                 r_top_left,
@@ -19203,6 +19214,13 @@ impl Player {
     /// `take_sticky_dust` convention).
     pub(crate) fn take_mount_dust(&mut self) -> Vec<crate::mount_dust::MountDustRequest> {
         std::mem::take(&mut self.pending_mount_dust)
+    }
+
+    /// W4-f6 wiring (wave 7, c0648 B4) — takes the basilisk `FloorVisuals`
+    /// sandwich marker: the world_sim drain then emits the run half, the
+    /// floor burst, and the trail half in C# order (`Mount.cs:4103-4139`).
+    pub(crate) fn take_basilisk_floor_split(&mut self) -> bool {
+        std::mem::take(&mut self.pending_basilisk_floor_split)
     }
 
     /// W4-f6 wiring — `Mount.UpdateEffects`' dust-bearing switch arms
@@ -19229,8 +19247,10 @@ impl Player {
                     25 => 86, 26 => 87, 27 => 88, 28 => 89,
                     29 => 90, 30 => 91, _ => 262,
                 };
-                // `:4702-4703` — Center + (0,10)*Directions, rotated.
-                let spawn_point = self.rotated_relative_point(center + Vec2::new(0.0, 10.0) * dir, 0);
+                // `:4701-4703` — Center + (0,10)*Directions, UN-rotated: the
+                // emitter adds the jitter then folds through
+                // `RotatedRelativePoint` (the C# puts the jitter inside).
+                let spawn_point = center + Vec2::new(0.0, 10.0) * dir;
                 self.pending_mount_dust.push(Req::GemSparkle { spawn_point, dust_type });
             }
             // `:4815-4856` — the Witch Broom sparkle + trail.
@@ -19269,7 +19289,9 @@ impl Player {
             }
             // `:5124-5132` — the steam/exhaust/confetti carts.
             36 => {
-                let spawn_point = self.rotated_relative_point(center + Vec2::new(-10.0, -4.0) * dir, 0);
+                // `:4717-4719` — Center + (-10,-4)*Directions, UN-rotated; the
+                // emitter adds the jitter then folds.
+                let spawn_point = center + Vec2::new(-10.0, -4.0) * dir;
                 self.pending_mount_dust.push(Req::SteamPuff {
                     spawn_point, dust_type: 303, vx: self.vx, frame: self.mount.frame(),
                 });
@@ -20675,45 +20697,6 @@ impl Player {
     /// device (the `take_cart_sounds` convention).
     pub(crate) fn take_ability_sounds(&mut self) -> Vec<(i32, f32, f32)> {
         std::mem::take(&mut self.pending_ability_sounds)
-    }
-
-    fn queue_mount_effect_dust_w4_e4(&mut self, world: &World, wind: Option<&tr_core::wind::Wind>) {
-        // W4-e4 — `Mount.UpdateEffects`' per-type dust cases
-        // (`Mount.cs:4815-5131`): the witch-broom trinket (23), the gem
-        // minecarts (25-31), the steam (36) / exhaust (32) / confetti (34)
-        // minecarts and the drill-mount trail (11). The emitter bodies queue
-        // to the player-tick drain (`take_mount_dust`) on the `UpdatePlayers`
-        // stream — the player tick cannot borrow the App's dust pool. The
-        // gate draws (the gem Next(10), the steam draw-free speed gate, the
-        // exhaust/confetti short-circuit gates) ride the emitters at the
-        // drain (the C# draws them inside the effect call). The witch-broom
-        // wind probe (`GetWitchBroomTrinketRotation`, `:3562-3574`) reads the
-        // centre tile's wind here (the snapshot the emitter needs).
-        match self.mount.kind() {
-            23 => {
-                let (cx, cy) = self.center();
-                let tx = (cx / TILE_PX) as i32;
-                let ty = (cy / TILE_PX) as i32;
-                let in_wind = wind.is_some_and(|w| w.in_a_place_with_wind(world, tx, ty, 1, 1));
-                let wind_speed = wind.map_or(0.0, |w| w.speed_current);
-                self.mount.queue_mount_effect(crate::mount::MountDustRequest::WitchBroom {
-                    wind_speed,
-                    in_wind,
-                });
-            }
-            25 => self.mount.queue_mount_effect(crate::mount::MountDustRequest::GemMinecart { dust_type: 86 }),
-            26 => self.mount.queue_mount_effect(crate::mount::MountDustRequest::GemMinecart { dust_type: 87 }),
-            27 => self.mount.queue_mount_effect(crate::mount::MountDustRequest::GemMinecart { dust_type: 88 }),
-            28 => self.mount.queue_mount_effect(crate::mount::MountDustRequest::GemMinecart { dust_type: 89 }),
-            29 => self.mount.queue_mount_effect(crate::mount::MountDustRequest::GemMinecart { dust_type: 90 }),
-            30 => self.mount.queue_mount_effect(crate::mount::MountDustRequest::GemMinecart { dust_type: 91 }),
-            31 => self.mount.queue_mount_effect(crate::mount::MountDustRequest::GemMinecart { dust_type: 262 }),
-            36 => self.mount.queue_mount_effect(crate::mount::MountDustRequest::SteamMinecart { dust_type: 303 }),
-            32 => self.mount.queue_mount_effect(crate::mount::MountDustRequest::ExhaustMinecart { dust_type: 31 }),
-            34 => self.mount.queue_mount_effect(crate::mount::MountDustRequest::ConfettiMinecart),
-            11 => self.mount.queue_mount_effect(crate::mount::MountDustRequest::DrillTrail),
-            _ => {}
-        }
     }
 
     /// W4-g66 gap-fill — `WorldGen.SolidTile(i, j)`

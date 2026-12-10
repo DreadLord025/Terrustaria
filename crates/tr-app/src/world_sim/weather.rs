@@ -236,9 +236,25 @@ pub(crate) fn update_world_weather(app: &mut App, dt: f32) {
         // S1-E-25: the case-43 re-roll loop reads the engine's live thunder
         // instances (`LegacySoundPlayer.cs:456-464`), and the pick replaces
         // the slot's instance (`:466-476`'s Stop() + CreateInstance).
-        if let Some(strike) = rain.thunder_step(weather, &|slot| {
-            app.audio.thunder_playing(slot)
-        }) {
+        if let Some(strike) = rain.thunder_step_gated(
+            weather,
+            &|slot| app.audio.thunder_playing(slot),
+            // B8 — `LegacySoundPlayer.PlaySound`'s audibility prologue
+            // (`:369-436`): a muted or out-of-range case-43 play draws no
+            // slot/pitch (`sound::play_sound` is the same math).
+            &|x, y| {
+                let listener = crate::sound::Listener {
+                    camera_center: (app.camera.x, app.camera.y),
+                    sound_volume: app.settings.sound_volume,
+                    ambient_volume: app.settings.ambient_volume,
+                    quiet_ambient_sounds: false,
+                    game_menu: app.menu.is_some() || app.front.is_some(),
+                    generating_or_loading: false,
+                    server: matches!(app.net, crate::app::NetRole::Host(_)),
+                };
+                crate::sound::play_sound(43, x, y, listener, 1.0).is_some()
+            },
+        ) {
             app.audio
                 .play_thunder(strike.slot, strike.cue, strike.x, strike.y, strike.pitch);
         }

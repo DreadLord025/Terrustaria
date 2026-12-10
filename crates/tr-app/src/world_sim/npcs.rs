@@ -2543,12 +2543,16 @@ pub(crate) fn style74_death_feed(app: &mut App, npc: &Npc) {
 
 /// W5 arch-dead — the canonical `NPC.HitEffect` gore dispatcher. Waves A/B
 /// (`npc_hit_effect_a::hit_effect`, which chains wave B) and C/D are called
-/// here with the death batch's `UpdateNPCs` stream. The dust-bearing death
-/// halves owned by `npc_death_dust` are SKIPPED (the g60 keep-one contract:
-/// that lane already consumed the same C# statement draws); the kinds it does
-/// not cover keep the full HitEffect body.
+/// here with the death batch's `UpdateNPCs` stream. Kinds the g60 dust lane
+/// owns are skipped (that lane already paid the same C# dust statement's
+/// draws); the kinds it does not cover keep the full HitEffect body.
+///
+/// The gate is keyed on the vanilla `NPC.type` (`cs_id`), the same id space
+/// as [`crate::npc_death_dust::lane_covers`] — the previous `to_u16()`
+/// (port-protocol id) never matched the vanilla-keyed table, so the skip
+/// never fired (c0842/c0843).
 fn death_hit_effect_dispatch(app: &mut App, npc: &mut Npc) {
-    if crate::npc_death_dust::lane_covers(npc.kind.to_u16()) {
+    if crate::npc_death_dust::lane_covers(npc.kind.cs_id()) {
         return;
     }
     let ctx = app.spawn_ctx();
@@ -9182,12 +9186,18 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                             // attenuation BEFORE any case draw (the E21e
                             // convention), on the UpdateNPCs stream.
                             let npc_type = n.kind.cs_id() as i32;
+                            // B1 — the C# gate reads `Main.IsItDay()`, which
+                            // is FALSE on a remix world regardless of the
+                            // clock (`Main.cs:62825-62832`); raw `day_time`
+                            // would suppress the remix-day fighter moans.
+                            let is_it_day = world.day_time
+                                && !world.seeds.contains(tr_core::seeds::SeedFlags::REMIX);
                             let not_discouraged = crate::ambient_sound::fighter_not_discouraged(
                                 npc_type,
                                 n.y as f64,
                                 world.world_surface * 16.0,
                                 world.eclipse,
-                                world.day_time,
+                                is_it_day,
                                 n.spawned_from_statue,
                                 zone_graveyard,
                                 world.snow_moon,
@@ -9962,6 +9972,35 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                                 npcs[i].just_hit = false;
                             }
                         }
+                        // B2 — the type-620 exit jump's target centre
+                        // (`GetTargetData().Center.Y`, `NPC.cs:6901-6912`):
+                        // the Player arm when the target slot is a live/
+                        // not-dead/non-ghost player, else the NPC arm
+                        // (`target - 300`), else the `NPCAimedTarget`
+                        // default (0,0). 620 supports NPC targets
+                        // (`NPCID.Sets.UsesNewTargeting`); its aiStyle-107
+                        // machine is unported, so the slot is normally 255
+                        // (the default), exactly the C# invalid case.
+                        let target_center_y = if npcs[i].kind == NpcKind::GoblinShark {
+                            let t = npcs[i].target;
+                            // The port carries one session Player (slot 0);
+                            // C#'s `Main.player[target]` with target 1+ is an
+                            // inactive slot for this build (the style-111
+                            // target_center convention).
+                            if t == 0 && !session_player.dead && !session_player.ghost {
+                                session_player.y + session_player.height * 0.5
+                            } else if t >= 300 {
+                                npcs.get((t - 300) as usize)
+                                    .filter(|o| o.hp > 0)
+                                    .map_or(0.0, |o| o.center().1)
+                            } else {
+                                0.0
+                            }
+                        } else {
+                            0.0
+                        };
+                        let center_y = npcs[i].center().1;
+                        let was_wet = wstate.wet;
                         let (nx, ny) = (npcs[i].x, npcs[i].y);
                         crate::ambient_sound::water_collision_sounds(
                             npcs[i].kind.cs_id() as i32,
@@ -9978,6 +10017,18 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                             },
                         );
                         crate::ambient_sound::water_collision_tail(&mut wstate);
+                        // `:93181-93184` — the GoblinShark's water-exit leap
+                        // sits AFTER the velocity.X halving + wet clear and
+                        // BEFORE the wetCount arms; the jump write is
+                        // independent of those arms, so applying it here is
+                        // equivalent and keeps the pure pass field-free.
+                        if was_wet && !wstate.wet {
+                            npcs[i].vy += crate::ambient_sound::water_exit_jump(
+                                npcs[i].kind.cs_id() as i32,
+                                target_center_y,
+                                center_y,
+                            );
+                        }
                         npcs[i].wet = wstate.wet;
                         // `:93175`/`:93180` — stamp the edge latch with the
                         // same write (e9b's `wet_prev`, research/94 §9).
@@ -10008,10 +10059,13 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                     // draws; the old sim-tail position put the graveyard
                     // bash Next(60) ahead of the moan Next(1000) — the
                     // documented remainder, now closed).
-                    // `NPC.UpdateNPC`'s tail (`NPC.cs:90323`): the critter
-                    // sounds ride the same per-NPC stream after the AI's
-                    // draws — the table's rolls, then the legacy family's
-                    // slot/pitch draws. The C#'s `Main.netMode == 2` gate
+                    // `NPC.UpdateNPC_CritterSounds` (`NPC.cs:90323`): the C#
+                    // calls this BEFORE `AI()` (`:90423`), but the port runs
+                    // it here at the sim tail AFTER the machine's draws — a
+                    // latent RNG-order inversion once a critter kind lands
+                    // (none matches the table today). The table's rolls then
+                    // the legacy family's slot/pitch draws ride the same
+                    // per-NPC stream. The C#'s `Main.netMode == 2` gate
                     // (`NPC.cs:92245`) is the dedicated server's; the port
                     // has none. W4-c10 roster tail: the table's members
                     // are now ported (442's chirp ladder, 445's croak,
@@ -11083,10 +11137,21 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                 &app.world,
             );
         }
+        // W4-g60 — the kinds 231-697 dust feed (`death_dust_feed`), disjoint
+        // by type from the g59 match above (it gates on `lane_covers`). It
+        // snapshots the corpse and pays the g60 death-half dust bursts on the
+        // same `UpdateNPCs` stream; before this call the g60 dispatcher had no
+        // production caller, so every 231-697 arm (incl. the dust-only
+        // 288/326/352/384/402/410/533) was unreachable. The dust-bearing
+        // statements for these kinds are owned here; the gore lanes must not
+        // re-draw them (`dust_lane_owns` gates their dust off, c0842 B1).
+        {
+            crate::npc_death_dust::death_dust_feed(app, npc);
+        }
         // W5 arch-dead — the canonical `NPC.HitEffect` gore table
-        // (`npc_hit_effect_a..e`). The g60 dust lane above owns the
-        // dust-bearing halves; `death_hit_effect_dispatch` skips exactly
-        // those kinds so one C# statement keeps one draw.
+        // (`npc_hit_effect_a..e`). The dust lanes above own the dust-bearing
+        // halves; `death_hit_effect_dispatch` skips exactly those kinds so one
+        // C# statement keeps one draw.
         death_hit_effect_dispatch(app, npc);
         // `NPC.checkDead` plays `this.DeathSound` at `base.position`
         // (`NPC.cs:78186-78194`) — the kind's own death cue through the

@@ -1818,7 +1818,7 @@ impl App {
                 let plant_boss = self.world.downed_plant_boss;
                 match l.action {
                     1 => {
-                        crate::chest::unlock_chest(&mut self.world, x, y, plant_boss);
+                        crate::chest::unlock_chest_and_notify(self, x, y, plant_boss);
                     }
                     2 => {
                         if let Some(top) = unlock_door(&mut self.world, x, y) {
@@ -1826,7 +1826,7 @@ impl App {
                         }
                     }
                     3 => {
-                        crate::chest::lock_chest(&mut self.world, x, y, plant_boss);
+                        crate::chest::lock_chest_and_notify(self, x, y, plant_boss);
                     }
                     _ => return, // any other kind: no apply, no relay
                 }
@@ -2938,7 +2938,8 @@ impl App {
             body: sm.encode(),
         });
         server.broadcast(&S2c::WorldInfo(Box::new(self.world_info())));
-        // The crystal `NewNPC` at the spawn point (`:597`).
+        // The crystal `NewNPC` at the spawn point (`:597`): `Bottom = (X,Y)`
+        // (`NPC.cs:80770`), so a 40x40 crystal's top-left is `(sx-20, sy-40)`.
         let mut crystal = crate::npc::Npc::new(
             crate::npc::NpcKind::DD2EterniaCrystal,
             sx as f32 - 20.0,
@@ -6757,7 +6758,7 @@ impl App {
                 let plant_boss = self.world.downed_plant_boss;
                 match l.action {
                     1 => {
-                        crate::chest::unlock_chest(&mut self.world, x, y, plant_boss);
+                        crate::chest::unlock_chest_and_notify(self, x, y, plant_boss);
                     }
                     2 => {
                         if let Some(top) = unlock_door(&mut self.world, x, y) {
@@ -6765,7 +6766,7 @@ impl App {
                         }
                     }
                     3 => {
-                        crate::chest::lock_chest(&mut self.world, x, y, plant_boss);
+                        crate::chest::lock_chest_and_notify(self, x, y, plant_boss);
                     }
                     _ => {}
                 }

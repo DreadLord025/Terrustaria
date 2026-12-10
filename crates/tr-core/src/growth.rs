@@ -122,6 +122,7 @@ pub use herbs::{
 // S1-K-3e: the pumpkin family lives in `growth/pumpkins.rs`; the public
 // seams stay on `growth` (verbatim move, behaviour frozen).
 pub use pumpkins::{grow_pumpkin, halloween_pumpkins, place_pumpkin};
+pub use overworld::is_fit_to_place_flower_in;
 
 
 /// `TileID.Sets.CanGrowCrystalShards` (`TileID.cs:585`).

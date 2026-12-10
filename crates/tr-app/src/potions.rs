@@ -291,25 +291,46 @@ fn update_hunger_buffs(p: &mut Player, dont_starve: bool, remix: bool) -> bool {
 /// The slot-level keep-one of `UpdateHungerBuffs` (S1-E-7 wave F): the
 /// per-tick frame call site (`buff_effects_frame.rs`, `Player.cs:12046`)
 /// runs the SAME ladder on `BuffSlots` — no second copy of the expiry
-/// logic. The emote/sound requests the frame adds are gated on the same
-/// pre-expiry timers this ladder reads.
+/// logic. This thin shape keeps the drink path's call site unchanged: the
+/// drink path only needs the `hungry` bool and discards the emote/sound
+/// requests.
 pub fn update_hunger_buffs_slots(slots: &mut BuffSlots, dont_starve: bool, remix: bool) -> bool {
+    let mut e = crate::buff_effects_frame::FrameEffects::default();
+    update_hunger_buffs_slots_effects(slots, dont_starve, remix, &mut e)
+}
+
+/// [`update_hunger_buffs_slots`] with the frame's request sink: the emote /
+/// `SoundID.Hungry` requests are emitted from INSIDE the mutating ladder at
+/// the C# statement slots (`:12118` / `:12137-12138`, right after each
+/// expiry's `AddBuff`), not from a pre-ladder snapshot. That matters when a
+/// fed-state `AddBuff` deletes a later fed slot (`:5277-5286`): the C# only
+/// emits for the slots the loop actually visits.
+pub fn update_hunger_buffs_slots_effects(
+    slots: &mut BuffSlots,
+    dont_starve: bool,
+    remix: bool,
+    e: &mut crate::buff_effects_frame::FrameEffects,
+) -> bool {
     let mut hungry = false;
-    let live: Vec<(i32, i32)> = (0..crate::buffs::MAX_BUFFS)
+    let live: Vec<i32> = (0..crate::buffs::MAX_BUFFS)
         .filter(|&i| slots.buff_type[i] > 0 && slots.buff_time[i] > 0)
-        .map(|i| (slots.buff_type[i], slots.buff_time[i]))
+        .map(|i| slots.buff_type[i])
         .collect();
-    for (bt, time) in live {
+    for bt in live {
         // Re-find by type: an earlier AddBuff may have compacted the slot.
         let Some(slot) = slots.find_buff_index(bt) else {
             continue;
         };
+        // `Player.cs:12102/12108/12127` read `buffTime[i]` at visit time, so
+        // use the live timer (an earlier arm may have replaced this type).
+        let time = slots.buff_time[slot];
         match bt {
             332 => {
                 if time <= 2 {
                     // `:12108-12117`: remix AND dontStarve → 28800, else 18000.
                     let t = if remix && dont_starve { 28800 } else { 18000 };
                     slots.add_buff(333, t);
+                    e.emotes.push(147); // `:12118` (myPlayer gate always true)
                 }
                 if !dont_starve {
                     // Re-find AFTER the add: `AddBuff(333)`'s fed-state
@@ -326,9 +347,12 @@ pub fn update_hunger_buffs_slots(slots: &mut BuffSlots, dont_starve: bool, remix
             333 => {
                 if time <= 2 {
                     slots.add_buff(334, 5); // `:12131`/`:12135` (both arms 5)
+                    // `:12137`: `EmoteBubble.MakeLocalPlayerEmote(148)`.
                     // `:12138`: `SoundEngine.PlaySound(SoundID.Hungry)` —
                     // UNPOSITIONED, the case-42 trackable (one variation,
                     // no gameplay draw; the façade NextFloat audio-only).
+                    e.emotes.push(148);
+                    e.hungry_sounds += 1;
                     hungry = true;
                 }
                 if !dont_starve {

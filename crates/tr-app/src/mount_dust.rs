@@ -29,21 +29,31 @@
 //!   (`:3992-4041`).
 //! - 4103/4123 — case 14's basilisk charge puffs + charge trail
 //!   (`:4099-4139`); the `FloorVisuals` call between them (`:4113`) is
-//!   d51's player-dust lane — the two emitters stay SPLIT so the wiring
-//!   interleaves it in C# order.
+//!   d51's player-dust lane. The drain splits the request around the floor
+//!   burst (`drain_basilisk_run` before the floor drain,
+//!   `drain_basilisk_trail` after) so the stream order is C#'s
+//!   run -> FloorVisuals -> trail.
 //! - 4626 — `EmitGolfCartSmoke` (`:4623-4639`).
 //! - 4703/4719/4750/4782 — the gem/steam/exhaust/confetti minecart
-//!   effects (`:4697-4793`), the RotatedRelativePoint anchors ride the
+//!   effects (`:4697-4793`); the minecart anchors are passed UN-rotated and
+//!   the drain folds every per-puff `Center + anchor + jitter` through the
 //!   port's `Player::rotated_relative_point`.
 //! - 4824/4849 — `UpdateEffects` case 23's witch-broom trinket sparkle
 //!   + trail (`:4815-4856`), the RNG-free sway helper ported with it.
 //! - 5061/5071 — case 11's drill-mount lerp trail (`:5050-5077`).
-//! WRITTEN NOT RUN (code-only mode): the witnesses below are compiled by
-//! the merge-verify wave, not executed here.
+//! WRITTEN AND RUN: the witnesses below execute in `cargo test`; a red one
+//! is reported as TEST-IMPACT rather than edited (lane protocol).
 
-#![allow(dead_code)] // unwired until the mount frame/effects drains land (code-only mode)
+// The first-generation W4-e4 emitters at the top of the file (through the
+// `drill_mount_trail_v1` block) and their `MountState` request channel are
+// retained only for their in-file witnesses: the live path is the W4-f6 bank
+// (`frame_extras` -> `pending_mount_dust` -> `drain_mount_dust`). The dead
+// `drain_mount_request` + `queue_mount_effect_dust_w4_e4` producer were removed
+// (wave 7, c0648 B6) so the two sets cannot double-emit.
+#![allow(dead_code)]
 
 use glam::Vec2;
+use tr_core::gore::{GorePool, GORE_SENTINEL};
 use tr_core::particles::{Color, DustPool, SpawnCtx};
 use tr_core::{UnifiedRandom, World};
 use crate::bow_launch::{rotated_by, safe_normalize};
@@ -720,131 +730,6 @@ pub(crate) fn drill_mount_trail_v1(
         d.position = current; // `:5072`
         d.no_gravity = true; // `:5073`
         d.velocity = Vec2::ZERO; // `:5074`
-    }
-}
-
-/// W4-e4 — the player-tick mount-dust drain: resolves one
-/// [`crate::mount::MountDustRequest`] into its emitter on the caller's
-/// `UpdatePlayers` stream. The state machines ran inline in
-/// `MountState::update_frame_extras` / `Player::update_mount`; the emitter
-/// bodies roll here (the App owns the dust pool). The `&Player` snapshot is
-/// the tick-moment one the minecart/trinket anchors read
-/// (`rotated_relative_point`); the WoF goat's tile probe re-reads `world`.
-pub(crate) fn drain_mount_request(
-    req: crate::mount::MountDustRequest,
-    p: &crate::player::Player,
-    rng: &mut UnifiedRandom,
-    dust: &mut DustPool,
-    ctx: &SpawnCtx,
-    world: &World,
-) {
-    use crate::mount::MountDustRequest::*;
-    match req {
-        UnicornRing { mount_type, centre, width, direction, vx, run_speed, frame_extra } => {
-            unicorn_dash_ring(mount_type, centre, width, direction, vx, run_speed, frame_extra, rng, dust, ctx, world);
-        }
-        UnicornBody { position, width, height } => {
-            unicorn_dash_body_v1(position, width, height, rng, dust, ctx, world);
-        }
-        WolfRing { centre, width, direction, vx, speed_len, run_speed } => {
-            wolf_dash_ring(centre, width, direction, vx, speed_len, run_speed, rng, dust, ctx, world);
-        }
-        WolfPuff { bottom, width, vx, run_speed } => {
-            wolf_ground_puff(bottom, width, vx, run_speed, rng, dust, ctx, world);
-        }
-        WitchRing { centre, width, direction, vx, speed_len, run_speed } => {
-            witch_dash_ring(centre, width, direction, vx, speed_len, run_speed, rng, dust, ctx, world);
-        }
-        WitchPuff { centre, pvx, pvy } => {
-            witch_gated_puff(centre, pvx, pvy, rng, dust, ctx, world);
-        }
-        BasiliskPuffs { bottom_left, width, vx } => {
-            basilisk_charge_puffs(bottom_left, width, vx, rng, dust, ctx, world);
-        }
-        BasiliskTrail { bottom_left, centre, width, sign, pvx, pvy, charge, run_speed } => {
-            basilisk_charge_trail(bottom_left, centre, width, sign, pvx, pvy, charge, run_speed, rng, dust, ctx, world);
-        }
-        WofGoatFlames { tx, ty, position } => {
-            // `Mount.cs:3907-3908` — the tile-below probe: active, dry,
-            // SolidTileAllowBottomSlope. A pass spawns the goat flames.
-            let pass = world.tile(tx, ty).is_some_and(|t| {
-                t.active()
-                    && t.liquid == 0
-                    && crate::projectile_ai026_c::solid_tile_allow_bottom_slope(world, tx, ty)
-            });
-            if pass {
-                let s = crate::orchestrator_dust::OrchestraSettings {
-                    position,
-                    movement: Vec2::ZERO,
-                    info: 0,
-                    invoker: 0,
-                };
-                crate::orchestrator_dust::wof_goat_mount_flames(&s, rng, dust, ctx, world);
-            }
-        }
-        WitchBroom { wind_speed, in_wind } => {
-            // `Mount.cs:4817-4819` — the origin: Center + (29×dir, −4) +
-            // (rotation + π/2).ToRotationVector2()×11, then
-            // RotatedRelativePoint. The rotation is the RNG-free sway helper.
-            let rot = witch_broom_trinket_rotation_v1(p.vx, p.misc_counter, wind_speed, in_wind);
-            let (cx, cy) = p.center();
-            let centre = Vec2::new(cx, cy);
-            let offset = Vec2::new(29.0 * p.facing as f32, -4.0);
-            let spin = to_rotation_vector2(rot + std::f32::consts::PI / 2.0) * 11.0;
-            let origin = p.rotated_relative_point(centre + offset + spin, 0);
-            witch_broom_trinket(p, origin, rng, dust, ctx, world);
-        }
-        GemMinecart { dust_type } => {
-            gem_minecart_effect(p, dust_type, rng, dust, ctx, world);
-        }
-        SteamMinecart { dust_type } => {
-            steam_minecart_effect(p, p.mount.frame(), dust_type, rng, dust, ctx, world);
-        }
-        ExhaustMinecart { dust_type } => {
-            exhaust_minecart_effect(p, dust_type, rng, dust, ctx, world);
-        }
-        ConfettiMinecart => {
-            confetti_minecart_effect(p, rng, dust, ctx, world);
-        }
-        DrillTrail => {
-            // `Mount.cs:5035-5051` — the num9/num8 fold + the two rotated
-            // offsets, then the lerp trail. num8 = Sign(vx) (or direction at
-            // rest); num9 = −24 (−22 when direction != num8, +1 when num8
-            // == −1). vector6 = (num9×num8, −19).RotatedBy(fullRotation);
-            // vector7 = the two Lerps of fullRotation/(π/4), rotated, scaled
-            // by Lerp(1, 0.6, |…|) when num8 == Sign(fullRotation).
-            let mut num8 = math_sign(p.vx);
-            if num8 == 0 {
-                num8 = p.facing;
-            }
-            let mut num9 = -24.0f32;
-            if p.facing != num8 {
-                num9 = -22.0;
-            }
-            if num8 == -1 {
-                num9 += 1.0;
-            }
-            let fr = p.full_rotation;
-            let vector6 = rotated_by(Vec2::new(num9 * num8 as f32, -19.0), fr as f64);
-            let t = fr / (std::f32::consts::PI / 4.0);
-            let mut vector7 = rotated_by(
-                Vec2::new(lerp_f32(0.0, -8.0, t), lerp_f32(0.0, 2.0, t.abs())),
-                fr as f64,
-            );
-            if num8 == math_sign(fr) {
-                vector7 *= lerp_f32(1.0, 0.6, t.abs());
-            }
-            let (cx, cy) = p.center();
-            let centre = Vec2::new(cx, cy);
-            let (bx, by) = p.bottom();
-            let bottom = Vec2::new(bx, by);
-            let current = bottom + vector6 + vector7;
-            let old = Vec2::new(p.old_x, p.old_y)
-                + Vec2::new(p.width * 0.5, p.height)
-                + vector6
-                + vector7;
-            drill_mount_trail_v1(centre, current, old, rng, dust, ctx, world);
-        }
     }
 }
 
@@ -1655,17 +1540,18 @@ pub fn basilisk_charge_dust(
 // :4719 / `DoExhaustMinecartEffect` :4750 / `DoConfettiMinecartEffect` :4782)
 // and the `UpdateEffects` (:4795) arms — the Witch Broom sparkle + trail
 // (:4824/:4849), the Drill-mount trail (:5061/:5071) and the Lava-cart
-// trail (:5099). Same staged-emitter contract as batch 1: the minecart rows
-// (25-31/32/34/36) are M2-MOUNT-3 and the broom/drill/lava `UpdateEffects`
-// arms are unported, so each fn takes the snapshot at the C# read moment
-// and the wiring wave calls them on the `UpdatePlayers` stream.
+// trail (:5099). These are the LIVE emitters: `Player::queue_mount_effect_dust`
+// (`player.rs`) queues the per-tick request and `mount_dust::drain_mount_dust`
+// runs the bodies on the `UpdatePlayers` stream. The batch-1 bank above is the
+// legacy first generation and is test-only (wave 7, c0648 B6).
 //
-// `RotatedRelativePoint` is the caller's (`player.rs::rotated_relative_point`,
-// the `fullRotation`/`gfxOffY`/mount-offset fold) — the emitters take the
-// already-rotated spawn point. `Directions` = `(direction, gravDir)` =
-// `(facing, 1)` in the port (no gravity flip). The `shader` writes are the
-// dropped field; the broom's `Lighting.AddLight` (:4820) and the drill/lava
-// `AddLight` heads are the light lane's.
+// `RotatedRelativePoint` is the player's (`player.rs::rotated_relative_point`,
+// the `fullRotation`/`gfxOffY`/mount-offset fold). The minecart anchors are
+// passed UN-rotated and folded per puff (jitter inside the fold), matching
+// `Mount.cs:4703`/`:4719`/`:4750`/`:4782`. `Directions` = `(direction,
+// gravDir)` = `(facing, 1)` in the port (no gravity flip). The `shader` writes
+// are the dropped field; the broom's `Lighting.AddLight` (:4820) and the
+// drill/lava `AddLight` heads are the light lane's.
 // ---------------------------------------------------------------------------
 
 
@@ -1687,14 +1573,17 @@ pub(crate) fn witch_broom_trinket_rotation(
 ) -> f32 {
     let num = (vx / 10.0).clamp(-1.0, 1.0); // `:3564`
     let num3 = if wind_in_place { 1.0 } else { 0.5 }; // `:3567-3571`
-    // `:3572` — the wind sway (the double-sin of the f32 miscCounter/300).
-    let num2 = (misc_counter as f32 / 300.0 * (std::f32::consts::PI * 2.0) * 3.0).sin()
+    // `:3572` — the wind sway: the f32 angle is WIDENED to f64 for
+    // `Math.Sin`, then cast back (the `_v1` twin's shape).
+    let a300 = misc_counter as f32 / 300.0 * (std::f32::consts::PI * 2.0) * 3.0;
+    let num2 = (a300 as f64).sin() as f32
         * (std::f32::consts::PI / 4.0)
         * wind_for_visuals.abs()
         * 0.5
         + (std::f32::consts::PI / 4.0) * (0.0 - wind_for_visuals) * 0.5;
     // `:3573` — the velocity sway + the wind term.
-    num * (misc_counter as f32 / 150.0 * (std::f32::consts::PI * 2.0) * 3.0).sin()
+    let a150 = misc_counter as f32 / 150.0 * (std::f32::consts::PI * 2.0) * 3.0;
+    num * (a150 as f64).sin() as f32
         * (std::f32::consts::PI / 4.0)
         * 0.5
         + num * (std::f32::consts::PI / 4.0) * 0.5
@@ -1749,13 +1638,35 @@ pub fn golf_cart_smoke(
 /// `NextVector2Square(-1, 1) * (22, 10)` offset, then
 /// `NewDustPerfect(RotatedRelativePoint(Center + (0, 10)*Directions +
 /// offset), dustType)`; `noGravity`, `fadeIn = 0.6`, `scale = 0.4`,
-/// `velocity *= 0.25`. `spawn_point` is the already-rotated anchor (the
-/// caller folds `Center + (0, 10)*Directions` through
-/// `rotated_relative_point`); `dust_type` is the per-cart gem id
+/// `velocity *= 0.25`. `spawn_point` is the UN-rotated
+/// `Center + (0, 10)*Directions` — the jitter is added BEFORE the fold, so
+/// the live drain folds `spawn_point + offset` through the player's
+/// `RotatedRelativePoint`; `dust_type` is the per-cart gem id
 /// (86-91/262, `UpdateEffects` :4858-4878). Returns whether the gate fired.
 pub fn gem_minecart_sparkle(
     spawn_point: Vec2,
     dust_type: i32,
+    rng: &mut UnifiedRandom,
+    dust: &mut DustPool,
+    ctx: &SpawnCtx,
+    world: &World,
+) -> bool {
+    // Identity fold: this arity is what the in-file witnesses call; the live
+    // drain uses `gem_minecart_sparkle_folded` with the player's
+    // `RotatedRelativePoint`.
+    gem_minecart_sparkle_folded(
+        spawn_point, dust_type, std::convert::identity, rng, dust, ctx, world,
+    )
+}
+
+/// The live entrance for `Mount.cs:4703`: `fold` is the player's
+/// `rotated_relative_point(p, 0)`, applied to `Center + anchor + offset`
+/// (the C# puts the jitter INSIDE `RotatedRelativePoint`).
+#[allow(clippy::too_many_arguments)]
+fn gem_minecart_sparkle_folded(
+    spawn_point: Vec2,
+    dust_type: i32,
+    fold: impl Fn(Vec2) -> Vec2,
     rng: &mut UnifiedRandom,
     dust: &mut DustPool,
     ctx: &SpawnCtx,
@@ -1766,10 +1677,11 @@ pub fn gem_minecart_sparkle(
     }
     // `:4701` — the square offset, scaled (22, 10).
     let offset = next_vector2_square(rng, -1.0, 1.0) * Vec2::new(22.0, 10.0);
-    // `:4703` — NewDustPerfect(point + offset, dustType): the internals
-    // roll, then position is overwritten to the exact point.
+    // `:4703` — NewDustPerfect(RotatedRelativePoint(point + offset), dustType):
+    // the internals roll, then position is overwritten to the exact point.
     let idx = dust.new_dust_perfect(
-        rng, ctx, world, spawn_point + offset, dust_type, None, 0, Color::default(), 1.0,
+        rng, ctx, world, fold(spawn_point + offset), dust_type, None, 0,
+        Color::default(), 1.0,
     );
     let d = dust.slot_mut(idx);
     d.no_gravity = true; // `:4704`
@@ -1785,13 +1697,37 @@ pub fn gem_minecart_sparkle(
 /// pass, ONE `NextVector2Square(-1, 1) * (3, 3)` offset, then
 /// `NewDustPerfect(RotatedRelativePoint(Center + (-10, -4)*Directions +
 /// offset), dustType)`; `noGravity`, `fadeIn = 0.6`, `scale = 1.8`,
-/// `velocity *= 0.25`, `velocity.Y -= 2`. `dust_type` is 303 (the steam
-/// cart 36, :5125). Returns whether the gate passed.
+/// `velocity *= 0.25`, `velocity.Y -= 2`. `spawn_point` is the UN-rotated
+/// `Center + (-10, -4)*Directions` (the jitter is added BEFORE the fold);
+/// `dust_type` is 303 (the steam cart 36, :5125). Returns whether the gate
+/// passed.
 pub fn steam_minecart_puff(
     spawn_point: Vec2,
     dust_type: i32,
     vx: f32,
     frame: i32,
+    rng: &mut UnifiedRandom,
+    dust: &mut DustPool,
+    ctx: &SpawnCtx,
+    world: &World,
+) -> bool {
+    // Identity fold: this arity is what the in-file witnesses call; the live
+    // drain uses `steam_minecart_puff_folded` with the player's
+    // `RotatedRelativePoint`.
+    steam_minecart_puff_folded(
+        spawn_point, dust_type, vx, frame, std::convert::identity, rng, dust, ctx, world,
+    )
+}
+
+/// The live entrance for `Mount.cs:4719`: `fold` is the player's
+/// `rotated_relative_point(p, 0)`, applied to `Center + anchor + offset`.
+#[allow(clippy::too_many_arguments)]
+fn steam_minecart_puff_folded(
+    spawn_point: Vec2,
+    dust_type: i32,
+    vx: f32,
+    frame: i32,
+    fold: impl Fn(Vec2) -> Vec2,
     rng: &mut UnifiedRandom,
     dust: &mut DustPool,
     ctx: &SpawnCtx,
@@ -1804,7 +1740,8 @@ pub fn steam_minecart_puff(
     }
     let offset = next_vector2_square(rng, -1.0, 1.0) * Vec2::new(3.0, 3.0); // `:4717`
     let idx = dust.new_dust_perfect(
-        rng, ctx, world, spawn_point + offset, dust_type, None, 0, Color::default(), 1.0,
+        rng, ctx, world, fold(spawn_point + offset), dust_type, None, 0,
+        Color::default(), 1.0,
     );
     let d = dust.slot_mut(idx);
     d.no_gravity = true; // `:4720`
@@ -2720,16 +2657,18 @@ pub fn chillet_spawn_dust(
 /// box `r` (the (position.X-20, position.Y, width+40, height) default; the
 /// Bat/Pixie use the inflated hitbox or the dismount bottom-box; the
 /// skates use the bottom strip). Per dust: the cart arm (the `Cart` set)
-/// spawns a gore every 10th iteration and CONTINUES (no dust — the gore
-/// ARGUMENT draws are consumed, d55's body); else the type/scale/alpha pick
-/// (the 40/41/42 bee arm: `Next(2) != 0` ? 16 : 31, scale 0.9, alpha 50,
-/// the 42 pins 31, the 41 pins 16), the Pixie's `Next(isDismounting ? 2 :
-/// 5) != 0` continue, then `NewDust(r.TopLeft(), r.Width, r.Height, type,
-/// 0, 0, alpha, newColor, scale)`; `scale += Next(-10, 21)*0.01`; the
-/// skates' velocity chain; the Bat/Pixie arms; the noGravity/Next(2) gate;
-/// `velocity += player.velocity*0.8`; the 40/41/42 `velocity *= NextFloat()`.
-/// The trailing 40/41/42 + 23 gore loops (:6542-6564) are d55's (their
-/// argument draws are consumed here). `r` is the caller's resolved box.
+/// spawns a gore every 10th iteration and CONTINUES (no dust); else the
+/// type/scale/alpha pick (the 40/41/42 bee arm: `Next(2) != 0` ? 16 : 31,
+/// scale 0.9, alpha 50, the 42 pins 31, the 41 pins 16), the Pixie's
+/// `Next(isDismounting ? 2 : 5) != 0` continue, then `NewDust(r.TopLeft(),
+/// r.Width, r.Height, type, 0, 0, alpha, newColor, scale)`; `scale +=
+/// Next(-10, 21)*0.01`; the skates' velocity chain; the Bat/Pixie arms; the
+/// noGravity/Next(2) gate; `velocity += player.velocity*0.8`; the 40/41/42
+/// `velocity *= NextFloat()`. The trailing 40/41/42 + 23 gore loops
+/// (:6542-6564) spawn through `gore` (`Gore.NewGore`): the type argument,
+/// then the two internal kicks, then the `NextDouble` spin. `r` is the
+/// caller's resolved box; `pos`/`facing` are `player.position`/`direction`
+/// for the gore positions.
 #[allow(clippy::too_many_arguments)]
 pub fn generic_spawn_dust(
     kind: i32,
@@ -2737,12 +2676,15 @@ pub fn generic_spawn_dust(
     spawn_dust_no_gravity: bool,
     is_cart: bool,
     is_dismounting: bool,
+    pos: Vec2,
+    facing: i32,
     r_top_left: Vec2,
     r_w: i32,
     r_h: i32,
     vel: Vec2,
     player_name: &str,
     center: Vec2,
+    gore: &mut GorePool,
     rng: &mut UnifiedRandom,
     dust: &mut DustPool,
     ctx: &SpawnCtx,
@@ -2765,11 +2707,19 @@ pub fn generic_spawn_dust(
     let count = if crate::mount::is_roller_skates(kind) { 40 } else { 100 };
     for k in 0..count {
         if is_cart {
-            // `:6462-6471` — every 10th iteration a gore (d55's body), the
-            // ARGUMENT draws consumed: Next(61, 64) type + NextDouble angle.
+            // `:6462-6471` — every 10th iteration a gore (d55's body).
             if k % 10 == 0 {
-                let _gore_type = rng.next_range(61, 64); // `:6466`
-                let _angle = rng.next_double() * 6.2831854820251465; // `:6468`
+                let gore_type = rng.next_range(61, 64); // `:6466` type argument
+                let idx = gore.new_gore(
+                    rng, world, Vec2::new(pos.x - 20.0, pos.y), Vec2::ZERO, gore_type, 1.0,
+                );
+                if idx != GORE_SENTINEL {
+                    let g = gore.slot_mut(idx);
+                    g.alpha = 100; // `:6467`
+                    // `:6468` — Transform((1,0), CreateRotationZ(NextDouble*2π)).
+                    let angle = rng.next_double() as f32 * 6.2831854820251465;
+                    g.velocity = Vec2::new((angle as f64).cos() as f32, (angle as f64).sin() as f32);
+                }
             }
             continue;
         }
@@ -2813,8 +2763,9 @@ pub fn generic_spawn_dust(
         if kind == 61 {
             d.scale *= 1.0 + 0.3 * rng.next_float(); // `:6511-6522`
             if !is_dismounting {
-                // `:6515-6520` — the lerp toward the box centre.
-                let r_center = r_top_left + Vec2::new(r_w as f32 * 0.5, r_h as f32 * 0.5);
+                // `:6517` — `r.Center.ToVector2()`: the INTEGER `X + Width/2`,
+                // `Y + Height/2` (Rectangle.Center divides as int).
+                let r_center = r_top_left + Vec2::new((r_w / 2) as f32, (r_h / 2) as f32);
                 d.position = d.position + (r_center - d.position) * 0.7;
                 d.velocity *= -2.0;
                 d.velocity.y -= 1.0;
@@ -2834,22 +2785,36 @@ pub fn generic_spawn_dust(
             d.velocity *= rng.next_float(); // `:6537-6540`
         }
     }
-    // `:6542-6564` — the trailing gore loops (d55's bodies); the ARGUMENT
-    // draws are consumed here in order.
+    // `:6542-6564` — the trailing gore loops (`Gore.NewGore`).
     if matches!(kind, 40 | 41 | 42) {
+        let tail = Vec2::new(pos.x + facing as f32 * 8.0, pos.y + 20.0); // `:6551`
         for _ in 0..5 {
             let mut type2 = rng.next_range(61, 64); // `:6546`
             if kind == 41 || (kind == 40 && rng.next_max(2) == 0) {
                 type2 = rng.next_range(11, 14); // `:6547-6550`
             }
-            let _ = type2;
-            let _angle = rng.next_double() * 6.2831854820251465; // `:6553`
+            let idx = gore.new_gore(rng, world, tail, Vec2::ZERO, type2, 1.0);
+            if idx != GORE_SENTINEL {
+                let g = gore.slot_mut(idx);
+                g.alpha = 100; // `:6552`
+                // `:6553` — Transform((1,0), CreateRotationZ(NextDouble*2π)) * 1.4.
+                let angle = rng.next_double() as f32 * 6.2831854820251465;
+                g.velocity = Vec2::new((angle as f64).cos() as f32, (angle as f64).sin() as f32) * 1.4;
+            }
         }
     }
     if kind == 23 {
+        let anchor = Vec2::new(pos.x - 20.0, pos.y); // `:6560`
         for _ in 0..4 {
-            let _gore_type = rng.next_range(61, 64); // `:6560`
-            let _angle = rng.next_double() * 6.2831854820251465; // `:6562`
+            let gore_type = rng.next_range(61, 64); // `:6560`
+            let idx = gore.new_gore(rng, world, anchor, Vec2::ZERO, gore_type, 1.0);
+            if idx != GORE_SENTINEL {
+                let g = gore.slot_mut(idx);
+                g.alpha = 100; // `:6561`
+                // `:6562` — the same rotation transform, no 1.4 scale.
+                let angle = rng.next_double() as f32 * 6.2831854820251465;
+                g.velocity = Vec2::new((angle as f64).cos() as f32, (angle as f64).sin() as f32);
+            }
         }
     }
 }
@@ -2906,10 +2871,12 @@ pub(crate) enum MountDustRequest {
     /// `position` (= `(tx*16+8, (ty-1)*16+16)`). The probe needs `&World`,
     /// so it defers with the request.
     WofGoatFlames { tx: i32, ty: i32, position: Vec2 },
-    /// `Mount.cs:4703` — the gem-minecart sparkle (the caller folds
-    /// `Center + (0,10)*Directions` through `RotatedRelativePoint`).
+    /// `Mount.cs:4703` — the gem-minecart sparkle. `spawn_point` is the
+    /// UN-rotated `Center + (0,10)*Directions`; the drain folds
+    /// `spawn_point + jitter` through the player's `RotatedRelativePoint`.
     GemSparkle { spawn_point: Vec2, dust_type: i32 },
-    /// `Mount.cs:4719` — the steam-minecart puff (`Center + (-10,-4)*Dir`).
+    /// `Mount.cs:4719` — the steam-minecart puff (`Center + (-10,-4)*Dir`),
+    /// UN-rotated; the drain folds `spawn_point + jitter`.
     SteamPuff { spawn_point: Vec2, dust_type: i32, vx: f32, frame: i32 },
     /// `Mount.cs:4750` — the exhaust-minecart smoke. `center` is the raw
     /// `Center`; the drain folds each per-puff anchor through the player's
@@ -2946,6 +2913,7 @@ pub(crate) enum MountDustRequest {
         is_cart: bool,
         is_dismounting: bool,
         pos: Vec2,
+        facing: i32,
         width: i32,
         height: i32,
         r_top_left: Vec2,
@@ -2973,12 +2941,15 @@ pub(crate) enum MountDustRequest {
 /// stream. `player_name` is `Main.player[whoAmI].name` (the fairy-color
 /// dev-name switch reads it); `player` resolves the Witch Broom's pos4
 /// `RotatedRelativePoint` fold at drain time (the jitter NextFloat draws
-/// inside the emitter, so the fold cannot be pre-computed). The
-/// `netMode == 2` heads (`:6322`/`:6373`) are the single-player drop.
+/// inside the emitter, so the fold cannot be pre-computed); `gore` is the
+/// `Main.gore` pool for the cart `DoSpawnDust` gores (`Mount.cs:6462-6471`,
+/// `:6542-6564`). The `netMode == 2` heads (`:6322`/`:6373`) are the
+/// single-player drop.
 pub(crate) fn drain_mount_dust(
     requests: Vec<MountDustRequest>,
     player_name: &str,
     player: &crate::player::Player,
+    gore: &mut GorePool,
     rng: &mut UnifiedRandom,
     dust: &mut DustPool,
     ctx: &SpawnCtx,
@@ -3053,10 +3024,18 @@ pub(crate) fn drain_mount_dust(
                 }
             }
             MountDustRequest::GemSparkle { spawn_point, dust_type } => {
-                gem_minecart_sparkle(spawn_point, dust_type, rng, dust, ctx, world);
+                gem_minecart_sparkle_folded(
+                    spawn_point, dust_type,
+                    |p| player.rotated_relative_point(p, 0),
+                    rng, dust, ctx, world,
+                );
             }
             MountDustRequest::SteamPuff { spawn_point, dust_type, vx, frame } => {
-                steam_minecart_puff(spawn_point, dust_type, vx, frame, rng, dust, ctx, world);
+                steam_minecart_puff_folded(
+                    spawn_point, dust_type, vx, frame,
+                    |p| player.rotated_relative_point(p, 0),
+                    rng, dust, ctx, world,
+                );
             }
             MountDustRequest::ExhaustSmoke { center, facing, vel, dust_type } => {
                 exhaust_minecart_smoke_folded(
@@ -3092,7 +3071,7 @@ pub(crate) fn drain_mount_dust(
             }
             MountDustRequest::Spawn {
                 kind, spawn_dust, spawn_dust_no_gravity, is_cart, is_dismounting,
-                pos, width, height, r_top_left, r_w, r_h, vel, center,
+                pos, facing, width, height, r_top_left, r_w, r_h, vel, center,
             } => {
                 // `:6377-6420` — the Wolf / Chillet early-return arms.
                 if kind == 52 {
@@ -3102,7 +3081,8 @@ pub(crate) fn drain_mount_dust(
                 } else {
                     generic_spawn_dust(
                         kind, spawn_dust, spawn_dust_no_gravity, is_cart, is_dismounting,
-                        r_top_left, r_w, r_h, vel, player_name, center, rng, dust, ctx, world,
+                        pos, facing, r_top_left, r_w, r_h, vel, player_name, center,
+                        gore, rng, dust, ctx, world,
                     );
                 }
             }
@@ -3115,6 +3095,42 @@ pub(crate) fn drain_mount_dust(
                 rng, dust, ctx, world,
             ),
         }
+    }
+}
+
+/// `Mount.cs:4099-4116` — the basilisk run pair, split out of the combined
+/// drain arm so the world_sim wiring can place the `FloorVisuals` sandwich
+/// (`:4110-4115`) between it and the charge trail (C# order: run -> floor ->
+/// trail). `req` must be a `Basilisk` request; other variants no-op.
+pub(crate) fn drain_basilisk_run(
+    req: &MountDustRequest,
+    rng: &mut UnifiedRandom,
+    dust: &mut DustPool,
+    ctx: &SpawnCtx,
+    world: &World,
+) {
+    if let MountDustRequest::Basilisk { bottom_left, width, vx, vy, run_speed, .. } = *req {
+        basilisk_run_dust(bottom_left, width, vx, vy, run_speed, rng, dust, ctx, world);
+    }
+}
+
+/// `Mount.cs:4117-4139` — the basilisk charge trail (the half after the
+/// `FloorVisuals` sandwich). `req` must be a `Basilisk` request.
+pub(crate) fn drain_basilisk_trail(
+    req: &MountDustRequest,
+    rng: &mut UnifiedRandom,
+    dust: &mut DustPool,
+    ctx: &SpawnCtx,
+    world: &World,
+) {
+    if let MountDustRequest::Basilisk {
+        charge, center, bottom_left, width, facing, vel, run_speed, ..
+    } = *req
+    {
+        basilisk_charge_dust(
+            charge, center, bottom_left, width, facing, vel, run_speed,
+            rng, dust, ctx, world,
+        );
     }
 }
 
@@ -4255,12 +4271,14 @@ mod tests_union_b {
         let tl = Vec2::new(480.0, 480.0);
         let vel = Vec2::new(2.0, 0.0);
         let center = Vec2::new(500.0, 500.0);
-        // Cart: 100 iterations, every 10th a gore (2 draws), no dust.
+        // Cart: 100 iterations, every 10th a gore (2 internal kicks + the
+        // Next(61,64) argument + the NextDouble spin), no dust.
         let mut cart = DustPool::new();
+        let mut cart_gore = GorePool::new();
         let mut crng = UnifiedRandom::new(61);
         generic_spawn_dust(
-            6, 213, false, true, false, tl, 60, 42, vel, "Player", center,
-            &mut crng, &mut cart, &c, &w,
+            6, 213, false, true, false, tl, 1, tl, 60, 42, vel, "Player", center,
+            &mut cart_gore, &mut crng, &mut cart, &c, &w,
         );
         assert!(active(&cart).is_empty(), "the cart arm spawns no dust");
         let mut cprobe = UnifiedRandom::new(61);
@@ -4275,10 +4293,11 @@ mod tests_union_b {
         // (spawnDustNoGravity true for the skates' row? use false to exercise
         // the gate). The mirror replays the 40-dust chain.
         let mut skate = DustPool::new();
+        let mut skate_gore = GorePool::new();
         let mut srng = UnifiedRandom::new(61);
         generic_spawn_dust(
-            57, 31, false, false, false, tl, 40, 10, vel, "Player", center,
-            &mut srng, &mut skate, &c, &w,
+            57, 31, false, false, false, tl, 1, tl, 40, 10, vel, "Player", center,
+            &mut skate_gore, &mut srng, &mut skate, &c, &w,
         );
         let mut smpool = DustPool::new();
         let mut smirror = UnifiedRandom::new(61);
@@ -4327,6 +4346,7 @@ mod tests_union_b {
             is_cart: false,
             is_dismounting: false,
             pos,
+            facing: 1,
             width: 20,
             height: 42,
             r_top_left: pos,
@@ -4336,9 +4356,10 @@ mod tests_union_b {
             center: pos + Vec2::new(10.0, 21.0),
         };
         let mut pool = DustPool::new();
+        let mut gore = GorePool::new();
         let mut rng = UnifiedRandom::new(97);
         let pl = crate::player::Player::spawn(&w);
-        drain_mount_dust(vec![req], "Terrarian", &pl, &mut rng, &mut pool, &c, &w);
+        drain_mount_dust(vec![req], "Terrarian", &pl, &mut gore, &mut rng, &mut pool, &c, &w);
         let mut dpool = DustPool::new();
         let mut drng = UnifiedRandom::new(97);
         wolf_spawn_dust(pos, 20, 42, vel, &mut drng, &mut dpool, &c, &w);
@@ -4374,9 +4395,10 @@ mod tests_union_b {
             run_speed: 8.0,
         };
         let mut pool = DustPool::new();
+        let mut gore = GorePool::new();
         let mut rng = UnifiedRandom::new(53);
         let pl = crate::player::Player::spawn(&w);
-        drain_mount_dust(vec![req], "Terrarian", &pl, &mut rng, &mut pool, &c, &w);
+        drain_mount_dust(vec![req], "Terrarian", &pl, &mut gore, &mut rng, &mut pool, &c, &w);
         let mut dpool = DustPool::new();
         let mut drng = UnifiedRandom::new(53);
         basilisk_run_dust(bottom_left, 20, 6.0, 0.0, 8.0, &mut drng, &mut dpool, &c, &w);
@@ -4414,9 +4436,10 @@ mod tests_union_b {
             center,
         };
         let mut pool = DustPool::new();
+        let mut gore = GorePool::new();
         let mut rng = UnifiedRandom::new(101);
         let pl = crate::player::Player::spawn(&w);
-        drain_mount_dust(vec![req], "Terrarian", &pl, &mut rng, &mut pool, &c, &w);
+        drain_mount_dust(vec![req], "Terrarian", &pl, &mut gore, &mut rng, &mut pool, &c, &w);
         let mut dpool = DustPool::new();
         let mut drng = UnifiedRandom::new(101);
         failed_dismount_dust(
@@ -4449,8 +4472,9 @@ mod tests_union_b {
         let req = MountDustRequest::PixieTail { center, vel, time_for_visuals: 0.0 };
         let pl = crate::player::Player::spawn(&w);
         let mut pool = DustPool::new();
+        let mut gore = GorePool::new();
         let mut rng = UnifiedRandom::new(71);
-        drain_mount_dust(vec![req], "Terrarian", &pl, &mut rng, &mut pool, &c, &w);
+        drain_mount_dust(vec![req], "Terrarian", &pl, &mut gore, &mut rng, &mut pool, &c, &w);
         let mut dpool = DustPool::new();
         let mut drng = UnifiedRandom::new(71);
         pixie_tail(center, vel, 0.0, "Terrarian", &mut drng, &mut dpool, &c, &w);
