@@ -378,11 +378,15 @@ pub fn wheel_target(panel: &[f32; 4], mouse: Vec2) -> bool {
 }
 
 /// What a press on the scrollbar does (`UIScrollbar.LeftMouseDown`,
-/// `UIScrollbar.cs:126-143`): `(new view position, drag latch)` тАФ the same
+/// `UIScrollbar.cs:126-143`): `(new view position, drag latch)` — the same
 /// shape `char_select::scrollbar_press` ports. `Some(offset)` is the
 /// `_dragYOffset = mouse.Y - handle.Y` grab (`:134-135`); `None` inside is
 /// the track jump (`:137-141`); `None` as a whole means the press missed
-/// the bar.
+/// the bar. There is no `CanScroll` gate in the source: a press that lands on
+/// the bar always takes it, latching `_isDragging` when the handle is hit —
+/// when the content fits, the handle fills the track and the clamp keeps the
+/// view at 0 (`SetView` `:74-78`), but the latch (and the white handle tint,
+/// `:122`) still arms.
 pub fn scrollbar_press(
     panel: &[f32; 4],
     rows: usize,
@@ -392,9 +396,7 @@ pub fn scrollbar_press(
     let bar = scrollbar_rect(panel);
     let list = list_rect(panel);
     let content = list_content_height(rows);
-    if !super::panel::scrollbar_can_scroll(list[3].min(content), content)
-        || !in_rect(bar, mouse)
-    {
+    if !in_rect(bar, mouse) {
         return None;
     }
     let handle = super::panel::scrollbar_handle_at(bar, list[3], content, scroll);
@@ -466,10 +468,14 @@ pub fn back_hit(panel: &[f32; 4], mouse: Vec2) -> bool {
 }
 
 /// `UIElement.ContainsPoint` → `Rectangle.Contains(point.ToPoint())`
-/// (`UIElement.cs:354-357`): XNA `Rectangle` is left/top INCLUSIVE and
-/// right/bottom EXCLUSIVE, matching [`super::in_rect`]. W6-UI-CRAFT.
+/// (`UIElement.cs:354-357`): the shared [`super::in_rect`] truncates both the
+/// rect (`_dimensions.ToRectangle()`, `CalculatedStyle.cs:15-18`) and the
+/// point (`point.ToPoint()`, `Utils.cs:1817-1820`) to ints before the
+/// left/top-inclusive, right/bottom-exclusive test (K10-26). This local call
+/// shape stays (`[x,y,w,h]`, point) for the screen's tests; the arithmetic
+/// lives in the one shared helper. W6-UI-CRAFT.
 fn in_rect(r: [f32; 4], p: Vec2) -> bool {
-    p.x >= r[0] && p.x < r[0] + r[2] && p.y >= r[1] && p.y < r[1] + r[3]
+    super::in_rect(p, r)
 }
 
 /// `Achievements.<NAME>_Name` (`Achievement.FriendlyName`'s key).
@@ -531,9 +537,12 @@ pub fn draw_screen(
         super::color::tint(uistate::TEXT_PANEL_BORDER),
     );
 
-    draw_title(r, lookups, &panel);
-    draw_categories(r, lookups, &panel, categories, mouse);
-    draw_back(r, lookups, &panel, mouse, back_faded);
+    // `base.Draw` walks the outer container's children in append order
+    // (`UIElement.DrawChildren`, `UIElement.cs:161-167`): the `UIPanel`
+    // (`UIAchievementsMenu.cs:50`) draws first — its own children, in append
+    // order, are the `UIList` (`:56`), the `UIScrollbar` (`:86`) and the
+    // category strip (`:102`) — then the title (`:62`), then the Back panel
+    // (`:72`).
     draw_list(r, lookups, &panel, manager, categories, scroll, mouse);
     // The `UIScrollbar` panel child (`UIAchievementsMenu.cs:81-87`): appended
     // unconditionally and `AutoHide` defaults false (`UIScrollbar.cs:29`), so
@@ -554,6 +563,9 @@ pub fn draw_screen(
         false,
         alpha,
     );
+    draw_categories(r, lookups, &panel, categories, mouse);
+    draw_title(r, lookups, &panel);
+    draw_back(r, lookups, &panel, mouse, back_faded);
     // `UIAchievementsMenu.Draw` (`:107-135`): the hovered category toggle's
     // name at `mouse + 16`, clamped to `screenHeight-30` / `screenWidth-460`
     // (only the X clamp differs) and drawn in `mouseTextColor` with the black
@@ -578,18 +590,23 @@ pub fn draw_screen(
     }
 }
 
-/// The `UIAchievementsMenu.Draw` layer order: the panel body, then `base.Draw`'s
-/// children (the title, category toggles, Back, `UIList`, scrollbar) and only
+/// The `UIAchievementsMenu.Draw` layer order — `base.Draw`'s child append
+/// order (`UIAchievementsMenu.cs:50,56,62,72,86,102`; `UIElement.DrawChildren`,
+/// `UIElement.cs:161-167`): the panel body, its own children (list, scrollbar,
+/// category strip), then the outer container's title and Back panel, and only
 /// then the hovered-category tooltip (`:105-137`). The tooltip must stay the
 /// last layer: the list's top (`panel.y + 50`, `UIList.cs:177-184`) overlaps
-/// the tooltip of a lower-half category hover.
+/// the tooltip of a lower-half category hover. The title (`panel.y - 33..+25`),
+/// the 32 px strip (`panel.y + 10..+42`) and the Back panel
+/// (`panel.bottom - 95..-45`) do not overlap the list, so the pre-fix order
+/// (title/categories/Back first) was pixel-identical but not the source order.
 pub const DRAW_LAYERS: [&str; 7] = [
     "panel",
-    "title",
-    "categories",
-    "back",
     "list",
     "scrollbar",
+    "categories",
+    "title",
+    "back",
     "category_tooltip",
 ];
 
@@ -777,8 +794,18 @@ fn draw_back(
     // extra `* style.text_scale` halved it and shifted the Back label
     // right by ~15 px.
     let text_w = text::large_text_width(r, lookups, &label);
+    // `SetText` sets `MinWidth = _textSize.X + PaddingLeft + PaddingRight` and
+    // `MinHeight = (32 if large) * scale + Padding*2` (`UITextPanel.cs:132-134`);
+    // `Recalculate` clamps the `Width(-10, 0.5)` hint into that range
+    // (`UIElement.cs:311-316`, `MaxWidth` is the container's fill width, which
+    // the hint can never exceed). The label metrics are only available here, so
+    // the layout hint grows to the drawn box through `text_panel_rect`.
+    let rect = uistate::text_panel_rect(&style, text_w, rect);
     // `FadedMouseOver` paints `(73, 94, 171)` with the fat-button hover
-    // border; the draw helper's hover flag carries the same pair.
+    // border; the draw helper's hover flag carries the same pair. The hover
+    // latch (and `back_hit`'s click box) stays the layout-hint rect, so hover
+    // and click agree; the `MinWidth` growth is latent for every shipped
+    // `UI.Back` value (it never reaches half the container's width).
     super::uistate::draw_text_panel(
         r,
         lookups,
@@ -932,10 +959,21 @@ fn draw_row(
     let name_x = cat_x + 4.0 + 17.0;
     let name = lang::text(&name_key(a.name));
     let name_color = lerp(if locked { SILVER } else { GOLD }, [1.0; 4], if hover { 0.5 } else { 0.0 });
-    // `DrawColorCodedStringWithShadow(..., maxWidth = num2)` (`:99,124`):
-    // the FULL panel width, even though the name is drawn at `vector4`
-    // (already +21 px past `vector2`). W6-UI-CRAFT.
-    push_clipped_text(r, lookups, name_x, cat_y, 0.85, name_color, &name, text_w);
+    // `DrawColorCodedStringWithShadow(..., maxWidth = num2)` (`:99,124`): the
+    // FULL panel width, even though the name is drawn at `vector4` (already
+    // +21 px past `vector2`). A non-negative `maxWidth` selects the snippet
+    // path (`ChatManager.cs:336-352`), whose `LayoutSnippets` word-wraps the
+    // text through `CreateWrappedText(text, scale.X, maxWidth, …)`
+    // (`DynamicSpriteFont.cs:320-341`) — i.e. at `num2 / 0.85` in font space —
+    // so an over-long (localized) name wraps onto a second line at the name
+    // origin instead of being shrunk. W6-UI-CRAFT.
+    let wrapped = super::text_wrap::create_wrapped_text(
+        lookups.item_font.as_ref(),
+        &name,
+        text_w / 0.85,
+        lang::active_culture(),
+    );
+    hud_item_text_shadow(r, lookups, name_x, cat_y, 0.85, name_color, &wrapped);
 
     // The description row — `position = vector2 + UnitY*27 + vector`
     // (`:126`), the bottom splice at that origin, then the text at +8/+4
@@ -1221,35 +1259,6 @@ fn hud_item_text_shadow(
         text::hud_item_text(r, lookups, x + dx, y + dy, scale, shadow, text);
     }
     text::hud_item_text(r, lookups, x, y, scale, color, text);
-}
-
-/// The name row's clamp (`ChatManager.DrawColorCodedStringWithShadow(…,
-/// num2)`'s snippet walk, `UIAchievementListItem.cs:124`): names carry no
-/// '\n' and no chat tags, so the port draws the raw string at the source
-/// scale, shrunk to the row's text width when it overflows (the snippet
-/// layout's word-wrap arm is unreachable for the short registry names).
-fn push_clipped_text(
-    r: &mut SpriteRenderer,
-    lookups: &Lookups,
-    x: f32,
-    y: f32,
-    scale: f32,
-    color: [f32; 4],
-    text: &str,
-    max_w: f32,
-) {
-    if max_w <= 0.0 {
-        return;
-    }
-    let w = text::hud_item_text_width(r, lookups, text, scale);
-    if w > max_w {
-        // Shrink to fit rather than overflowing the row — the name-row
-        // stand-in only; the description wraps through `description_layout`.
-        let scale = (scale * max_w / w).max(0.4);
-        hud_item_text_shadow(r, lookups, x, y, scale, color, text);
-        return;
-    }
-    hud_item_text_shadow(r, lookups, x, y, scale, color, text);
 }
 
 /// The description's wrap + vertical clamp (`UIAchievementListItem.cs:
