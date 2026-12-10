@@ -2893,7 +2893,7 @@ impl MountState {
                 }
             }
             39 => {
-                // `:4047-4058` — the bee? no: the 39 band ramp.
+                // `:4047-4058` — the 39 row's 0-5 `_frameExtra` ramp.
                 self.frame_extra_counter += 1.0;
                 if self.frame_extra_counter > 6.0 {
                     self.frame_extra_counter = 0.0;
