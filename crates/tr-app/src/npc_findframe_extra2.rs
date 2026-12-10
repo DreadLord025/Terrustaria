@@ -3,21 +3,24 @@
 //! ascending census (`ff_missing` — every C# case id whose port has no
 //! arm) after the d46-d49 claims. The first 15 (37/43/46/47/48/56/61/
 //! 62/63/64/67/69/73/74/83) ride `task/W4-e13-findframe-extra-1`; THIS
-//! module owns **84/93/94/101/102/103/116/120/121/137/141/142/148/149/
-//! 181** — the Enchanted Sword, the Giant Bat, the Corruptor, the
+//! module implements **84/93/94/101/102/103/116/120/121/137/141/142/148/
+//! 149/181** — the Enchanted Sword, the Giant Bat, the Corruptor, the
 //! Clinger, the Angler Fish, the Green Jellyfish, the Hungry II, the
 //! Chaos Elemental, the Slimer, the Illuminant Bat, the Toxic Sludge,
 //! Santa Claus, the two Penguins and the Face Monster
-//! (`ID/NPCID.cs:10845-11039`). Landed 6 kinds per commit.
+//! (`ID/NPCID.cs:10845-11039`). It is NOT wired: the bridge
+//! (`Npc::find_frame_wave_extra2`, `npc.rs`) has zero call sites, the 7
+//! tail ids (121/137/141/142/148/149/181) are dispatched LIVE to the
+//! verbatim `npc_findframe_extra1` arms, and the 8 head ids (84..120)
+//! are duplicated by the equally dead `npc_findframe_low2`. Wiring this
+//! module's lookup as-is would double-tick the 7 tail ids.
 //!
-//! Shape: the kinds are NOT in `NpcKind` yet (their AI/spawn machines
-//! are later rounds), so — like `npc_findframe_a.rs` /
-//! `npc_findframe_b.rs` (S1-D-3 waves A/B) — the frame machines land
-//! first as pure functions over a small [`FrameState`]/[`FrameInput`]
-//! pair. The wiring seam is [`find_frame_extra2`]: when a kind joins
-//! `NpcKind`, its `find_frame` arm copies `row`/`counter`/`sprite_dir`/
-//! `rotation`/`local_ai0` out, runs one tick and copies them back (the
-//! `Npc::find_frame_wave_a` bridge precedent). No RNG is touched (none
+//! Shape: the kinds ARE in `NpcKind` (their roster waves landed), but no
+//! `find_frame` arm reaches this bridge — the overlapping ids are claimed
+//! by `npc_findframe_extra1` first. The frame machines stay pure
+//! functions over a small [`FrameState`]/[`FrameInput`] pair (the
+//! `npc_findframe_a.rs` / `npc_findframe_b.rs` S1-D-3 wave-A/B shape).
+//! No RNG is touched (none
 //! of these 15 arms draws `Main.rand` — the bat group's dust spawns are
 //! types 60/634's, the eye group's is type 23's, and the humanoid town
 //! pose zones' chat-bubble draws are the documented skip below), so
@@ -60,8 +63,9 @@
 //! * the cursed-hammer group's 83/179 siblings (`:74622-74624`) — the
 //!   Enchanted Sword 84 shares the spin/bonk arm (179 rides d47).
 
-// The wiring is a later round (the kinds are not in `NpcKind` yet) —
-// the `npc_findframe_a.rs`/`npc_findframe_b.rs` precedent.
+// `#![allow(dead_code)]` — this module is a dead parity twin: the kinds
+// ARE in `NpcKind`, but `find_frame` routes the overlapping ids to
+// `npc_findframe_extra1`; the bridge here has zero call sites.
 #![allow(dead_code)]
 
 /// The 15 extra-wave-2 kinds, keyed by their VANILLA `NPC.type`
@@ -187,15 +191,14 @@ impl FindFrameExtra2Kind {
     }
 }
 
-/// The wiring seam: the vanilla `NPC.type` → extra-wave-2 kind map
-/// (the `npc_findframe_low2::find_frame_kind_for_cs_id` shape, keyed
-/// on the vanilla id because the `NpcKind` rows do not exist yet).
-/// W4-g7 wire-2 — added by the wiring lane (the module itself landed
-/// machine-only). Keep-one: the 84/93/94/101/102/103/116/120 twins
-/// ride the d45 `npc_findframe_low2` hook (the g6 wire-1 half — the
-/// machines are verbatim identical, verified arm-by-arm); this lookup
-/// claims only the 7 ids the low band does not carry. The dropped
-/// arms stay as the parity references their module witnesses pin.
+/// The vanilla `NPC.type` → extra-wave-2 kind map. DEAD SEAM: no
+/// production caller (the `NpcKind` rows exist; `find_frame` routes these
+/// ids elsewhere). The 7 ids this map claims —
+/// 121/137/141/142/148/149/181 — are dispatched LIVE to the verbatim
+/// `npc_findframe_extra1` arms, so wiring this lookup as-is would
+/// double-tick them; the 8 head ids (84/93/94/101/102/103/116/120) ride
+/// the equally dead `npc_findframe_low2` hook. Kept only as the parity
+/// reference the module witnesses pin.
 pub fn find_frame_kind_for_cs_id(cs_id: u16) -> Option<FindFrameExtra2Kind> {
     Some(match cs_id {
         121 => FindFrameExtra2Kind::Slimer,
@@ -212,9 +215,9 @@ pub fn find_frame_kind_for_cs_id(cs_id: u16) -> Option<FindFrameExtra2Kind> {
 /// The `NPC` fields `FindFrame` reads/writes for these arms:
 /// `frame.Y / num` (the row), `frameCounter`, `spriteDirection`,
 /// `rotation`, and `localAI[0]` (the Slimer's one-shot init writes it,
-/// `NPC.cs:74014-74018`; the penguin group reads it as the colour bank —
-/// W4-g7 wire-2 routes the bank through `FrameInput::local_ai0` AND
-/// copies the state field both ways, so either feed resolves).
+/// `NPC.cs:74014-74018`; the penguin group reads it as the colour bank,
+/// `:76398-76409` — the same single NPC field the extra-1 twin reads off
+/// `FrameState`).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct FrameState {
     /// `frame.Y / num` — the sheet row.
@@ -231,8 +234,9 @@ pub struct FrameState {
 }
 
 /// The per-tick inputs the arms read: `velocity`, `direction`, the `ai`
-/// slots, `localAI[0]` (the penguin bank) and `wet` (the fish group's
-/// swim/flop split, `NPC.cs:74191`).
+/// slots, `localAI[0]` (the penguin bank, as a direct-caller fallback —
+/// see the arm) and `wet` (the fish group's swim/flop split,
+/// `NPC.cs:74191`).
 #[derive(Clone, Copy, Debug)]
 pub struct FrameInput {
     pub vx: f32,
@@ -243,7 +247,10 @@ pub struct FrameInput {
     pub direction: i32,
     pub ai: [f32; 4],
     /// `NPC.localAI[0]` — the penguin group's +3/+6/+9 colour bank
-    /// (`NPC.cs:76398-76409`); every other arm ignores it.
+    /// (`NPC.cs:76398-76409`). The machine prefers `FrameState::local_ai0`
+    /// (the C# field, the extra-1 twin's operand) and only falls back to
+    /// this feed for callers that seed it alone; every other arm ignores
+    /// both.
     pub local_ai0: f32,
     /// `Entity.wet` — the fish group's swim bands (`NPC.cs:74191`).
     pub wet: bool,
@@ -614,12 +621,22 @@ pub fn find_frame_extra2(kind: FindFrameExtra2Kind, s: &mut FrameState, i: &Fram
         // machine (the C# groups the cases; the 168 CorruptPenguin
         // rides d47's slice, the 470 ViciousPenguin a later wave).
         FindFrameExtra2Kind::Penguin | FindFrameExtra2Kind::PenguinBlack => {
-            // `:76397-76410` — num40, the colour bank.
-            let bank: u32 = if i.local_ai0 == 2.0 {
+            // `:76397-76410` — num40, the colour bank. The C# reads the
+            // single `NPC.localAI[0]` field, which is the `FrameState`
+            // operand here (the extra-1 twin reads the same field); the
+            // W4-g7 bridge seeds both operands from that one field, so
+            // either feed resolves and direct callers that seed only
+            // `FrameInput::local_ai0` keep working.
+            let bank_src = if s.local_ai0 != 0.0 {
+                s.local_ai0
+            } else {
+                i.local_ai0
+            };
+            let bank: u32 = if bank_src == 2.0 {
                 3
-            } else if i.local_ai0 == 3.0 {
+            } else if bank_src == 3.0 {
                 6
-            } else if i.local_ai0 == 4.0 {
+            } else if bank_src == 4.0 {
                 9
             } else {
                 0

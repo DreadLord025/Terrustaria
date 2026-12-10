@@ -1,5 +1,5 @@
-//! W4-f26 — FindFrame extra wave 3: the NEXT unclaimed missing case
-//! ids of `NPC.FindFrame` (`NPC.cs:66684-77370`), counted off the
+//! W4-f26 — FindFrame extra wave 3: the NEXT census batch of missing
+//! case ids of `NPC.FindFrame` (`NPC.cs:66684-77370`), counted off the
 //! ascending census after the d44/d46-d49/e13/e14 claims (the pushed
 //! branches read: d44 owns 37/43/46/47/48/56/57/61/62/63/64/67, d46
 //! 150/151/152/156/157/158/159/160/162/163/164/165, d47
@@ -8,23 +8,28 @@
 //! 37/43/46/47/48/56/61/62/63/64/67/69/73/74/83, e14
 //! 84/93/94/101/102/103/116/120/121/137/141/142/148/149/181; the
 //! wave-A/wave-B rosters on main cover the rest below 182). THIS
-//! module owns the first 15 unclaimed — **182/185/195/196/198/199/
-//! 201/202/203/204/205/209/217/218/219** — the Floaty Gross, the Snow
-//! Flinx, the Lost Girl, the Nymph, the Lihzahrd, the Lihzahrd
-//! Crawler, the three post-Plantera dungeon skeletons, the Spiked
-//! Jungle Slime, the Moth, the Cyborg and the three dye beetles
-//! (`ID/NPCID.cs:11041-11115`). The next 15 (220/221/224/226/229/230/
-//! 231/232/…) ride `task/W4-f27-findframe-extra-4` (the co-lane).
+//! module implements **182/185/195/196/198/199/201/202/203/204/205/209/
+//! 217/218/219** — the Floaty Gross, the Snow Flinx, the Lost Girl, the
+//! Nymph, the Lihzahrd, the Lihzahrd Crawler, the three post-Plantera
+//! dungeon skeletons, the Spiked Jungle Slime, the Moth, the Cyborg and
+//! the three dye beetles (`ID/NPCID.cs:11041-11115`). It is NOT wired:
+//! the bridge (`Npc::find_frame_wave_extra3`, `npc.rs`) has zero call
+//! sites, and the first eight ids are dispatched LIVE to the verbatim
+//! `npc_findframe_extra1` arms, so this module animates nothing (and
+//! wiring its lookup as-is would double-tick that octet). The remaining
+//! seven — 203/204/205/209 and 217/218/219 — have no arm reaching this
+//! machine either: 217-219 are inlined in `npc.rs::find_frame`, and
+//! 203/204/205/209 have no live `find_frame` arm anywhere. So the
+//! "unclaimed" tally above is a census snapshot, not an ownership claim.
+//! The next 15 (220/221/224/226/229/230/231/232/…) ride
+//! `task/W4-f27-findframe-extra-4` (the co-lane).
 //! Landed 6 kinds per commit; batch 3 carries the last 3.
 //!
-//! Shape: the kinds are NOT in `NpcKind` yet (their AI/spawn machines
-//! are later rounds), so — like `npc_findframe_a.rs` /
-//! `npc_findframe_b.rs` (S1-D-3 waves A/B) — the frame machines land
-//! first as pure functions over a small [`FrameState`]/[`FrameInput`]
-//! pair. The wiring seam is [`find_frame_kind_extra3`]: when a kind
-//! joins `NpcKind`, its `find_frame` arm copies `row`/`counter`/
-//! `sprite_dir`/`rotation` out, runs one tick and copies them back
-//! (the `Npc::find_frame_wave_a` bridge precedent). No arm draws
+//! Shape: the kinds ARE in `NpcKind` (their roster waves landed), but no
+//! `find_frame` arm reaches this bridge — see the liveness note above.
+//! The frame machines stay pure functions over a small
+//! [`FrameState`]/[`FrameInput`] pair (the `npc_findframe_a.rs` /
+//! `npc_findframe_b.rs` S1-D-3 wave-A/B shape). No arm draws
 //! `Main.rand` (the floater group's dust spawns are types 60/634's,
 //! `NPC.cs:74839-74849` — neither is 182), so the wiring cannot move
 //! a stream.
@@ -55,8 +60,9 @@
 //!   (185/196/198/201/202/203) never leave `ai[0]` 0/1 (the turn
 //!   counter, `NPC.cs:57381-57397` — the wave-B note).
 
-// The wiring is a later round (the kinds are not in `NpcKind` yet) —
-// the `npc_findframe_a.rs`/`npc_findframe_b.rs` precedent.
+// `#![allow(dead_code)]` — this module is a dead parity twin: the kinds
+// ARE in `NpcKind`, but `find_frame` routes the 182..202 octet to
+// `npc_findframe_extra1` and never calls the bridge here.
 #![allow(dead_code)]
 
 /// The extra-wave-3 kinds, keyed by their VANILLA `NPC.type`
@@ -152,8 +158,11 @@ impl FindFrameExtra3Kind {
     }
 }
 
-/// The wiring seam: the vanilla type → this module's kind (the
-/// `find_frame_kind_high2` precedent). `None` outside the slice.
+/// The vanilla type → this module's kind. DEAD SEAM: no production
+/// caller. The 182..202 octet is dispatched LIVE to
+/// `npc_findframe_extra1` (wiring this lookup as-is would double-tick
+/// it), and the 203/204/205/209/217-219 half is not reached by
+/// `find_frame` either. `None` outside the slice.
 pub fn find_frame_kind_extra3(vanilla_type: i16) -> Option<FindFrameExtra3Kind> {
     Some(match vanilla_type {
         182 => FindFrameExtra3Kind::FloatyGross,

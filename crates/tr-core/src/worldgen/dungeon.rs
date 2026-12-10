@@ -2028,10 +2028,21 @@ fn chest_flags(world: &World) -> super::buried_chest::ChestSeedFlags {
     }
 }
 
-fn can_generate_feature_area(world: &World, fp: &super::dungeon_features::DungeonFootprint, x: i32, y: i32, fluff: i32) -> bool {
+fn can_generate_feature_area(
+    world: &World,
+    fp: &super::dungeon_features::DungeonFootprint,
+    x: i32,
+    y: i32,
+    fluff: i32,
+    feature: super::dungeon_features::FeatureKind,
+    entrance: Option<(i32, i32, i32, i32)>,
+    entrance_type: DungeonEntranceType,
+) -> bool {
+    // `DungeonData.CanGenerateFeatureInArea` (`DungeonData.cs:109-122`): the
+    // inclusive `fluff` box, each cell through `CanGenerateFeatureAt`.
     for i in (x - fluff)..=(x + fluff) {
         for j in (y - fluff)..=(y + fluff) {
-            if !fp.can_generate_at(world, i, j) {
+            if !fp.can_generate_at_feature(world, i, j, feature, entrance, entrance_type) {
                 return false;
             }
         }
@@ -2049,6 +2060,8 @@ fn generate_regular_chest(
     loot: &mut DungeonLootCycle,
     r: &mut HallSeed,
     hell: &mut usize,
+    entrance: Option<(i32, i32, i32, i32)>,
+    entrance_type: DungeonEntranceType,
 ) -> bool {
     let num = (room.strength as f32 * 0.4) as i32;
     let min_x = room.end.0 - num;
@@ -2057,7 +2070,17 @@ fn generate_regular_chest(
     let max_y = room.end.1 + num;
     let x = (min_x as f64 + (max_x - min_x) as f64 * r.next_double()) as i32;
     let y = (min_y as f64 + (max_y - min_y) as f64 * r.next_double()) as i32;
-    if !can_generate_feature_area(world, fp, x, y, 1) {
+    // `DungeonUtils.cs:325` — `feature` is the `DungeonGlobalBasicChests`.
+    if !can_generate_feature_area(
+        world,
+        fp,
+        x,
+        y,
+        1,
+        super::dungeon_features::FeatureKind::BasicChests,
+        entrance,
+        entrance_type,
+    ) {
         return false;
     }
     let remix = world.seeds.contains(crate::seeds::SeedFlags::REMIX);
@@ -2096,12 +2119,23 @@ fn place_basic_chests(
     fp: &super::dungeon_features::DungeonFootprint,
     rooms: &[DungeonRoomRecord],
     r: &mut HallSeed,
+    entrance: Option<(i32, i32, i32, i32)>,
+    entrance_type: DungeonEntranceType,
 ) {
     let mut loot = DungeonLootCycle::new();
     let mut hell = 0usize;
     for room in rooms {
         for _ in 0..1000 {
-            if generate_regular_chest(world, fp, room, &mut loot, r, &mut hell) {
+            if generate_regular_chest(
+                world,
+                fp,
+                room,
+                &mut loot,
+                r,
+                &mut hell,
+                entrance,
+                entrance_type,
+            ) {
                 break;
             }
         }
@@ -2241,7 +2275,8 @@ fn chandelier_style_for_colour(colour: DungeonColor) -> i32 {
 /// (`num8 - 1`, `num10 - 1`), which the walk records already carry. The
 /// entrance-hall shell rects are unioned by the caller (see
 /// [`generate_dungeon`], `LegacyEntranceDungeonHall.cs:146`). Returns `None`
-/// only when the walk produced no records (degenerate).
+/// only when the walk produced no records (degenerate). Every edge is clamped
+/// to `[10, max - 10]` through the port's `DungeonBounds` setters.
 ///
 /// D3: this is the rectangle the feature passes sample and MUST NOT be
 /// re-derived from the painted cells — the old `DungeonFootprint::scan`
@@ -2272,14 +2307,42 @@ fn accumulated_dungeon_bounds(
     if left > right || top > bottom {
         return None;
     }
+    // `DungeonBounds`' setters clamp every edge to `[10, max - 10]`
+    // (`DungeonBounds.cs:53-99`); the raw hull union is written through
+    // `SetBounds` so the feature passes (`Next(Left, Right)`,
+    // `Next(worldSurface, Bottom)`) sample the clamped rectangle. The seed
+    // point and entrance-hall rects are unioned by the caller.
+    let mut bounds = super::dungeon_bounds::DungeonBounds::new(world.width, world.height);
+    bounds.set_bounds(left, top, right, bottom);
     Some(super::dungeon_features::DungeonFootprint {
-        left: left.max(0),
-        top: top.max(0),
-        right: right.min(world.width - 1),
-        bottom: bottom.min(world.height - 1),
+        left: bounds.left(),
+        top: bounds.top(),
+        right: bounds.right(),
+        bottom: bounds.bottom(),
         wall,
         cracked,
     })
+}
+
+/// `DungeonBounds.UpdateBounds(int, int, int, int)` (`DungeonBounds.cs:290-308`):
+/// grow each edge only when the rect passes it; the setters clamp to
+/// `[10, max - 10]` (`:53-99`).
+fn update_bounds_rect(
+    bounds: &mut super::dungeon_bounds::DungeonBounds,
+    rect: (i32, i32, i32, i32),
+) {
+    if rect.0 < bounds.left() {
+        bounds.set_left(rect.0);
+    }
+    if rect.2 > bounds.right() {
+        bounds.set_right(rect.2);
+    }
+    if rect.1 < bounds.top() {
+        bounds.set_top(rect.1);
+    }
+    if rect.3 > bounds.bottom() {
+        bounds.set_bottom(rect.3);
+    }
 }
 
 /// `data.dungeonBounds.Inflate(25)` (`DungeonCrawler.cs:493`), clamped to the
@@ -2290,11 +2353,16 @@ fn inflate_bounds(
     width: i32,
     height: i32,
 ) -> super::dungeon_features::DungeonFootprint {
+    // `DungeonBounds.Inflate` (`DungeonBounds.cs:108-111`) calls `SetBounds`, so
+    // the setters re-clamp the inflated edges to `[10, max - 10]`.
+    let mut bounds = super::dungeon_bounds::DungeonBounds::new(width, height);
+    bounds.set_bounds(fp.left, fp.top, fp.right, fp.bottom);
+    bounds.inflate(25);
     super::dungeon_features::DungeonFootprint {
-        left: (fp.left - 25).max(0),
-        right: (fp.right + 25).min(width - 1),
-        top: (fp.top - 25).max(0),
-        bottom: (fp.bottom + 25).min(height - 1),
+        left: bounds.left(),
+        right: bounds.right(),
+        top: bounds.top(),
+        bottom: bounds.bottom(),
         wall: fp.wall,
         cracked: fp.cracked,
     }
@@ -2527,14 +2595,26 @@ pub fn generate_dungeon(world: &mut World, x0: i32, surface_y: i32, r: &mut Hall
     // even on an identical stream (D3). Carry the accumulated outer-box union
     // out directly; the feature passes sample `Next(Left, Right)` on it.
     let fp = accumulated_dungeon_bounds(&rooms, &halls, wall, cracked, world).map(|mut fp| {
+        // `DungeonCrawler.cs:354` — `dungeonBounds.SetBounds(x, y, x, y)` at the
+        // `MakeDungeon` origin. The layout provider may move the crawl origin
+        // (a precalculated Dome/Tower entrance), so the seed point can sit
+        // outside the room/hall hull union; the clamp is `DungeonBounds`'.
+        let mut bounds = super::dungeon_bounds::DungeonBounds::new(world.width, world.height);
+        bounds.set_bounds(fp.left, fp.top, fp.right, fp.bottom);
+        update_bounds_rect(
+            &mut bounds,
+            (dungeon_location, start_row, dungeon_location, start_row),
+        );
         // `LegacyEntranceDungeonHall.cs:146` — the entrance-hall step rects
-        // union into the same `data.dungeonBounds`.
-        if let Some((x0, y0, x1, y1)) = entrance_bounds {
-            fp.left = fp.left.min(x0);
-            fp.top = fp.top.min(y0);
-            fp.right = fp.right.max(x1);
-            fp.bottom = fp.bottom.max(y1);
+        // union into the same `data.dungeonBounds` (through the clamped
+        // `UpdateBounds`, `DungeonBounds.cs:53-99,290-308`).
+        if let Some(rect) = entrance_bounds {
+            update_bounds_rect(&mut bounds, rect);
         }
+        fp.left = bounds.left();
+        fp.top = bounds.top();
+        fp.right = bounds.right();
+        fp.bottom = bounds.bottom();
         // `DungeonCrawler.cs:455-458` — `surfaceIsInSpace` pins the top of
         // the shared bounds at 25 (before the `:493` Inflate(25)).
         if surface_is_in_space {
@@ -2650,7 +2730,7 @@ pub fn generate_dungeon(world: &mut World, x0: i32, surface_y: i32, r: &mut Hall
             super::dungeon_room_content::bookshelves(world, r, &data);
         }
         // `:491` — Basic chests.
-        place_basic_chests(world, &fp, &rooms, r);
+        place_basic_chests(world, &fp, &rooms, r, entrance, entrance_type);
         // `:493` — `data.dungeonBounds.Inflate(25)` before Lights/Traps/
         // Ground/Paintings/Banners; those passes sample the inflated box.
         let fp_light = inflate_bounds(fp, world.width, world.height);

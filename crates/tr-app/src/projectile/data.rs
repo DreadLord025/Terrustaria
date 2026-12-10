@@ -3762,10 +3762,12 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 false,
                 (false, -2, false, -1, 255, 1.0),
             ),
-            // `Projectile.cs:1871-1882` — the laser: 4x4, the aiStyle-1
+            // `Projectile.cs:1871-1883` — the laser: 4x4, the aiStyle-1
             // flight, `penetrate = 3`, `extraUpdates = 2`, `timeLeft = 2700`
-            // (the AI_037 arm overrides to 300 post-spawn).
-            DESTROYER_LASER => (4.0, 4.0, 1, 3, 2700, 2, true, false, false, RESET_STATE),
+            // (the AI_037 arm overrides to 300 post-spawn), `alpha = 255`
+            // (`:1879`) and `scale = 1.8f` (`:1881`).
+            DESTROYER_LASER => (4.0, 4.0, 1, 3, 2700, 2, true, false, false,
+                (false, -2, false, -1, 255, 1.8)),
             // `Projectile.cs:1966-1977` — the SnowBallHostile (109): 10x10,
             // aiStyle 10, hostile, `penetrate = -1`, `scale = 0.9f`, the
             // stock 3600 life (the Balla's throw overrides it to 300,
@@ -3803,19 +3805,27 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 (false, -2, false, -1, 255, 1.2),
             ),
             // `Projectile.cs:3417-3426` — the Fireball: 16x16, aiStyle 8,
-            // `timeLeft = 300`, `penetrate = -1`, hostile, alpha 100.
-            GOLEM_FIREBALL => (16.0, 16.0, 8, -1, 300, 0, true, false, false, RESET_STATE),
-            // `Projectile.cs:3427-3440` — the Eye Beam: 8x8, aiStyle 1,
+            // `timeLeft = 300`, `penetrate = -1`, hostile, `alpha = 100`
+            // (`:3424`).
+            GOLEM_FIREBALL => (16.0, 16.0, 8, -1, 300, 0, true, false, false,
+                (false, -2, false, -1, 100, 1.0)),
+            // `Projectile.cs:3427-3439` — the Eye Beam: 8x8, aiStyle 1,
             // `extraUpdates = 1`, `tileCollide = false`, `penetrate = -1`,
-            // hostile, `timeLeft = 300` (the call sites' override).
-            GOLEM_EYE_BEAM => (8.0, 8.0, 1, -1, 300, 1, false, false, false, RESET_STATE),
+            // hostile, `timeLeft = 300` (the call sites' override), no alpha
+            // write (the stock 0) and `scale = 1.1f` (`:3437`).
+            GOLEM_EYE_BEAM => (8.0, 8.0, 1, -1, 300, 1, false, false, false,
+                (false, -2, false, -1, 0, 1.1)),
             // `Projectile.cs:1632-1645` — the EyeLaser: 4x4, aiStyle 1,
-            // penetrate 3, extraUpdates 2, timeLeft 600, hostile.
-            EYE_LASER => (4.0, 4.0, 1, 3, 600, 2, true, false, false, RESET_STATE),
+            // penetrate 3, extraUpdates 2, timeLeft 600, hostile, `alpha = 255`
+            // (`:1640`) and `scale = 1.7f` (`:1642`).
+            EYE_LASER => (4.0, 4.0, 1, 3, 600, 2, true, false, false,
+                (false, -2, false, -1, 255, 1.7)),
             // `Projectile.cs:1646-1659` — the Probe's DeathLaser: the same
             // 4x4 aiStyle-1 flight, penetrate 3, extraUpdates 2, timeLeft
-            // 600, hostile (the light/alpha/scale/magic rows are draw-only).
-            PROBE_LASER => (4.0, 4.0, 1, 3, 600, 2, true, false, false, RESET_STATE),
+            // 600, hostile, `alpha = 255` (`:1654`) and `scale = 1.2f`
+            // (`:1656`).
+            PROBE_LASER => (4.0, 4.0, 1, 3, 600, 2, true, false, false,
+                (false, -2, false, -1, 255, 1.2)),
             // `Projectile.cs:1803-1815` — the CursedFlameHostile: 16x16,
             // aiStyle 8, penetrate -1, hostile.
             CURSED_FLAME => (
@@ -4140,10 +4150,11 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 (false, -2, false, -1, 255, 1.0),
             ),
             // `Projectile.cs:1896-1903` — the bomb: 22x22, aiStyle 16,
+            // `Projectile.cs:1896-1903` — the bomb: 22x22, aiStyle 16,
             // penetrate -1, hostile; no `timeLeft` write, so the stock 3600
             // (`Projectile.cs:787`) stands. The aiStyle-14/16 branch burns
             // 60/tick while > 3000 (`:22494-22500`), i.e. ~3010 live.
-            BOMB_SKELETRON => (22.0, 22.0, 16, -1, 3600, 0, true, false, false, RESET_STATE),
+            BOMB_SKELETRON => (22.0, 22.0, 16, -1, TIME_LEFT_DEFAULT, 0, true, false, false, RESET_STATE),
             // `:950-961`: 4×4, `extraUpdates = 1`, `timeLeft = 600`.
             MUSKET_BALL => (4.0, 4.0, 1, 1, 600, 1, true, false, false, RESET_STATE),
             // S1-P-i14 — the bullet-launch projectiles the gun arms fire
@@ -6425,9 +6436,13 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // ExplosiveTrap T1-T3 — aiStyle 138, penetrate -1); DeadCells
             // Barnacle (`:9707` — aiStyle 197).
             FROST_HYDRA => (80.0, 74.0, 53, 1, 36000, 0, true, false, false, RESET_STATE),
-            // `Projectile.cs:4009` — the Frost Blast fired by the Frost Hydra:
-            // 14x14, aiStyle 28, `penetrate = 3`, `extraUpdates = 3`.
-            FROST_BLAST_FRIENDLY => (14.0, 14.0, 28, 3, 3600, 3, true, false, false, RESET_STATE),
+            // `Projectile.cs:4009-4020` — the Frost Blast fired by the Frost
+            // Hydra: 14x14, aiStyle 28, `penetrate = 3`, `extraUpdates = 3`,
+            // `alpha = 255` (`:4014`) and the local-immunity pair
+            // `usesLocalNPCImmunity = true` / `localNPCHitCooldown = 10`
+            // (`:4019-4020`, carried by the overlay below).
+            FROST_BLAST_FRIENDLY => (14.0, 14.0, 28, 3, 3600, 3, true, false, false,
+                (false, -2, false, -1, 255, 1.0)),
             QUEEN_SPIDER => (66.0, 50.0, 53, 1, 36000, 0, true, false, false, RESET_STATE),
             // `Projectile.cs:4625` - the Queen Spider's egg: 16x16, aiStyle 14,
             // `penetrate = -1`, `timeLeft = 60`.
@@ -7761,6 +7776,8 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
         133 | 136 | 139 | 142 | 777 | 781 | 785 | 788 | 794 | 797 | 800 => (true, -1),
         85 => (true, -1),
         932 => (true, 60),
+        // `Projectile.cs:4019-4020` — the Frost Hydra's Frost Blast (309).
+        FROST_BLAST_FRIENDLY => (true, 10),
         // `DefaultToFlail`'s pair (`:10753-10762`) — the ten flail kinds.
         BALL_O_HURT | BLUE_MOON | SUNFURY | DAO_OF_POW | THE_MEATBALL | FLOWER_POW
         | DRIPPLER_FLAIL | MACE | FLAMING_MACE | FLAIRON => (true, 10),

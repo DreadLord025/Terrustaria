@@ -16,12 +16,16 @@ pub struct BestiaryEntryDef {
     pub net_id: i32,
     pub kind: NpcKind,
     pub variant: Option<SlimeVariant>,
-    /// The boss providers pass `quickUnlock: true`
-    /// (`BestiaryDatabaseNPCsPopulator.cs:679`'s shape) — one kill reveals
-    /// tier 4 outright; `kills_needed_for` returns 0 for them.
+    /// The `BestiaryEntry.Enemy` factory boss flag
+    /// (`BestiaryEntry.cs:37-41`): one kill reveals tier 4 outright and
+    /// `kills_needed_for` returns 0. The populator's `quickUnlock: true`
+    /// provider overrides (`BestiaryDatabaseNPCsPopulator.cs:676`,
+    /// `:679-702`) are NOT stored here; they are folded in at evaluation
+    /// by [`unlock_state`] and [`unlock_state_gate`] through
+    /// [`crate::bestiary_data::gate`].
     pub quick_unlock: bool,
-    /// `Lang.GetNPCNameValue` — the `SlimeVariant::name` table
-    /// (`Lang.cs:520-533`) plus the kind names.
+    /// `Lang.GetNPCName` — the en-US `NPCName.<const>` row for the
+    /// entry's net id (the generated roster carries it verbatim).
     pub name: &'static str,
 }
 
@@ -39,9 +43,27 @@ pub use crate::bestiary_roster::ENTRIES;
 /// (the W4-c8 sweep census).
 pub fn unlock_state(entry: &BestiaryEntryDef, kills: &KillTracker) -> UnlockState {
     let full = tr_core::bestiary::kills_needed_for(entry.net_id);
+    // The populator's `quickUnlock: true` overrides
+    // (`BestiaryDatabaseNPCsPopulator.cs:676`, `:679-682`, the `:683-702`
+    // fold dictionary) are provider flags, not the `BestiaryEntry.Enemy`
+    // factory boss flag the roster carries. OR them in here exactly as the
+    // gate path does (`unlock_state_gate` → `eval_gate`), so the legacy
+    // kill-count path needs one kill for those 17 rows too.
+    let quick = entry.quick_unlock
+        || match crate::bestiary_data::gate(entry.net_id) {
+            crate::bestiary_data::Gate::Common { quick, .. } => quick,
+            crate::bestiary_data::Gate::Highest(gates) => gates.iter().any(|g| match *g {
+                crate::bestiary_data::Gate::Common {
+                    credit_net,
+                    quick: true,
+                } => credit_net == entry.net_id,
+                _ => false,
+            }),
+            _ => false,
+        };
     get_unlock_state_by_kill_count(
         kills.get_kill_count(entry.credit_id),
-        entry.quick_unlock,
+        quick,
         full,
     )
 }

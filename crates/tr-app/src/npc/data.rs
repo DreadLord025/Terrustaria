@@ -3444,7 +3444,9 @@ impl NpcKind {
             NpcKind::EaterOfWorldsBody => "NPC_Hit_1",
             NpcKind::EaterOfWorldsTail => "NPC_Hit_1",
             NpcKind::GolemHead => "NPC_Hit_4",
-            NpcKind::GolemFistLeft => "NPC_Hit_4",
+            // W7-lane05: 247 and 248 share the `HitSound` row
+            // (`NPC.cs:12193-12202`), so the right fist needs it too.
+            NpcKind::GolemFistLeft | NpcKind::GolemFistRight => "NPC_Hit_4",
             NpcKind::GolemHeadFree => "NPC_Hit_4",
             NpcKind::BoundGoblin => "NPC_Hit_1",
             NpcKind::BoundWizard => "NPC_Hit_1",
@@ -4192,6 +4194,14 @@ impl NpcKind {
             // W4-g5 — the two casters' `HitSound` rows: `SoundID.NPCHit2`
             // (`NPC.cs:11162`/`:17729`).
             NpcKind::RuneWizard | NpcKind::LibrarianSkeleton => "NPC_Hit_2",
+            // W7-lane05 — the Sand Elemental's NPCHit23 (`NPC.cs:15906`)
+            // and the four Sand Sharks' NPCHit1 (`:15921`/`:15936`/
+            // `:15951`/`:15966`) had no arm.
+            NpcKind::SandElemental => "NPC_Hit_23",
+            NpcKind::SandShark
+            | NpcKind::SandsharkCorrupt
+            | NpcKind::SandsharkCrimson
+            | NpcKind::SandsharkHallow => "NPC_Hit_1",
             _ => return None,
         })
     }
@@ -4428,7 +4438,7 @@ impl NpcKind {
             NpcKind::GiantWormTail => "NPC_Killed_1",
             NpcKind::EaterOfWorldsBody => "NPC_Killed_1",
             NpcKind::EaterOfWorldsTail => "NPC_Killed_1",
-            NpcKind::GolemFistLeft => "NPC_Killed_14",
+            NpcKind::GolemFistLeft | NpcKind::GolemFistRight => "NPC_Killed_14",
             NpcKind::GolemHeadFree => "NPC_Killed_14",
             NpcKind::BoundGoblin => "NPC_Killed_1",
             NpcKind::BoundWizard => "NPC_Killed_1",
@@ -5214,6 +5224,14 @@ impl NpcKind {
             | NpcKind::DarkMummy
             | NpcKind::BloodMummy
             | NpcKind::LightMummy => "NPC_Killed_6",
+            // W7-lane05 — the Sand Elemental's NPCDeath39
+            // (`NPC.cs:15907`) and the four Sand Sharks' NPCDeath1
+            // (`:15922`/`:15937`/`:15952`/`:15967`) had no arm.
+            NpcKind::SandElemental => "NPC_Killed_39",
+            NpcKind::SandShark
+            | NpcKind::SandsharkCorrupt
+            | NpcKind::SandsharkCrimson
+            | NpcKind::SandsharkHallow => "NPC_Killed_1",
             _ => return None,
         })
     }
@@ -5461,7 +5479,9 @@ impl NpcKind {
             // W4-d34 (phase 4, merge-side): the Dungeon Guardian (68)
             // writes noGravity but kb 0 (`:9664`) — the Y-pop selector never
             // reaches it (the ManEater precedent); the Crab is a grounded
-            // walker. PinkJellyfish/Antlion/SpikeBall dropped (g8-owned).
+            // walker. PinkJellyfish/Antlion/SpikeBall dropped here (g8-owned);
+            // W7-lane05 restores PinkJellyfish's row in the tail group below
+            // (SetDefaults `noGravity` + kb 1f).
             // W4-d37 — the NPCID 211-280 band's flyers whose `SetDefaults`
             // writes `noGravity = true` AND `knockBackResist > 0` (the Y-pop's
             // 0.5 selector reaches them). The squid/blood jelly/fungo fish
@@ -5669,6 +5689,23 @@ impl NpcKind {
             // (581, aiStyle 44 `:30863`). The Antlion (69) toggles it per
             // tick (the emergence), so its SetDefaults default stays false.
             NpcKind::Vulture => true,
+            // W7-lane05 — the SetDefaults `noGravity = true` rows with
+            // `knockBackResist > 0` the census missed: the Pink Jellyfish
+            // (64, `NPC.cs:9598`, kb 1f head default `:8533`), the Wall
+            // Creeper's wall form (165, `:11075`, kb 0.25 `:11084`), the
+            // Ice Elemental (169, `:11115`, kb 0.6 `:11123`), the Floaty
+            // Gross (182, `:11318`, kb 0.7 `:11330`) and the four Sand
+            // Sharks (542-545, `:15914`/`:15929`/`:15944`/`:15959`, kb
+            // 0.9/0.8/0.8/0.7 at `:15924`/`:15939`/`:15954`/`:15969`).
+            // The ground-form Wall Creeper (164) writes no flag.
+            NpcKind::PinkJellyfish
+            | NpcKind::WallCreeperWall
+            | NpcKind::IceElemental
+            | NpcKind::FloatyGross
+            | NpcKind::SandShark
+            | NpcKind::SandsharkCorrupt
+            | NpcKind::SandsharkCrimson
+            | NpcKind::SandsharkHallow => true,
             _ => false,
         }
     }
@@ -7252,8 +7289,13 @@ impl NpcKind {
             // `:11334-11335` region), 225 38x26 (`:11900-11901` region).
             // The C# `scale` rows (1.25/1.1/1.05) ride
             // `wave_a_slime_scale` → `Npc::scale` (W4-g12 doc-sweep) —
-            // DRAW-ONLY, the hitbox stays this box (the C# scale
-            // multiplies the sprite, not `base.width/height`).
+            // and `NPC.SetDefaults` bakes them into `base.width/height`
+            // (`NPC.cs:17808-17812`: the `else` arm of the
+            // `sizeScaleOverride` gate multiplies by `this.scale`), so the
+            // hitbox is the scaled box, exactly as listed here.
+            // W7-lane05: audited claim that these should be the raw
+            // 36x24/24x18/40x30 writes is WRONG — the scale multiply at
+            // `NPC.cs:17810-17811` is unconditional. Values kept.
             NpcKind::MotherSlime | NpcKind::DungeonSlime => (45.0, 30.0),
             NpcKind::LavaSlime | NpcKind::SpikedIceSlime => (26.0, 19.0),
             NpcKind::IlluminantSlime => (25.0, 18.0),

@@ -3182,7 +3182,8 @@ impl Projectile {
         player_center: Vec2,
         owner_dead: bool,
         // The slot's owner is this machine's player вЂ” the C#'s `myPlayer` gate on
-        // the cracked-brick break (`Projectile.cs:52586`).
+        // the cracked-brick break (`Projectile.cs:52586`) and the tile-attach
+        // body (`Projectile.cs:52708`).
         local_owner: bool,
         // The pass's roll stream (`Main.rand` under the `UpdateProjectiles`
         // swap, `Main.cs:17775-17777`); `None` = off-machine callers.
@@ -23487,9 +23488,12 @@ impl ProjectilePool {
             })
             .map(|p| {
                 let c = p.center();
+                // `Player.cs:6219` reads `Center.ToTileCoordinates()` — the
+                // C# `(int)v >> 4` with NO clamp (`Utils.cs:1809`), NOT the
+                // scan's clamped `/16` conversion (B4).
                 (
-                    crate::grapple::tile_of(c.0, world.width),
-                    crate::grapple::tile_of(c.1, world.height),
+                    crate::grapple::tile_coord(c.0),
+                    crate::grapple::tile_coord(c.1),
                 )
             })
             .collect();
@@ -38224,6 +38228,7 @@ impl ProjectilePool {
                             let attached = tick.attached;
                             let dead = tick.dead;
                             let latched = tick.latched;
+                            let latch_tile = tick.latch_tile;
                             if dead {
                                 self.kill(i);
                             } else if let Some(c) = attached {
@@ -38255,6 +38260,36 @@ impl ProjectilePool {
                                     if count > cap && worst != usize::MAX {
                                         self.kill(worst);
                                     }
+                                    // `:52756` — `WorldGen.KillTile(i, j, fail:
+                                    // true, effectOnly: true)`: the attach's
+                                    // effect-only fail puff (3 dust on a plain
+                                    // block), drawn on the UpdateProjectiles
+                                    // stream. It sits AFTER the recycle and
+                                    // BEFORE the blacklist rebuild, exactly the
+                                    // C# order (B1).
+                                    if let Some((tx, ty)) = latch_tile {
+                                        if let Some(t) =
+                                            world.tile(tx, ty).copied().filter(|t| t.active())
+                                        {
+                                            if let Some(ur) = rng.as_unified_random() {
+                                                let mut gen_rng = world.frame_rng.clone();
+                                                let ctx = *dust_ctx;
+                                                crate::world_dust_tile::tile_break_burst(
+                                                    ur,
+                                                    &mut gen_rng,
+                                                    self.disco,
+                                                    dust,
+                                                    &ctx,
+                                                    &*world,
+                                                    tx,
+                                                    ty,
+                                                    &t,
+                                                    true,
+                                                );
+                                                world.frame_rng = gen_rng;
+                                            }
+                                        }
+                                    }
                                     // `:52771` — the latch rebuilds the
                                     // owner's refused-tile set (AFTER the recycle).
                                     self.refresh_hook_blacklist(world, owner);
@@ -38281,10 +38316,88 @@ impl ProjectilePool {
                                     }
                                 }
                             }
-                            // `:52590-52593` — the 1/16 cracked-brick break.
+                            // `:52589-52595` — the 1/16 cracked-brick break is a
+                            // FULL `WorldGen.KillTile` (not just the active
+                            // bit): the 481-483 chain rolls its 8 genRand draws
+                            // and records the 736-738 shard projectiles, the
+                            // 3x3 `SquareTileFrame` cascade re-frames the wall,
+                            // the break plays its cues, and the cell clears. The
+                            // C#'s `NetMessage.SendData(17, ...)` mirrors through
+                            // the app's edit-request seam (net glue is outside
+                            // the pool — NOTES).
                             if let Some((tx, ty)) = crack {
-                                if let Some(t) = world.tile_mut(tx, ty) {
-                                    t.flags &= !tr_core::tile::FLAG_ACTIVE;
+                                let pre = world.tile(tx, ty).copied().filter(|t| t.active());
+                                if let Some(t) = &pre {
+                                    // `KillTile_PlaySounds` (`:63558`) — queued
+                                    // for the pass-tail UpdateProjectiles drain
+                                    // (the E21h convention).
+                                    let sounds = tr_core::edit::kill_tile_sound(
+                                        t.kind, t.frame_x, false,
+                                    );
+                                    for cue in [sounds.primary, sounds.extra, sounds.shatter]
+                                        .into_iter()
+                                        .flatten()
+                                    {
+                                        self.pending_wall_break_sounds.push((
+                                            cue,
+                                            tx as f32 * 16.0,
+                                            ty as f32 * 16.0,
+                                        ));
+                                    }
+                                }
+                                if let Some(ur) = rng.as_unified_random() {
+                                    // `:63699-63703` — the break's dust, on the
+                                    // pre-kill tile.
+                                    if let Some(t) = &pre {
+                                        let mut gen_rng = world.frame_rng.clone();
+                                        let ctx = *dust_ctx;
+                                        crate::world_dust_tile::tile_break_burst(
+                                            ur,
+                                            &mut gen_rng,
+                                            self.disco,
+                                            dust,
+                                            &ctx,
+                                            &*world,
+                                            tx,
+                                            ty,
+                                            t,
+                                            false,
+                                        );
+                                        world.frame_rng = gen_rng;
+                                    }
+                                    // `:63517` — the full kill: the clear, the
+                                    // framing cascade and the shard records.
+                                    if let Some(kill) =
+                                        tr_core::edit::kill_tile_with_chests(
+                                            world,
+                                            tx,
+                                            ty,
+                                            false,
+                                            ur,
+                                            |_, _| false,
+                                        )
+                                    {
+                                        let owner = self.slots[i].owner;
+                                        for (bx, by, ptype) in kill.brick_debris {
+                                            let damage = if ptype == 40 { 15 } else { 20 };
+                                            let _ = self.spawn_with_data_owned(
+                                                ptype,
+                                                owner,
+                                                bx as f32 * 16.0 + 8.0,
+                                                by as f32 * 16.0 + 8.0,
+                                                0.0,
+                                                0.41,
+                                                damage,
+                                                0.0,
+                                                0.0,
+                                                0.0,
+                                            );
+                                        }
+                                    }
+                                } else if let Some(tm) = world.tile_mut(tx, ty) {
+                                    // The scripted-stream fallback (tests): no
+                                    // draws, only the old clear.
+                                    tm.flags &= !tr_core::tile::FLAG_ACTIVE;
                                 }
                             }
                         }

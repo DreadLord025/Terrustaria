@@ -76,8 +76,10 @@ pub(crate) fn hook_spec(hook_type: i32) -> HookSpec {
         // spawns on (`LaunchMinecartHook`, `Player.cs:33553-33559`). The
         // retract/pull/attach defaults (11/11/3) still apply.
         403 => (f32::INFINITY, 11.0, 11.0, 3),
-        // Hook (13) and everything unlisted.
-        _ => (300.0, 11.0, 11.0, 3),
+        // Any other aiStyle-7 type is absent from `:52648`'s `num3 > N` chain
+        // too, so it never distance-retracts either (only the hard 2500 cap
+        // below kills it). Hook (13) has its own 300 row above.
+        _ => (f32::INFINITY, 11.0, 11.0, 3),
     };
     HookSpec {
         max_distance,
@@ -106,8 +108,13 @@ pub(crate) struct HookTick {
     /// `AI_007`'s attach-cap recycle (`:52719-52741`) runs.
     pub latched: bool,
     /// The 1/16 cracked-brick break (`Projectile.cs:52586-52595`): the tile
-    /// under the hook's center, for the pool to break (it owns `&mut World`).
+    /// under the hook's center, for the pool to fully `KillTile` (it owns
+    /// `&mut World`).
     pub crack: Option<(i32, i32)>,
+    /// The tile latched on THIS tick — the pool runs the latch's
+    /// `WorldGen.KillTile(i, j, fail: true, effectOnly: true)` dust there
+    /// (`Projectile.cs:52756`, the effect-only fail puff).
+    pub latch_tile: Option<(i32, i32)>,
 }
 
 impl HookTick {
@@ -117,6 +124,7 @@ impl HookTick {
             dead: false,
             latched: false,
             crack: None,
+            latch_tile: None,
         }
     }
     fn attached_at(center: Vec2, fresh: bool, crack: Option<(i32, i32)>) -> Self {
@@ -125,6 +133,7 @@ impl HookTick {
             dead: false,
             latched: fresh,
             crack,
+            latch_tile: None,
         }
     }
 }
@@ -320,12 +329,6 @@ pub(crate) fn tile_coord(px: f32) -> i32 {
     (px as i32) >> 4
 }
 
-/// `(point / 16)` clamped into the world — the C# `ToTileCoordinates` under
-/// the scan's `[0, maxTiles*]` clamp.
-pub(crate) fn tile_of(px: f32, tiles: i32) -> i32 {
-    ((px / 16.0) as i32).clamp(0, tiles - 1)
-}
-
 /// `QuickGrapple`'s two fire-time budgets (`Player.cs:6344-6378`): `num6` is
 /// the cap on **in-flight** hooks (the gate `:6399`), `num7` the total count
 /// that recycles the oldest (`:6396`). They are the source's own two tables and
@@ -454,7 +457,14 @@ pub(crate) fn grapple_pull(
     };
     let mut sum = Vec2::ZERO;
     let mut dir = None;
+    // `:22764-22768` — `num3` is the count of hooks that are attached AND
+    // have a non-NaN position; a NaN center is skipped from BOTH the sum and
+    // the denominator (B3).
+    let mut count = 0usize;
     for (kind, center, rot) in hooks {
+        if center.x.is_nan() || center.y.is_nan() {
+            continue;
+        }
         let contribution = match kind {
             446 => {
                 // `:22777-22788` — the control direction, scaled by 100, added
@@ -490,8 +500,13 @@ pub(crate) fn grapple_pull(
             dir = Some(fwd_x(*rot).signum() as i32);
         }
         sum += contribution;
+        count += 1;
     }
-    let avg = sum / hooks.len() as f32;
+    // `:22764` / `:22822` — `num3 == 0` keeps the player's velocity.
+    if count == 0 {
+        return None;
+    }
+    let avg = sum / count as f32;
     let to_hook = avg - player_center;
     let dist = to_hook.length();
     // `:22832-22851` — the cap switches on `grappling[0]`'s type.
@@ -534,8 +549,9 @@ pub(crate) fn ai_hook(
     world: &World,
     player_center: Vec2,
     owner_dead: bool,
-    // The slot's owner is this machine's player — the C#'s `myPlayer` gate on
-    // the cracked-brick break (`:52583`).
+    // The slot's owner is this machine's player — the C#'s `myPlayer` gates on
+    // the cracked-brick break (`:52583`) and the whole tile-attach body
+    // (`:52708`).
     local_owner: bool,
     // The pass's roll stream (`Main.rand` = the active `UpdateProjectiles`
     // swap, `Main.cs:17775-17777`); `None` keeps the off-machine callers
@@ -554,6 +570,7 @@ pub(crate) fn ai_hook(
             dead: true,
             latched: false,
             crack: None,
+            latch_tile: None,
         };
     }
     let delta = player_center - center;
@@ -600,6 +617,7 @@ pub(crate) fn ai_hook(
             dead: true,
             latched: false,
             crack,
+            latch_tile: None,
         };
     }
     // `:52600-52603` — the Skeletron Hand (256) re-aims its rotation with the
@@ -658,6 +676,15 @@ pub(crate) fn ai_hook(
                     if !can_latch(slot.kind, world, i, j, blacklisted) {
                         continue;
                     }
+                    // `:52708` — the tile-attach body is the local owner's
+                    // only: the C# registers the slot in `grapCount` and then
+                    // `if (Main.myPlayer != this.owner) { continue; }` before
+                    // the recycle / dig cue / attach writes. A remote-owned
+                    // hook keeps flying and does NOT latch, sound, recycle,
+                    // rebuild a blacklist or teleport on this machine (F2).
+                    if !local_owner {
+                        continue;
+                    }
                     // `:52758-52768` — latch: the velocity zeroes, the state
                     // moves to Attached, the position centres on the tile
                     // (`i*16+8 - width/2`), then `GetTileVisualHitbox`'s center
@@ -673,11 +700,15 @@ pub(crate) fn ai_hook(
                     // slot parks the intent; the pool drains it (the E-21h
                     // `wants_sound` seam, id 0 = the int overload).
                     slot.wants_sound = Some((0, 0, i as f32 * 16.0, j as f32 * 16.0, 0.0, 1.0));
-                    return HookTick::attached_at(
+                    let mut tick = HookTick::attached_at(
                         Vec2::new(slot.center().0, slot.center().1),
                         true,
                         crack,
                     );
+                    // The pool runs the attach's effect-only `KillTile` puff
+                    // (`:52756`) at this exact cell (B1).
+                    tick.latch_tile = Some((i, j));
+                    return tick;
                 }
             }
         }
@@ -692,6 +723,7 @@ pub(crate) fn ai_hook(
                     dead: true,
                     latched: false,
                     crack,
+                    latch_tile: None,
                 };
             }
             slot.vel = delta * (spec.retract_speed / dist);

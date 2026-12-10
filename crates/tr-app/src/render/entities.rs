@@ -1680,12 +1680,13 @@ fn npc_add_height(n: &Npc) -> f32 {
     let town = n.kind.is_town_npc()
         || matches!(
             n.kind,
+            // The vanilla `townNPC = true` sellers with no housing entry.
+            // The BOUND forms (123/124's captured twins, the webbed
+            // Stylist) are `townNPC = false` in the C#, so they must stay
+            // out of the sitting row.
             Mechanic
-                | BoundMechanic
                 | Wizard
-                | BoundWizard
                 | Stylist
-                | WebbedStylist
                 | Angler
                 | SleepingAngler
                 | TaxCollector
@@ -1811,7 +1812,10 @@ fn npc_add_height(n: &Npc) -> f32 {
     let mut shift = v;
     if town && n.ai[0] == 5.0 {
         shift -= 4.0;
-        if matches!(n.kind, Mechanic | BoundMechanic) {
+        // `Main.cs:22174-22177`: the sitting row keys the extra -2 on the
+        // vanilla type 124 (the town Mechanic); the bound Mechanic (123) is
+        // not a town NPC and never reaches this block.
+        if n.kind == Mechanic {
             shift -= 2.0;
         }
         // W4-g10 lane 3 — `Main.cs:22178-22181`: the cat (637), the bunny
@@ -1927,8 +1931,10 @@ fn npc_anchor_nudge(n: &Npc) -> f32 {
     let mut num45 = 0.0;
     match n.kind {
         // `:22995-22998` — the vanilla 108/124/625 (the Wizard, the
-        // Mechanic and the Sea Turtle): `num46 = 2`.
-        Mechanic | BoundMechanic | Wizard | SeaTurtle => num46 = 2.0,
+        // Mechanic and the Sea Turtle): `num46 = 2`. The BOUND forms
+        // (123/125-safe) are `townNPC = false` and never pass the
+        // `:22995` chain, so `BoundMechanic` must not ride this arm.
+        Mechanic | Wizard | SeaTurtle => num46 = 2.0,
         // W4-c10 roster tail — `:22999-23002`: the Worm 357's draw nudge
         // is its FindFrame `localAI[0]` marker (−2 flat, 0 on a slope —
         // `NPC.cs:72779`/`:72820`/`:72824`). ONLY 357 carries the arm;
@@ -3547,9 +3553,15 @@ fn ml_extra_parts(
             }
         }
         NpcKind::MoonLordHand => {
-            if let Some(t) = base {
-                let ox = if n.ai[2] != 0.0 { t.w - 26.0 } else { 26.0 };
-                out.push((t, [cx - ox, cy - 42.0], [t.w, t.h], n.sprite_dir > 0));
+            // `Main.cs:24806-24818`: the death state (`ai[0] == -2`) draws
+            // the `Extra[26]` ring instead of the base plate — the plate is
+            // only in the `else` arm. The ring itself is emitted by the
+            // draw-tail block, which owns the Extra[26] sheet.
+            if n.ai[0] != -2.0 {
+                if let Some(t) = base {
+                    let ox = if n.ai[2] != 0.0 { t.w - 26.0 } else { 26.0 };
+                    out.push((t, [cx - ox, cy - 42.0], [t.w, t.h], n.sprite_dir > 0));
+                }
             }
         }
         _ => {}
@@ -4018,7 +4030,6 @@ fn uses_generic_anchor(kind: NpcKind) -> bool {
             | NpcKind::MoonLordFreeEye
             | NpcKind::Slime
             | NpcKind::FlyingDutchman
-            | NpcKind::FlyingDutchmanCannon
             | NpcKind::MartianWalker
             | NpcKind::AncientCultist
             | NpcKind::DD2DarkMage
@@ -4079,6 +4090,13 @@ fn uses_dd2_centre(kind: NpcKind) -> bool {
             | NpcKind::DD2WitherBeastT3
             | NpcKind::DD2DrakinT2
             | NpcKind::DD2DrakinT3
+            // `Main.cs:23166-23530`'s shared centred block also owns the
+            // Creeper (267, the `case 267` arm at `:25466-25474` draws at
+            // `Center + nudge`) and the Prismatic Lacewing (661, inside the
+            // afterglow group) — both take the same centre anchor, not the
+            // generic bottom one.
+            | NpcKind::Creeper
+            | NpcKind::PrismaticLacewing
     )
 }
 
@@ -4306,7 +4324,14 @@ pub(crate) fn player_draw_layers(
     let position_x = player.x + seat_pos_offset[0] + sleep_pos_offset[0] + mount_visual_x;
     let position_y = player.y + player.gfx_off_y + seat_pos_offset[1] + sleep_pos_offset[1]
         - mount_player_offset;
-    let player_height = 42.0 + mount_boost;
+    // `Player.Size.Y` — the LIVE hitbox height the sim maintains. For a
+    // normal mount it is `42 + heightBoost` (`Mount.cs:6264-6277`), but the
+    // transformation mounts' `PlayerSize` delegates shrink it (Rat 14, Bat
+    // 18, Pixie 14 — `DelegateMethods.cs:164-194`), so recomputing
+    // `42 + heightBoost` here discarded the sim's `player.height` and
+    // mis-sampled the light at `Size.Y * (0.25/0.5/0.75)`
+    // (`PlayerDrawSet.cs:441-453`).
+    let player_height = player.height;
     let tx = ((position_x + player.width * 0.5) / TILE_PX as f32) as i32;
     let (ty_head, ty_body, ty_legs) =
         super::player_layers::player_light_tiles(position_y, player_height, TILE_PX as f32);
@@ -4617,7 +4642,11 @@ fn armor_effect_ghosts(
         set(true, false, false, true, true);
     }
     if set3(200, 198, 142) {
-        set(false, true, false, true, true);
+        // `Player.cs:37082-37086`: Stardust armour sets only
+        // `armorEffectDrawShadowLokis` + `armorEffectDrawOutlinesForbidden`
+        // — the port's Subtle flag added four jitter ghosts the C# never
+        // draws.
+        set(false, true, false, true, false);
     }
     if set3(171, 177, 112) {
         set(true, false, true, false, false);
@@ -4657,7 +4686,36 @@ fn armor_effect_ghosts(
     if (head == 80 || head == 79 || head == 78 || head == 283) && body == 51 && legs == 47 {
         set(false, false, false, false, true);
     }
+    // `Player.cs:37105-37112`: the EOC shield trace takes precedence over
+    // the `dashDelay < 0` shadow flag (the C# `else if`), and the four
+    // dash-mount rows arm their own trails (`:37045-37069`). The port's
+    // mount ids map 1:1 to `Mount.Type`.
+    if player.eoc_dash <= 0 && player.dash_delay < 0 {
+        set(false, false, true, false, false);
+    }
+    if let Some(m) = player.mount.data().filter(|_| player.mount.is_active()) {
+        let vx = player.vx.abs();
+        let dash_shadow = match m.id {
+            10 => vx > m.dash_speed - m.run_speed / 2.0,
+            44 => vx > m.dash_speed - m.run_speed / 4.0,
+            45 => vx > m.dash_speed * 0.9,
+            _ => false,
+        };
+        if dash_shadow {
+            set(false, false, true, false, false);
+        }
+        if m.id == 48 {
+            set(true, false, true, false, false);
+        }
+    }
+    // `Player.cs:37168-37173`: stoned/stealthed players clear the outline,
+    // shadow and subtle flags (the forbidden/lokis arms stay).
     drop(set);
+    if player.stoned || player.stealth != 1.0 {
+        flags.0 = false;
+        flags.2 = false;
+        flags.4 = false;
+    }
     let mut out_ghosts = Vec::new();
     if player.eoc_dash > 0 {
         // `:37105-37108` sets both the EOC shield flag and the 0.5+0.2j
@@ -5149,13 +5207,30 @@ pub(crate) fn draw_player_map_icon(
     border: [f32; 4],
     alpha: f32,
 ) -> u32 {
-    // `PlayerDrawHeadSet.cs:129-133` (`BoringSetup`): the raw skin/eye/hair colours,
-    // alpha 1. The icon is unlit — `MapHeadRenderer.cs:50` blits the target with
-    // `Color.White`, so there is no tile-light multiply.
-    let skin = [1.0, 125.0 / 255.0, 90.0 / 255.0, 1.0];
+    // `PlayerDrawHeadSet.cs:129-133` (`BoringSetup`): the LIVE appearance
+    // colours — `colorHead = skinColor`, `colorEyes = eyeColor`,
+    // `colorHair = GetHairColor(useLighting: false)` — not the stock
+    // creation defaults. The icon is unlit (`MapHeadRenderer.cs:50` blits
+    // with `Color.White`), so no tile-light multiply.
+    let skin = [
+        player.skin_color[0] as f32 / 255.0,
+        player.skin_color[1] as f32 / 255.0,
+        player.skin_color[2] as f32 / 255.0,
+        1.0,
+    ];
     let eye_white = [1.0, 1.0, 1.0, 1.0];
-    let eye = [105.0 / 255.0, 90.0 / 255.0, 75.0 / 255.0, 1.0];
-    let hair = [215.0 / 255.0, 90.0 / 255.0, 55.0 / 255.0, 1.0];
+    let eye = [
+        player.eye_color[0] as f32 / 255.0,
+        player.eye_color[1] as f32 / 255.0,
+        player.eye_color[2] as f32 / 255.0,
+        1.0,
+    ];
+    let hair = [
+        player.hair_color[0] as f32 / 255.0,
+        player.hair_color[1] as f32 / 255.0,
+        player.hair_color[2] as f32 / 255.0,
+        1.0,
+    ];
     let black = [0.0, 0.0, 0.0, 1.0];
     // `PlayerDrawHeadSet.cs:142-146`: `direction < 0` flips horizontally.
     let flip = player.facing < 0;
@@ -5343,7 +5418,11 @@ fn npc_shows_health_bar(n: &Npc) -> bool {
     if n.dont_take_damage && n.kind != NpcKind::SolarCrawltipedeHead {
         return false;
     }
-    if n.kind == NpcKind::AncientCultist && n.ai[0] == 5.0 {
+    // `Main.cs:45928`: the cultist's ritual-phase exclusion covers BOTH
+    // 439 (the Lunatic Cultist) and 440 (his clone), not just 439.
+    if matches!(n.kind, NpcKind::AncientCultist | NpcKind::CultistBossClone)
+        && n.ai[0] == 5.0
+    {
         return false;
     }
     // `Main.cs:46032-46068`: the worm/wyvern segment skip list (the segment
@@ -5880,13 +5959,20 @@ pub(crate) fn draw_npcs(
             NpcKind::MartianSaucerCore => saucer_draw(assets.saucer_core.as_ref(), 11, n, w, h),
             // The Dutchman: the 1-frame ship strip + the cannons'
             // 9-frame strip.
-            NpcKind::FlyingDutchman => (
-                assets.dutchman.as_ref(),
-                assets.dutchman.as_ref().map_or(534.0, |t| t.h),
-                [590.0, 534.0],
-                // `Main.cs:24643`: Centre with `origin = (208, 460)`.
-                [n.x + w * 0.5 - 208.0, n.y + h * 0.5 - 460.0],
-            ),
+            NpcKind::FlyingDutchman => {
+                let fw = assets.dutchman.as_ref().map_or(590.0, |t| t.w);
+                // `Main.cs:24643-24645`: Centre with `origin =
+                // frame.OriginFlip((208, 460), spriteEffects)` — when the
+                // sprite is flipped the pivot becomes `frame.Width - 208`,
+                // so the unmirrored port shifted the whole ship 174 px.
+                let ox = if n.sprite_dir > 0 { fw - 208.0 } else { 208.0 };
+                (
+                    assets.dutchman.as_ref(),
+                    assets.dutchman.as_ref().map_or(534.0, |t| t.h),
+                    [590.0, 534.0],
+                    [n.x + w * 0.5 - ox, n.y + h * 0.5 - 460.0],
+                )
+            }
             NpcKind::FlyingDutchmanCannon => (
                 assets.dutchman_cannon.as_ref(),
                 assets.dutchman_cannon.as_ref().map_or(48.0, |t| t.h / 9.0),
@@ -5941,12 +6027,18 @@ pub(crate) fn draw_npcs(
                     [n.x + w * 0.5 - ox, n.y + h - (fh - 10.0)],
                 )
             }
-            // Betsy: the 11-frame NPC_551 strip over the 190x90 frames.
+            // Betsy: the 11-frame NPC_551 strip over the 190x90 frames. The
+            // body anchors on the frame pivot `(150.5, 78)` (`Main.cs:
+            // 23591-23595`'s `Lerp((171,44), (230,52), 0.5) + (-50,30)`),
+            // and the draw's `spriteEffects2 = spriteEffects ^
+            // FlipHorizontally` (`:23537`) cancels the generic flip, so the
+            // body faces the sprite's own direction instead of the mirrored
+            // one (the arm below keeps the XOR).
             NpcKind::DD2Betsy => (
                 assets.betsy.as_ref(),
                 assets.betsy.as_ref().map_or(170.0, |t| t.h / 11.0),
                 [302.0, 170.0],
-                [n.x + w * 0.5 - 151.0, n.y + h * 0.5 - 85.0],
+                [n.x + w * 0.5 - 150.5, n.y + h * 0.5 - 78.0],
             ),
             // The WitherBeast: 17 rows of 68x54 (`Main.npcFrameCount[568]`).
             NpcKind::DD2WitherBeast => (
@@ -8315,6 +8407,14 @@ pub(crate) fn draw_npcs(
             pos[0] - size_unscaled[0] * (scale - 1.0) * 0.5,
             pos[1] - size_unscaled[1] * (scale - 1.0) * 0.5,
         ];
+        // `Main.cs:25387-25395`'s `case 518` (Solar Spearman) passes
+        // `origin = halfSize + (-10, 0)`, so the drawn top-left sits 10 px
+        // (scaled) to the right of the generic centre pivot.
+        let pos = if n.kind == NpcKind::SolarSpearman {
+            [pos[0] + 10.0 * scale, pos[1]]
+        } else {
+            pos
+        };
         // `Main.DrawNPC` multiplies the light by `npc.color`; the slime
         // variants carry their `SetDefaults` colours (alpha included — the
         // premultiplied pipeline renders the translucency directly).
@@ -8555,9 +8655,10 @@ pub(crate) fn draw_npcs(
                     base
                 }
             }
-            // Fungi Bulb (259) / Giant Fungi Bulb (260): B=255, R>=100, G>=150
-            // on the faded channels (`NPC.cs:93613-93624`).
-            NpcKind::FungiBulb | NpcKind::GiantFungiBulb => {
+            // `NPC.cs:93613-93624`: every type 254-261 gets B=255 with
+            // R>=100 / G>=150 (the Fungi Bulbs are only two of the eight;
+            // the port had the other six kinds draw the plain light tint).
+            _ if (254..=261).contains(&n.kind.cs_id()) => {
                 let r = (((c[0] * 255.0) as u8 as f32) * fade) as u8 as f32;
                 let g = (((c[1] * 255.0) as u8 as f32) * fade) as u8 as f32;
                 [
@@ -8672,8 +8773,31 @@ pub(crate) fn draw_npcs(
             // FlipHorizontally` (`:23935`, cancelling the generic flip when
             // `spriteDirection == 1`).
             flip_uv(dark_mage_frame_uv(tex, n.frame()), flip_dir != 1)
+        } else if n.kind == NpcKind::DD2Betsy {
+            // `Main.cs:23537`'s `spriteEffects ^ FlipHorizontally` cancels
+            // the generic `:23124-23128` flip, so the body faces the other
+            // way whenever `spriteDirection != 1`.
+            flip_uv(npc_frame_uv(tex, frame_h, npc_draw_frame(n)), flip_dir <= 0)
         } else {
             flip_uv(npc_frame_uv(tex, frame_h, npc_draw_frame(n)), flip_dir > 0)
+        };
+        // `Main.cs:25234-25237`: types 182/289 trim 2 px off the frame's
+        // height (the drawn sprite is 2*scale shorter); `:25285` trims one
+        // px for the 356 Butterfly. The frame's top-left is kept, so the
+        // source rect loses its bottom rows.
+        let trim_px = match n.kind {
+            NpcKind::FloatyGross | NpcKind::GiantCursedSkull => 2.0,
+            NpcKind::Butterfly => 1.0,
+            _ => 0.0,
+        };
+        let (size, uv) = if trim_px > 0.0 && frame_h > 0.0 {
+            let dv = (uv[3] - uv[1]) / frame_h;
+            (
+                [size[0], size[1] - trim_px * scale],
+                [uv[0], uv[1], uv[2], uv[3] - trim_px * dv],
+            )
+        } else {
+            (size, uv)
         };
         // fix12-boss-draw — the C# `DrawNPCDirect` extras drawn AHEAD of the
         // body quad. The Skeletron Prime limbs' two arm bones
@@ -8933,6 +9057,36 @@ pub(crate) fn draw_npcs(
             );
             quads += 1;
         }
+        // The Moon Lord hand's death ring (`Main.cs:24797-24800`): in the
+        // `ai[0] == -2` state the hand draws `Extra[26]`'s 4-row strip at
+        // `ai[1] / 8` (origin `vector38 - (4, 4)` = the base pivot minus
+        // 4 px) instead of the base plate.
+        if n.kind == NpcKind::MoonLordHand && n.ai[0] == -2.0 {
+            if let Some(ring) = assets.ml_connector26.as_ref() {
+                let row = (n.ai[1] / 8.0).max(0.0) as u32;
+                let rh = ring.h / 4.0;
+                let base_w = assets.ml_hand_base.as_ref().map_or(ring.w, |t| t.w);
+                let ox = if n.ai[2] != 0.0 {
+                    base_w - 26.0
+                } else {
+                    26.0
+                };
+                let (cx, cy) = n.center();
+                push_centered(
+                    r,
+                    [cx, cy],
+                    [ring.w, rh],
+                    [ox - 4.0, 38.0],
+                    flip_uv(strip_row_uv(ring, 4, row), flip_dir > 0),
+                    tint,
+                    0.0,
+                    camera,
+                    zoom,
+                    screen,
+                );
+                quads += 1;
+            }
+        }
         // The hand's carried eye rides AFTER the base plate and BEFORE the
         // body (`Main.cs:24814-24818`): the plate must not cover it (F11/B7).
         if let Some(q) = ml_hand_eye_quad(n, assets.ml_eye.as_ref()) {
@@ -8981,6 +9135,38 @@ pub(crate) fn draw_npcs(
             r.push_sprite_rot(top_left, size, uv, tint, n.rotation);
         } else {
             r.push_sprite(snap_to_screen(pos, camera, zoom, screen), size, uv, tint);
+        }
+        // The Moon Lord free eye's iris (`Main.cs:24955-24960`): `Extra[19]`
+        // at `Center + Vector2FromElipse(localAI[0], 30 * localAI[1])`,
+        // rotated with the body and scaled by `localAI[2]` (a plain
+        // centre-origin draw, `SpriteEffects.None`). Drawn AFTER the body.
+        if n.kind == NpcKind::MoonLordFreeEye {
+            if let Some(t) = assets.ml_eye.as_ref() {
+                // `AI_081`'s `localAI[0..2]` (angle / iris opening / scale)
+                // is packed into the port's `moon_local`.
+                let a = n.moon_local[0];
+                let el = vector2_from_elipse(
+                    [a.cos(), a.sin()],
+                    [30.0 * n.moon_local[1], 30.0 * n.moon_local[1]],
+                );
+                let (cx, cy) = n.center();
+                let sc = n.moon_local[2];
+                let ox = t.w * 0.5 * sc;
+                let oy = t.h * 0.5 * sc;
+                let (s, co) = n.rotation.sin_cos();
+                let top_left = [
+                    cx + el[0] - (ox * co - oy * s),
+                    cy + el[1] - (ox * s + oy * co),
+                ];
+                r.push_sprite_rot(
+                    snap_to_screen(top_left, camera, zoom, screen),
+                    [t.w * sc, t.h * sc],
+                    t.uv,
+                    tint,
+                    n.rotation,
+                );
+                quads += 1;
+            }
         }
         // I7-12 — the Moon Lord head's rotating connectors
         // (`Main.cs:24883-24885`), drawn AFTER the body quad.
