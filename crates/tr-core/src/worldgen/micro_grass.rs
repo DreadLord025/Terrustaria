@@ -1,43 +1,18 @@
 //! M5-SEED-2: the `SecretSeed` bodies the C# runs from the **Grass pass**
-//! slot (`WorldGen.cs:12423-12463`) — `DoDigExtraHoles` (`:12427-12430`),
-//! `DoRoundLandMasses` (`:12431-12434`) and the unconditional `0.002·W·H`
-//! grass scatter (`:12435-12461`), all inside the `!Skyblock.denyAllGeneration`
-//! gate (`:12425`).
+//! slot (`WorldGen.cs:12423`): `DoDigExtraHoles` (`:12427-12430`, flag-gated),
+//! `DoRoundLandMasses` (`:12431-12434`, flag-gated) and the unconditional
+//! `0.002·W·H` grass scatter (`:12435-12461`).
 //!
-//! Seam: `pipeline.rs`'s `step_micro_grass` at the vanilla Grass slot, before
-//! `jungle` (`:12466`). Vanilla re-seeds `Main.rand` once per pass, so the
-//! three bodies draw from the same continuing stream in source order (the
-//! port's per-pass stream model, see `pipeline::Streams`).
+//! Seam: `pipeline.rs`'s `step_micro_grass` at the vanilla Grass slot,
+//! before `jungle` (`:12466`). A classic world draws the scatter (as the C#
+//! does); only the two micro-seed bodies are flag-gated.
 
+use super::pipeline::Streams;
 use super::noise::Rng;
-use super::pipeline::{skyblock_deny_all_generation, GenVars, Streams};
-use super::skyblock::LandmassData;
 use super::tile_runner::{tile_runner, TileRunnerOpts};
-use super::GenOptions;
 use crate::seeds::MicroSeedFlags;
-use crate::tile::{FLAG_ACTIVE, FLAG_FULLBRIGHT};
 use crate::world::World;
-
-/// The Grass slot (`WorldGen.cs:12423-12463`).
-pub(crate) fn run(world: &mut World, gv: &mut GenVars, streams: &mut Streams, opts: &GenOptions) {
-    // `:12425`: `if (!Skyblock.denyAllGeneration)`.
-    if skyblock_deny_all_generation(opts) {
-        return;
-    }
-    // The pass's single re-seeded stream (`WorldGenerator.cs:497`), shared by
-    // the three bodies below exactly as the C# continues one `genRand`.
-    let mut rng = streams.pass_rng();
-    // `:12427-12430`.
-    if opts.micro_flags.contains(MicroSeedFlags::DIG_EXTRA_HOLES) {
-        dig_extra_holes(world, &mut rng);
-    }
-    // `:12431-12434`.
-    if opts.micro_flags.contains(MicroSeedFlags::ROUND_LANDMASSES) {
-        round_landmasses(world, gv, &mut rng);
-    }
-    // `:12435-12461`: unconditional.
-    grass_scatter(world, gv, &mut rng);
-}
+use super::GenOptions;
 
 /// `SecretSeed.DoDigExtraHoles` (`WorldGen.cs:2845-2859`): `maxTilesX * 0.1`
 /// air `TileRunner` calls scattered over the whole world, each carving an
@@ -59,9 +34,60 @@ pub(crate) fn run(world: &mut World, gv: &mut GenVars, streams: &mut Streams, op
 /// Draw order (the named arguments evaluate in source order, after the
 /// positional ones): `i2`, `j`, `num2`, the 1-in-3 `Next(3)` (+ its
 /// `Next(15)` when it fires), then `steps` `Next(30, 201)`, `speedX`
-/// `Next(-15, 16)` and `speedY` `Next(10, 26)`. The port's [`tile_runner`]
-/// takes `strength: f64` / `steps: i32`, which is the C#'s `(double)num2` /
-/// `Next(30, 201)` pair, and `kind: -1` is the air carve.
+/// `Next(-15, 16)` and `speedY` `Next(10, 26)`. The port's
+/// [`tile_runner`] takes `strength: f64` / `steps: i32`, which is the C#'s
+/// `(double)num2` / `Next(30, 201)` pair, and `kind: -1` is the air carve.
+///
+/// The stream is the pass's own (`pass_rng` — the port's model of vanilla's
+/// per-pass re-seed), so the call shifts no other pass's draws.
+pub(crate) fn run(world: &mut World, streams: &mut Streams, opts: &GenOptions) {
+    // Test / standalone entry (no `GenVars` in scope): the scatter bands fall
+    // back to the published `Main.worldSurface`/`Main.rockLayer` anchors.
+    run_core(world, streams, opts, None);
+}
+
+/// The pipeline entry: the Grass pass body with the real `GenVars` layer
+/// anchors and the `landmassData` ledger.
+pub(crate) fn run_with_genvars(
+    world: &mut World,
+    streams: &mut Streams,
+    opts: &GenOptions,
+    gv: &mut super::pipeline::GenVars,
+) {
+    run_core(world, streams, opts, Some(gv));
+}
+
+fn run_core(
+    world: &mut World,
+    streams: &mut Streams,
+    opts: &GenOptions,
+    mut gv: Option<&mut super::pipeline::GenVars>,
+) {
+    let mut rng = streams.pass_rng();
+    // `WorldGen.cs:12427`: `if (SecretSeed.digExtraHoles.Enabled)`.
+    if opts.micro_flags.contains(MicroSeedFlags::DIG_EXTRA_HOLES) {
+        dig_extra_holes(world, &mut rng);
+    }
+    // `WorldGen.cs:12431-12434`: `if (SecretSeed.roundLandmasses.Enabled)`
+    // `SecretSeed.DoRoundLandMasses()`.
+    if opts.micro_flags.contains(MicroSeedFlags::ROUND_LANDMASSES) {
+        if let Some(g) = gv.as_deref_mut() {
+            do_round_land_masses(world, &mut rng, g);
+        }
+    }
+    // `WorldGen.cs:12435-12461`: the unconditional `0.002·W·H` grass scatter.
+    let (surface_low, surface_high) = match gv.as_deref() {
+        Some(g) => {
+            let l = g.layers();
+            (l.surface_low as i32, l.surface_high as i32)
+        }
+        None => (world.world_surface as i32, world.rock_layer as i32),
+    };
+    grass_scatter(world, &mut rng, surface_low, surface_high);
+}
+
+/// `SecretSeed.DoDigExtraHoles` (`WorldGen.cs:2845-2859`) — see the module
+/// doc for the draw order.
 fn dig_extra_holes(world: &mut World, rng: &mut Rng) {
     // `TileRunnerOpts::for_world` copies the world's classic seed flags
     // (vanilla's drunk/remix/for-the-worthy runner modifiers fire on EVERY
@@ -100,227 +126,181 @@ fn dig_extra_holes(world: &mut World, rng: &mut Rng) {
     }
 }
 
-/// `SecretSeed.DoRoundLandMasses` (`WorldGen.cs:2861-2964`): three fixed-side
-/// circles plus `maxTilesX * 10` random circles are marked `fullbrightBlock`
-/// and recorded in `GenVars.landmassData`; every interior cell that stayed
-/// unmarked is then emptied (active off, wall 0) and the coating cleared.
-///
-/// The `flag` scan around each candidate site (`:2908-2927`) draws no RNG —
-/// it only reads the marks the earlier circles left. The port appends ledger
-/// entries with the dir-typed defaults zeroed: `LandmassData.DataType` is not
-/// modelled by [`LandmassData`] (the port's ledger is write-only), which is
-/// the only deviation here.
-fn round_landmasses(world: &mut World, gv: &mut GenVars, rng: &mut Rng) {
-    let width = world.width;
-    let height = world.height;
-    let world_surface = world.world_surface as i32;
-    // `:2863-2864`: `num = maxTilesX * 10`, `num2 = 25`.
+/// Marks one cell `fullbrightBlock` (`:2869-2871`).
+fn set_fullbright(world: &mut World, x: i32, y: i32) {
+    if let Some(t) = world.tile_mut(x, y) {
+        t.flags |= crate::tile::FLAG_FULLBRIGHT;
+    }
+}
+
+/// `SecretSeed.DoRoundLandMasses` (`WorldGen.cs:2861-2953`): the three big
+/// round masses + the `W·10` small ones, each painted `fullbrightBlock`, the
+/// non-masked interior cleared, then the mask cleared world-wide.
+fn do_round_land_masses(
+    world: &mut World,
+    rng: &mut Rng,
+    gv: &mut super::pipeline::GenVars,
+) {
+    const FLAG_FULLBRIGHT: u8 = crate::tile::FLAG_FULLBRIGHT;
+    let (width, height) = (world.width, world.height);
     let count = width * 10;
-    let border = 25;
-    // `:2865`: the ledger resets at the head of the body.
+    let edge = 25;
     gv.landmass_data.clear();
-    // `:2866-2897`: the three fixed-side circles. Every arm first draws the
-    // leading `Next(235, 266)` (arm 2 overwrites it) and the arm-0 position
-    // pair (arms 1/2 overwrite it) before its own override draws.
     for i in 0..3 {
         let mut radius = rng.range(235, 266);
-        let mut position = (
-            (115 + rng.range(0, 20)) as f32,
-            (world_surface - 100 + rng.range(-20, 21)) as f32,
-        );
+        let (cx, cy);
         match i {
-            1 => {
-                position = (
-                    (width - 115 - rng.range(0, 20)) as f32,
-                    (world_surface - 100 + rng.range(-20, 21)) as f32,
-                );
+            0 => {
+                cx = 115 + rng.range(0, 20);
+                cy = world.world_surface as i32 - 100 + rng.range(-20, 21);
             }
-            2 => {
-                position = (
-                    (width / 2 + rng.range(-50, 51)) as f32,
-                    (world_surface - rng.range(0, 101)) as f32,
-                );
+            1 => {
+                cx = width - 115 - rng.range(0, 20);
+                cy = world.world_surface as i32 - 100 + rng.range(-20, 21);
+            }
+            _ => {
+                cx = width / 2 + rng.range(-50, 51);
+                cy = world.world_surface as i32 - rng.range(0, 101);
                 radius = rng.range(100, 201);
             }
-            _ => {}
         }
-        gv.landmass_data.push(LandmassData {
-            position,
+        gv.landmass_data.push(super::skyblock::LandmassData {
+            position: (cx as f32, cy as f32),
             radius_or_half_size: radius,
             style: 0,
             extra_data: 0,
         });
-        mark_circle(world, position, radius);
-    }
-    // `:2898-2945`: the random circles. A site within `radius + 10` of an
-    // already-marked cell is rejected (`:2909-2927`), then the circle is
-    // recorded and marked.
-    for l in 0..count {
-        let position = (
-            rng.range(50, width - 50) as f32,
-            rng.range(50, height - 50) as f32,
-        );
-        let mut pad = 10;
-        let mut radius = rng.range(30, 170);
-        if l > count / 2 {
-            radius /= 2;
-            pad /= 2;
+        let mut j = cx - radius;
+        while (j as f64) <= cx as f64 + radius as f64 {
+            let mut k = cy - radius;
+            while (k as f64) <= cy as f64 + radius as f64 {
+                if world.tile(j, k).is_some()
+                    && (((j - cx) as f64).powi(2) + ((k - cy) as f64).powi(2)).sqrt()
+                        < radius as f64
+                {
+                    set_fullbright(world, j, k);
+                }
+                k += 1;
+            }
+            j += 1;
         }
-        if any_fullbright_in_radius(world, position, radius + pad) {
+    }
+    for l in 0..count {
+        let mut num4 = 10;
+        let mut num5 = rng.range(30, 170);
+        if l > count / 2 {
+            num5 /= 2;
+            num4 /= 2;
+        }
+        let vx = rng.range(50, width - 50);
+        let vy = rng.range(50, height - 50);
+        let mut flag = false;
+        let span = num5 + num4;
+        let mut m = vx - span;
+        while (m as f64) <= vx as f64 + span as f64 {
+            let mut n = vy - span;
+            while (n as f64) <= vy as f64 + span as f64 {
+                if world.tile(m, n).is_some()
+                    && (((m - vx) as f64).powi(2) + ((n - vy) as f64).powi(2)).sqrt()
+                        < span as f64
+                    && world.tile(m, n).is_some_and(|t| t.fullbright_block())
+                {
+                    flag = true;
+                    break;
+                }
+                n += 1;
+            }
+            if flag {
+                break;
+            }
+            m += 1;
+        }
+        if flag {
             continue;
         }
-        gv.landmass_data.push(LandmassData {
-            position,
-            radius_or_half_size: radius,
+        gv.landmass_data.push(super::skyblock::LandmassData {
+            position: (vx as f32, vy as f32),
+            radius_or_half_size: num5,
             style: 0,
             extra_data: 0,
         });
-        mark_circle(world, position, radius);
+        let mut num6 = vx - num5;
+        while (num6 as f64) <= vx as f64 + num5 as f64 {
+            let mut num7 = vy - num5;
+            while (num7 as f64) <= vy as f64 + num5 as f64 {
+                if world.tile(num6, num7).is_some()
+                    && (((num6 - vx) as f64).powi(2) + ((num7 - vy) as f64).powi(2)).sqrt()
+                        < num5 as f64
+                {
+                    set_fullbright(world, num6, num7);
+                }
+                num7 += 1;
+            }
+            num6 += 1;
+        }
     }
-    // `:2946-2956`: every unmarked interior cell is emptied.
-    for x in border..width - border {
-        for y in border..height - 100 {
-            if let Some(t) = world.tile_mut(x, y) {
-                if !t.fullbright_block() {
-                    t.flags &= !FLAG_ACTIVE;
+    for x in edge..width - edge {
+        for y in edge..height - 100 {
+            if !world.tile(x, y).is_some_and(|t| t.fullbright_block()) {
+                if let Some(t) = world.tile_mut(x, y) {
+                    t.flags &= !crate::tile::FLAG_ACTIVE;
                     t.wall = 0;
                 }
             }
         }
     }
-    // `:2957-2963`: clear the coating again everywhere.
-    for t in world.tiles.iter_mut() {
-        t.flags &= !FLAG_FULLBRIGHT;
+    for x in 0..width {
+        for y in 0..height {
+            if let Some(t) = world.tile_mut(x, y) {
+                t.flags &= !FLAG_FULLBRIGHT;
+            }
+        }
     }
 }
 
-/// The unconditional grass scatter (`WorldGen.cs:12435-12461`): two candidate
-/// placements per iteration. A candidate is a lone dirt cell (`type == 0`)
-/// with all four orthogonal neighbours also active dirt; it becomes a grass
-/// tile (`type = 2`). The candidate draws (x, y) twice per iteration whether
-/// or not the first placement takes, so the stream advances
-/// `4 × ceil(0.002·W·H)` draws.
-fn grass_scatter(world: &mut World, gv: &GenVars, rng: &mut Rng) {
-    let (surface_low, surface_high) = {
-        let layers = gv.layers();
-        (layers.surface_low as i32, layers.surface_high as i32)
-    };
-    let width = world.width;
-    let height = world.height;
-    // `:12435`: `(double)(maxTilesX * maxTilesY) * 0.002`. The loop compares
-    // the double index (`(double)i < num`), so a fractional bound runs one
-    // more iteration than a truncated count.
-    let target = (width as i64 * height as i64) as f64 * 0.002;
+/// `WorldGen.cs:12435-12461`: the `0.002·W·H` two-anchor grass scatter.
+fn grass_scatter(world: &mut World, rng: &mut Rng, surface_low: i32, surface_high: i32) {
+    const TILE_DIRT: u16 = 0;
+    const TILE_GRASS: u16 = 2;
+    let (width, height) = (world.width, world.height);
+    let num = (width * height) as f64 * 0.002;
     let mut i = 0i32;
-    while (i as f64) < target {
-        // `:12439-12449`: the surface-band candidate.
+    while (i as f64) < num {
+        i += 1;
         let x = rng.range(1, width - 1);
         let mut y = rng.range(surface_low, surface_high);
         if y >= height {
             y = height - 2;
         }
-        if dirt_frame(world, x, y) {
-            if let Some(t) = world.tile_mut(x, y) {
-                t.flags |= FLAG_ACTIVE;
-                t.kind = 2;
-            }
-        }
-        // `:12450-12460`: the underground candidate.
+        try_grass(world, x, y, TILE_DIRT, TILE_GRASS);
         let x = rng.range(1, width - 1);
         let mut y = rng.range(5, surface_low);
         if y >= height {
             y = height - 2;
         }
-        if dirt_frame(world, x, y) {
-            if let Some(t) = world.tile_mut(x, y) {
-                t.flags |= FLAG_ACTIVE;
-                t.kind = 2;
-            }
-        }
-        i += 1;
+        try_grass(world, x, y, TILE_DIRT, TILE_GRASS);
     }
 }
 
-/// The four-neighbour dirt frame the scatter demands (`:12445`/`:12456`):
-/// each orthogonal neighbour must be active `type == 0`.
-fn dirt_frame(world: &World, x: i32, y: i32) -> bool {
-    world
-        .tile(x - 1, y)
-        .is_some_and(|t| t.active() && t.kind == 0)
-        && world
-            .tile(x + 1, y)
-            .is_some_and(|t| t.active() && t.kind == 0)
-        && world
-            .tile(x, y - 1)
-            .is_some_and(|t| t.active() && t.kind == 0)
-        && world
-            .tile(x, y + 1)
-            .is_some_and(|t| t.active() && t.kind == 0)
-}
-
-/// `WorldGen.InWorld(int, int)` with the default fluff 0 (`WorldGen.cs:9688`).
-fn in_world(world: &World, x: i32, y: i32) -> bool {
-    x >= 0 && x < world.width && y >= 0 && y < world.height
-}
-
-/// XNA `Vector2.Distance` (`Vector2.cs`): the `f32` sqrt of the squared delta.
-fn distance(a: (f32, f32), b: (f32, f32)) -> f32 {
-    let dx = a.0 - b.0;
-    let dy = a.1 - b.1;
-    (dx * dx + dy * dy).sqrt()
-}
-
-/// Mark every in-world cell inside `radius` of `center` (`:2887-2896`,
-/// `:2935-2944`) — the C# loops run `(float)j <= center.X + radius`.
-fn mark_circle(world: &mut World, center: (f32, f32), radius: i32) {
-    let (cx, cy) = center;
-    let r = radius as f32;
-    let last_x = cx + r;
-    let last_y = cy + r;
-    let mut x = cx as i32 - radius;
-    while (x as f32) <= last_x {
-        let mut y = cy as i32 - radius;
-        while (y as f32) <= last_y {
-            if in_world(world, x, y) && distance(center, (x as f32, y as f32)) < r {
-                if let Some(t) = world.tile_mut(x, y) {
-                    t.flags |= FLAG_FULLBRIGHT;
-                }
-            }
-            y += 1;
+fn try_grass(world: &mut World, x: i32, y: i32, dirt: u16, grass: u16) {
+    let dirt_at = |dx: i32, dy: i32| {
+        world
+            .tile(x + dx, y + dy)
+            .is_some_and(|t| t.active() && t.kind == dirt)
+    };
+    if dirt_at(-1, 0) && dirt_at(1, 0) && dirt_at(0, -1) && dirt_at(0, 1) {
+        if let Some(t) = world.tile_mut(x, y) {
+            t.kind = grass;
+            t.flags |= crate::tile::FLAG_ACTIVE;
         }
-        x += 1;
     }
-}
-
-/// The candidate-site veto (`:2909-2923`): true when any in-world cell within
-/// `radius` of `center` is already `fullbrightBlock`-marked.
-fn any_fullbright_in_radius(world: &World, center: (f32, f32), radius: i32) -> bool {
-    let (cx, cy) = center;
-    let r = radius as f32;
-    let last_x = cx + r;
-    let last_y = cy + r;
-    let mut x = cx as i32 - radius;
-    while (x as f32) <= last_x {
-        let mut y = cy as i32 - radius;
-        while (y as f32) <= last_y {
-            if in_world(world, x, y)
-                && distance(center, (x as f32, y as f32)) < r
-                && world.tile(x, y).is_some_and(|t| t.fullbright_block())
-            {
-                return true;
-            }
-            y += 1;
-        }
-        x += 1;
-    }
-    false
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::seeds::MicroSeedFlags;
-    use crate::worldgen::{generate, terrain::Layers, GenOptions};
+    use crate::worldgen::{generate, GenOptions};
 
     /// The active-tile census of a generated world, used to tell a carved
     /// world from an untouched one.
@@ -377,23 +357,6 @@ mod tests {
         world
     }
 
-    /// The layer anchors the grass slot reads (`GenVars.worldSurfaceLow/High`)
-    /// for a `run`-level witness that skips the terrain step.
-    fn gv_for_test() -> GenVars {
-        let mut gv = GenVars::default();
-        gv.set_layers_for_test(Layers {
-            avg_surface: 100.0,
-            world_surface: 100.0,
-            rock_layer: 200.0,
-            hell_top: 400,
-            surface_low: 80.0,
-            surface_high: 120.0,
-            rock_low: 190.0,
-            rock_high: 210.0,
-        });
-        gv
-    }
-
     /// The classic call draws nothing — the pass stream keyed
     /// `"DigExtraHoles"` is never touched, so a fresh one reproduces the
     /// seeded state, and the world is unchanged tile for tile.
@@ -410,8 +373,7 @@ mod tests {
         let before = classic.tiles.clone();
         let mut streams = super::super::pipeline::Streams::new(seed);
         let untouched = streams.pass_rng();
-        let mut gv = gv_for_test();
-        run(&mut classic, &mut gv, &mut streams, &opts);
+        run(&mut classic, &mut streams, &opts);
         assert_eq!(classic.tiles, before, "the classic world is untouched");
         // The pass stream advanced not at all: re-deriving it from the seed
         // yields the same state as the stream the untouched call left.
@@ -425,7 +387,6 @@ mod tests {
         let mut flagged = solid_world(512, 512);
         run(
             &mut flagged,
-            &mut gv,
             &mut streams,
             &GenOptions {
                 micro_flags: MicroSeedFlags::from(MicroSeedFlags::DIG_EXTRA_HOLES),

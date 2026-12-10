@@ -499,16 +499,13 @@ pub(super) fn overworld_jungle_plant_growth(
     }
 }
 
-/// `Tile.CopyPaintAndCoating(other)` — the meta byte (slope+paint) and the
-/// extras byte (coating) copy the growth arms pair with their placements.
+/// `Tile.CopyPaintAndCoating(other)` — copies only the paint bits and the
+/// Glow/Echo coating (`Tile.cs::CopyPaintAndCoating`); the source cell's
+/// slope/half-brick (packed into `meta`) is NOT copied, so a placed plant
+/// stays flat on sloped ground.
 pub(super) fn copy_paint_from(world: &mut World, dx: i32, dy: i32, sx: i32, sy: i32) {
-    let (meta, extras) = {
-        let si = world.index(sx, sy);
-        (world.tiles[si].meta, world.extras_at(si))
-    };
-    let di = world.index(dx, dy);
-    world.tiles[di].meta = meta;
-    world.set_extras_at(di, extras);
+    let (di, si) = (world.index(dx, dy), world.index(sx, sy));
+    super::copy_paint_and_coating(world, di, si);
 }
 
 /// The overworld ash arm (`WorldGen.cs:74829-74865`, `case 633`): the

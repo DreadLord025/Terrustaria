@@ -971,9 +971,20 @@ fn try_sparkling(
             // 1-in-20000 gate above (the determinism invariant).
             let offset_x = rng.next_range(0, 6) + 4;
             let offset_y = rng.next_range(0, 4) + 4;
+            // `Dust.NewDust` keeps drawing after the position: the velocity
+            // pair (`:172-173`, discarded because TrySparkling zeroes it at
+            // `WaterfallManager.cs:1062`), the frame row (`:175`) and the
+            // scale (`:190-191`, `Scale` 0.5). Consuming them keeps the
+            // substituted stream aligned with the C# draw order.
+            let _vel_x = rng.next_range(-20, 21);
+            let _vel_y = rng.next_range(-20, 21);
+            let frame_y = 10 * rng.next_range(0, 3);
+            let scale = (1.0 + rng.next_range(-20, 21) as f32 * 0.01) * 0.5;
             out.push(SparkleSpawn {
                 x: (x * 16 - direction * 7) as f32 + offset_x as f32,
                 y: (y * 16 + 6) as f32 + offset_y as f32,
+                frame_y: frame_y as u8,
+                scale,
             });
         }
     }

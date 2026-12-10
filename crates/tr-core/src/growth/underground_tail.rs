@@ -258,14 +258,11 @@ pub(super) fn place_cat_tail(world: &mut World, x: i32, j: i32) -> (i32, i32) {
     // halfBrick(false) + slope(0) — the slope rides `meta` (tile.rs).
     world.tiles[idx].flags &= !crate::tile::FLAG_HALF_BRICK;
     world.tiles[idx].set_slope(0);
-    // `CopyPaintAndCoating(Main.tile[x, num + 1])`.
-    let (meta, extras) = {
-        let si = world.index(x, num + 1);
-        (world.tiles[si].meta, world.extras_at(si))
-    };
-    let di = world.index(x, num);
-    world.tiles[di].meta = meta;
-    world.set_extras_at(di, extras);
+    // `CopyPaintAndCoating(Main.tile[x, num + 1])` — paint + coatings only; the
+    // slope stays the zero just written (the old meta copy re-introduced the
+    // ground's slope).
+    let (di, si) = (world.index(x, num), world.index(x, num + 1));
+    super::copy_paint_and_coating(world, di, si);
     if world.frame_important.len() <= 519 {
         world.frame_important.resize(crate::tiledata::TILE_COUNT, false);
     }

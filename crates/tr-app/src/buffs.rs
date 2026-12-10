@@ -35,20 +35,22 @@ const DEBUFF_IDS: [i32; 76] = [
 /// `Main.lightPet` — 12 entries, verbatim from `Main.cs:9288+`.
 const LIGHT_PET_IDS: [i32; 12] = [19, 27, 57, 101, 102, 152, 155, 190, 201, 294, 298, 299];
 
-/// `Main.buffNoTimeDisplay` (`Main.cs:9074-9199`'s writes) — the duration
-/// text hides for these (`Main.TryGetBuffTime`, `Main.cs:43290-43305`).
-const BUFF_NO_TIME_DISPLAY: [i32; 124] = [
-    19, 27, 28, 29, 34, 37, 38, 40, 41, 42, 43, 45,
-    49, 60, 62, 64, 68, 81, 82, 83, 93, 95, 96, 97,
-    98, 99, 100, 101, 102, 125, 126, 133, 134, 135, 136, 139,
-    140, 150, 159, 161, 163, 165, 170, 171, 172, 182, 186, 187,
-    188, 199, 200, 201, 202, 213, 214, 216, 217, 219, 258, 259,
-    260, 261, 262, 263, 264, 266, 267, 268, 271, 274, 284, 285,
-    286, 287, 288, 289, 290, 291, 292, 293, 294, 295, 296, 297,
-    298, 299, 300, 301, 302, 303, 304, 312, 317, 322, 325, 327,
-    328, 329, 330, 331, 334, 335, 341, 345, 348, 349, 351, 352,
-    353, 354, 355, 356, 365, 366, 371, 372, 373, 382, 385, 386,
-    389, 390, 393, 394,
+/// `Main.buffNoTimeDisplay` (`Main.cs:9074-9197`'s writes plus the
+/// `BuffID.Sets.MountType` loop at `:9206-9212`) — the duration text hides
+/// for these (`Main.TryGetBuffTime`, `Main.cs:43290-43305`). The last 66 ids
+/// are the `CreateIntSet` keys of `BuffID.Sets.MountType`
+/// (`ID/BuffID.cs:169`), where every mount buff is `!= -1`.
+const BUFF_NO_TIME_DISPLAY: [i32; 190] = [
+    19, 27, 28, 29, 34, 37, 38, 40, 41, 42, 43, 45, 49, 60, 62, 64, 68, 81, 82, 83, 90, 93, 95, 96,
+    97, 98, 99, 100, 101, 102, 118, 125, 126, 128, 129, 130, 131, 132, 133, 134, 135, 136, 139,
+    140, 141, 142, 143, 150, 159, 161, 162, 163, 165, 166, 168, 170, 171, 172, 182, 184, 186, 187,
+    188, 193, 199, 200, 201, 202, 208, 210, 212, 213, 214, 216, 217, 219, 220, 222, 224, 226, 228,
+    230, 231, 233, 235, 237, 239, 241, 243, 245, 247, 249, 251, 253, 255, 258, 259, 260, 261, 262,
+    263, 264, 265, 266, 267, 268, 269, 271, 272, 274, 275, 276, 277, 278, 279, 280, 281, 282, 283,
+    284, 285, 286, 287, 288, 289, 290, 291, 292, 293, 294, 295, 296, 297, 298, 299, 300, 301, 302,
+    303, 304, 305, 312, 317, 318, 322, 325, 327, 328, 329, 330, 331, 334, 335, 338, 341, 342, 345,
+    346, 348, 349, 351, 352, 353, 354, 355, 356, 365, 366, 370, 371, 372, 373, 374, 377, 378, 379,
+    380, 381, 382, 384, 385, 386, 387, 388, 389, 390, 391, 392, 393, 394,
 ];
 
 /// `Main.buffNoTimeDisplay[b]` — see [`BUFF_NO_TIME_DISPLAY`].
@@ -254,19 +256,23 @@ impl BuffSlots {
         }
     }
 
-    /// `Player.AddBuff_DetermineBuffTimeToAdd` (`Player.cs:5424-5447`).
+    /// `Player.AddBuff_DetermineBuffTimeToAdd` (`Player.cs:5428-5449`). The
+    /// C# is three *sequential* `if`s over one mutable `time`, so the stages
+    /// compose (dead-cells × expert × resist-cold); they are not exclusive.
     fn add_buff_determine_buff_time_to_add(&self, buff_type: i32, time: i32) -> i32 {
+        let mut time = time;
         // C# `(int)((float)time * 1.2f)` truncates toward zero; `as i32` matches.
         if self.dead_cells_potion_station
             && buff_time_is_extended_by_dead_cells_potion_station(buff_type)
         {
-            return (time as f32 * 1.2f32) as i32;
+            time = (time as f32 * 1.2f32) as i32;
         }
         if self.expert_mode && buff_time_is_extended_with_game_difficulty(buff_type) {
             // `GameDifficultyData.DebuffTimeMultiplier.Sample(Main.Difficulty)`:
             // Classic 1 → Expert 2 → Master 2.5 (`GameDifficultyData.cs:81-92`).
-            // The port has no difficulty modes yet, so expert is the only step.
-            return (if self.expert_mode { 2.0f32 } else { 1.0f32 } * time as f32) as i32;
+            // The port carries only the expert flag today (Master is unported —
+            // `hurt_modifiers.rs:91-92`), so the sample lands on the expert 2.0.
+            time = (2.0f32 * time as f32) as i32;
         }
         if self.resist_cold {
             match buff_type {

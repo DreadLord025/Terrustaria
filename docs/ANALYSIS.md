@@ -22508,7 +22508,10 @@ powers/research вЂ” each needs its own scope.
   clamp through the new non-uniform `text::push_font_text_xy` with the
   four +/-2 px black shadow passes (`ChatManager.ShadowDirections`,
   `ChatManager.cs:376-382`); the horizontal shrink-to-fit stand-in is gone
-  (the name row keeps its clamp -- registry names never wrap).
+  from both the description and the name row — the name now wraps through the
+  same `create_wrapped_text` at `num2 / 0.85` (`UIAchievementListItem.cs:124`
+  `LayoutSnippets` → `CreateWrappedText`, `DynamicSpriteFont.cs:320-341`), so
+  an over-long (localized) name wraps onto a second line instead of shrinking.
   (2) The scrollbar handle's hover is modelled: `panel::scrollbar_hover_tick`
   (`UIScrollbar.cs:113-120` -- truncated-pointer `Rectangle.Contains`,
   sound 12 on the false-to-true edge) ticks in `App::achievements_hover_tick`

@@ -487,7 +487,7 @@ fn trap_dart(world: &mut World, x2: i32, num: i32, floor_wall: u16, rng: &mut Rn
     true
 }
 
-/// `placeTrap` case 1 (`WorldGen.cs:9202-9399`) — the boulder trap: the
+/// `placeTrap` case 1 (`WorldGen.cs:9205-9405`) — the boulder trap: the
 /// upward 5×4 solid-body scan (the dungeon/actuator/boulder vetoes, the
 /// dirt/stone/mud count), the 5..40 height gate, the chest-nearby veto,
 /// the boulder-nearby veto, the shaft carve, the stone rim, the plate
@@ -548,7 +548,7 @@ fn trap_boulder(
             break;
         }
     }
-    // `:9265-9281`: the height + chest + boulder gates.
+    // `:9270-9281`: the height + chest + boulder gates.
     if num - num22 <= 5 || num - num22 >= 40 {
         return false;
     }
@@ -625,7 +625,7 @@ fn place_stone(world: &mut World, x: i32, y: i32) {
     }
 }
 
-/// `placeTrap` case 2 (`WorldGen.cs:9400-9459`) — the explosive trap:
+/// `placeTrap` case 2 (`WorldGen.cs:9406-9463`) — the explosive trap:
 /// the `Next(4, 7)`-deep column walk, the ±2 solid box, the `KillTile`
 /// niche, the 141 explosive (`frameY = 18 * Next(2)`), the plate
 /// (`Next(2, 4)`), the wire walk.

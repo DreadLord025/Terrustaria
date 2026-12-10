@@ -8377,17 +8377,23 @@ impl Player {
         count
     }
 
-    /// `NPCChatText_DoNurseHeal`'s removal pass (`Main.cs:40147`): the
-    /// debuff slots with `buffTime > 0` and the Nurse's protected list
-    /// clear.
+    /// `NPCChatText_DoNurseHeal`'s removal pass (`Main.cs:40130-40138`): on each
+    /// removable debuff the C# calls `DelBuff(i)` and restarts the `for`
+    /// (`i = -1`), because `DelBuff` compacts the bar into the cleared slot.
     pub fn clear_nurse_removable_debuffs(&mut self) {
-        for i in 0..crate::buffs::MAX_BUFFS {
+        let mut i = 0;
+        while i < crate::buffs::MAX_BUFFS {
             let b = self.buffs.buff_type[i];
             if crate::buffs::is_debuff(b)
                 && self.buffs.buff_time[i] > 0
                 && !crate::buffs::nurse_cannot_remove(b)
             {
-                self.buffs.clear_buff(b);
+                self.buffs.del_buff(i);
+                // `i = -1` in the C# `for` restarts the scan at slot 0 so the
+                // buff compacted into this slot is re-examined.
+                i = 0;
+            } else {
+                i += 1;
             }
         }
     }

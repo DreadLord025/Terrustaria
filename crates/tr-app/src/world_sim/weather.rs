@@ -436,6 +436,11 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
         let slime_rain_entry = world.slime_rain;
         let lanterns_up = crate::world_events::lanterns_up(&app.world_events);
         let next_night_lanterns = app.world_events.next_night_is_lantern_night;
+        // `Main.cs:64671`: a coin-rain start broadcasts `Lang.gen[93]`
+        // (`LegacyWorldGen.93`) before the amount is rolled. Detect the
+        // transition here — StartRain only runs while not raining and
+        // StopRain clears the value, so `0 -> >0` is the hit.
+        let coin_before = world.coin_rain;
         rain.update_time(
             day_rate,
             world,
@@ -458,6 +463,14 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
             app.cloud_field.cloud_bg_active,
             app.cloud_field.num_clouds,
         );
+        // The `StartRain` coin-rain chat line (`Main.cs:64671`,
+        // `ChatHelper.BroadcastChatMessage(..., new Color(255, 200, 150))`).
+        // `app` is usable here: the destructured search set borrows only the
+        // fields it binds, and `chat` is disjoint.
+        if coin_before == 0 && world.coin_rain > 0 {
+            app.chat
+                .new_text(crate::lang::world_gen(93), [255, 200, 150]);
+        }
         // W4-g52 audit — the maxRaining change check (`Main.cs:64952-64958`)
         // runs right after the rain section, BEFORE `UpdateTimeRate`/the
         // time add; the re-push itself fires after the tick closure (the

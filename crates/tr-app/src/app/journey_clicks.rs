@@ -405,7 +405,8 @@ impl App {
                             self.creative_powers
                                 .set(PowerId::RainStrength, PowerState::Slider(v));
                             let luck = self.player.as_ref().map(|p| p.luck()).unwrap_or(0.0);
-                            self.rain.set_rain_power(v, &self.world, self.wind.remix_world, luck);
+                            self.rain
+                                .set_rain_power(v, &mut self.world, self.wind.remix_world, luck);
                         }
                     }
                     _ => {}
@@ -997,7 +998,8 @@ impl App {
             self.creative_powers
                 .set(PowerId::RainStrength, PowerState::Slider(v));
             let luck = self.player.as_ref().map(|p| p.luck()).unwrap_or(0.0);
-            self.rain.set_rain_power(v, &self.world, self.wind.remix_world, luck);
+            self.rain
+                .set_rain_power(v, &mut self.world, self.wind.remix_world, luck);
         }
     }
 

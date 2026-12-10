@@ -1385,9 +1385,10 @@ pub(crate) fn final_cleanup(world: &mut World, gv: &mut GenVars, streams: &mut S
     // scatter's draw sequence (the C# genRand is ONE per-pass instance; a
     // fresh `pass_rng("Final Cleanup")` would replay the scatter's draws).
     // A1-1: the merge sweep at `:22473-22483` is part of the same FinalCleanup
-    // pass and composes at `step_seed_finish`'s tail, AFTER the seed `Finish*`
-    // tails (`WorldGen.cs:22423-22483`, one `genRand`). Stash the post-scatter
-    // continuation so that tail continues this exact sequence.
+    // pass, but the C# runs it AFTER `ShimmerCleanUp`; the port therefore
+    // executes it once, at the tail of `step_seed_finish`, continuing the
+    // stream stashed below (`WorldGen.cs:22473-22483`). Snapshotting the
+    // continuation into `gv` lets that step resume the same stream.
     gv.final_cleanup_rng = Some(fc_rng);
     // `:22423-22447` — the seed `Finish*` dispatch (FinishNoTraps / anniversary /
     // drunk / NotTheBees+FinishNotTheBees / FinishGetGoodWorld / FinishRemixWorld)
@@ -1410,9 +1411,9 @@ pub(crate) fn final_cleanup(world: &mut World, gv: &mut GenVars, streams: &mut S
     // dropped here; the call re-lands with the compose-hunk (the stream-trap
     // fix — ONE `pass_rng("Final Cleanup")` through scatter → cleanup — is
     // published in research-312 §2.2 and pinned by the retire witness).
-    // `:22473-22483` — the final whole-world LiquidCheck merge sweep
-    // (y-outer / x-inner, createMergeTilesDuringGen: true) composes at
-    // `step_seed_finish`'s tail (one FinalCleanup `genRand`, after the tails).
+    // `:22473-22483` — the final whole-world LiquidCheck merge sweep is
+    // executed once, in `pipeline.rs::step_seed_finish`, after this pass's
+    // `Finish*` tails and `ShimmerCleanUp` (the C# order).
     // `:22484-22488` — ExtraSpawnPointManager / TownNPCPositionsCleanup /
     // AnglerQuestSwap are no-port-state no-ops; the `notTheBees = false` /
     // `getGoodWorldGen = false` static resets do not map onto immutable opts.

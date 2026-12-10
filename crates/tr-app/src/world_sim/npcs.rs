@@ -8296,7 +8296,10 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     // `DiscourageDespawn(timeLeft - 1)`): `Npc::update_rng` cannot see
     // its siblings, so the pre-pass stamps each eye's
     // `twin_time_lefts` in slot order (the Plantera hook-anchor carrier
-    // precedent, `npc_ai_plantera_anchor.rs`).
+    // precedent, `npc_ai_plantera_anchor.rs`). This tick-start snapshot
+    // is then re-stamped LIVE at each eye's own slot turn in the per-slot
+    // loop below (B3) — the pre-pass keeps the carrier populated for any
+    // non-sim caller, the slot turn matches the C# read order.
     {
         let is_twin = |n: &Npc| {
             (n.kind == NpcKind::Retinazer || n.kind == NpcKind::Spazmatism) && n.hp > 0
@@ -9717,6 +9720,26 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                             if crate::npc_ai_pillar::pillar_vanilla_id(npcs[i].kind).is_some() {
                                 let roster = pillar_roster(npcs);
                                 npcs[i].pillar_roster = roster;
+                            }
+                            // B3 — the twin `timeLeft`s are re-read LIVE at
+                            // the eye's own slot turn (`NPC.cs:26468-
+                            // 26474`): the C# scan sees an earlier slot's
+                            // already-run AI (its `EncourageDespawn` raise
+                            // included), which the tick-start pre-pass above
+                            // cannot. (The `tick_despawn` pass still runs
+                            // after every AI, so the CheckActive decrement
+                            // offset the audit flags remains — see the
+                            // c0798 report NOTES.)
+                            if npcs[i].hp > 0
+                                && matches!(npcs[i].kind, NpcKind::Retinazer | NpcKind::Spazmatism)
+                            {
+                                let is_twin = |n: &Npc| {
+                                    (n.kind == NpcKind::Retinazer || n.kind == NpcKind::Spazmatism)
+                                        && n.hp > 0
+                                };
+                                let scan =
+                                    crate::npc_ai_style30::twin_time_left_scan(&*npcs, i, is_twin);
+                                npcs[i].twin_time_lefts = scan;
                             }
                             npcs[i].update_rng_dust_gore(
                                 world,
@@ -13427,13 +13450,13 @@ pub(crate) fn spawn_npcs(app: &mut App) {
                     zone_temple: app.scene_metrics.zone_lihzhard_temple,
                     zone_underground_desert: app.scene_metrics.zone_underground_desert,
                     zone_meteor: app.scene_metrics.zone_meteor,
-                    // The deep-underground band (`NPC.cs:3799`): below the
-                    // surface, above the rock layer's midpoint, and none of
-                    // the snow/crimson/corrupt/hallow zones.
-                    zone_hallow_deep: !app.scene_metrics.zone_snow
-                        && !app.scene_metrics.zone_crimson
-                        && !app.scene_metrics.zone_corrupt
-                        && !app.scene_metrics.zone_hallow,
+                    // `Spawner.ZoneHallow` (`NPC.cs:655`): the deep-hallow
+                    // rate/cap modifier (`spawner.rs:1164`) needs the REAL
+                    // hallow flag. The pre-fix feed was the `:3799`
+                    // negation band (deep non-hallow, no snow/crimson/
+                    // corrupt), so the modifier fired on non-hallow deep
+                    // players and never on hallow ones.
+                    zone_hallow_deep: app.scene_metrics.zone_hallow,
                     zone_graveyard: app.scene_metrics.zone_graveyard,
                     zone_sandstorm: app.scene_metrics.zone_sandstorm,
                     // W4-c40 — the desert-override ladder's two extra gates

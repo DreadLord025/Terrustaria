@@ -94,14 +94,24 @@ struct Splash {
     frame: u8,
 }
 
-/// One `WaterfallManager.TrySparkling` particle: `Dust.NewDust(..., 43, ...)` with
-/// the velocity zeroed (`WaterfallManager.cs:1061-1062`), drawn from the `Dust`
-/// sheet's frame 43 at scale 0.5. The generic dust fade (`alpha -= 25` per
-/// tick) stands in for the type's own AI.
+/// One `WaterfallManager.TrySparkling` particle: `Dust.NewDust(..., 43, ...)`
+/// with the velocity zeroed (`WaterfallManager.cs:1061-1062`), drawn from the
+/// `Dust` sheet's frame 43. The fields mirror `Dust`'s type-43 state so the
+/// `Dust.cs:1402-1442` AI and the `GetAlpha` chain (`:2685-2724`) run
+/// verbatim: `alpha` is the C# fade counter (0 opaque, 255 invisible), NOT an
+/// opacity multiplier.
 #[derive(Clone, Copy, Debug)]
 struct Sparkle {
     pos: Vec2,
+    /// `Dust.scale` — grows 0.09/tick until 1 (`alpha` then snaps to 255),
+    /// then shrinks while the dust survives on its light emission.
+    scale: f32,
+    /// `Dust.alpha` (`Dust.cs:170` pass-through; TrySparkling passes 254).
     alpha: f32,
+    /// `Dust.rotation` (`Dust.cs:1404`: `+= 0.1 * scale` per tick).
+    rotation: f32,
+    /// `Dust.frame.Y` — `10 * Main.rand.Next(3)` at spawn (`Dust.cs:175`).
+    frame_y: u8,
 }
 
 pub struct Rain {
@@ -429,9 +439,15 @@ impl Rain {
     /// `StartRain` ladder still rolls (`Main.cs:64676-64723`) — the override
     /// only replaces `ChangeRain`'s strength draw; `instant` snaps
     /// `cloudAlpha := maxRaining` (`:64736-64739`).
-    pub(crate) fn set_rain_power(&mut self, cache: f32, world: &World, remix_world: bool, player_luck: f32) {
+    pub(crate) fn set_rain_power(
+        &mut self,
+        cache: f32,
+        world: &mut World,
+        remix_world: bool,
+        player_luck: f32,
+    ) {
         if cache == 0.0 {
-            self.stop_rain_instant(); // `:1324`
+            self.stop_rain_instant(world); // `:1324`
         } else {
             self.start_rain_power(world, remix_world, player_luck, true, Some(cache)); // `:1328`
         }
@@ -671,11 +687,32 @@ impl Rain {
         // transplanted) — the shared `update_dust` pass ticks them
         // (`water_splash_arm`), nothing to advance here.
         // Each tick advances the drops at the original 60 Hz velocity.
-        // The generic `Dust.Update` fade (`alpha -= 25` per tick from 254).
+        // `Dust.cs:1402-1442` — the type-43 sparkle AI: spin, grow to scale 1
+        // (which sets `alpha = 255`, the C# invisible arm), then shrink until
+        // the dust is gone. `C#` kills on the light-emission threshold; the
+        // port keeps shrinking to zero because the AI arm has no light sink
+        // here (recorded deviation, docs/ANALYSIS.md).
         for s in &mut self.sparkles {
-            s.alpha -= 25.0 / 255.0;
+            s.rotation += 0.1 * s.scale; // `:1404`
+            if s.alpha < 255.0 {
+                s.scale += 0.09; // `:1417`
+                if s.scale >= 1.0 {
+                    s.scale = 1.0; // `:1418-1420`
+                    s.alpha = 255.0; // `:1421`
+                }
+            } else {
+                // `:1424-1434` — the shrink tail is unreachable at the port's
+                // exact scale: `alpha` only reaches 255 on the tick `scale` is
+                // snapped to 1.0 (`:1418-1421`), and both `scale < 0.8` /
+                // `scale < 0.5` are then false. Vanilla retires the dust on the
+                // light threshold (`:1435-1437`, `num48/49/50 < 0.05`); the port
+                // has no type-43 light sink here (docs/ANALYSIS.md), and an
+                // alpha-255 sparkle is fully invisible, so it is retired on the
+                // next tick instead of lingering forever (the pre-fix bug).
+                s.alpha = 255.0;
+            }
         }
-        self.sparkles.retain(|s| s.alpha > 0.0);
+        self.sparkles.retain(|s| s.alpha < 255.0);
     }
 
     /// `Main.UpdateWeather`'s lightning chain (`Main.cs:58737-58829`) — the
@@ -741,11 +778,10 @@ impl Rain {
                 self.lightning_speed = 0.0;
             }
         } else if self.flash > 0.0 {
-            // `:58779-58783`: the flash decay.
+            // `:58779-58783`: the flash decay — no floor in the C#; the value
+            // may go slightly negative and the next strike's rise starts from
+            // it (`SetBackColor`'s `lightning > 0` gate hides the tick).
             self.flash -= self.lightning_decay;
-            if self.flash < 0.0 {
-                self.flash = 0.0;
-            }
         } else if self.thunder_delay <= 0
             && weather.above_rock_layer
             && weather.atmo >= 1.0
@@ -846,16 +882,21 @@ impl Rain {
         if self.forced.is_some() || self.calm {
             return;
         }
-        // W4-c39 (graft, research/114 §13): `Main.cs:64825-64831` —
-        // `UpdateTime`'s head, BEFORE the ladybug drain: while the lanterns
-        // are up `cloudBGActive = 0f` and `numClouds` caps at 30. The port's
-        // `numClouds` stand-in is pinned at 100 (`NUM_CLOUDS_STAND_IN`) and
-        // both `> 150`/`> 100` band arms are dead at 100 AND at 30, so the
-        // cap changes no outcome (recorded); the storm-deck clear is
-        // observable — the `:64916` second start arm reads `cloud_bg`.
-        if lanterns_up {
-            self.cloud_bg = 0.0;
-        }
+        // W4-c39 / F1: `Main.cs:64825-64831` — `UpdateTime`'s head, BEFORE
+        // the ladybug drain: while the lanterns are up `Main.cloudBGActive`
+        // is cleared and `numClouds` caps at 30. `cloudBGActive` is the
+        // overcast state machine's INPUT (the `:64916` gate and ChangeRain's
+        // band ladder read it), NOT the drawn `cloudBGAlpha` opacity — the
+        // latter only ramps in `DrawSurfaceBG` (`:59358-59373`), so it must
+        // keep its value and fade out per draw. The weather tick already
+        // applies the same clamp to the live `CloudField` before this call
+        // (`world_sim/weather.rs`); clamping the local copies here keeps
+        // `update_time` correct on its own.
+        let (cloud_bg_active, num_clouds) = if lanterns_up {
+            (0.0, num_clouds.min(30))
+        } else {
+            (cloud_bg_active, num_clouds)
+        };
         // `Main.cs:64833-64836`.
         if self.lady_bug_rain_boost > 0 {
             self.lady_bug_rain_boost -= day_rate;
@@ -1197,8 +1238,11 @@ impl Rain {
 
     /// `StopRain(instant: true)` — the rain power's cache-0 arm
     /// (`CreativePowers.cs:1324`): `cloudAlpha := maxRaining` (0) at once.
-    pub(crate) fn stop_rain_instant(&mut self) {
+    /// `StopRain` clears `Main.coinRain` in EVERY arm (`Main.cs:64651`), so
+    /// the instant path clears `World.coin_rain` too (F2).
+    pub(crate) fn stop_rain_instant(&mut self, world: &mut World) {
         self.stop_rain_with(true);
+        world.coin_rain = 0; // `:64651`
     }
 
     fn stop_rain_with(&mut self, instant: bool) {
@@ -1222,6 +1266,9 @@ impl Rain {
     }
 
     /// Takes a batch of `WaterfallManager.TrySparkling` spawns (world pixels).
+    /// The spawn carries the `Dust.NewDust` frame row and initial scale
+    /// (`Dust.cs:170-191`); the 254 alpha is the C# fade counter TrySparkling
+    /// passes (`WaterfallManager.cs:1061`).
     pub fn spawn_sparkles(
         &mut self,
         spawns: impl IntoIterator<Item = tr_core::waterfall::SparkleSpawn>,
@@ -1232,7 +1279,10 @@ impl Rain {
             }
             self.sparkles.push(Sparkle {
                 pos: Vec2::new(s.x, s.y),
-                alpha: 254.0 / 255.0,
+                scale: s.scale,
+                alpha: 254.0,
+                rotation: 0.0,
+                frame_y: s.frame_y,
             });
         }
     }
@@ -1256,12 +1306,12 @@ impl Rain {
         i: &RainInputs,
         mut pool: Option<(&mut tr_core::particles::DustPool, &tr_core::particles::SpawnCtx)>,
     ) {
-        // `:112/:117`: `screenPosition.Y + screenHeight + 100f` — the port's
-        // camera is the view CENTRE; the world-space view bottom plus the
-        // 100f margin as RAW world px (the C# adds it unscaled — g67's shape;
-        // the earlier 100/zoom fold was a deviation, re-pinned W4-d130
-        // reconcile, docs/research/83).
-        let view_bottom = i.camera.y + i.screen.y * 0.5 / i.zoom;
+        // `:112/:117`: `screenPosition.Y + screenHeight + 100f` — the C# uses
+        // the UNSCALED `Main.screenPosition` (the camera centre minus half the
+        // backbuffer, `PlayerFocusedScreenPosition`) and the raw `screenHeight`,
+        // so the kill line is zoom-independent (`Camera.cs:8-14`). The port's
+        // camera is the same centre; no `/zoom` term.
+        let view_bottom = i.camera.y + i.screen.y * 0.5;
         let bottom = view_bottom + 100.0;
         for slot in 0..MAX_DROPS {
             let mut d = self.drops[slot];
@@ -1341,8 +1391,9 @@ impl Rain {
                 num = 1.0;
             }
         }
-        // `Main.screenPosition` — the view's world-px top-left.
-        let view_min = i.camera - i.screen * 0.5 / i.zoom;
+        // `Main.screenPosition` — the UNSCALED view top-left (`Camera.cs:8-14`:
+        // the zoom only moves the drawn region, not the spawn window).
+        let view_min = i.camera - i.screen * 0.5;
         let mut attempt = 0.0_f32;
         while attempt < num {
             attempt += 1.0;
@@ -1565,22 +1616,13 @@ impl Rain {
         shimmer_alpha: f32,
     ) {
         // The splash dust draws through the pool's own `DrawDust` entry
-        // (`draw_splashes`, the g67 seam) — the drops/flash still gate
-        // this pass.
-        if self.drop_count() == 0 && self.flash <= 0.01 {
+        // (`draw_splashes`, the g67 seam). `Main.DrawRain` itself has no
+        // early-out: the waterfall sparkles are independent `Dust` 43 slots
+        // (`Main.cs:38828-39024`) and must draw with no rain drops. The
+        // lightning flash only lerps the sky colour (`SetBackColor`,
+        // `Main.cs:63905-63916`), so it is NOT a reason to draw here.
+        if self.drop_count() == 0 && self.sparkles.is_empty() {
             return;
-        }
-        if self.drops.is_empty()
-                        && self.flash <= 0.01
-        {
-            return;
-        }
-        if self.flash > 0.01 {
-            r.push_fx_rect(
-                [0.0, 0.0],
-                [screen.x, screen.y],
-                [1.0, 0.98, 0.9, self.flash * 0.38],
-            );
         }
         let to_screen = |p: Vec2| {
             [
@@ -1617,20 +1659,46 @@ impl Rain {
         // W4-g11: the snow-flake draw retired with the `Snowflake` vector —
         // the type-76 pool slots draw through the dust lane (`Main.DrawDust`,
         // the d50 draw pass), not here.
-        // `WaterfallManager.TrySparkling`'s `Dust` 43 sparkles: scale 0.5, the
-        // spawn light colour, the generic dust fade.
+        // `WaterfallManager.TrySparkling`'s `Dust` 43 sparkles: `DrawDust`'s
+        // generic path (`Main.cs:38968-39018`) with `GetAlpha`'s type-43 arm
+        // (`Dust.cs:2685-2724`) and `GetVisualScale`/`GetVisualRotation`
+        // (`Dust.cs:2774-2790`), drawn at the `(4, 4)` origin.
         for s in &self.sparkles {
-            let Some(uv) = lookups.dust_uv(430, 0, 8, 8) else {
+            // The spawn row (`Dust.cs:175`): `frame.Y = 10 * Next(3)`.
+            let Some(uv) = lookups.dust_uv(430, s.frame_y as i32 * 10, 8, 8) else {
                 continue;
             };
-            let c = light_at(light, s.pos);
-            r.push_fx_sprite_rot(
-                to_screen(s.pos),
-                [8.0 * 0.5 * zoom, 8.0 * 0.5 * zoom],
-                uv,
-                [c[0], c[1], c[2], s.alpha],
-                0.0,
+            // `:38968`: `Lighting.GetColor((int)(pos.X + 4) / 16, …)` bytes.
+            let raw = light_at(light, s.pos + Vec2::splat(4.0));
+            let num = brightness * 255.0;
+            let byte = |v: f32| ((v * num) as i32).min(255).max(0) as u8;
+            let new_color = tr_core::particles::Color::new(
+                byte(raw[0]),
+                byte(raw[1]),
+                byte(raw[2]),
+                255,
             );
+            // `Dust.cs:2431` + the type-43 tenth-rate arm (`:2685-2687`).
+            let num = (255.0 - s.alpha) / 255.0;
+            let num = (num + 9.0) / 10.0;
+            let tint = [
+                (new_color.r as f32 * num) as i32 as u8 as f32 / 255.0,
+                (new_color.g as f32 * num) as i32 as u8 as f32 / 255.0,
+                (new_color.b as f32 * num) as i32 as u8 as f32 / 255.0,
+                // `:2715-2723`: `newColor.A - this.alpha`, clamped 0..255.
+                ((255.0 - s.alpha) as i32).clamp(0, 255) as u8 as f32 / 255.0,
+            ];
+            // The `(4, 4)` origin (`:39005`), same rotated-anchor emulation as
+            // the splash pass.
+            let anchor = to_screen(s.pos);
+            let origin = 4.0 * s.scale * zoom;
+            let (sin, cos) = s.rotation.sin_cos();
+            let pos = [
+                anchor[0] - (origin * cos - origin * sin),
+                anchor[1] - (origin * sin + origin * cos),
+            ];
+            let size = [8.0 * s.scale * zoom, 8.0 * s.scale * zoom];
+            r.push_fx_sprite_rot(pos, size, uv, tint, s.rotation);
         }
     }
 }
@@ -1738,9 +1806,8 @@ pub(crate) fn water_splash_arm(d: &mut tr_core::particles::Dust, world: &World) 
 /// whole family — `dust_table`), the `(4, 4)` origin rotated draw at
 /// `GetVisualScale` (`:39005`), the `GetColor` overlay when the spawn colour
 /// is non-zero (`:39006-39012`, never for rain — `default(Color)`), and the
-/// full-dark kill (`:39015`). The pool's `maxDustToDraw` scan bound is the
-/// update loop's own kill (`Dust.cs:2393-2395`); this entry walks the live
-/// family slots.
+/// full-dark kill (`:39015`). The scan is bounded by the live
+/// `Main.maxDustToDraw` (`:38836`, `:17066-17074`), exactly like DrawDust.
 ///
 /// The 4×4 on-screen cull rect (`:38832`/`:38847`) is ported verbatim
 /// (g67b `2c452eddb` fold — the earlier "documented widening" was WRONG):
@@ -1760,11 +1827,16 @@ pub(crate) fn draw_splashes(
     camera: Vec2,
     zoom: f32,
     screen: Vec2,
+    max_dust_to_draw: i32,
 ) {
-    // `:38832`: the cull rect off `Main.screenPosition` (the view's top-left).
-    let screen_pos = camera - screen * 0.5 / zoom;
+    // `:38832`: the cull rect off `Main.screenPosition` (the UNSCALED view
+    // top-left — `Camera.cs:8-14`; the rect is zoom-independent).
+    let screen_pos = camera - screen * 0.5;
     let cull = splash_cull_rect(screen_pos, screen);
-    for i in 0..tr_core::particles::DUST_SENTINEL {
+    // `Main.cs:38836` walks `i < Main.maxDustToDraw` (6000 -> 1000 by gfx
+    // quality, `:17066-17074`), never the whole pool.
+    let limit = (max_dust_to_draw.max(0) as usize).min(tr_core::particles::DUST_SENTINEL);
+    for i in 0..limit {
         if !pool.slot(i).active || !is_splash_type(pool.slot(i).dust_type) {
             continue;
         }

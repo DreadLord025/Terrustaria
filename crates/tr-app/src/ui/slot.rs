@@ -1765,6 +1765,34 @@ fn draw_slot_flagged(
         // The glowMask overlay is now drawn inside `draw_item_icon_pulse`
         // (`ItemSlot.cs:2891-2929`, as C# does in `DrawItemIcon`); the
         // `item.color` second pass stays unported (no `ItemDef.color` row).
+        // `ItemSlot.cs:2544-2570`: the Rubblemaker's placement-size marker.
+        // `TextureAssets.Extra[257]` is a 3x1 strip whose cell the item type
+        // picks (5324 small -> frame 2, 5329 medium -> 1, 5330 large -> 0),
+        // drawn at `position + (2,-6)*inventoryScale + (40,40)*inventoryScale`
+        // with the frame centre as origin and scale 1 (`color * itemFade`).
+        let rubble_frame = match item.kind {
+            5324 => Some(2u32),
+            5329 => Some(1),
+            5330 => Some(0),
+            _ => None,
+        };
+        if let Some(frame) = rubble_frame {
+            if let Some((uv, fw, fh)) = lookups.extra_257_frame(frame) {
+                let cx = x + (2.0 + 40.0) * scale;
+                let cy = y + (-6.0 + 40.0) * scale;
+                r.push_ui_sprite(
+                    [cx - fw * 0.5, cy - fh * 0.5],
+                    [fw, fh],
+                    uv,
+                    [
+                        light_color[0] * item_fade,
+                        light_color[1] * item_fade,
+                        light_color[2] * item_fade,
+                        light_color[3] * item_fade,
+                    ],
+                );
+            }
+        }
         // `ItemSlot.cs:2693-2695`: the context-13 remaining-ammo/placeable
         // count at `position + (8,30)*scale`, scale `inventoryScale*0.8`,
         // spread `inventoryScale` (K1-12).

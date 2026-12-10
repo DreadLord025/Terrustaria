@@ -39,17 +39,22 @@
 //! 2. phase-0 laser jitter: `Next(-40, 41) * 0.08` X then Y
 //!    (`:26636-26637`), only on a firing hover tick;
 //! 3. spin transition burst, only when NOT entering `ai[0] == 3`:
-//!    2 x (3 gores x 2 draws `Next(-30, 31) * 0.2`) (`:26747-26752`)
-//!    then 20 dusts x 2 draws (`:26753-26756`) — 52 draws;
-//! 4. per-tick spin dust: 2 draws `Next(-30, 31) * 0.2` (`:26760`),
-//!    also on the transition tick, AFTER the burst.
+//!    2 x 3 gores x (2 argument draws `Next(-30, 31) * 0.2` +
+//!    `NewGore`'s 2 kicks `Next(10, 31)`/`Next(-20, 21)`) = 24
+//!    (`:26747-26752`, `Gore.cs:1327-1328`), then 20 dusts x
+//!    (2 argument draws + 6 `NewDust` internals) = 160
+//!    (`:26753-26756`) — 184 draws;
+//! 4. per-tick spin dust: 2 argument draws `Next(-30, 31) * 0.2`
+//!    plus the 6 `NewDust` internals = 8 (`:26760`), also on the
+//!    transition tick, AFTER the burst.
 //! **NO other draws**: the dashes (`:26645-26701`) roll nothing (unlike
 //! the brief's "dash rolls" — the C# has none), and BOTH phase-3
 //! DeathLaser shots (`:26890-26906`, `:26991-27003`) fire with NO jitter
 //! (unlike the Spazmatism's 101 flamethrower, whose Y-first x0.01 pair
 //! at `:27525-27526` has no style-30 counterpart). A plain hover,
-//! approach, dash or phase-3 laser tick advances the stream by exactly
-//! the one `Next(5)` gate draw.
+//! approach, dash or phase-3 laser tick advances the stream by the one
+//! `Next(5)` gate draw — plus the 6 `NewDust` internals on the ~1-in-5
+//! ticks the gate hits.
 //!
 //! Deliberate stand-ins (house pattern, recorded in ANALYSIS):
 //! - `Main.expertMode` / `Main.getGoodWorld` ride [`Style30Env`] — the
@@ -71,9 +76,11 @@
 //! - The twin-alive loop (`:26468-26474`) scans the other active
 //!   125/126 slots; the pure fn takes their `timeLeft`s in slot order
 //!   ([`Style30Env::twin_time_lefts`]). `Npc::update_rng` cannot see
-//!   its siblings, so the sim's pre-pass stamps [`Npc::twin_time_lefts`]
-//!   before each tick (the Plantera hook-anchor carrier precedent) and
-//!   the dispatch borrows it; outside the sim (tests) the list is empty.
+//!   its siblings, so the sim stamps [`Npc::twin_time_lefts`] at each
+//!   eye's own slot turn (the live read the C# makes; a tick-start
+//!   pre-pass fills the carrier too, the Plantera hook-anchor
+//!   precedent) and the dispatch borrows it; outside the sim (tests)
+//!   the list is empty.
 //! - `DiscourageDespawn` (`NPC.cs:7258-7265`) raises `timeLeft`; the
 //!   port's `despawn_timer` carries a -1 "no timer" sentinel
 //!   (`npc.rs`'s `encourage_despawn` convention), so the gate and the
@@ -86,8 +93,10 @@
 //!   26760): the gate drip, the 20-dust hand-off burst and the per-tick
 //!   spin dust spawn through the live `DustPool` (`npc_dust.rs`'s
 //!   shared twins' emitters) on the same stream, argument draws first.
-//!   The gore bodies (143/7/6) stay W4-d55's — their six argument pairs
-//!   are consumed here in order; the sounds (3 / 15) stay SKIPPED.
+//!   The gore bodies (143/7/6) stay W4-d55's: each is spawned into a
+//!   scratch pool so `Gore.NewGore`'s own two draws per gore are
+//!   consumed in C# order (the style-4 dust-only-seam precedent, the
+//!   slots are dropped); the sounds (3 / 15) stay SKIPPED.
 //! - `reflectsProjectiles = false` (`:26485`) / `= true` under the
 //!   Mech Queen (`:26716`): the port has no NPC projectile-reflect
 //!   flag; with no Mech Queen the C# value is constant-false, the
@@ -172,7 +181,7 @@ fn clear_target(npc: &mut Npc) {
 /// `height / 2`). Identical to the style31 aim (`:27022`).
 fn aim_rotation(npc: &Npc, player: &Player) -> f32 {
     let (w, h) = npc.size();
-    let a = npc.x + (w as i32 / 2) as f32 - player.x - (crate::player::WIDTH as i32 / 2) as f32;
+    let a = npc.x + (w as i32 / 2) as f32 - player.x - (player.width as i32 / 2) as f32;
     let b = npc.y + h - 59.0 - player.y - (player.height as i32 / 2) as f32;
     let mut num397 = b.atan2(a) + 1.57;
     // `:26413-26420` — the ±6.283 wrap (the C#'s truncated 2π).
@@ -277,6 +286,9 @@ fn ai_body(
     // `:26411` — `dead2` (the port's single player is slot 0; the
     // `!active` half of the retarget gate is constant-false here).
     let dead2 = player.dead;
+    // `Main.IsItDay()` (`Main.cs:62825-62832`): a Remix world always
+    // reports night (`remixWorld` returns false before `dayTime`).
+    let is_day = !world.seeds.contains(tr_core::seeds::SeedFlags::REMIX) && world.day_time;
     // `:26412-26420` — the aim.
     let num397 = aim_rotation(npc, player);
     // `:26421` — the turn rate: 0.1, NO queen quartering (the style31
@@ -322,7 +334,7 @@ fn ai_body(
     // `timeLeft - 1` raises ours (`DiscourageDespawn`, `:7258-7265`).
     // The port's -1 sentinel keeps the gate/raise on active timers
     // only (the module note). netMode != 1 is constant-true.
-    if !world.day_time && !dead2 && npc.despawn_timer >= 0 && npc.despawn_timer < 10 {
+    if !is_day && !dead2 && npc.despawn_timer >= 0 && npc.despawn_timer < 10 {
         for &twin_time_left in env.twin_time_lefts {
             let t = twin_time_left - 1;
             if npc.despawn_timer < t {
@@ -347,7 +359,7 @@ fn ai_body(
     // the Mech Queen, the port's default (the module note).
     // `:26486-26491` — the day/dead flee: rise 0.04/tick, arm the
     // 10-tick despawn, leave the machine (the integration still runs).
-    if world.day_time || dead2 {
+    if is_day || dead2 {
         npc.vy -= 0.04;
         npc.encourage_despawn(10);
         return;
@@ -370,7 +382,7 @@ fn ai_body(
             // `:26508-26512` — the side: the NPC's integer half-width
             // vs the player's FULL width edge.
             let mut num403 = 1;
-            if npc.x + ((w as i32 / 2) as f32) < player.x + crate::player::WIDTH {
+            if npc.x + ((w as i32 / 2) as f32) < player.x + player.width {
                 num403 = -1;
             }
             // `:26513-26515` — the ±300 side-offset hover point, 300 px
@@ -561,13 +573,25 @@ fn ai_body(
                 npc.ai[2] = 0.0;
             } else {
                 // `:26746-26757` — the transition burst: the sounds
-                // (3, 15) are skipped; the gore (143/7/6) / dust
-                // visuals are skipped but their 52 draws stay, in
-                // order: 2 x (3 gores x 2 draws) then 20 dusts x 2.
+                // (3, 15) are skipped. The gore bodies (143/7/6) are
+                // d55's, but every draw is consumed in C# order: per
+                // gore the 2 argument rolls (`:26749-26751`) then
+                // `Gore.NewGore`'s own 2 kicks (`Gore.cs:1327-1328`),
+                // 2 x 3 x 4 = 24, spawned into a scratch pool so the
+                // slots are dropped (the style-4 dust-only precedent).
+                let mut gore_pool = tr_core::gore::GorePool::new();
                 for _ in 0..2 {
-                    for _ in 0..3 {
-                        let _gx = rng.next_range(-30, 31) as f32 * 0.2;
-                        let _gy = rng.next_range(-30, 31) as f32 * 0.2;
+                    for gore_type in [143, 7, 6] {
+                        let gx = rng.next_range(-30, 31) as f32 * 0.2;
+                        let gy = rng.next_range(-30, 31) as f32 * 0.2;
+                        gore_pool.new_gore(
+                            rng,
+                            world,
+                            glam::Vec2::new(npc.x, npc.y),
+                            glam::Vec2::new(gx, gy),
+                            gore_type,
+                            1.0,
+                        );
                     }
                 }
                 // W4-e2 (site 26755): the 20 type-5 dusts spawn on the
@@ -577,9 +601,10 @@ fn ai_body(
                 );
             }
         }
-        // `:26760` — the per-tick spin dust: 2 draws, also on the
-        // transition tick, AFTER the burst. W4-e2 (site 26760): the
-        // type-5 dust spawns on the live pool.
+        // `:26760` — the per-tick spin dust: the 2 argument draws then
+        // the 6 `NewDust` internals (8 total), also on the transition
+        // tick, AFTER the burst. W4-e2 (site 26760): the type-5 dust
+        // spawns on the live pool.
         crate::npc_dust::twin_spin_tick(
             npc.x, npc.y, w as i32, h as i32, rng, dust, dust_ctx, world,
         );
@@ -592,10 +617,13 @@ fn ai_body(
     }
     // `:26773-26775` — phase 3: the HitSound write is a documented skip
     // (the static cue table); the damage/defense writes ride the
-    // overrides. `defDamage` 45 / `defDefense` 10 are the case-125
-    // `SetDefaults` values (`NPC.cs:10527-10528`): (int)(45 * 1.5) = 67,
-    // 10 + 10 = 20.
-    npc.damage_override = Some((45.0f64 * 1.5) as i32);
+    // overrides. C# reads the LIVE difficulty-scaled `defDamage`
+    // (`:18165`,`:18178`; expert doubles 45 → 90) and `defDefense` 10
+    // (`NPC.cs:10527-10528`): (int)(defDamage * 1.5), defDefense + 10.
+    let def_damage = npc
+        .difficulty_damage
+        .unwrap_or_else(|| npc.kind.contact_damage());
+    npc.damage_override = Some((def_damage as f64 * 1.5) as i32);
     npc.defense_override = Some(10 + 10);
     if npc.ai[1] == 0.0 {
         // `:26778-26789` — the approach: speed 8, accel 0.15 (expert
@@ -688,7 +716,7 @@ fn ai_body(
                 h,
                 player.x,
                 player.y,
-                crate::player::WIDTH,
+                player.width,
                 player.height,
             )
         {
@@ -717,7 +745,7 @@ fn ai_body(
     // value all strafe; there is no separate phase-3 dash).
     // `:26909-26913` — the side (the same full-width test).
     let mut num429 = 1;
-    if npc.x + ((w as i32 / 2) as f32) < player.x + crate::player::WIDTH {
+    if npc.x + ((w as i32 / 2) as f32) < player.x + player.width {
         num429 = -1;
     }
     // `:26914-26925` — speed 8, accel 0.2 (expert 9.5/0.25, getGood
@@ -781,7 +809,7 @@ fn ai_body(
             h,
             player.x,
             player.y,
-            crate::player::WIDTH,
+            player.width,
             player.height,
         )
     {

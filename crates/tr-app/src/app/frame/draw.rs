@@ -2966,8 +2966,15 @@ impl App {
                     // family slots (`Rain.cs:122`'s spawns), same
                     // world-effect range.
                     crate::rain::draw_splashes(
-                        dust, renderer, lookups, light, style.brightness, draw_cam, world_zoom,
+                        dust,
+                        renderer,
+                        lookups,
+                        light,
+                        style.brightness,
+                        draw_cam,
+                        world_zoom,
                         screen,
+                        self.gfx_quality.max_dust_to_draw,
                     );
                     // The cart wheel sparks (213/260/211/107) — `Main.DrawDust`'s
                     // self-lit 213|260 gray + the light-tinted 211/107 generic

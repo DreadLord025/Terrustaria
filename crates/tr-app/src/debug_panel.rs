@@ -1253,9 +1253,10 @@ fn world_click(app: &mut App, row: usize) {
             } else {
                 let remix_world = app.wind.remix_world;
                 let player_luck = app.player.as_ref().map(|p| p.luck()).unwrap_or(0.0);
-                // The live `ChangeRain` tail inputs `Main.cloudBGActive` /
-                // `Main.numClouds` (`:64730`), not the parameterised power
-                // path's pinned stand-ins.
+                // The live `Main.cloudBGActive`/`numClouds` the `ChangeRain`
+                // band ladder reads (`Main.cs:64730`) — the same values the
+                // weather tick passes, not the stale `cloudBGAlpha` stand-in
+                // (F10/B7).
                 let cloud_bg_active = app.cloud_field.cloud_bg_active;
                 let num_clouds = app.cloud_field.num_clouds;
                 app.rain.start_rain_live(

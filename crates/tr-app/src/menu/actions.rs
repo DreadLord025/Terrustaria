@@ -485,6 +485,12 @@ impl Menu {
     pub(super) fn nav_to(&mut self, page: Page) {
         self.page = page;
         self.selected = self.first_selectable();
+        // `Main.cs:51100`: `focusMenu = -1` is rebuilt from the pointer every
+        // `DrawMenu`, so the previous page's hovered row index must not survive
+        // the page change - it names a different row (or none) on the new page
+        // and, being `hover.or(selected)`, would shadow the keyboard cursor in
+        // `Menu::draw`'s `focus` until the pointer moves.
+        self.hover = None;
         // `Main.cs:51075-51092`: a `menuMode` change snaps every
         // `menuItemScale` slot back to 0.8 before the new page's rows draw, so
         // the previous page's focused index cannot carry full size/brightness
@@ -735,6 +741,13 @@ impl Menu {
                     self.selected = 0;
                     self.hint = None;
                     self.bar_grab = None;
+                    // Same page-change reset as `nav_to`: `Main.cs:51100`'s
+                    // per-frame `focusMenu = -1` (re-derived from the pointer)
+                    // and `:51075-51092`'s `menuItemScale = 0.8` snap. A
+                    // keyboard Back must not carry the old page's hovered
+                    // index or eased row scale onto the parent.
+                    self.hover = None;
+                    self.item_scale = [0.8; MAX_ITEMS];
                 }
                 return Action::None;
             }

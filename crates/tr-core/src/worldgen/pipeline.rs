@@ -13,7 +13,7 @@
 //!   the `AddGenerationPass` anchor and the conditional-registration gate.
 //!   It is the model and the slot registry future passes register into —
 //!   it is never walked at runtime.
-//! - [`EXECUTED_PIPELINE`] — the port's pipeline: today's 44 steps in
+//! - [`EXECUTED_PIPELINE`] - the port's pipeline: today's 120 steps in
 //!   today's exact call order, each an adapter that calls the existing
 //!   `pub(crate)` pass fn unchanged. The order is NOT the vanilla order (the
 //!   deviations are pinned by the world contract — see the per-step
@@ -1510,17 +1510,26 @@ pub(crate) fn ocean_caves_gate_closed(opts: &GenOptions) -> bool {
 
 /// The conditional-registration gate (`WorldGen.cs:14753-14755`): the
 /// `DitherSnakePass` is only `AddGenerationPass`ed when
-/// `SecretSeed.dualDungeons.Enabled` (and `!Skyblock.denyAllGeneration` — the
-/// port has no skyblock step, so that arm is vacuous). A classic world never
-/// registers the pass: no tiles, no draws, no progress weight. Every other
-/// executed step is unconditionally registered (the skyblock pair has no
-/// executed step yet).
+/// `SecretSeed.dualDungeons.Enabled`. A classic world never registers the
+/// pass: no tiles, no draws, no progress weight.
 pub(crate) fn pass_registration_gate_closed(
     vanilla: &str,
     flags: crate::seeds::MicroSeedFlags,
 ) -> bool {
     vanilla == "Dual Dungeons Dither Snake"
         && !flags.contains(crate::seeds::MicroSeedFlags::DUAL_DUNGEONS)
+}
+
+/// The second conditional registration (`WorldGen.cs:12464-12467`): the
+/// classic `JunglePass` is added only under `!Skyblock.denyAllGeneration`
+/// (`:3131`). A skyblock world therefore has no Jungle pass — it is a
+/// registration gate, not a pass-body gate (`JunglePass.ApplyPass` itself has
+/// no skyblock check).
+pub(crate) fn jungle_registration_gate_closed(
+    vanilla: &str,
+    classic: crate::seeds::SeedFlags,
+) -> bool {
+    vanilla == "Jungle" && classic.contains(crate::seeds::SeedFlags::SKYBLOCK)
 }
 
 // --- the executed pipeline (today's order, verbatim call sites) -------------
@@ -1573,9 +1582,8 @@ pub(crate) const EXECUTED_PIPELINE: &[Step] = &[
     // M5-OCEAN phase-2 insertion.
     step!("ocean sand", "Ocean Sand", step_ocean_sand),
     // The vanilla Grass slot (`WorldGen.cs:12423`): the M5-SEED-2 micro-seed
-    // bodies the C# runs there (`DoDigExtraHoles` `:12427-12430`,
-    // `DoRoundLandMasses` `:12431-12434`) and the unconditional grass scatter
-    // (`:12435-12461`), which runs on every non-skyblock world.
+    // bodies the C# runs there (`DoDigExtraHoles` `:12427`, `DoRoundLandMasses`
+    // `:12431`) plus the unconditional grass scatter (`:12435-12461`).
     step!("micro grass", "Grass", step_micro_grass),
     step!("jungle", "Jungle", step_jungle),
     step!(
@@ -2137,7 +2145,12 @@ fn step_constant_lava_layer(
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
-    if !opts.flags.contains(crate::seeds::SeedFlags::DONT_STARVE) {
+    if !opts.flags.contains(crate::seeds::SeedFlags::DONT_STARVE)
+        || opts
+            .flags
+            .contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY)
+        || opts.flags.contains(crate::seeds::SeedFlags::REMIX)
+    {
         return;
     }
     wavy::lava_layer_caverer(world, streams, opts);
@@ -2167,6 +2180,11 @@ fn step_seed_finish(
     if opts.flags.contains(crate::seeds::SeedFlags::NO_TRAPS) {
         finish_no_traps::finish_no_traps(world, &mut fc_rng, opts);
     }
+    // The vanilla tenth-anniversary tail (`WorldGen.cs:22427-22430`): second,
+    // between FinishNoTraps and FinishDrunkGen.
+    if opts.flags.contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY) {
+        finish_seeds::finish_tenth_anniversary_world(world, &mut fc_rng, opts);
+    }
     if opts.flags.contains(crate::seeds::SeedFlags::DRUNK) {
         finish_seeds::finish_drunk_gen(world, &mut fc_rng, opts);
     }
@@ -2187,9 +2205,6 @@ fn step_seed_finish(
     if opts.flags.contains(crate::seeds::SeedFlags::REMIX) {
         finish_remix::finish_remix_world(world, gv, &mut fc_rng, opts);
     }
-    if opts.flags.contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY) {
-        finish_seeds::finish_tenth_anniversary_world(world, &mut fc_rng, opts);
-    }
     // M5-SEED-2: the `SecretSeed.FinalizeSecretSeeds` arms
     // (`WorldGen.cs:589-693`) — the C# calls them from `Finish()` after the
     // classic tails (`:22467`). Dispatch order follows the C#: the surface
@@ -2201,6 +2216,15 @@ fn step_seed_finish(
     micro_surface::run(world, &mut fc_rng, opts);
     micro_finish::run(world, &mut fc_rng, opts);
     micro_surface::frozen_finish(world, &mut fc_rng, opts);
+    // `WorldGen.cs:22468-22471`: the tenth-anniversary paint tail
+    // (`FinishTenthAnniversaryWorldPaintTreesAndMushrooms` = `PaintTheTrees` +
+    // `PaintTheMushrooms`, `:24231-24235`), between `FinalizeSecretSeeds` and
+    // `ShimmerCleanUp`, on the same FinalCleanup stream.
+    if opts.flags.contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY) {
+        finish_seeds::finish_tenth_anniversary_world_paint_trees_and_mushrooms(
+            world, &mut fc_rng,
+        );
+    }
     // WorldGen.cs:22472 — ShimmerCleanUp (g36's gap-fill arm, composed here
     // per matrix-88 §6.4), continuing the same FinalCleanup stream.
     shimmer::shimmer_clean_up(
@@ -2226,9 +2250,9 @@ fn step_seed_finish(
     }
 }
 
-/// The vanilla Grass slot (`WorldGen.cs:12423-12463`): the M5-SEED-2
-/// `DoDigExtraHoles` (`:12427-12430`) / `DoRoundLandMasses` (`:12431-12434`)
-/// bodies and the unconditional grass scatter (`:12435-12461`).
+/// The vanilla Grass slot (`WorldGen.cs:12423`): `DoDigExtraHoles` (`:12427`),
+/// `DoRoundLandMasses` (`:12431`) and the unconditional `0.002·W·H` scatter
+/// (`:12435-12461`) — `micro_grass`'s port.
 fn step_micro_grass(
     world: &mut World,
     gv: &mut GenVars,
@@ -2237,7 +2261,7 @@ fn step_micro_grass(
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
-    micro_grass::run(world, gv, streams, opts);
+    micro_grass::run_with_genvars(world, streams, opts, gv);
 }
 
 fn step_terrain_height_map(
@@ -2299,12 +2323,31 @@ fn step_dunes(
         );
         gv.dual_dungeons = Some(setup);
     }
+    // `WorldGen.cs:11526`: `!Skyblock.denyAllGeneration &&
+    // !SecretSeed.noSurface.Enabled` gates the `Count` roll and the dune walk
+    // (the dual-dungeon setup above runs before the gate).
+    if opts.flags.contains(crate::seeds::SeedFlags::SKYBLOCK)
+        || opts
+            .micro_flags
+            .contains(crate::seeds::MicroSeedFlags::NO_SURFACE)
+    {
+        return;
+    }
     let count = pass_config
         .get_range("Count")
         .map_or(1, |r| r.get_random(&mut rng, world.width, world.height));
-    let chance = pass_config
+    let mut chance = pass_config
         .get_f64("ChanceOfPyramid")
         .unwrap_or(0.8);
+    // `WorldGen.cs:11530-11534`: drunk worlds and surface-is-desert worlds
+    // force a pyramid on every dune slot.
+    if opts.flags.contains(crate::seeds::SeedFlags::DRUNK)
+        || opts
+            .micro_flags
+            .contains(crate::seeds::MicroSeedFlags::SURFACE_IS_DESERT)
+    {
+        chance = 1.0;
+    }
     let anchors = desert_dunes::dunes(
         world,
         gv,
@@ -2364,12 +2407,12 @@ fn step_ocean_sand(
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
-    // `WorldGen.cs:11582`: `!Skyblock.denyAllGeneration && !noSurface`. The
-    // skyblock half is pruned with the other deny-all passes; this adds the
-    // micro-seed half the port omitted.
-    if opts
-        .micro_flags
-        .contains(crate::seeds::MicroSeedFlags::NO_SURFACE)
+    // `WorldGen.cs:11580`: `!Skyblock.denyAllGeneration &&
+    // !SecretSeed.noSurface.Enabled`.
+    if skyblock_deny_all_generation(opts)
+        || opts
+            .micro_flags
+            .contains(crate::seeds::MicroSeedFlags::NO_SURFACE)
     {
         return;
     }
@@ -2407,16 +2450,16 @@ fn step_gravitating_sand(
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
-    // `WorldGen.cs:15140`: `!Skyblock.denyAllGeneration && !roundLandmasses`.
-    // The skyblock half is pruned with the deny-all passes; add the micro-seed
-    // half the port omitted.
-    if opts
-        .micro_flags
-        .contains(crate::seeds::MicroSeedFlags::ROUND_LANDMASSES)
+    // `WorldGen.cs:15138`: `!Skyblock.denyAllGeneration &&
+    // !SecretSeed.roundLandmasses.Enabled`.
+    if skyblock_deny_all_generation(opts)
+        || opts
+            .micro_flags
+            .contains(crate::seeds::MicroSeedFlags::ROUND_LANDMASSES)
     {
         return;
     }
-    // `GravitatingSandCleanup` (`WorldGen.cs:15138`) — no RNG of its own.
+    // `GravitatingSandCleanup` — no RNG of its own.
     let world_surface = gv.layers().world_surface;
     ocean::gravitating_sand(world, world_surface);
 }
@@ -2831,10 +2874,22 @@ fn step_cave_fields(
     world: &mut World,
     gv: &mut GenVars,
     streams: &mut Streams,
-    _opts: &GenOptions,
+    opts: &GenOptions,
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
+    // `WorldGen.cs:11720`: `!Skyblock.denyAllGeneration &&
+    // !SecretSeed.noSurface.Enabled && !SecretSeed.surfaceIsDesert.Enabled`.
+    if skyblock_deny_all_generation(opts)
+        || opts
+            .micro_flags
+            .contains(crate::seeds::MicroSeedFlags::NO_SURFACE)
+        || opts
+            .micro_flags
+            .contains(crate::seeds::MicroSeedFlags::SURFACE_IS_DESERT)
+    {
+        return;
+    }
     let layers = *gv.layers();
     let (tunnel_x, num_tunnels) = caves::tunnels(world, &mut streams.pass_rng(), &layers);
     gv.tunnel_x = tunnel_x;
@@ -2972,10 +3027,19 @@ fn step_surface_caves(
     world: &mut World,
     gv: &mut GenVars,
     streams: &mut Streams,
-    _opts: &GenOptions,
+    opts: &GenOptions,
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
+    // `WorldGen.cs:12164`: `!Skyblock.denyAllGeneration &&
+    // !SecretSeed.noSurface.Enabled`.
+    if skyblock_deny_all_generation(opts)
+        || opts
+            .micro_flags
+            .contains(crate::seeds::MicroSeedFlags::NO_SURFACE)
+    {
+        return;
+    }
     caves::surface_caves(
         world,
         &mut streams.pass_rng(),
@@ -3440,6 +3504,19 @@ fn step_pyramids(
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
+    // `WorldGen.cs:15362`: `!Skyblock.denyAllGeneration &&
+    // !SecretSeed.Variations.noSurfaceNoPyramids`, i.e.
+    // `noSurface && !errorWorld`.
+    if skyblock_deny_all_generation(opts)
+        || (opts
+            .micro_flags
+            .contains(crate::seeds::MicroSeedFlags::NO_SURFACE)
+            && !opts
+                .micro_flags
+                .contains(crate::seeds::MicroSeedFlags::ERROR_WORLD))
+    {
+        return;
+    }
     let dungeon_x = gv.spans().dungeon_x;
     let drunk = opts.flags.contains(crate::seeds::SeedFlags::DRUNK);
     gv.pyramids_placed = structures::pass_pyramids(
@@ -3473,10 +3550,20 @@ fn step_spider_caves(
     world: &mut World,
     gv: &mut GenVars,
     streams: &mut Streams,
-    _opts: &GenOptions,
+    opts: &GenOptions,
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
+    // `WorldGen.cs:17358`: `!Skyblock.denyAllGeneration &&
+    // !SecretSeed.Variations.noSpiderCavesActuallyNoSpiderCaves`
+    // (`:269-277` = noSpiderCaves && activeSecretSeedCount < 4).
+    let no_spider_caves = opts
+        .micro_flags
+        .contains(crate::seeds::MicroSeedFlags::NO_SPIDER_CAVES)
+        && crate::seeds::active_secret_seed_count(opts.micro_flags) < 4;
+    if skyblock_deny_all_generation(opts) || no_spider_caves {
+        return;
+    }
     let hell_top = gv.layers().hell_top;
     let mut rng = streams.pass_rng();
     spider_gem_moss::pass_spider_caves(
@@ -3844,10 +3931,16 @@ fn step_hell_forts(
     world: &mut World,
     gv: &mut GenVars,
     streams: &mut Streams,
-    _opts: &GenOptions,
+    opts: &GenOptions,
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
+    // The C# builder runs inside the Underworld pass's
+    // `!Skyblock.denyAllGeneration` body (`WorldGen.cs:13645-13840`); this
+    // step has no vanilla slot, so it carries the gate itself.
+    if skyblock_deny_all_generation(opts) {
+        return;
+    }
     structures::pass_hell_forts(
         world,
         gv.layers().hell_top,
@@ -3931,15 +4024,17 @@ fn step_cave_houses(
     _pass_config: &ConfigSection,
 ) {
     // `:16973`: the `!Skyblock.denySomeGeneration` gate (the `num = 100`
-    // skyblock budget never runs in the port).
-    if opts.flags.contains(crate::seeds::SeedFlags::SKYBLOCK) {
+    // skyblock budget never runs in the port). The canonical skyblock prune
+    // table owns the plain-skyblock arm; a skyblock world with a shaping
+    // micro seed still runs the pass.
+    if skyblock_deny_some_generation(opts) {
         return;
     }
     // `:16986-16989`: the four `WorldGenRange` counts, in this order:
     // CaveHouse (35-40 ×WorldArea), UnderworldChest (10-15 ×WorldWidth),
     // CaveChest (35-40 ×WorldArea), AdditionalDesertHouse (2 ×WorldArea).
-    // The display-name view (`step.name` = "cave houses") is empty, so the
-    // step reads the vanilla "Buried Chests" section (the Thin Ice precedent).
+    // `apply_step` hands the vanilla "Buried Chests" view; the step re-parses
+    // it explicitly so the split adapter's contract is visible here.
     let pass_config = super::config::WorldGenConfig::parse().pass("Buried Chests");
     let mut rng = streams.pass_rng();
     let cave_house_count = pass_config
@@ -4096,10 +4191,16 @@ fn step_campsites(
     world: &mut World,
     _gv: &mut GenVars,
     streams: &mut Streams,
-    _opts: &GenOptions,
+    opts: &GenOptions,
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
+    // `WorldGen.cs:21028`: `if (!WorldGen.notTheBees || WorldGen.remixWorldGen)`.
+    if opts.flags.contains(crate::seeds::SeedFlags::NOT_THE_BEES)
+        && !opts.flags.contains(crate::seeds::SeedFlags::REMIX)
+    {
+        return;
+    }
     mini_biomes::pass_campsites(world, &mut streams.pass_rng());
 }
 
@@ -4135,19 +4236,24 @@ fn step_thin_ice(
     world: &mut World,
     gv: &mut GenVars,
     streams: &mut Streams,
-    _opts: &GenOptions,
+    opts: &GenOptions,
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
+    // `WorldGen.cs:20941`: `if (!WorldGen.notTheBees || WorldGen.remixWorldGen)`.
+    if opts.flags.contains(crate::seeds::SeedFlags::NOT_THE_BEES)
+        && !opts.flags.contains(crate::seeds::SeedFlags::REMIX)
+    {
+        return;
+    }
     // `WorldGen.cs:20945`: the ThinIcePatchCount config roll (Min 3 /
-    // Max 5 / WorldWidth). The view keys on the vanilla pass name
-    // ("Micro Biomes") — `apply_step` hands the display-name view, so
-    // the step reads its own section, the `step_mahogany_trees`
-    // precedent. The count and the placement draws share one fresh
-    // per-pass stream — `pass_rng` returns a NEW `Rng(seed ^ fnv(name))`
-    // per call (the port's per-pass re-seed model), so the mahogany
-    // step's own fresh copy of the same key replays its wave-A ledger
-    // untouched by this insertion.
+    // Max 5 / WorldWidth). `apply_step` now hands the vanilla-name view
+    // ("Micro Biomes"); this step still re-parses its own section because
+    // the split step's display name differs from the vanilla pass name.
+    // The count and the placement draws share one fresh per-pass stream —
+    // `pass_rng` is seed-only `Rng(seed)` (the port's per-pass re-seed
+    // model), so the mahogany step's own fresh copy replays its wave-A
+    // ledger untouched by this insertion.
     let pass_config = super::config::WorldGenConfig::parse().pass("Micro Biomes");
     let mut rng = streams.pass_rng();
     let count = pass_config
@@ -4162,10 +4268,31 @@ fn step_spike_pits(
     world: &mut World,
     gv: &mut GenVars,
     streams: &mut Streams,
-    _opts: &GenOptions,
+    opts: &GenOptions,
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
+    // `WorldGen.cs:16268` (the whole `ShellPilesMarblePilesAndSpikePits`
+    // pass): `!Skyblock.denyAllGeneration && !noSurface`; the spike block is
+    // the inner `noTrapsAndForTheWorthyNoCelebration` arm (`:16303`,
+    // `:11126` = noTraps && getGood && !tenthAnniversary).
+    if skyblock_deny_all_generation(opts)
+        || opts
+            .micro_flags
+            .contains(crate::seeds::MicroSeedFlags::NO_SURFACE)
+    {
+        return;
+    }
+    if !(opts.flags.contains(crate::seeds::SeedFlags::NO_TRAPS)
+        && opts
+            .flags
+            .contains(crate::seeds::SeedFlags::FOR_THE_WORTHY)
+        && !opts
+            .flags
+            .contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY))
+    {
+        return;
+    }
     mini_biomes::pass_spike_pits(world, gv.spans(), gv.layers().rock_layer, &mut streams.pass_rng());
 }
 
@@ -4173,10 +4300,21 @@ fn step_sword_shrines(
     world: &mut World,
     gv: &mut GenVars,
     streams: &mut Streams,
-    _opts: &GenOptions,
+    opts: &GenOptions,
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
+    // `WorldGen.cs:20976`: `!SecretSeed.Variations.noSurfaceNoSwordShrines`
+    // (`noSurface && !errorWorld`, `:205-215`).
+    if opts
+        .micro_flags
+        .contains(crate::seeds::MicroSeedFlags::NO_SURFACE)
+        && !opts
+            .micro_flags
+            .contains(crate::seeds::MicroSeedFlags::ERROR_WORLD)
+    {
+        return;
+    }
     let map = gv.map();
     mini_biomes::pass_sword_shrines(
         world,
@@ -4209,11 +4347,10 @@ fn step_mining_explosives(
         return;
     }
     // `:21067`: the ExplosiveTrapCount config roll (Min 14 / Max 29 /
-    // WorldArea). The step reads its own "Micro Biomes" section (the
-    // display-name view `apply_step` hands is the same here) and draws
-    // from a fresh `pass_rng("Micro Biomes")` copy — the per-pass re-seed
-    // model; the mahogany ledger stays untouched (the wave-C thin-ice
-    // precedent).
+    // WorldArea). The step reads its own "Micro Biomes" section (the split
+    // step re-parses it explicitly) and draws from a fresh per-pass
+    // `Rng(seed)` — the per-pass re-seed model; the mahogany ledger stays
+    // untouched (the wave-C thin-ice precedent).
     let pass_config = super::config::WorldGenConfig::parse().pass("Micro Biomes");
     let mut rng = streams.pass_rng();
     let count = pass_config
@@ -4243,10 +4380,9 @@ fn step_mahogany_trees(
     _pass_config: &ConfigSection,
 ) {
     // `WorldGen.cs:21106`: the LivingTreeCount config roll
-    // (`WorldGenRange.GetRandom`, Min 6 / Max 11 / WorldWidth). The view
-    // keys on the vanilla pass name ("Micro Biomes") — `apply_step` hands
-    // the display-name view, so the step reads its own section, the
-    // `config.pass("Jungle Temple")` precedent. The count and the
+    // (`WorldGenRange.GetRandom`, Min 6 / Max 11 / WorldWidth). The step
+    // re-parses the vanilla "Micro Biomes" section explicitly (the split
+    // step's display name is not a config key). The count and the
     // placement draws share one fresh per-pass stream.
     let pass_config = super::config::WorldGenConfig::parse().pass("Micro Biomes");
     let mut rng = streams.pass_rng();
@@ -4540,11 +4676,11 @@ fn step_living_trees(
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
-    // `WorldGen.cs:15478`: the pass body runs only under
-    // `!SecretSeed.Variations.noSurfaceNoLivingTrees`
-    // (`noSurface && !errorWorld && !extraLivingTrees`). The skyblock arm is
-    // already pruned by the pass table (`pass_disabled_by_special_seeds`).
-    let no_living = opts
+    // `WorldGen.cs:15478`: `!Skyblock.denyAllGeneration &&
+    // !SecretSeed.Variations.noSurfaceNoLivingTrees`, where
+    // `noSurfaceNoLivingTrees = noSurface && !errorWorld && !extraLivingTrees`
+    // (`:181-191`).
+    let no_surface_no_living_trees = opts
         .micro_flags
         .contains(crate::seeds::MicroSeedFlags::NO_SURFACE)
         && !opts
@@ -4553,7 +4689,7 @@ fn step_living_trees(
         && !opts
             .micro_flags
             .contains(crate::seeds::MicroSeedFlags::EXTRA_LIVING_TREES);
-    if no_living {
+    if skyblock_deny_all_generation(opts) || no_surface_no_living_trees {
         return;
     }
     let map = gv.map();
@@ -4583,7 +4719,9 @@ fn step_waterfalls(
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
-    if opts.flags.contains(crate::seeds::SeedFlags::SKYBLOCK) {
+    // `WorldGen.cs:16612`: `!Skyblock.denySomeGeneration` (the canonical
+    // skyblock prune table owns the plain-skyblock arm).
+    if skyblock_deny_some_generation(opts) {
         return;
     }
     liquids::pass_waterfalls(world, &mut streams.pass_rng());
@@ -4695,7 +4833,9 @@ fn step_statues(
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
-    if opts.flags.contains(crate::seeds::SeedFlags::SKYBLOCK) {
+    // `WorldGen.cs:16855`: `!Skyblock.denySomeGeneration` (the canonical
+    // skyblock prune table owns the plain-skyblock arm).
+    if skyblock_deny_some_generation(opts) {
         return;
     }
     let layers = *gv.layers();
@@ -4826,12 +4966,6 @@ fn step_cave_walls(
         opts.flags.contains(crate::seeds::SeedFlags::REMIX),
         &mut streams.pass_rng(),
     );
-    // `!Skyblock.denyAllGeneration` (`:15719`).
-    if opts.flags.contains(crate::seeds::SeedFlags::SKYBLOCK) {
-        return;
-    }
-    let world_surface = gv.layers().world_surface;
-    living_trees::wood_tree_walls(world, world_surface);
 }
 
 fn step_trees(
@@ -4937,12 +5071,14 @@ fn step_shell_piles(
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
-    // `WorldGen.cs:16268`: `!Skyblock.denyAllGeneration && !noSurface`. The
-    // skyblock half is pruned with the deny-all passes; add the micro-seed
-    // half the port omitted.
-    if opts
-        .micro_flags
-        .contains(crate::seeds::MicroSeedFlags::NO_SURFACE)
+    // `WorldGen.cs:16268` `!Skyblock.denyAllGeneration && !noSurface`; the
+    // shell-pile block itself is the inner `if (!WorldGen.notTheBees)`
+    // (`:16307`).
+    if skyblock_deny_all_generation(opts)
+        || opts
+            .micro_flags
+            .contains(crate::seeds::MicroSeedFlags::NO_SURFACE)
+        || opts.flags.contains(crate::seeds::SeedFlags::NOT_THE_BEES)
     {
         return;
     }
@@ -5005,12 +5141,12 @@ fn step_cacti(
     _noise: &Noise,
     _pass_config: &ConfigSection,
 ) {
-    // `WorldGen.cs:21312`: `!Skyblock.denyAllGeneration && !noSurface`. The
-    // skyblock half is pruned with the deny-all passes; add the micro-seed
-    // half the port omitted.
-    if opts
-        .micro_flags
-        .contains(crate::seeds::MicroSeedFlags::NO_SURFACE)
+    // `WorldGen.cs:21312`: `!Skyblock.denyAllGeneration &&
+    // !SecretSeed.noSurface.Enabled`.
+    if skyblock_deny_all_generation(opts)
+        || opts
+            .micro_flags
+            .contains(crate::seeds::MicroSeedFlags::NO_SURFACE)
     {
         return;
     }
@@ -5816,11 +5952,23 @@ fn reset_genvars(core: &StreamCore, opts: &GenOptions) -> GenVars {
         gv.snow_origin_right = right;
     }
     // The beach anchors (`WorldGen.cs:11415-11440`): `Next(300, 340)` per side
-    // (`beachSandRandomCenter ± beachSandRandomWidthRange`); the tenth-
-    // anniversary fixed 340 is skipped, the dungeon-side extra 40 applies to the
-    // left and the jungle-side extra 20 to the right (`:11194-11195`).
-    gv.left_beach_end = reset_rng.range(300, 340) + 40;
-    gv.right_beach_start = width - (reset_rng.range(300, 340) + 20);
+    // (`beachSandRandomCenter ± beachSandRandomWidthRange`), then the
+    // tenth-anniversary non-remix override pins both draws to
+    // `beachSandRandomCenter + beachSandRandomWidthRange` = 340 (`:11418`,
+    // `:11431`), then the dungeon-side extra 40 on the left and the
+    // jungle-side extra 20 on the right (`:11194-11195`).
+    let tenth_non_remix = opts
+        .flags
+        .contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY)
+        && !opts.flags.contains(crate::seeds::SeedFlags::REMIX);
+    let mut left_draw = reset_rng.range(300, 340);
+    let mut right_draw = reset_rng.range(300, 340);
+    if tenth_non_remix {
+        left_draw = 340;
+        right_draw = 340;
+    }
+    gv.left_beach_end = left_draw + 40;
+    gv.right_beach_start = width - (right_draw + 20);
     // `WorldGen.cs:11441-11448` — the dungeon column draw, immediately after
     // the beach anchors on the same Reset stream. The port keeps the dungeon
     // on the Right (`DungeonSide.Right`), so the right arm runs:
@@ -5904,6 +6052,12 @@ fn apply_step(
         log::debug!("worldgen pass '{}' not registered (gate)", step.name);
         return false;
     }
+    // The second registration gate (`WorldGen.cs:12464-12467`): a skyblock
+    // world never `AddGenerationPass`es the classic `JunglePass`.
+    if jungle_registration_gate_closed(step.vanilla, opts.flags) {
+        log::debug!("worldgen pass '{}' not registered (skyblock gate)", step.name);
+        return false;
+    }
     // The vanilla `RunPass` trace (`WorldGenerator.cs`: `Trace.WriteLine`
     // per `GenPassResult`) — the executed-step log names the step, its
     // vanilla slot and that slot's progress weight.
@@ -5918,7 +6072,15 @@ fn apply_step(
     if let Some(h) = streams.progress.as_mut() {
         h.begin_step(step.name, weight);
     }
-    let pass_config = config.pass(step.name);
+    // `WorldGenerator.cs:501` hands the pass its section by its *vanilla*
+    // name (`pass.Name` = the `GenPassNameID` string, e.g. "Dunes"); the
+    // display name is the port's lowercase step id and never a config key.
+    let config_key = if step.vanilla.is_empty() {
+        step.name
+    } else {
+        step.vanilla
+    };
+    let pass_config = config.pass(config_key);
     (step.f)(world, gv, streams, opts, noise, &pass_config);
     if let Some(h) = streams.progress.as_mut() {
         h.end_step();
@@ -5977,7 +6139,8 @@ pub enum GenStep {
 /// thread (`WorldGen.CreateNewWorld`'s `Task.Factory.StartNew`,
 /// `WorldGen.cs:6621-6624`); the port advances it on the frame thread between
 /// draws, which is behaviour-equivalent for the deterministic pipeline (the
-/// steps draw from their own name-mixed streams, so the interleaving with
+/// steps draw from their own seed-keyed `Rng(seed)` streams, so the
+/// interleaving with
 /// draws changes no generated byte — proven by
 /// `s1_e_17_the_runner_matches_the_one_shot_world`).
 ///
