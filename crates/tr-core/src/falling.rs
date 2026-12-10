@@ -70,10 +70,11 @@ pub fn block_below_makes_sand_fall(world: &World, x: i32, y: i32) -> bool {
 
 /// `WorldGen.AllowsSandfall` (`WorldGen.cs:86612-86624`): the tile ABOVE the
 /// falling block must not be a chest/sensor/statue-anchor (the kinds that
-/// sit on sand and must not drop).
+/// sit on sand and must not drop). An absent above cell (out of world) refuses,
+/// matching the C# `if (tileTopCache == null) return false;` (`:86614-86617`).
 fn allows_sandfall(world: &World, x: i32, y: i32) -> bool {
     let Some(above) = world.tile(x, y - 1) else {
-        return true;
+        return false;
     };
     if !above.active() {
         return true;
@@ -87,7 +88,9 @@ fn allows_sandfall(world: &World, x: i32, y: i32) -> bool {
 }
 
 /// One falling-tile spawn request: the projectile kind, the contact damage
-/// and the spawn pixel position (`i·16 + 8, j·16 + 8`).
+/// and the spawn pixel position (`i·16 + 8, j·16 + 8`) — the C# `NewProjectile`
+/// argument, i.e. a box CENTRE; the app's `spawn_falling` converts it to the
+/// top-left `pos` exactly as `Projectile.cs:10876-10877` does.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FallSpawn {
     pub proj_kind: u16,
