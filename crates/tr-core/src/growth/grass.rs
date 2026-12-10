@@ -376,18 +376,12 @@ fn spread_grass_impl(
         // The active bit is already set (the entry gate proved it).
         let idx = world.index(i, j);
         world.tiles[idx].kind = grass;
-        if color.is_none() {
-            // Legacy/worldgen callers keep the port's historical
-            // `frame_important[grass]` write (the pinned world-hash depends on
-            // `frame_world` leaving generated grass frames alone). The runtime
-            // path ([`spread_grass_colored`]) does NOT set it — C#
-            // `SpreadGrass` never touches `Main.tileFrameImportant`, and the
-            // flag would route the converted grass away from `reframe_area`.
-            if world.frame_important.len() <= grass as usize {
-                world.frame_important.resize(crate::tiledata::TILE_COUNT, false);
-            }
-            world.frame_important[grass as usize] = true;
-        }
+        // `WorldGen.SpreadGrass` never touches `Main.tileFrameImportant`
+        // (`:75220-75225`): the port used to invent a global
+        // `frame_important[grass] = true` here for the legacy/worldgen path,
+        // which is not C# state (the flag would also route the converted grass
+        // away from `reframe_area` and feed the frame-important tree gates in
+        // `worldgen::seed_tails`). The write is gone.
         // `WorldGen.SquareTileFrame(i, j)` (`:75224`) — the runtime path only
         // ([`spread_grass_colored`]). The port's solid-tile reframe lives in
         // `framing::reframe_area` (the `SquareTileFrame` object cascade in
@@ -434,7 +428,8 @@ fn spread_grass_impl(
 /// internal conversion map — a moss-brick tile spreads over the pearlstone 38
 /// unchanged, a moss tile over the dirt 1 unchanged, and every other kind maps
 /// through the stone/moss-id pairs (the gray × purple × blue × green × brown
-/// families); an unmapped kind returns 0 (no spread).
+/// families); an unmapped kind returns 0, which `SpreadGrass(dirt, 0)` writes as
+/// dirt 0 (`:72384-72390`).
 fn moss_conversion(this_type: u16, other_type: u16) -> u16 {
     if crate::tiledata::SET_TILE_MOSS_BRICK.has(this_type) && other_type == 38 {
         return this_type;
@@ -580,10 +575,10 @@ fn moss_arm_body(world: &mut World, i: i32, j: i32, min_i: i32, max_i: i32, min_
             if !neighbour.active() || !matches!(neighbour.kind, 1 | 38) {
                 continue;
             }
+            // `:72384-72385` — the C# calls `SpreadGrass(dirt, MossConversion(..))`
+            // unconditionally: an unmapped pair yields `num19 == 0`, and
+            // `SpreadGrass` then writes dirt 0 (`:75223`) rather than skipping.
             let converted = moss_conversion(this_type, neighbour.kind);
-            if converted == 0 {
-                continue;
-            }
             spread_grass_colored(world, m, n, neighbour.kind, converted, color, rng);
             if world.tile(m, n).is_some_and(|t| t.kind == converted) {
                 // `SquareTileFrame(num17, num18)` (`:72396-72398` /
@@ -693,11 +688,10 @@ const CONVERSION_NEW_WALLS: [[u16; 10]; 4] = [
 /// `TileID.Sets.SpreadsHallow` (`TileID.cs:584`): the hallow-source tiles.
 const SPREADS_HALLOW: [u16; 10] = [109, 492, 117, 116, 402, 403, 164, 115, 110, 113];
 
-/// W4-f25 C4 seam: the type-7 purify cell's `:55465` dirt arm reads the
-/// HardenedSand/Snow wall unions the shared `convert_wall_by_case(7)` ladder
-/// does not carry — the spray cell pre-gates them through these membership
-/// tests (order-equivalent: both unions are disjoint from the natural
-/// Stone/Ice/Sandstone arm, the 262/274 switch and the NewWall sets).
+/// W4-f25 C4 seam: the type-7 purify cell's `:55465` dirt arm unions
+/// HardenedSand/Snow/Dirt. `convert_wall_by_case(7)` now carries that union
+/// itself; these membership tests remain the type-16/18 consumers' gate
+/// (`spread.rs`).
 pub(crate) fn conversion_hardened_sand_walls_contains(wall: u16) -> bool {
     CONVERSION_HARDENED_SAND_WALLS.contains(&wall)
 }
@@ -733,8 +727,14 @@ pub(super) const SPREAD_UNDERGROUND: [u16; 9] = [23, 661, 109, 199, 662, 60, 70,
 /// already carries it. M5-SPREAD-2c extends the three evil types with the
 /// 0/3/5/6/7/11/12 arms.
 ///
-/// `y`/`world_surface`/`rng` carry the 0-case's `Next(10)` surface roll
-/// (`:55529-55537`); the pure types pass `None`.
+/// `y`/`world_surface`/`rng` carry the 0/11-case's `Next(10)` surface roll
+/// (`:55529-55537`, `:55780-55785`); the pure types pass `None`.
+///
+/// Self-contained seams: the type 0/11 `61/185/204-207` no-op cases and type
+/// 7's `HardenedSand | Snow | Dirt` union live here (the callers used to gate
+/// them). Type 0's wall-80 band arm (`:55582-55591`) stays in
+/// [`crate::spread`]'s type-0 cell: it needs the world height + rock layer,
+/// which this signature does not carry.
 pub(crate) fn convert_wall_by_case(
     wall: u16,
     conversion_type: u8,
@@ -834,6 +834,16 @@ pub(crate) fn convert_wall_by_case(
         // `:55764-55842`, `:55527-55609`) — the three share the switch and
         // the NewWall ladder; the natural-wall and sand-family arms differ.
         0 | 7 | 11 => {
+            // Type 0/11's switch carries explicit no-op cases 61/185/204-207
+            // (`:55602-55608` cleanse / `:55836-55842` jungle-mud): the case
+            // breaks WITHOUT converting, before the default Stone→349 arm can
+            // catch 61/185. Type 7 has no such cases (its default chain does
+            // not reach Stone either).
+            if matches!(conversion_type, 0 | 11)
+                && matches!(wall, 61 | 185 | 204 | 205 | 206 | 207)
+            {
+                return None;
+            }
             // Type 7's natural arm (the C#'s first branch, `:55449-55456`);
             // types 0/11 carry it in their default chain after the switch.
             let natural = conversion_type == 7
@@ -869,8 +879,14 @@ pub(crate) fn convert_wall_by_case(
                     return Some(64);
                 }
             }
-            // Type 7/11's dirt arm (`:55465`, `:55807`); type 0 has none.
-            if conversion_type != 0 && CONVERSION_DIRT_WALLS.contains(&wall) && wall != 2 {
+            // Type 7's dirt arm unions HardenedSand | Snow | Dirt (`:55465`);
+            // type 11's is Dirt only (`:55807`). Both run before the NewWall
+            // ladder (source order).
+            let dirt_side = CONVERSION_DIRT_WALLS.contains(&wall)
+                || (conversion_type == 7
+                    && (CONVERSION_HARDENED_SAND_WALLS.contains(&wall)
+                        || CONVERSION_SNOW_WALLS.contains(&wall)));
+            if conversion_type != 0 && dirt_side && wall != 2 {
                 return Some(2);
             }
             if let Some(off) = CONVERSION_NEW_WALLS

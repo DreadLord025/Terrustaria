@@ -730,16 +730,12 @@ pub(crate) fn convert_cleanse_cell(
         return;
     }
     if walls {
-        // The wall half (`:55528-55611`). The 80 arm (`:55582-55592`) sits in the
-        // C#'s default chain between the NewWall ladder and the HardenedSand arm;
-        // the shared `convert_wall_by_case` has no 80 row, so it is handled here
-        // first (the two arms are wall-disjoint). The switch's no-op cases
-        // 61/185/204-207 (`:55602-55608`) break WITHOUT converting — the shared
-        // ladder's Stone/NewWall sets would otherwise catch them, so they are
-        // gated out here.
-        let new_wall = if matches!(wall, 61 | 185 | 204 | 205 | 206 | 207) {
-            None
-        } else if matches!(wall, 69 | 70 | 81) {
+        // The wall half (`:55528-55611`). The 69/70/81 surface roll and the
+        // wall-80 band arm (`:55582-55591`) are the two type-0 rows that need
+        // world state (`worldSurface` + `Next(3)` / `maxTilesY` + `rockLayer`);
+        // the shared `convert_wall_by_case` carries the rest (including the
+        // 61/185/204-207 no-op cases).
+        let new_wall = if matches!(wall, 69 | 70 | 81) {
             // `:55530-55537` — the surface roll draws `genRand.Next(10)` ONLY
             // when `j2 < Main.worldSurface` (the C# `if` gate; below it is 64).
             Some(if (y as f64) < world.world_surface {
@@ -938,25 +934,19 @@ fn convert_powder_cell(
     }
     // The wall half. Types 1/4 ride the shared flat ladder
     // (`convert_wall_by_case`'s Grass/Stone/HardenedSand/Sandstone/NewWall
-    // chain, `:55101-55134`/`:55262-55295`). Type 11's switch no-op cases
-    // 61/185/204-207 (`:55836-55842`) break WITHOUT converting — the shared
-    // arm's Stone tail would otherwise catch 61/185, so they are gated out
-    // here (the `convert_cleanse_cell` precedent).
+    // chain, `:55101-55134`/`:55262-55295`). Type 11's 61/185/204-207 no-op
+    // cases (`:55836-55842`) are carried by the shared function too.
     let new_wall = match conversion_type {
         11 => {
-            if matches!(wall, 61 | 185 | 204 | 205 | 206 | 207) {
-                None
-            } else {
-                // `:55780-55785` — the 69/70/81 surface roll draws the
-                // caller stream (`Next(10)`), else the no-rng 64.
-                crate::growth::convert_wall_by_case(
-                    wall,
-                    11,
-                    y,
-                    world.world_surface,
-                    rng.as_deref_mut(),
-                )
-            }
+            // `:55780-55785` — the 69/70/81 surface roll draws the caller
+            // stream (`Next(10)`), else the no-rng 64.
+            crate::growth::convert_wall_by_case(
+                wall,
+                11,
+                y,
+                world.world_surface,
+                rng.as_deref_mut(),
+            )
         }
         1 | 4 => {
             crate::growth::convert_wall_by_case(wall, conversion_type, y, world.world_surface, None)
@@ -1533,10 +1523,8 @@ pub fn convert_sized_spray_rng(
 ///
 /// Deviations (the `convert_cleanse_cell` / d1 precedent): the wall halves
 /// ride the shared `convert_wall_by_case` (types 5/6 verbatim; type 7's
-/// `:55465` dirt arm there carries only the Dirt set — the HardenedSand/Snow
-/// union half is pre-gated here, order-equivalent: the union is disjoint from
-/// the natural Stone/Ice/Sandstone arm, the 262/274 switch and the NewWall
-/// sets). The `RainbowSandAndBlackSandWalls` paint arms are the documented
+/// `:55465` `HardenedSand | Snow | Dirt` union now lives in that function).
+/// The `RainbowSandAndBlackSandWalls` paint arms are the documented
 /// skip; the re-frame is the `reframe_area` superset.
 pub fn convert_spray_cell(world: &mut World, x: i32, y: i32, conversion_type: u8) {
     convert_spray_cell_rng(world, x, y, conversion_type, None);
@@ -1559,16 +1547,10 @@ fn convert_spray_cell_rng(
     if !active && wall == 0 {
         return;
     }
-    // The wall half. Type 7's `:55465` union pre-gate (see the fn doc).
-    let new_wall = if conversion_type == 7
-        && (crate::growth::conversion_hardened_sand_walls_contains(wall)
-            || crate::growth::conversion_snow_walls_contains(wall))
-        && wall != 2
-    {
-        Some(2u16)
-    } else {
-        crate::growth::convert_wall_by_case(wall, conversion_type, y, world.world_surface, None)
-    };
+    // The wall half (`convert_wall_by_case` now carries the type-7
+    // `HardenedSand | Snow | Dirt` union and the no-op cases).
+    let new_wall =
+        crate::growth::convert_wall_by_case(wall, conversion_type, y, world.world_surface, None);
     if let Some(new_wall) = new_wall {
         // `Convert_ActuallyConvertWall` (`:56329-56343`): non-zero, different.
         if wall != 0 && wall != new_wall {
