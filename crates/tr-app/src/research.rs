@@ -22,11 +22,11 @@ use crate::creative_sacrifices::SACRIFICES;
 /// research entry point remaps first — `GetSacrificeCount`
 /// (`ItemsSacrificedUnlocksTracker.cs:41-44`), `TryGetSacrificeNumbers`
 /// (`:79-82`), `RegisterItemSacrifice` (`:118-121`) and `Load` (`:184-187`)
-/// — so sacrificing a VoidLens (4131) researches a ClosedVoidBag (5325).
+/// — so sacrificing a ClosedVoidBag (5325) researches a VoidLens (4131).
 /// Sorted by alias id for the binary search.
 const RESEARCH_ID_OVERRIDES: [(u16, u16); 16] = [
     (2611, 5526),
-    (4131, 5325),
+    (5325, 4131),
     (5329, 5324),
     (5330, 5324),
     (5358, 5437),
