@@ -280,8 +280,9 @@ fn equip_tint(context: i32, inv_back: [f32; 4], loadout: usize, flash: f32) -> [
 
 /// The loadout-change flash factor (`ItemSlot.cs:2786-2791`):
 /// `num = Utils.Remap(timeForVisualEffects - lastChange, 0, 30, 0.5, 0)` (clamped),
-/// then `num^3`. `Main.FlashyEffectsInterface` off forces 0. A never-changed
-/// stamp (`NEG_INFINITY`) yields 0.
+/// then `num^3`. `Main.FlashyEffectsInterface` off forces 0. The C# static
+/// starts at 0, so a fresh session flashes for its first 30 ticks; a
+/// never-changed `NEG_INFINITY` stamp yields 0.
 pub fn loadout_flash(last_change: f32, time_for_visuals: f32, flashy: bool) -> f32 {
     if !flashy || !last_change.is_finite() {
         return 0.0;

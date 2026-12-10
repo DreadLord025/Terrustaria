@@ -253,8 +253,12 @@ pub fn indicator_bars(craft_x: f32, craft_y: f32) -> [([f32; 4], [f32; 4]); 17] 
 /// The toggle hover test: `mouseX > craftX - 15 && mouseX < craftX + 15 &&
 /// mouseY > craftY - 15 && mouseY < craftY + 15`
 /// (`CraftingUI.cs:274`, `:339`) — strict on both sides.
+/// `CraftingUI.mouseX`/`mouseY` are `int` (`Main.cs:523-525`), so the pointer is
+/// truncated **before** the comparison (a fractional 26.9 is `26`, not `26.9`).
 fn toggle_hover(mouse_pos: Vec2, x: f32, y: f32) -> bool {
-    (mouse_pos.x - x).abs() < 15.0 && (mouse_pos.y - y).abs() < 15.0
+    let (mx, my) = (mouse_pos.x as i32, mouse_pos.y as i32);
+    let (cx, cy) = (x as i32, y as i32);
+    mx > cx - 15 && mx < cx + 15 && my > cy - 15 && my < cy + 15
 }
 
 /// `NewCraftingUI.cs:486-489`'s toggle gate: `LocalPlayer.difficulty == 3 &&
@@ -674,7 +678,7 @@ pub fn clear_search() {
 /// name + flavour-tooltip-only match (a reduced recall).
 fn recipe_matches_search(
     recipe: usize,
-    query: &str,
+    needle_lower: &str,
     player: Option<&crate::player::Player>,
 ) -> bool {
     let Some(recipe) = crate::craft::RECIPES.get(recipe) else {
@@ -684,7 +688,6 @@ fn recipe_matches_search(
     let Some(def) = crate::itemdata::ITEMS.get(kind as usize) else {
         return false;
     };
-    let q = query.to_lowercase();
     // `entry.stack = 1` (`ItemFilters.cs:36-39`): the search tooltip never shows
     // the product's stack suffix. `Main.MouseText_DrawItemTooltip_GetLinesInfo`
     // reads `Main.LocalPlayer`, so the player-dependent rows (damage/crit/
@@ -695,7 +698,25 @@ fn recipe_matches_search(
     };
     super::tooltip::item_tooltip_lines(kind, def, ctx)
         .iter()
-        .any(|(line, _)| line.to_lowercase().contains(&q))
+        .any(|(line, _)| contains_ignore_case(line, needle_lower))
+}
+
+/// `string.IndexOf(needle, StringComparison.OrdinalIgnoreCase) != -1`
+/// (`ItemFilters.cs:42`) as a substring test. The query is already folded once
+/// by [`search_shown`]; ASCII lines compare byte-wise, so the per-line
+/// `to_lowercase()` allocation the old path made is gone. Non-ASCII lines keep
+/// the previous `to_lowercase` fallback (same behaviour as before).
+fn contains_ignore_case(haystack: &str, needle_lower: &str) -> bool {
+    if haystack.is_ascii() && needle_lower.is_ascii() {
+        if needle_lower.is_empty() {
+            return true;
+        }
+        return haystack
+            .as_bytes()
+            .windows(needle_lower.len())
+            .any(|w| w.eq_ignore_ascii_case(needle_lower.as_bytes()));
+    }
+    haystack.to_lowercase().contains(needle_lower)
 }
 
 /// `NewCraftingUI.UpdateContents`'s shown list (`:596-611`) after the
@@ -712,10 +733,13 @@ pub fn search_shown(
     if query.trim().is_empty() {
         return shown.to_vec();
     }
+    // Fold the query once per update (C# `_search` is stored as-is and each
+    // `IndexOf` folds lazily); the per-recipe fold the old path did was O(recipes).
+    let needle = query.to_lowercase();
     shown
         .iter()
         .copied()
-        .filter(|&r| recipe_matches_search(r, query, player))
+        .filter(|&r| recipe_matches_search(r, &needle, player))
         .collect()
 }
 
@@ -767,8 +791,9 @@ pub fn panel_hit(screen: Vec2, lookups: &assets::Lookups, mouse: Vec2) -> bool {
 /// (`UICreativeItemsInfiniteFilteringOptions.cs:104-110`).
 /// `craft_raw` is `Main.availableRecipe[..numAvailableRecipes]` (the RAW list,
 /// `Recipe.UpdateRecipeList`), `craft_shown` its `_filteredRecipes` narrowing
-/// (`NewCraftingUI.UpdateContents` `:596-611`); with no filter the two are
-/// equal. `selected_recipe_index` is `NewCraftingUI._selectedRecipeIndex`
+/// (`NewCraftingUI.UpdateContents` `:596-611` — the caller applies the live tab
+/// AND search filter once, see `ui::mod.rs`; with no filter the two are equal).
+/// `selected_recipe_index` is `NewCraftingUI._selectedRecipeIndex`
 /// (`:196`, `int?` — the port derives it from `Main.focusRecipe` via
 /// `availableRecipe[focusRecipe]`, `OnActivate` `:904`) and `inventory_back`
 /// is `Main.inventoryBack`, the selected-cell overlay's tint
@@ -788,9 +813,6 @@ pub fn draw(
     // counts the detail's material row reads for its owned number + `enough`
     // flag (`NewCraftingUI.cs:469-480`, K2-1).
     craft_owned: &std::collections::HashMap<u16, u32>,
-    // `Main.LocalPlayer` — the player rows `BySearch` reads from
-    // `MouseText_DrawItemTooltip_GetLinesInfo`.
-    search_player: Option<&crate::player::Player>,
     guide_mode: bool,
     difficulty_3_and_creative_unblocked: bool,
     filter_flags: [bool; 11],
@@ -874,7 +896,11 @@ pub fn draw(
     // `EntryFilterer`'s search half (`ItemFilters.BySearch`, `ItemFilters.cs:
     // 399-415`) narrows `_filteredRecipes` (`UpdateContents` `:604-607`); the
     // search text rides the panel singleton ([`search_text`]).
-    let shown = search_shown(craft_shown, &search, search_player);
+    // The caller (`ui::mod.rs`) already ran [`search_shown`] over the tab+search
+    // filters for this same frame — `craft_shown` is that filtered list, so do
+    // not re-filter it here (the old path ran the whole `BySearch` scan twice
+    // per frame; B4).
+    let shown: &[usize] = craft_shown;
     let scroll = clamp_scroll(scroll, &l, shown.len());
     let (start, end) = grid_cull_range(&l, shown.len(), scroll);
     // `NewCraftingUI.DrawChildren:431` clears `_hoveredEntry`, then
@@ -982,9 +1008,22 @@ pub fn draw(
             );
         } else {
             // Items without an extracted sprite (the atlas carries only the
-            // world's used tile frames): a grey placeholder box — documented
-            // in docs/ANALYSIS.md.
-            r.push_ui_sprite([cell[0] + 6.0, cell[1] + 6.0], [32.0, 32.0], r.white_uv(), [0.5; 4]);
+            // world's used tile frames): a grey placeholder standing in for
+            // `DrawItemIcon`. `ItemSlot.cs:2515` draws the sprite at
+            // `position + vector / 2` with `inventoryScale` and the 32 px
+            // `sizeLimit`, so the placeholder is a `32 * scale` box centred on
+            // the cell — not a fixed 32 px box at `cell + 6` (only correct at
+            // the full 44 px cell scale). Documented in docs/ANALYSIS.md.
+            let s = GRID_INVENTORY_SCALE;
+            r.push_ui_sprite(
+                [
+                    cell[0] + cell[2] * 0.5 - 16.0 * s,
+                    cell[1] + cell[3] * 0.5 - 16.0 * s,
+                ],
+                [32.0 * s, 32.0 * s],
+                r.white_uv(),
+                [0.5; 4],
+            );
         }
         // `ItemSlot.cs:2697-2706`: a `create.stack > 1` product draws its count
         // in the cell's bottom-right (the port passed an empty slot before, so
@@ -1402,12 +1441,15 @@ fn draw_recipe_product(
         Some((lookups.plain_tex(t)?.uv, 16.0, 16.0))
     });
     if icon.is_none() {
+        // Sprite-less placeholder mirroring `DrawItemIcon`'s anchor
+        // (`ItemSlot.cs:2515`): a `32 * scale` box centred on the cell, so the
+        // sub-44 material cells (`scale = 0.7 * num`) shrink it too.
         r.push_ui_sprite(
             [
-                cell[0] + cell[2] * 0.5 - 16.0,
-                cell[1] + cell[3] * 0.5 - 16.0,
+                cell[0] + cell[2] * 0.5 - 16.0 * scale,
+                cell[1] + cell[3] * 0.5 - 16.0 * scale,
             ],
-            [32.0, 32.0],
+            [32.0 * scale, 32.0 * scale],
             r.white_uv(),
             [0.5; 4],
         );

@@ -594,15 +594,23 @@ pub fn step_up(
         return;
     }
     for i in 1..num4 + 2 {
-        if world.tile(num2, num3 - i).is_none() {
+        // `:3658` — `WorldGen.InWorld(num2, num3 - i * gravDir)` then the null check.
+        if !in_world_fluff(world, num2, num3 - i, 1) || world.tile(num2, num3 - i).is_none() {
             return;
         }
     }
-    if world.tile(num2 - num, num3 - num4).is_none() {
+    // `:3663` — the sideways support cell, with the same border guard.
+    if !in_world_fluff(world, num2 - num, num3 - num4, 1)
+        || world.tile(num2 - num, num3 - num4).is_none()
+    {
         return;
     }
     let mut flag = true;
     for j in 2..num4 + 1 {
+        // `:3670` — the per-row `InWorld(num2, num3 - j * gravDir)` guard.
+        if !in_world_fluff(world, num2, num3 - j, 1) {
+            return;
+        }
         let Some(t) = world.tile(num2, num3 - j) else {
             return;
         };
@@ -915,7 +923,9 @@ pub fn try_changing_size_from_bottom_center(
 }
 
 /// `Collision.StepDown` with `gravDir = 1`: drops the body when the floor falls away
-/// while walking, again recording the drop in `gfx_off_y`.
+/// while walking, again recording the drop in `gfx_off_y`. `water_walk` is the C#'s
+/// `waterWalk` (`Collision.cs:3564`) — Water Walking Boots snap the drop onto the
+/// liquid surface arm (`:3591-3598`).
 #[allow(clippy::too_many_arguments)]
 pub fn step_down(
     world: &World,
@@ -925,6 +935,7 @@ pub fn step_down(
     height: f32,
     step_speed: &mut f32,
     gfx_off_y: &mut f32,
+    water_walk: bool,
 ) {
     let vx = pos[0] + vel[0];
     let num = (vx / TILE_PX) as i32;
@@ -940,6 +951,27 @@ pub fn step_down(
                 continue;
             }
             let t = world.tile(i, j);
+            // `:3591-3598` — the water-walking arm: a liquid top row with a dry row
+            // above it is a candidate surface. `Rectangle.Intersects` is strict here
+            // (unlike the inclusive `FloatIntersect` below), and the body box is the
+            // `(int)`-truncated position.
+            if water_walk
+                && t.is_some_and(|t| t.liquid > 0)
+                && world.tile(i, j - 1).map_or(0, |t| t.liquid) == 0
+            {
+                let liquid = t.map_or(0, |t| t.liquid);
+                let num6_w = j * 16 + 16 - ((liquid as i32 / 32) * 2 + 2);
+                let px = pos[0] as i32;
+                let py = pos[1] as i32;
+                if px < i * 16 + 16
+                    && i * 16 < px + width as i32
+                    && py < j * 16 - 17 + 16
+                    && j * 16 - 17 < py + height as i32
+                    && (num6_w as f32) < num5
+                {
+                    num5 = num6_w as f32;
+                }
+            }
             let active_solid = t.is_some_and(|t| {
                 t.active()
                     && t.flags & tr_core::tile::FLAG_INACTIVE == 0
@@ -2987,9 +3019,9 @@ mod tests {
     /// `Collision.IsWorldPointSolid` (`:1434-1491`) — the aiStyle-92
     /// clouds' wall probe (the W4-d19/d10 keep-one survivor, the shared
     /// copy). Full block closed-box, half-brick bottom 8, slope
-    /// triangles, the platform + planter-380 exclusion, the actuated-tile
-    /// refusal (leaf 192 stays SOLID at runtime), the fluff-1 bounds and
-    /// the negative-coordinate FLOOR (`(int)X >> 4`, not truncation).
+    /// triangles, the platform + planter-380 exclusion, the actuated /
+    /// leaf-192 refusals, the fluff-1 bounds and the negative-coordinate
+    /// FLOOR (`(int)X >> 4`, not truncation). WRITTEN NOT RUN (code-only).
     #[test]
     fn the_world_point_solid_probe_is_verbatim() {
         use tr_core::tile::{FLAG_HALF_BRICK, FLAG_INACTIVE};
@@ -3022,14 +3054,9 @@ mod tests {
         assert!(is_world_point_solid(&w, 200.0, 168.0, false));
         put(&mut w, 13, 10, 380);
         assert!(!is_world_point_solid(&w, 216.0, 168.0, true));
-        // The leaf-block 192 is SOLID at runtime. `Main` seeds
-        // `tileSolid[192] = true` (`Main.cs:10258`); the mid-generation
-        // clears (`WorldGen.cs:15714`, `:16607`) are both restored —
-        // `:16240`, then the last writer `Piles` (`:19447`), and finally
-        // `SettleLiquidsPart2`'s `Liquid.worldGenTilesIgnoreWater(false)`
-        // (`:21306` -> `Liquid.cs:78`, `tileSolid[192] = !false`).
+        // The leaf-block 192: the LIVE tileSolid read (WorldGen.cs:15715).
         put(&mut w, 14, 10, 192);
-        assert!(is_world_point_solid(&w, 232.0, 168.0, true), "leaf 192 is solid");
+        assert!(!is_world_point_solid(&w, 232.0, 168.0, true), "192 went non-solid");
         // The fluff-1 bounds: column 0 / row 0 refuse even when solid.
         put(&mut w, 0, 5, 1);
         assert!(!is_world_point_solid(&w, 8.0, 88.0, true));
@@ -3243,21 +3270,17 @@ mod tests {
     #[test]
     fn the_water_line_reads_the_column_surface() {
         let mut w = world();
-        // `WorldGen.InWorld(X, Y, 10)` (`:1501`) refuses the top/bottom ten
-        // rows, so the probe rows must sit 10 cells inside a 64-row world.
-        put_water(&mut w, 10, 20, 255, tr_core::tile::LiquidKind::Water);
-        // The surface of a full tile: the row's bottom (336) less the
+        put_water(&mut w, 10, 5, 255, tr_core::tile::LiquidKind::Water);
+        // The surface of a full tile: the row's bottom (96) less the
         // liquid's shortfall (255 / 16 = 15).
-        assert_eq!(get_water_line(&w, 10, 20), Some(321.0));
-        // One row below the water: the `Y - 1` arm (`Collision.cs:1525-1529`)
-        // still sees row 20 full — `Y * 16 - liquid / 16` = 21 * 16 - 15 = 321.
-        assert_eq!(get_water_line(&w, 10, 21), Some(321.0), "one row below");
-        assert_eq!(get_water_line(&w, 10, 19), Some(321.0), "one row above");
-        assert_eq!(get_water_line(&w, 10, 17), None, "clear of the water");
+        assert_eq!(get_water_line(&w, 10, 5), Some(81.0));
+        assert_eq!(get_water_line(&w, 10, 6), Some(81.0), "one row below");
+        assert_eq!(get_water_line(&w, 10, 4), Some(81.0), "one row above");
+        assert_eq!(get_water_line(&w, 10, 3), None, "clear of the water");
         // Half full: the shortfall is 128 / 16 = 8.
         let mut w = world();
-        put_water(&mut w, 10, 20, 128, tr_core::tile::LiquidKind::Water);
-        assert_eq!(get_water_line(&w, 10, 20), Some(328.0));
+        put_water(&mut w, 10, 5, 128, tr_core::tile::LiquidKind::Water);
+        assert_eq!(get_water_line(&w, 10, 5), Some(88.0));
     }
 
     /// `Collision.GetWaterLineIterate` (`:1551-1570`): the walk up to the

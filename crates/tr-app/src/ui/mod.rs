@@ -1831,8 +1831,9 @@ pub fn draw_hud(
         if crafting_open {
             // `NewCraftingUI.UpdateContents` (`:604-607`) narrows the shown
             // grid through the `EntryFilterer` — the tab set AND the search
-            // query (`ItemFilters.BySearch`). `crafting::draw` applies the same
-            // filter internally; the hover tooltip hits the same survivors.
+            // query (`ItemFilters.BySearch`). Filter once here and pass the
+            // survivors to both `crafting::draw` (which no longer re-filters)
+            // and the hover tooltip's `hit_test`.
             let search = crafting::search_text();
             let craft_shown_filtered = crafting::search_shown(craft_shown, &search, player);
             crafting::draw(
@@ -1843,7 +1844,6 @@ pub fn draw_hud(
                 craft_raw,
                 &craft_shown_filtered,
                 craft_owned,
-                player,
                 false,
                 // `NewCraftingUI.cs:486-489`: difficulty 3 + `!Blocked`. The
                 // Journey tuple is `Some` only while `CreativeUI.Draw`'s gate

@@ -415,7 +415,8 @@ pub(crate) struct App {
     /// (`ItemSlot.cs:312`, `RecordLoadoutChange` `:2794-2797`): the
     /// `Main.timeForVisualEffects` stamp of the last loadout swap — the
     /// equipment-slot white flash decays over 30 frames from it
-    /// (`GetColorByLoadout`, `:2786`). `f32::NEG_INFINITY` = never changed.
+    /// (`GetColorByLoadout`, `:2786`). The C# static starts at 0, so a fresh
+    /// session flashes toward white for the first 30 ticks (B5).
     pub(crate) loadout_change_time: f32,
     /// `Main.loadoutMouseOver` (`Main.cs:41990`'s `DoStatefulTickSound` ref):
     /// the hovered loadout button index, -1 = none — the 12 cue fires on a
@@ -727,9 +728,17 @@ pub(crate) struct App {
     /// `_innerList.Top` by it every draw): the scrolled px of the live
     /// `UIList`, clamped into `[0, maxViewSize - viewSize]` wherever it is
     /// written (`UIScrollbar.cs:45`/`:75`). Reset on every `SetState`
-    /// (`UserInterface.cs:295-299` builds fresh elements, so a re-entered
-    /// screen starts at the top).
+    /// (`UserInterface.cs:295-299` builds fresh elements), except the two
+    /// singleton select screens, whose own `ViewPosition` survives re-entry
+    /// (`Main._characterSelectMenu`/`_worldSelectMenu`, `Main.cs:66793-66794`).
     pub(crate) front_scroll: f32,
+    /// `UICharacterSelect._scrollbar.ViewPosition` across re-entry — the C#
+    /// menu is a singleton (`Main.cs:66793`), so the scrollbar is NOT rebuilt
+    /// when the screen is opened again (B3).
+    pub(crate) char_select_scroll: f32,
+    /// `UIWorldSelect._scrollbar.ViewPosition` across re-entry — same
+    /// singleton retention as [`Self::char_select_scroll`] (B3).
+    pub(crate) world_select_scroll: f32,
     /// `UIScrollbar._isDragging` + `_dragYOffset` (`UIScrollbar.cs:23`/`:27`):
     /// `Some(offset)` while the handle is dragged, so the pointer's grab point
     /// inside the handle is kept (`:134-135`). `LeftMouseUp` clears it
@@ -4561,6 +4570,17 @@ impl App {
         ui::world_select::sort_worlds(&mut self.worlds, active_is_creative);
     }
 
+    /// Persist the leaving select screen's `UIScrollbar.ViewPosition`:
+    /// `Main._characterSelectMenu`/`_worldSelectMenu` are singletons
+    /// (`Main.cs:66793-66794`), so re-entering keeps the last scroll (B3).
+    fn save_front_scroll(&mut self) {
+        match self.front.as_ref() {
+            Some(FrontScreen::CharSelect) => self.char_select_scroll = self.front_scroll,
+            Some(FrontScreen::WorldSelect) => self.world_select_scroll = self.front_scroll,
+            _ => {}
+        }
+    }
+
     /// Enters a front screen the way `OpenCharacterSelectUI`/
     /// `OpenWorldSelectUI` do (`Main.cs:52346-52350`, `:52362-52366`): the
     /// singleton state is set and `OnActivate` re-lists (`LoadPlayers`/
@@ -4742,9 +4762,14 @@ impl App {
         self.park_menu();
         self.front = Some(front);
         // A fresh `UIState` builds a fresh `UIList`, whose scrollbar starts at
-        // `_viewPosition = 0` (`UIScrollbar.cs:17`) — re-entering a screen is
-        // not a continuation of the last visit's scroll.
-        self.front_scroll = 0.0;
+        // `_viewPosition = 0` (`UIScrollbar.cs:17`) — but the char/world select
+        // screens are the C# singletons (`Main.cs:66793-66794`), so their
+        // `ViewPosition` survives a re-entry (B3).
+        self.front_scroll = match self.front.as_ref() {
+            Some(FrontScreen::CharSelect) => self.char_select_scroll,
+            Some(FrontScreen::WorldSelect) => self.world_select_scroll,
+            _ => 0.0,
+        };
         self.front_scroll_drag = None;
         // `UserInterface.SetState`'s `ResetState` (`UserInterface.cs:295-299`):
         // a button held across the switch must not read as a fresh press edge
@@ -4777,6 +4802,9 @@ impl App {
     ) {
         let state = ui::keyboard::KeyboardState::new(&request);
         self.park_menu();
+        // The keyboard opens over a select screen for the card renames; the
+        // singleton's scrollbar keeps its `ViewPosition` across the hop (B3).
+        self.save_front_scroll();
         self.front = Some(FrontScreen::Keyboard(Box::new(KeyboardSession {
             request,
             state,
@@ -6742,7 +6770,7 @@ impl App {
             equip_page_selected: crate::env::parsed_raw("TR_EQUIPPAGE").unwrap_or(0),
             dye_swap_counter: 0,
             equip_share_flags: loaded_share_flags,
-            loadout_change_time: f32::NEG_INFINITY,
+            loadout_change_time: 0.0,
             loadout_mouse_over: -1,
             loadout_clone: crate::loadout::LoadoutClone::default(),
             selected: 0,
@@ -6907,6 +6935,8 @@ impl App {
             front_hover_hit: None,
             front_mouse_down: false,
             front_scroll: 0.0,
+            char_select_scroll: 0.0,
+            world_select_scroll: 0.0,
             front_scroll_drag: None,
             front_scroll_drag_enabled: false,
             session_draft: None,
@@ -7055,7 +7085,7 @@ impl App {
             gfx_quality: Default::default(),
             world_events: Default::default(),
             debug_shared: Default::default(),
-            event_skies: Default::default(),
+            event_skies: crate::event_skies::EventSkies::new(world_seed),
             event_skies_accumulator: 0.0,
             zoom: 1.0,
             zoom_pinned: crate::env::zoom_pinned(),

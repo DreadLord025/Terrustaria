@@ -128,10 +128,11 @@ impl Default for LightMap {
 
 /// B2: a cheap, `HashMap`-iteration-order-independent hash of the light-relevant
 /// world "extras" (`Tile.wallColor` / `invisibleBlock` / `invisibleWall` /
-/// `fullbrightWall`, `World::extras`). The four setters mutate only that map and
-/// do not bump `World::revision`, so the D2 cache key must fold them in or a
-/// painted/Echo/Glow-coated tile keeps its stale light (`LightingEngine.cs:115-133`
-/// has no cache — every `ProcessScan` re-seeds). The common empty map hashes to 0.
+/// `fullbrightWall`, `World::extras`). The four setters mutate only that map
+/// (they also bump `World::revision` now), but the revision is shared with every
+/// unrelated tile edit, so folding the extras in keeps the D2 key exact without
+/// over-invalidating; `LightingEngine.cs:115-133` has no cache — every
+/// `ProcessScan` re-seeds. The common empty map hashes to 0.
 fn extras_cache_key(world: &World) -> u64 {
     let mut h = 0u64;
     for (&idx, &byte) in &world.extras {
@@ -410,9 +411,10 @@ impl LightMap {
     ) {
         let mut key = params.key(world.revision);
         // B2: the wall-paint / Echo / Glow setters mutate only `World::extras`
-        // and never bump `revision`, so fold the extras hash into the
-        // discriminator slot alongside the dynamic-light key. `lights` is only
-        // ever compared for equality, so its exact meaning is free here.
+        // and now also bump `revision`; the fold stays as an exact
+        // discriminator (revision is shared with unrelated tile edits).
+        // `lights` is only ever compared for equality, so its exact meaning is
+        // free here.
         key.lights = lights_key.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ extras_cache_key(world);
         // The caller's visible rect (half-open, the C# `Rectangle` shape),
         // clamped to the world. Consumers mirroring `LightingEngine`'s

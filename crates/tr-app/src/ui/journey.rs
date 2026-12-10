@@ -673,7 +673,7 @@ pub fn stop_animation(m: &mut JourneyMenu) {
 
 /// `CreativeUI.SacrificeItem`'s amount maths (`CreativeUI.cs:288-329`), pure:
 /// `(sacrificed, done)` or `None` for `CannotSacrifice`. `needed =
-/// Clamp(cap - have, 0, cap)`; 0 needed refuses; `take = Min(needed, stack)`;
+/// Clamp(cap - have, 0, cap)` (`:297`); 0 needed refuses; `take = Min(needed, stack)`;
 /// done when take == needed.
 pub fn sacrifice_amounts(
     kind: u16,
@@ -681,7 +681,10 @@ pub fn sacrifice_amounts(
     tracker: &ResearchTracker,
 ) -> Option<(u32, bool)> {
     let (have, cap) = tracker.sacrifice_numbers(kind)?;
-    let needed = (cap - have).min(cap); // the Clamp's lower bound 0 is inert (have <= cap)
+    // `Utils.Clamp(amountNeededTotal - amountWeHave, 0, amountNeededTotal)`
+    // (`CreativeUI.cs:297`): the lower bound matters for a loaded count above the
+    // cap (`load_pairs` only floors negatives), where a plain `cap - have` underflows.
+    let needed = cap.saturating_sub(have);
     if needed == 0 {
         return None;
     }

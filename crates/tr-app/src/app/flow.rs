@@ -251,6 +251,12 @@ pub(crate) enum KeyboardTail {
 pub(crate) enum FlowClick {
     /// `GoBackClick`: `menuMode = 0` (`UICharacterSelect.cs:116-120`).
     CharBack,
+    /// `UILinksInitializer.FancyExit` case 1 (`:2219-2224`): the screens whose
+    /// draw installs `UILinkPointNavigator.Shortcuts.BackButtonCommand = 1`
+    /// (reports `UIReportsPage.cs:234`, pack-info `UIResourcePackInfoMenu.cs:196`)
+    /// close the front-end to the main menu with sound 11 — NOT the silent
+    /// Back *click* those screens own.
+    FrontBackToMain,
     /// `NewCharacterClick` (`:108-114`): `Main.PendingPlayer = new Player()`,
     /// `menuMode = 888` + `SetState(new UICharacterCreation(...))` — a fresh
     /// draft on the creation screen.
@@ -394,6 +400,10 @@ pub(crate) fn next_flow_state(
     use menu::Page as P;
     match click {
         FlowClick::CharBack => (None, backup, Some(P::Main)),
+        // `UILinksInitializer.FancyExit` case 1 (`:2219-2224`): the front-end
+        // closes to `Main.menuMode = 0` (the main menu), discarding the parked
+        // selection instance under the reports/pack-info page.
+        FlowClick::FrontBackToMain => (None, backup, Some(P::Main)),
         // `NewCharacterClick` (`UICharacterSelect.cs:108-114`): a fresh
         // `PendingPlayer`, the creation screen opens in 888.
         FlowClick::CharNew => (
@@ -1059,7 +1069,7 @@ impl FrontScreenBehaviours for FrontScreen {
                     d.screen,
                     d.vk_grid,
                     session.request.context,
-                    ui::text::death_font_width(d.lookups, &session.request.initial)
+                    ui::text::death_font_width(d.lookups, &session.state.text)
                         .unwrap_or(0.0),
                     ui::text::death_font_width(d.lookups, &session.request.label).unwrap_or(0.0),
                 );
@@ -1287,7 +1297,9 @@ impl FrontScreenBehaviours for FrontScreen {
                                 }
                             }
                         }
-                        ui::char_select::sort_players(&mut app.players);
+                        // `UpdateOrder` sorts by the constructor-fixed
+                        // `_orderInList` (`UICharacterListItem.cs:279-292`), so
+                        // the row does NOT move on a favourite toggle (B2).
                         None
                     }
                     // `RenameButtonClick` (`:196-206`): the virtual keyboard
@@ -1855,8 +1867,10 @@ impl FrontScreenBehaviours for FrontScreen {
                         world_play_click(app, i)
                     }
                     // `FavoriteButtonClick` (`:439-458`): `ToggleFavorite`
-                    // saves (`FileData.cs:38-40`) and the list re-orders. The
-                    // port's marker is the `.trfav` sidecar
+                    // saves (`FileData.cs:38-40`). `UpdateOrder` sorts by the
+                    // constructor-fixed `_orderInList` (`UICharacterListItem.cs:
+                    // 279-292`), so the row does NOT move (B2). The port's
+                    // marker is the `.trfav` sidecar
                     // (`save_list::WorldEntry::is_favorite`'s reader).
                     Some(ui::world_select::CardAction::ToggleFavorite(i)) => {
                         if let Some(w) = app.worlds.get_mut(i) {
@@ -1870,7 +1884,6 @@ impl FrontScreenBehaviours for FrontScreen {
                                 }
                             }
                         }
-                        app.resort_worlds();
                         None
                     }
                     // `RenameButtonClick` (`UIWorldListItem.cs:415-421`): the
@@ -1937,7 +1950,7 @@ impl FrontScreenBehaviours for FrontScreen {
                     screen,
                     app.vk_grid,
                     session.request.context,
-                    ui::text::death_font_width(&app.lookups, &session.request.initial)
+                    ui::text::death_font_width(&app.lookups, &session.state.text)
                         .unwrap_or(0.0),
                     ui::text::death_font_width(&app.lookups, &session.request.label).unwrap_or(0.0),
                 );
@@ -2153,6 +2166,13 @@ impl FrontScreenBehaviours for FrontScreen {
                     ui::secret_seeds_list::Click::Row(i) => {
                         app.audio.play("Menu_Tick");
                         let row = rows[i].clone();
+                        // `WorldGen.SecretSeed.Enable(seed, playSound: true)`
+                        // (`WorldGen.cs:527-541`) plays `SoundID.MenuAccept`
+                        // when the seed unlocks; a disable is silent (B6).
+                        if !row.enabled {
+                            app.audio
+                                .play_tracked_global(crate::audio::menu_accept_style());
+                        }
                         if let Some(FrontScreen::SecretSeedsList(state)) = app.front.as_mut() {
                             ui::secret_seeds_list::toggle_row(&mut state.draft, &row);
                         }
@@ -2521,6 +2541,13 @@ impl FrontScreenBehaviours for FrontScreen {
                         return;
                     }
                 }
+                // `FancyExit` case 6 (`UILinksInitializer.cs:2241-2244`): the
+                // keyboard cancels on the rebindable Inventory trigger as well
+                // as the literal `Main.inputTextEscape` Escape (F3/B7).
+                if back {
+                    app.keyboard_cancel();
+                    return;
+                }
                 // The printable-text append lives ONLY in
                 // `front_keyboard_input` (`Main.GetInputText`'s
                 // `!(Ctrl && !Alt)` gate, `loop.rs`); the old copy here was
@@ -2573,8 +2600,15 @@ impl FrontScreenBehaviours for FrontScreen {
             // panels use (the port's Escape stand-in, the keyboard's
             // `TryEscapingMenu` pattern). `UIReportsPage` is a plain
             // `UIState` with NO `IHaveBackButtonCommand` (`UIReportsPage.cs:
-            // 16`), so it deliberately has no Escape arm (L2-7): its Back
-            // panel is the only close route.
+            // 16`), but its Draw still installs
+            // `BackButtonCommand = 1` (`:234`), so `FancyExit` case 1 plays 11
+            // and sets `Main.menuMode = 0` (F2).
+            FrontScreen::Reports(_) => {
+                if back {
+                    app.audio.play("Menu_Close");
+                    app.apply_front_flow(self.clone(), FlowClick::FrontBackToMain);
+                }
+            }
             FrontScreen::WorldCreationAdvanced(_) => {
                 if back {
                     app.audio.play("Menu_Close");
@@ -2672,16 +2706,24 @@ impl FrontScreenBehaviours for FrontScreen {
                     app.apply_front_flow(self.clone(), FlowClick::PackSelectionBack);
                 }
             }
-            // `UIResourcePackInfoMenu.GoBackClick` (`:170-173`) is silent.
+            // `UIResourcePackInfoMenu.GoBackClick` (`:170-173`) is silent, but
+            // its Draw installs `BackButtonCommand = 1` (`:196`) — the
+            // Escape/Inventory key runs `FancyExit` case 1 (`:2219-2224`):
+            // sound 11 + `Main.menuMode = 0`, not the silent click hop (F1/B2).
             FrontScreen::ResourcePackInfo(_) => {
                 if back {
-                    app.apply_front_flow(self.clone(), FlowClick::PackInfoBack);
+                    app.audio.play("Menu_Close");
+                    app.apply_front_flow(self.clone(), FlowClick::FrontBackToMain);
                 }
             }
-            FrontScreen::WorkshopHub(_) => {
+            FrontScreen::WorkshopHub(state) => {
                 if back {
-                    // `UIWorkshopHub.HandleBackButtonUsage` (`:329-339`).
-                    app.audio.play("Menu_Close");
+                    // `UIWorkshopHub.HandleBackButtonUsage` (`:329-339`): 11
+                    // only when a previous state is parked (`:338`); a null
+                    // target closes to mode 0 silently.
+                    if state.back.is_some() {
+                        app.audio.play("Menu_Close");
+                    }
                     app.apply_front_flow(self.clone(), FlowClick::WorkshopHubBack);
                 }
             }
@@ -2802,6 +2844,23 @@ fn front_keyboard_shortcut(app: &mut App, code: KeyCode) -> bool {
         }
     }
     false
+}
+
+/// Whether the pointer sits on an attached `UIScrollbar`'s handle
+/// (`UIScrollbar.cs:113-120`'s `handleRectangle.Contains(new Point((int)mouse.X,
+/// (int)mouse.Y))`) — the hover identity `front_hit` feeds so the DrawSelf 12
+/// fires (B2). `ui::in_rect` truncates both rect and point like XNA.
+fn scrollbar_handle_hovered(
+    bar: [f32; 4],
+    view_h: f32,
+    content_h: f32,
+    scroll: f32,
+    mouse: Vec2,
+) -> bool {
+    crate::ui::in_rect(
+        mouse,
+        ui::panel::scrollbar_handle_at(bar, view_h, content_h, scroll),
+    )
 }
 
 impl App {
@@ -3010,8 +3069,9 @@ impl App {
         let (sw, sh) = self.front_screen_size();
         let l = self.select_layout(Vec2::new(sw, sh), &header, cards);
         // The `UIList`'s inner list answers `ContainsPoint` with `true`
-        // (`UIList.cs:16-19`), so the whole list rect scrolls; the attached
-        // scrollbar is its own target.
+        // (`UIList.cs:16-19`), so the whole list rect scrolls. The attached
+        // scrollbar is a sibling with no `ScrollWheel` override, so a notch
+        // over the bar never scrolls the list (B5/F3/B1).
         if ui::char_select::wheel_target(&l, cards, self.front_pointer()) {
             self.front_scroll = ui::char_select::scroll_wheel(
                 l.scroll,
@@ -3049,17 +3109,15 @@ impl App {
                 let avail_h = ui::workshop_kit::pack_content_height(state.available().len());
                 let en_h = ui::workshop_kit::pack_content_height(state.enabled().len());
                 // The wheel goes to the list under the pointer (the inner
-                // list's ContainsPoint is true, `UIList.cs:16-19`); each
-                // attached bar is its own target.
-                if crate::ui::in_rect(mouse, l.available_list)
-                    || crate::ui::in_rect(mouse, l.available_bar)
-                {
+                // list's ContainsPoint is true, `UIList.cs:16-19`). The
+                // attached bar is a SIBLING with no `ScrollWheel` override
+                // (`UIScrollbar.cs:9-150`), so a notch over the bar bubbles to
+                // the panel and never scrolls the list (B1).
+                if crate::ui::in_rect(mouse, l.available_list) {
                     state.available_scroll = ui::char_select::scroll_wheel(
                         state.available_scroll, delta, l.available_list[3], avail_h,
                     );
-                } else if crate::ui::in_rect(mouse, l.enabled_list)
-                    || crate::ui::in_rect(mouse, l.enabled_bar)
-                {
+                } else if crate::ui::in_rect(mouse, l.enabled_list) {
                     state.enabled_scroll = ui::char_select::scroll_wheel(
                         state.enabled_scroll, delta, l.enabled_list[3], en_h,
                     );
@@ -3294,17 +3352,16 @@ impl App {
     /// `UIList.ScrollWheel` for the workshop list screens' single list
     /// (`UIWorkshopSelectResourcePackToPublish.cs:54-63` and twins) — the
     /// whole list rect scrolls (the inner list's `ContainsPoint` is true,
-    /// `UIList.cs:16-19`), the attached bar is its own target. Returns
-    /// whether a workshop list screen was live.
+    /// `UIList.cs:16-19`). The attached bar is a sibling with no
+    /// `ScrollWheel` override, so a notch over it never scrolls the list
+    /// (B1). Returns whether a workshop list screen was live.
     fn front_workshop_wheel(&mut self, delta: i32) -> bool {
         let (sw, sh) = self.front_screen_size();
         let screen = Vec2::new(sw, sh);
         let mouse = self.front_pointer();
         let wheel = |l: &ui::workshop_publish::ListLayout, rows: usize, row_h: f32, scroll: &mut f32| {
             let content = ui::workshop_publish::content_height(rows, row_h);
-            if crate::ui::in_rect(mouse, l.list)
-                || (l.attached && crate::ui::in_rect(mouse, l.scrollbar))
-            {
+            if crate::ui::in_rect(mouse, l.list) {
                 *scroll = ui::char_select::scroll_wheel(*scroll, delta, l.list[3], content);
             }
         };
@@ -3552,7 +3609,7 @@ impl App {
                     screen,
                     self.vk_grid,
                     session.request.context,
-                    ui::text::death_font_width(&self.lookups, &session.request.initial)
+                    ui::text::death_font_width(&self.lookups, &session.state.text)
                         .unwrap_or(0.0),
                     ui::text::death_font_width(&self.lookups, &session.request.label).unwrap_or(0.0),
                 );
@@ -3563,10 +3620,22 @@ impl App {
                 // (`UIWorkshopPublishResourcePackListItem.cs:56/:82`).
                 let rows = state.rows().len();
                 let l = ui::workshop_publish::list_layout(screen, rows, 82.0);
+                let mouse = self.front_pointer();
+                // The attached bar's handle is its own hover identity
+                // (`UIScrollbar.cs:113-120`, B2).
+                let content = ui::workshop_publish::content_height(rows, 82.0);
+                if l.attached
+                    && content > l.list[3]
+                    && scrollbar_handle_hovered(
+                        l.scrollbar, l.list[3], content, state.scroll, mouse,
+                    )
+                {
+                    return Some(ui::select_hit::SCROLLBAR);
+                }
                 ui::workshop_publish::hit_element(
                     &l, rows, 82.0, state.scroll,
                     |rr, i| ui::workshop_publish::pack_action_rect(&self.lookups, rr, i),
-                    self.front_pointer(),
+                    mouse,
                 )
             }
             FrontScreen::WorkshopPublishWorlds(state) => {
@@ -3574,10 +3643,20 @@ impl App {
                 // (`UIWorkshopPublishWorldListItem.cs:35/:42`).
                 let rows = state.worlds.len();
                 let l = ui::workshop_publish::list_layout(screen, rows, 82.0);
+                let mouse = self.front_pointer();
+                let content = ui::workshop_publish::content_height(rows, 82.0);
+                if l.attached
+                    && content > l.list[3]
+                    && scrollbar_handle_hovered(
+                        l.scrollbar, l.list[3], content, state.scroll, mouse,
+                    )
+                {
+                    return Some(ui::select_hit::SCROLLBAR);
+                }
                 ui::workshop_publish::hit_element(
                     &l, rows, 82.0, state.scroll,
                     |rr, i| ui::workshop_publish::world_action_rect(&self.lookups, rr, i),
-                    self.front_pointer(),
+                    mouse,
                 )
             }
             FrontScreen::WorkshopImportWorlds(state) => {
@@ -3585,15 +3664,27 @@ impl App {
                 // (`UIWorkshopImportWorldListItem.cs:39/:46`).
                 let rows = state.worlds.len();
                 let l = ui::workshop_publish::list_layout(screen, rows, 96.0);
+                let mouse = self.front_pointer();
+                let content = ui::workshop_publish::content_height(rows, 96.0);
+                if l.attached
+                    && content > l.list[3]
+                    && scrollbar_handle_hovered(
+                        l.scrollbar, l.list[3], content, state.scroll, mouse,
+                    )
+                {
+                    return Some(ui::select_hit::SCROLLBAR);
+                }
                 ui::workshop_publish::hit_element(
                     &l, rows, 96.0, state.scroll,
                     |rr, i| ui::workshop_publish::import_action_rect(&self.lookups, rr, i),
-                    self.front_pointer(),
+                    mouse,
                 )
             }
             FrontScreen::WorkshopHub(_) => {
-                // The hub's hover-tick identity (`FadedMouseOver` /
-                // `SetColorsToHovered` play 12 on the enter edge).
+                // The hub's hover identity. Back/Logs are `FadedMouseOver`
+                // (sound 12); the four grid buttons only recolour
+                // (`SetColorsToHovered`, `:315-320`), so `front_hit_sounds`
+                // filters those ids out (F2).
                 let title = crate::lang::text("UI.WorkshopHub");
                 let title_w = self.front_header_w(&title);
                 let sep_h = self.lookups.ui_separator.map_or(2.0, |s| s.height as f32);
@@ -3620,18 +3711,83 @@ impl App {
             // `UIWorldCreationAdvanced.cs:483-487`, `...SecretSeedsList.cs:
             // 393-406`) or `GroupOptionButton`s (`GroupOptionButton.cs:
             // 212-223`), so every click-table hit is a sounding element.
-            FrontScreen::Reports(_) => {
-                ui::reports::back_hit(screen, self.front_pointer()).then_some(4000)
+            FrontScreen::Reports(state) => {
+                let mouse = self.front_pointer();
+                // The log's attached bar handle is its own hover identity
+                // (`UIScrollbar.cs:113-120`, B2).
+                let container = ui::reports::container_rect(screen);
+                let panel = ui::reports::panel_rect(&container);
+                let log = ui::reports::log_rect(&panel);
+                let rows: Vec<&ui::reports::Report> = state.reports.iter().collect();
+                let (attached, content) = ui::reports::log_content(&log, &rows, &self.lookups);
+                if attached
+                    && content > log[3]
+                    && scrollbar_handle_hovered(
+                        ui::reports::scrollbar_rect(&log),
+                        log[3],
+                        content,
+                        state.scroll,
+                        mouse,
+                    )
+                {
+                    return Some(ui::select_hit::SCROLLBAR);
+                }
+                ui::reports::back_hit(screen, mouse).then_some(4000)
             }
-            FrontScreen::ResourcePackInfo(_) => {
+            FrontScreen::ResourcePackInfo(state) => {
+                let mouse = self.front_pointer();
+                // The description list's attached bar handle (B2).
+                if let Some(pack) = state.pack.as_ref() {
+                    let l = self.pack_info_layout(screen, pack);
+                    let desc_h = self.pack_info_desc_height(pack, l.list[2]);
+                    if l.attached
+                        && desc_h > l.container[3]
+                        && scrollbar_handle_hovered(
+                            l.scrollbar,
+                            l.container[3],
+                            desc_h,
+                            state.scroll,
+                            mouse,
+                        )
+                    {
+                        return Some(ui::select_hit::SCROLLBAR);
+                    }
+                }
                 let l = ui::resource_pack_info::layout(screen, 0.0);
-                ui::resource_pack_info::click_at(&l, self.front_pointer()).then_some(4001)
+                ui::resource_pack_info::click_at(&l, mouse).then_some(4001)
             }
             FrontScreen::ResourcePackSelection(state) => {
                 let header_w = self.front_header_w(&crate::lang::text("UI.ResourcePacks"));
                 let l = ui::resource_packs::layout(screen, header_w);
-                let divider_h = self.lookups.ui_divider.map_or(4.0, |s| s.height as f32);
+                let mouse = self.front_pointer();
                 let (available, enabled) = (state.available(), state.enabled());
+                // The two always-appended bars' handles (B2). `CanScroll`
+                // gates the DrawSelf hover probe (`UIScrollbar.cs:105`).
+                let avail_h = ui::workshop_kit::pack_content_height(available.len());
+                if avail_h > l.available_list[3]
+                    && scrollbar_handle_hovered(
+                        l.available_bar,
+                        l.available_list[3],
+                        avail_h,
+                        state.available_scroll,
+                        mouse,
+                    )
+                {
+                    return Some(ui::select_hit::SCROLLBAR);
+                }
+                let en_h = ui::workshop_kit::pack_content_height(enabled.len());
+                if en_h > l.enabled_list[3]
+                    && scrollbar_handle_hovered(
+                        l.enabled_bar,
+                        l.enabled_list[3],
+                        en_h,
+                        state.enabled_scroll,
+                        mouse,
+                    )
+                {
+                    return Some(ui::select_hit::SCROLLBAR);
+                }
+                let divider_h = self.lookups.ui_divider.map_or(4.0, |s| s.height as f32);
                 let click = ui::resource_packs::click_at(
                     &l,
                     &available,
@@ -3639,7 +3795,7 @@ impl App {
                     state.available_scroll,
                     state.enabled_scroll,
                     divider_h,
-                    self.front_pointer(),
+                    mouse,
                 );
                 (!matches!(click, ui::resource_packs::Click::None)).then_some(4002)
             }
@@ -3707,8 +3863,10 @@ impl App {
     /// silent (`UICharacterListItem.MouseOver` `:294-300` /
     /// `UIWorldListItem.MouseOver` `:475-479` swap colours only — the
     /// tick belongs to the child `UIImageButton.MouseOver`
-    /// `UIImageButton.cs:61` and the Back/New `FadedMouseOver`); every
-    /// other id the hit-test answers is a sounding element.
+    /// `UIImageButton.cs:61` and the Back/New `FadedMouseOver`); the world
+    /// header strip and the mixed-seed overlays are `UIImage`/`UITextPanel`
+    /// with no `OnMouseOver` (F3); the workshop hub's fancy buttons and the
+    /// publish/import row bodies only recolour (`SetColorsToHovered`, F2).
     pub(crate) fn front_hit_sounds(&self, hit: u32) -> bool {
         match self.front.as_ref() {
             Some(FrontScreen::CharSelect) => {
@@ -3746,21 +3904,58 @@ impl App {
                     return false;
                 }
                 if hit >= ui::select_hit::CARD_BASE {
+                    // The mixed-seed overlay block sits after every card's
+                    // `PARTS` slice and is a child `UIImage` with no
+                    // `OnMouseOver` (F3). Those ids are only world-select and
+                    // span exactly `cards` entries.
+                    if matches!(self.front.as_ref(), Some(FrontScreen::WorldSelect)) {
+                        let overlay_base =
+                            ui::select_hit::CARD_BASE + cards as u32 * ui::select_hit::PARTS;
+                        if cards > 0 && hit >= overlay_base && hit < overlay_base + cards as u32 {
+                            return false;
+                        }
+                    }
                     let part = (hit - ui::select_hit::CARD_BASE) % ui::select_hit::PARTS;
                     return part != ui::select_hit::PART_BODY;
                 }
                 false
             }
-            // The creation/keyboard hit-tables list sounding elements only.
+            // The hub's fancy buttons (`SetColorsToHovered`, `UIWorkshopHub.cs:
+            // 315-320`) are colour-only; Back/Logs are `FadedMouseOver`.
+            Some(FrontScreen::WorkshopHub(_)) => {
+                hit == ui::workshop_hub::BACK || hit == ui::workshop_hub::LOGS
+            }
+            // The publish/import rows' bodies are colour-only
+            // (`UIWorkshopPublishWorldListItem.cs:90-94` and twins); only the
+            // action button sounds (`UIIconTextButton.cs:84`). Back is a
+            // `FadedMouseOver` panel.
+            Some(
+                FrontScreen::WorkshopPublishPacks(_)
+                | FrontScreen::WorkshopPublishWorlds(_)
+                | FrontScreen::WorkshopImportWorlds(_),
+            ) => {
+                if hit == ui::workshop_publish::BACK {
+                    return true;
+                }
+                if hit == ui::select_hit::SCROLLBAR {
+                    return true; // `UIScrollbar.cs:117-119`
+                }
+                hit >= ui::workshop_publish::ROW_BASE
+                    && (hit - ui::workshop_publish::ROW_BASE) % 2
+                        == ui::workshop_publish::PART_ACTION
+            }
+            // The creation/keyboard/keyboard-less hit-tables list sounding
+            // elements only (the scrollbar handle id included, B2).
             _ => true,
         }
     }
 
     /// One left click on a live front screen: the card-hit table routed into
     /// the flow (`UICharacterSelect.cs:108-133` / `UIWorldSelect.cs:110-135`'s
-    /// handlers through the App). The favourite toggles re-order the list like
-    /// `FavoriteButtonClick`'s `UpdateOrder` (`UICharacterListItem.cs:280-282`
-    /// / `UIWorldListItem.cs:455-458`).
+    /// handlers through the App). A favourite toggle re-runs
+    /// `UpdateOrder` (`UICharacterListItem.cs:280-282` / `UIWorldListItem.cs:
+    /// 455-458`), which sorts by the constructor-fixed `_orderInList` — the
+    /// row does NOT move (B2).
     pub(crate) fn handle_front_click(&mut self) {
         // `UserInterface.Update`'s click gate (`UserInterface.cs:214-218`): the
         // press that lands inside the 200 ms window after a screen switch is
@@ -3779,14 +3974,19 @@ impl App {
         let Some(front) = self.front.clone() else {
             return;
         };
-        // A click clears the notice, like `Menu::activate`'s `hint = None`.
-        self.front_hint = None;
+        // `Main.statusText` (the port's `front_hint`) is only replaced by the
+        // next rejection or cleared at the boot resets (`Main.cs:66819`/
+        // `:67217`); an idle click on empty space must not dismiss it (F5).
         let (sw, sh) = self.front_screen_size();
         let screen = Vec2::new(sw, sh);
         let mouse = self.front_pointer();
         // The `UIState` dispatch: the live screen owns its `Click_*` table.
         let click = front.click(self, screen, mouse, double_click);
         if let Some(click) = click {
+            // A real flow hop is a state change, so the port's overlay (the
+            // C# draws `statusText` on its own mode-1000000 page) goes away
+            // then — never on an idle click (F5).
+            self.front_hint = None;
             // Bug 17: the activation cue — the vanilla clicks play the menu
             // open (10) on activation and the menu close (11) on the Back
             // hops (`UICharacterSelect.cs:110/:118`, `UIWorldListItem.cs:365`).
@@ -3796,6 +3996,10 @@ impl App {
             // the selection screen's click arm (`:478`'s 11, `:267`'s 10).
             // `WorkshopListBack` is the workshop lists' `HandleBackButtonUsage`
             // (`:109-113` and twins) — sound 11, the same Back cue.
+            // `WorkshopHubBack`'s *click* is `GoBackClick` (`:289-293`): the
+            // handler's 11 (only with a parked target, `:338`) plus the
+            // method's own unconditional 11 — two same-frame calls, so the
+            // click plays a second cue when `back` is `Some` (F4).
             if matches!(
                 click,
                 FlowClick::PackInfoBack
@@ -3829,6 +4033,13 @@ impl App {
                     | FlowClick::WorkshopHubBack
             ) {
                 self.audio.play_menu("Menu_Close"); // `SoundEngine.PlaySound(11)`
+                // `GoBackClick`'s unconditional second 11 (`UIWorkshopHub.cs:
+                // 292`) on top of `HandleBackButtonUsage`'s (`:338`).
+                if matches!(click, FlowClick::WorkshopHubBack)
+                    && matches!(&front, FrontScreen::WorkshopHub(state) if state.back.is_some())
+                {
+                    self.audio.play_menu("Menu_Close");
+                }
             } else {
                 self.audio.play_menu("Menu_Open"); // `SoundEngine.PlaySound(10)`
             }
@@ -3956,6 +4167,9 @@ impl App {
             next_flow_state(Some(front), self.front_backup.clone(), None, click)
         };
         self.front_backup = backup;
+        // The select screens' singleton scrollbars keep their `ViewPosition`
+        // across the hop (B3) — snapshot before the destination replaces them.
+        self.save_front_scroll();
         self.front = front.clone();
         match page {
             // Mode 5 opens with the parked name/index (`Main.selectedPlayer`,
@@ -6173,7 +6387,7 @@ pub(crate) mod front_flow_tests {
             equip_page_selected: 0,
             dye_swap_counter: 0,
             equip_share_flags: 0,
-            loadout_change_time: f32::NEG_INFINITY,
+            loadout_change_time: 0.0,
             loadout_mouse_over: -1,
             loadout_clone: crate::loadout::LoadoutClone::default(),
             selected: 0,
@@ -6210,6 +6424,8 @@ pub(crate) mod front_flow_tests {
             front_hover_hit: None,
             front_mouse_down: false,
             front_scroll: 0.0,
+            char_select_scroll: 0.0,
+            world_select_scroll: 0.0,
             front_scroll_drag: None,
             front_scroll_drag_enabled: false,
             session_draft: None,

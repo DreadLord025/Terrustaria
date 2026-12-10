@@ -752,12 +752,14 @@ pub struct World {
     /// `DD2Event._crystalsDropping_toDrop`-family bookkeeping's port: the
     /// event's spawn hold (`_timeLeftUntilSpawningBegins`).
     pub dd2_spawn_hold: i32,
-    /// `DD2Event.TimeLeftBetweenWaves` (`DD2Event.cs:101`): the client-side
-    /// wave-break countdown the `116` wire sets (`MessageBuffer.cs:3864`) —
-    /// the crystal's overhead timer (`Main.cs:46100-46103`) and the
-    /// skip-wait gate (`DD2Event.cs:1781`/`:1797`) read it. Distinct from
-    /// `dd2_spawn_hold` (the host's `_timeLeftUntilSpawningBegins`); the
-    /// client never decays it (the `116` pushes refresh it). W4-g50.
+    /// `DD2Event.TimeLeftBetweenWaves` (`DD2Event.cs:101-113`) — a property
+    /// over the SAME `_timeLeftUntilSpawningBegins` storage as
+    /// [`World::dd2_spawn_hold`], not a second counter. The `116` wire sets
+    /// it (`MessageBuffer.cs:3864`) and the client's overhead timer / skip
+    /// gate read it (`:46100-46103`, `:1781`/`:1797`). The port keeps this
+    /// field only because the client arm writes it through a field; treat it
+    /// as an alias of `dd2_spawn_hold` (whose decay/`SetEnemySpawningOnHold`
+    /// writes the shared value). W4-g50.
     pub dd2_time_left_between_waves: i32,
     /// `NPC.ShieldStrengthTower*` (`NPC.cs:6399-6405`): the four Lunar
     /// towers' shield strengths — raised at the spawn (`WorldGen.cs:86688`),
@@ -1367,9 +1369,12 @@ impl World {
             downed_pirates: false,
             downed_martians: false,
             dd2_event_ongoing: false,
-            dd2_wave: 1,
+            // `DD2Event`'s statics start 0/0; `StartInvasion` writes
+            // `waveNumber = 1` (`DD2Event.cs:275`) and the 300-tick hold
+            // (`:288`, `SetEnemySpawningOnHold`), so a fresh world is 0.
+            dd2_wave: 0,
             dd2_wave_kills: 0.0,
-            dd2_spawn_hold: 300,
+            dd2_spawn_hold: 0,
             dd2_time_left_between_waves: 0,
             dd2_lost: false,
             dd2_lane_rate: crate::dd2::LANE_SPAWN_RATE,
@@ -1536,11 +1541,21 @@ impl World {
         self.fast_forward_to_dawn || self.fast_forward_to_dusk
     }
 
-    /// `Main.UpdateTimeRate` (`Main.cs:6199-6224`): 60 while a dial is
-    /// fast-forwarding (`:6201-6205`), **×5 while every player is fully
-    /// asleep** (`:6209-6215` — the `SleepingPlayersCount ==
-    /// ActivePlayersCount && > 0` flag), 1 otherwise. The creative-power
-    /// branches (`:6216-6218` freeze → 0) stay with the creative powers.
+    /// `Main.UpdateTimeRate` (`Main.cs:6199-6224`) — the **base** rate:
+    /// 60 while a dial is fast-forwarding (`:6201-6205`), **×5 while every
+    /// player is fully asleep** (`:6209-6215` — the
+    /// `SleepingPlayersCount == ActivePlayersCount && > 0` flag; the port
+    /// pins `ModifyTimeRate.TargetTimeRate` to 1 here, so the asleep arm is
+    /// the `1 * 5` default), 1 otherwise.
+    ///
+    /// The creative-power terms are NOT part of this method: `tr-core` holds
+    /// no `CreativePowers` handle, so `Main.dayRate`'s `ModifyTimeRate`
+    /// target (`:6210`) and `FreezeTime` → 0 (`:6216-6218`) must be folded by
+    /// the caller. The weather and growth halves do that (`weather_day_rate`,
+    /// the `world_update_rate` match); the tax / NPC-despawn / DD2-lane /
+    /// item-despawn readers still read this base and are tracked as AUDIT B1
+    /// (the fold cannot move into this method while those call sites live in
+    /// files owned by other lanes).
     pub fn day_rate(&self) -> i32 {
         // `Main.cs:6200-6203`: `if (IsFastForwardingTime()) { dayRate = 60; return; }`
         if self.is_fast_forwarding() {
@@ -1767,9 +1782,40 @@ impl World {
     }
 
     /// `NPC.GetMoonEventPointScalar` (`NPC.cs:78432-78440`): master 2.5 /
-    /// expert 2 / normal 1. The port is single-difficulty, so the normal
-    /// arm's 1x is the port's reduction (recorded in ANALYSIS).
+    /// expert 2 / classic 1. The per-kill scalar the moon-event walks
+    /// multiply their table points by (`NPC.cs:78557`, `:78691`); this
+    /// constant is the classic arm, kept as the fallback in
+    /// [`World::moon_point_scalar`].
     pub const MOON_POINT_SCALAR: f32 = 1.0;
+
+    /// `Main.Difficulty` (`Main.cs:2702-2726`) reduced to the three
+    /// `GetMoonEventPointScalar` buckets. `level` is the count of
+    /// `GameDifficultyLevel` steps above Classic: `Main.GameMode` 1 = Expert
+    /// and 2 = Master (`:2713-2720`), with the For-the-Worthy seed's
+    /// `getGoodWorld` raising it one level (`:2721-2724`).
+    ///
+    /// A Journey world (`game_mode == 3`) stays in the Classic bucket: the
+    /// C# reads `_gameModeDifficultyOverride` there (`:2709-2711`), and the
+    /// port does not model the Journey difficulty slider.
+    fn moon_point_scalar(&self) -> f32 {
+        let mut level = match self.game_mode {
+            1 => 1, // `Main.GameMode == 1` ⇒ `GameDifficultyLevel.Expert`
+            2 => 2, // `Main.GameMode == 2` ⇒ `GameDifficultyLevel.Master`
+            _ => 0, // `GameDifficultyLevel.Classic` (and unmodelled Journey)
+        };
+        if self.seeds.contains(crate::seeds::SeedFlags::FOR_THE_WORTHY) {
+            level += 1; // `:2721-2724` `if (Main.getGoodWorld) num++`
+        }
+        // `Main.masterMode` / `Main.expertMode` are `Difficulty >= Master` /
+        // `>= Expert` (`:2698-2700`).
+        if level >= 2 {
+            2.5
+        } else if level >= 1 {
+            2.0
+        } else {
+            Self::MOON_POINT_SCALAR
+        }
+    }
 
     /// `CheckProgressFrostMoon`'s per-type table (`NPC.cs:78518-78549`) —
     /// the Snow/Frost Moon family's kill points, 0 for every other type.
@@ -1827,7 +1873,7 @@ impl World {
             .get(self.wave_number as usize)
             .copied()
             .unwrap_or(0);
-        let gained = points(npc_type) * Self::MOON_POINT_SCALAR;
+        let gained = points(npc_type) * self.moon_point_scalar();
         let before = self.wave_kills;
         self.wave_kills += gained;
         self.total_invasion_points += gained;
@@ -1943,10 +1989,10 @@ impl World {
 
     /// The `StartInvasion(type)` request (`Main.cs:64435-64486`): the app
     /// resolves it at the next NPC pass (the players' 200-life gate + the
-    /// size/position assign). `invasionDelay` is force-cleared like the
-    /// pre-fix dawn roll did — `StartInvasion` never reads it.
+    /// size/position assign). `StartInvasion` never writes `invasionDelay`
+    /// (`:64435-64486`); only the dawn decrement (`:65376-65378`) and the
+    /// invasion-end clear (`:64356`) do, so a loaded delay survives the arm.
     fn arm_morning_invasion(&mut self, invasion_type: i32) {
-        self.invasion_delay = 0;
         self.invasion_arm_pending = true;
         self.invasion_arm_pending_type = invasion_type;
     }
@@ -2060,7 +2106,13 @@ impl World {
         false
     }
 
-    /// `NPC.downedMechBossAny` — any of the three mech bosses down.
+    /// `NPC.downedMechBossAny` (`NPC.cs:6421`) — "any of the three mech
+    /// bosses down". The C# reads the single saved byte (`WorldFile.cs:2088`);
+    /// the port's mech kill arms (`world_sim/npcs.rs:15104-15168`) currently
+    /// write only the per-boss flags, so this OR stands in for the byte and a
+    /// loaded `.wld` whose byte is false beside a true per-boss flag diverges.
+    /// Once those arms also write `downed_mech_boss_any` (as `NPC.cs:79427`/
+    /// `:79470`/`:79477` do) drop the OR.
     pub fn downed_mech_boss_any(&self) -> bool {
         self.downed_mech_boss_any
             || self.downed_mech_boss1
@@ -2281,6 +2333,9 @@ impl World {
     /// `Tile.frameNumber(byte)` (`Tile.cs:468-470`).
     #[inline]
     pub fn set_frame_number(&mut self, idx: usize, n: u8) {
+        // The frame numbers live outside `Tile`, so this setter has to bump
+        // the revision the way `tile_mut` does (the caches key on it).
+        self.revision = self.revision.wrapping_add(1);
         let slot = self
             .variants
             .get_mut(idx)
@@ -2297,6 +2352,9 @@ impl World {
     /// `Tile.wallFrameNumber(byte)` (`Tile.cs:476-478`).
     #[inline]
     pub fn set_wall_frame_number(&mut self, idx: usize, n: u8) {
+        // The wall frame bytes live outside `Tile`; bump the revision like
+        // `tile_mut` so the instance/light caches invalidate (`:315-317`).
+        self.revision = self.revision.wrapping_add(1);
         let slot = self
             .variants
             .get_mut(idx)
@@ -2306,6 +2364,10 @@ impl World {
 
     #[inline]
     pub fn set_extras_at(&mut self, idx: usize, byte: u8) {
+        // `Tile.wallColor` / the Echo/Glow coatings ride `extras`, not the
+        // `Tile` struct, so this write must bump the revision itself — every
+        // other tile mutation does (`:315-317`).
+        self.revision = self.revision.wrapping_add(1);
         if byte == 0 {
             self.extras.remove(&(idx as u32));
         } else {
