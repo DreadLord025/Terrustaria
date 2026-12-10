@@ -13,9 +13,12 @@
 //! same lookup result `CreateRequiredItemQuickLookups` (`Recipe.cs:15162-15191`)
 //! produces. The chest store ([`WorldChest`]) is in-memory only — the
 //! chest inventories' save/persistence is M6-SAVE-2's and the chest UI is
-//! M3-CHEST-UI's; banks (piggy/safe/void bag) are M3-STORE-1's, so the
-//! `CollectItemsFromChests` subset here is the tile chests in range
-//! (`NearbyChests.GetChestsInRangeOf`).
+//! M3-CHEST-UI's. The open **world** container is always a craft source
+//! (`Recipe.cs:375-377`); the bank containers (`useVoidBag`'s `bank4` and
+//! `NearbyChests.GetBanksInRangeOf`'s tiles/container projectiles,
+//! `Recipe.cs:382-401`) are still not part of the scan — `Player.banks` and
+//! `chest::use_void_bag` exist, but [`collect_owned`]/[`try_craft`] take only
+//! world chests and the clicks/draw call sites have not been extended.
 
 use std::collections::HashMap;
 
@@ -552,9 +555,10 @@ pub(crate) struct Adjacent {
 /// defaults (5 / 3, `Player.cs:18815-18816`/`:57113-57114`) and applies the
 /// Journey mode's Far Placement Range power (×2 and +8/+8, `:18818-18826`);
 /// `UpdateEquips` adds the Extendo Grip / the Architect's Gizmo Pack
-/// (+3/+2, `:13040-13044`); `ApplyEquipFunctional` adds the held Toolbox
-/// (+1/+1, `:14955-14958`); `TileReachCheckSettings.GetRanges` clamps both
-/// to `TileReachLimit = 20` (`TileReachCheckSettings.cs:20-34`, `:84`); and
+/// (+3/+2, `:13040-13044`); `ApplyEquipFunctional` adds the **equipped**
+/// Toolbox accessory (+1/+1, `:14955-14958`);
+/// `TileReachCheckSettings.GetRanges` clamps both to `TileReachLimit = 20`
+/// (`TileReachCheckSettings.cs:20-34`, `:84`); and
 /// `Player.AdjTiles` adds the artisan bread's `TB = 4` on top of the clamp
 /// (`:35671`).
 pub(crate) fn tile_reach(
@@ -596,16 +600,22 @@ pub(crate) fn tile_reach(
 /// active tile kinds around the player hitbox and the liquid flags (the same
 /// region — the vanilla has no separate liquid radius; threshold
 /// `tile.liquid > 200`, `:35688-35693`).
-/// The region is inclusive of `HX`/`HY`: `GetTileRegion` returns
+/// The hitbox extent is the live `Player.width`/`Player.height`
+/// (`TileReachCheckSettings.cs:53` reads `player.width`/`player.height`, not
+/// the `20`/`42` defaults): the mounted / portable-stool
+/// `base.height = 42 + HeightOffsetBoost` (`Player.cs:3281-3296`, `:29211`)
+/// and the transformation mounts' `PlayerSize` width therefore widen the
+/// vertical/horizontal reach the same way they do in the C#. The region is
+/// inclusive of `HX`/`HY`: `GetTileRegion` returns
 /// `new Rectangle(LX, LY, HX-LX, HY-LY)` and the XNA `Rectangle.Right` is
 /// `X + Width` (exclusive), so `Player.cs:35672`'s `i <= Right` scans
 /// `LX..=HX` — the same inclusive loop below (S1-L-11b).
 pub(crate) fn scan_adjacent(world: &World, player: &Player, reach: (i32, i32)) -> Adjacent {
     let (reach_x, reach_y) = reach;
     let lx = (player.x / 16.0).floor() as i32 - reach_x;
-    let hx = ((player.x + player::WIDTH as f32) / 16.0).ceil() as i32 - 1 + reach_x;
+    let hx = ((player.x + player.width) / 16.0).ceil() as i32 - 1 + reach_x;
     let ly = (player.y / 16.0).floor() as i32 - reach_y;
-    let hy = ((player.y + player::HEIGHT as f32) / 16.0).ceil() as i32 - 1 + reach_y;
+    let hy = ((player.y + player.height) / 16.0).ceil() as i32 - 1 + reach_y;
     let mut adj = Adjacent {
         tiles: Vec::new(),
         water: false,
@@ -703,14 +713,18 @@ pub(crate) const CHEST_RANGE_PX: f32 = 600.0;
 /// not a chest — the former `[21, 341]` pair never matched a real chest.
 pub(crate) const CHEST_TILES: [u16; 2] = [21, 467];
 
-/// The tile chests whose center is within [`CHEST_RANGE_PX`] of the player's
-/// feet (`GetChestsInRangeOf(player.position)`, `Recipe.cs:395`), in raster
-/// order (the vanilla iterates `Main.chest[]`'s instance order; the port has
-/// no instance registry — the deviation is recorded in `docs/ANALYSIS.md`).
-/// The `!item2.chest.IsLockedOrInUse()` gate (`Recipe.cs:397`) drops locked
-/// chests and the chest another player is browsing — single-player: the
-/// local player's own open chest (`Chest.IsPlayerInChest`, `Chest.cs:178-188`,
-/// the port's `chest::is_locked_or_in_use` with `player.chest`).
+/// The open world container plus the tile chests whose center is within
+/// [`CHEST_RANGE_PX`] of the player's feet (`GetChestsInRangeOf(
+/// player.position)`, `Recipe.cs:395`), in raster order (the vanilla iterates
+/// `Main.chest[]`'s instance order; the port has no instance registry — the
+/// deviation is recorded in `docs/ANALYSIS.md`). The open container is added
+/// first and unconditionally (`Recipe.cs:375-377`, independent of the nearby
+/// toggle); the raster walk is the nearby half only. The
+/// `!item2.chest.IsLockedOrInUse()` gate (`Recipe.cs:397`) drops locked
+/// chests and the chest another player is browsing — single-player: a chest
+/// other than the local player's own open one (`Chest.IsPlayerInChest`,
+/// `Chest.cs:178-188`, the port's `chest::is_locked_or_in_use` with
+/// `player.chest`).
 pub(crate) fn chests_in_range(
     world: &World,
     player: &Player,
