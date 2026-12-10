@@ -193,7 +193,10 @@ pub mod id {
     /// `100 TeleportNPCThroughPortal` (W4-g50, S1-I-4): `(ushort)` npc,
     /// `(short)` color, dest Vector2, live-velocity Vector2
     /// (`MessageID.cs:214`, `NetMessage.cs:1361-1369`,
-    /// `MessageBuffer.cs:3598-3610`, host→client only).
+    /// `MessageBuffer.cs:3598-3610`). The port models this as S2c-only; the
+    /// C# reader has no `netMode` guard, so vanilla also accepts a
+    /// client-sent 100 and teleports the NPC server-side — a deliberate
+    /// hardening deviation (the codec/decoder never produce it as C2s).
     pub const NPC_PORTAL_TELEPORT: u8 = 100;
     /// `101 UpdateTowerShieldStrengths` (W4-g50, S1-I-4): four ushorts
     /// Solar/Vortex/Nebula/Stardust (`MessageID.cs:216`,
@@ -1606,9 +1609,13 @@ impl PlayerNet {
     /// inventory: a worn Paladin's/Frozen/Hero shield (938/3997/3998,
     /// `ApplyEquipFunctional` `Player.cs:15348-15353`) in a functional slot
     /// (3..10, the `UpdateEquips` loop `:12946-12952`) while above 25% life.
-    /// The port does not simulate remote equips, so the flag is re-derived
-    /// here from the `5 PlayerInventory` copies (deviation: the C# reads the
-    /// peer's own live `hasPaladinShield`).
+    /// Two documented deviations: the C# gates on `statLifeMax2`
+    /// (`Player.cs:15351` — the equipment-boosted max), but only
+    /// `statLifeMax` is synced (`16 PlayerLife`), so `max_hp` is the closest
+    /// available value; and the C# calls `IsItemSlotUnlockedAndUsable(m)`
+    /// before each functional slot, which the port cannot model from the
+    /// synced inventory. The port also does not simulate remote equips, so
+    /// the flag is re-derived from the `5 PlayerInventory` copies.
     pub fn paladin_shield(&self) -> bool {
         if !(self.hp as f32 > self.max_hp as f32 * 0.25) {
             return false;
@@ -1627,9 +1634,11 @@ impl PlayerNet {
 /// gate order (`:492-508`: velocity b2, mount b7, potion c6, camera d5). The
 /// port stores the mount/potion/camera values but simulates none of them
 /// (the reader's `SetMount`/potion/camera arms are S1-I-4); the trailing
-/// anim/hp fields are the port's two-client extension — the C# derives them
-/// from each peer's local simulation, which the port does not run for remote
-/// players (deviation in `docs/ANALYSIS.md`).
+/// `on_ground` (1) + `leg_frame` (4) + `body_frame` (4) + `hp` (4) +
+/// `max_hp` (4) + `team` (4) + `dead` (1) = 22 port-only bytes are the
+/// two-client extension — the C# derives them from each peer's local
+/// simulation, which the port does not run for remote players (deviation in
+/// `docs/ANALYSIS.md`).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PlayerState {
     pub player_id: u8,
@@ -4989,7 +4998,10 @@ impl C2s {
             } => w
                 .u8(*player_id)
                 .i16(*slot)
-                .i16(item.stack)
+                // `NetMessage.cs:208-213`: the C# floors the stack on the
+                // WRITER (`num11 < 0 -> 0`); the reader stores it raw
+                // (`MessageBuffer.cs:403`).
+                .i16(item.stack.max(0))
                 .u8(item.prefix)
                 .i16(item.kind)
                 .bitsbyte({
@@ -5020,19 +5032,23 @@ impl C2s {
                 .u8(s.sender)
                 .u8(s.flags),
             Self::PlayerChest(c) => {
-                // `NetMessage.cs:903-910`: the length byte, then the C#
-                // `BinaryWriter.Write(string)` (a 7-bit length + bytes) when
-                // the name was accepted — `255`/`0` write no text at all.
-                let w = w.i16(c.chest).i16(c.x).i16(c.y).u8(c.name_len);
-                if c.name_len == 0 || c.name_len == 255 {
-                    w
-                } else {
+                // `NetMessage.cs:893-910`: the length byte is normalised —
+                // a `>20` (non-255) name is refused as `255`; only `1..=20`
+                // writes the text after the byte (`:903-910`).
+                let name_len = if c.name_len > 20 { 255 } else { c.name_len };
+                let w = w.i16(c.chest).i16(c.x).i16(c.y).u8(name_len);
+                if (1..=20).contains(&name_len) {
                     w.str(&c.name)
+                } else {
+                    w
                 }
             }
             Self::PlayerBuffs(b) => {
                 let mut w = w.u8(b.player_id);
-                for id in &b.buffs {
+                // `NetMessage.cs:1000-1008`: only `buffType[l] > 0` entries
+                // ride the wire; the `(ushort)0` terminator follows. A zero
+                // in `buffs` must not be written (it would terminate early).
+                for id in b.buffs.iter().filter(|id| **id > 0) {
                     w = w.u16(*id);
                 }
                 w.u16(0)
@@ -5104,8 +5120,12 @@ impl C2s {
             // short value + byte style.
             Self::TileEdit(t) => w.u8(t.kind).i16(t.x).i16(t.y).i16(t.value).u8(t.style),
             // `NetMessage.cs:537-542`: byte action + short x + short y +
-            // byte direction (the C# writes `number4 == 1f`).
-            Self::DoorToggle(d) => w.u8(d.action).i16(d.x).i16(d.y).u8(d.direction),
+            // byte direction (`number4 == 1f ? 1 : 0`, `NetMessage.cs:540`).
+            Self::DoorToggle(d) => w
+                .u8(d.action)
+                .i16(d.x)
+                .i16(d.y)
+                .u8(u8::from(d.direction == 1)),
             // `NetMessage.cs:1509-1514`: byte player + short x + short y +
             // byte damage.
             Self::TilePicking(p) => w.u8(p.player_id).i16(p.x).i16(p.y).u8(p.damage),
@@ -5366,8 +5386,10 @@ impl C2s {
                     slot,
                     item: NetItem {
                         kind,
-                        // The C# clamps the stack to ≥ 0 (`NetMessage.cs:210-213`).
-                        stack: stack.max(0),
+                        // `MessageBuffer.cs:403`: the reader stores the raw
+                        // short; the C# floors `num11 < 0` on the writer only
+                        // (`NetMessage.cs:208-213`).
+                        stack,
                         prefix,
                         favorited: flags.get(0),
                         blocked: flags.get(1),
@@ -5902,7 +5924,10 @@ impl C2s {
                 if n < 0 {
                     return None;
                 }
-                let mut slots = Vec::with_capacity(n as usize);
+                // `QuickStacking.cs:308-321` uses a fixed 400-entry array;
+                // never pre-allocate from the untrusted wire count (a hostile
+                // `i32` would request a multi-GiB `Vec`).
+                let mut slots = Vec::with_capacity((n as usize).min(400));
                 for _ in 0..n {
                     slots.push(r.i16()?);
                 }
@@ -6204,9 +6229,9 @@ fn read_player_chest(r: &mut NetReader) -> Option<PlayerChest> {
     let mut name_len = r.u8()?;
     let name = if name_len != 0 {
         if name_len <= 20 {
-            let text = r.str()?;
-            name_len = text.len() as u8;
-            text
+            // `MessageBuffer.cs:1927-1931`: the outer length byte is kept
+            // unchanged; the text's own 7-bit length follows it.
+            r.str()?
         } else {
             if name_len != 255 {
                 name_len = 0;
@@ -6264,7 +6289,10 @@ impl S2c {
             } => w
                 .u8(*player_id)
                 .i16(*slot)
-                .i16(item.stack)
+                // `NetMessage.cs:208-213`: the C# floors the stack on the
+                // WRITER (`num11 < 0 -> 0`); the reader stores it raw
+                // (`MessageBuffer.cs:403`).
+                .i16(item.stack.max(0))
                 .u8(item.prefix)
                 .i16(item.kind)
                 .bitsbyte({
@@ -6337,14 +6365,15 @@ impl S2c {
             // `NetMessage.cs:1179-1186` — two floats, RGB, (int)amount.
             Self::CombatTextInt(t) => w.f32(t.x).f32(t.y).rgb(t.color).i32(t.amount),
             Self::PlayerChest(c) => {
-                // `NetMessage.cs:903-910`: the length byte, then the C#
-                // `BinaryWriter.Write(string)` (a 7-bit length + bytes) when
-                // the name was accepted — `255`/`0` write no text at all.
-                let w = w.i16(c.chest).i16(c.x).i16(c.y).u8(c.name_len);
-                if c.name_len == 0 || c.name_len == 255 {
-                    w
-                } else {
+                // `NetMessage.cs:893-910`: the length byte is normalised —
+                // a `>20` (non-255) name is refused as `255`; only `1..=20`
+                // writes the text after the byte (`:903-910`).
+                let name_len = if c.name_len > 20 { 255 } else { c.name_len };
+                let w = w.i16(c.chest).i16(c.x).i16(c.y).u8(name_len);
+                if (1..=20).contains(&name_len) {
                     w.str(&c.name)
+                } else {
+                    w
                 }
             }
             Self::SignData(s) => w
@@ -6356,14 +6385,19 @@ impl S2c {
                 .u8(s.flags),
             Self::PlayerBuffs(b) => {
                 let mut w = w.u8(b.player_id);
-                for id in &b.buffs {
+                // `NetMessage.cs:1000-1008`: only `buffType[l] > 0` entries
+                // ride the wire; the `(ushort)0` terminator follows. A zero
+                // in `buffs` must not be written (it would terminate early).
+                for id in b.buffs.iter().filter(|id| **id > 0) {
                     w = w.u16(*id);
                 }
                 w.u16(0)
             }
             Self::NpcBuffs(nb) => {
                 let mut w = w.i16(nb.npc);
-                for (id, time) in &nb.buffs {
+                // `NetMessage.cs:1032-1039`: only pairs with `num2 > 0 &&
+                // num3 > 0` are written; the `(ushort)0` terminator follows.
+                for (id, time) in nb.buffs.iter().filter(|p| p.0 > 0 && p.1 > 0) {
                     w = w.u16(*id).u16(*time);
                 }
                 w.u16(0)
@@ -6413,9 +6447,14 @@ impl S2c {
                 .i8(p.icon)
                 .i8(p.wave),
             Self::HitSwitch(h) => w.i16(h.x).i16(h.y),
-            // `NetMessage.cs:537-542`: action byte, two shorts, the
-            // normalised direction byte (the caller folded `== 1`).
-            Self::DoorToggle(d) => w.u8(d.action).i16(d.x).i16(d.y).u8(d.direction),
+            // `NetMessage.cs:537-542`: action byte, two shorts, then the
+            // direction byte written as `(number4 == 1f) ? 1 : 0` (`:540`).
+            Self::DoorToggle(d) => w
+                .u8(d.action)
+                .i16(d.x)
+                .i16(d.y)
+                // `NetMessage.cs:540`: `number4 == 1f ? 1 : 0`.
+                .u8(u8::from(d.direction == 1)),
             Self::PlayerChestIndex(c) => w.u8(c.player_id).i16(c.chest),
             Self::ChestSize(c) => w.i16(c.chest).i16(c.size),
             Self::ChestName(c) => w.i16(c.chest).i16(c.x).i16(c.y).str(&c.name),
@@ -6468,9 +6507,15 @@ impl S2c {
             // appends (int)time + (short)fromWho.
             Self::TamperWithNpc(t) => {
                 let w = w.u16(t.npc).u8(t.kind);
-                match t.immune {
-                    Some((time, from_who)) => w.i32(time).i16(from_who),
-                    None => w,
+                // `NetMessage.cs:1536-1540`: the tail is gated on
+                // `(byte)number2 == 1`, not on the presence of stored values.
+                // A `kind == 1, immune == None` record still writes the tail
+                // (zeros) so the decoder's shared gate parses it.
+                if t.kind == 1 {
+                    let (time, from_who) = t.immune.unwrap_or((0, 0));
+                    w.i32(time).i16(from_who)
+                } else {
+                    w
                 }
             }
             // `NetMessage.cs:1572-1582`: the 2×3 grid, row-major (ushort)s.
@@ -6642,8 +6687,14 @@ impl S2c {
             // `NetMessage.cs:1383-1386`: the two NPC statics as raw ints,
             // MaxMoonLordCountdown first.
             Self::MoonlordCountdown(m) => w.i32(m.max).i32(m.countdown),
-            // `NetMessage.cs:1387-1394`: byte slot, short type, short stack
-            // (negative floored at 0), byte prefix, int value, buyOnce byte.
+            // `104 ShopOverride` is `MessageBuffer.cs:3719-3724`'s reader
+            // shape: byte slot, short type, **short** stack, byte prefix, int
+            // value, buyOnce byte (11 bytes). The decompiled writer
+            // (`NetMessage.cs:1387-1394`) writes the stack as a **float**
+            // (`(short)number3 < 0 ? 0f : number3`, 13 bytes), which is dead
+            // code — its own reader would mis-parse it. The port follows the
+            // reader for interop; the stack is floored on the writer per
+            // `NetMessage.cs:1391`.
             Self::ShopOverride(s) => w
                 .u8(s.slot)
                 .i16(s.kind)
@@ -6809,7 +6860,10 @@ impl S2c {
                     slot,
                     item: NetItem {
                         kind,
-                        stack: stack.max(0),
+                        // `MessageBuffer.cs:403`: the reader stores the raw
+                        // short; the C# floors `num11 < 0` on the writer only
+                        // (`NetMessage.cs:208-213`).
+                        stack,
                         prefix,
                         favorited: flags.get(0),
                         blocked: flags.get(1),
@@ -7020,6 +7074,14 @@ impl S2c {
                 max_mana: r.i16()?,
             }),
             id::TEAM_CHANGE => Self::TeamChange(TeamChange {
+                player_id: r.u8()?,
+                team: r.u8()?,
+            }),
+            // `MessageBuffer.cs:2325-2333`: the C# client accepts `157`
+            // through the shared `case 45: case 157:` arm (a C# host
+            // broadcasts its own UI team change as 157, `Main.cs:42764-42766`),
+            // so decode it as the same `TeamChange` body.
+            id::TEAM_CHANGE_FROM_UI => Self::TeamChange(TeamChange {
                 player_id: r.u8()?,
                 team: r.u8()?,
             }),
@@ -7552,10 +7614,12 @@ const NO_BATCH: [u16; 4] = [520, 423, 723, 724];
 /// One tile's synced state, flattened out of the port's `Tile` (12 packed
 /// bytes), the sparse `extras` byte and the wire side-table. The field set is
 /// the C# compressor's written fields (`NetMessage.cs:1952-2168`) mapped
-/// onto the port's storage; `frame_important` rides along so the codec can
-/// apply the `frameX/Y` gate, and `wall_frame` (the C#'s `bTileHeader2`) is
-/// the one added byte — the C# relies on `CopyFrom` inside a run, the port
-/// needs it on the wire. Both are documented in `docs/ANALYSIS.md`.
+/// onto the port's storage. `frame_important` is derived from the static
+/// `Main.tileFrameImportant` table (`NetMessage.cs:2078`) so the codec can
+/// apply the `frameX/Y` gate — it is not a wire byte. `wall_frame` is local
+/// render state only: the C# never writes it in the tile block (the wire
+/// carries only the wall id + gated colour, `NetMessage.cs:2096-2106`).
+/// Both are documented in `docs/ANALYSIS.md`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TileRecord {
     pub active: bool,
@@ -9114,8 +9178,12 @@ impl Server {
                 if c.sections.len() != want || c.sections_w != w {
                     c.sections = vec![false; want];
                     c.sections_w = w;
-                }
-                if c.section_check_time.len() != want {
+                    // A width change can keep the same area (e.g. 4x5 -> 5x4);
+                    // resetting the stamps with the latch avoids reading a
+                    // neighbour's timestamp under the new stride
+                    // (`RemoteClient.cs:31-33,226-229`).
+                    c.section_check_time = vec![0; want];
+                } else if c.section_check_time.len() != want {
                     c.section_check_time = vec![0; want];
                 }
             }

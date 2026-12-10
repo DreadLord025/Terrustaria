@@ -10370,9 +10370,16 @@ impl App {
                     None,
                 );
             }
-            // `case 17`/`TileEdit` carries `(short)x, (short)y` verbatim; the
-            // host clamps when it builds the broadcast `20`. Clamping here
-            // would move an edge edit at x/y == 0 to 1 on the host only.
+            // The port's client→host edit rides the internal `INT_EDIT` (201)
+            // stand-in body (`C2s::Edit`: i32 x, i32 y, byte kind, u16 tile),
+            // NOT the C# `17 TileEdit` body (`(short)x,(short)y,(short)value,
+            // (byte)style`, `NetMessage.cs:524-530`). Deviations: the port
+            // keeps the edit at 32-bit coordinates and the host applies it
+            // directly; a vanilla host cannot parse 201. The coordinates are
+            // intentionally NOT clamped here — the host clamps when it
+            // builds the broadcast `20` (`SendTileSquare`, `NetMessage.cs:545-572`),
+            // matching the C# writer rule; clamping earlier would move an
+            // edge edit on the client only.
             NetRole::Client(client) => client.send(&C2s::Edit {
                 x,
                 y,
