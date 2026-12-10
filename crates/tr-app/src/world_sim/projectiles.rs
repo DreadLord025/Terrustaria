@@ -1,4 +1,4 @@
-﻿//! Projectile simulation: the fixed 60 Hz pass over the 1000-slot pool
+//! Projectile simulation: the fixed 60 Hz pass over the 1000-slot pool
 //! (`Projectile.Update`, see `projectile.rs` for the source map).
 
 use glam::Vec2;
