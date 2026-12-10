@@ -1175,21 +1175,35 @@ pub fn click_at(l: &Layout, mouse: Vec2) -> Click {
 /// `wc_preview_bunny` (Normal2/Creative2/Expert2/Master2 in the Lookups'
 /// build order). The bg switch: difficulty 0 and 3 both draw Normal1 (`:76-82`),
 /// 1 Expert1, 2 Master1; the bunny switch adds Creative2 for difficulty 3
-/// (`:116-130`).
+/// (`:116-130`). None of the C# switches has a `default`, so a byte outside
+/// the listed cases draws that layer not at all; the mapping returns an index
+/// one past the sheet array (3 for bg/size/evil, 4 for the bunny), which
+/// [`draw_preview`]'s `.get()` turns into "draw nothing".
 pub fn preview_layers(draft: &NewWorldDraft) -> (usize, usize, usize, usize) {
     let bg = match draft.difficulty {
-        1 => 1,             // `_BackgroundExpertTexture` (`:83-86`)
-        2 => 2,             // `_BackgroundMasterTexture` (`:87-90`)
-        _ => 0,             // 0/3 -> `_BackgroundNormalTexture` (`:76-82`)
+        1 => 1,     // `_BackgroundExpertTexture` (`:83-86`)
+        2 => 2,     // `_BackgroundMasterTexture` (`:87-90`)
+        0 | 3 => 0, // `_BackgroundNormalTexture` (`:76-82`)
+        _ => 3,     // no `default`: nothing is drawn (`:76-90`)
     };
     let bunny = match draft.difficulty {
         0 => 0, // `_BunnyNormalTexture` (`:118-120`)
         1 => 2, // `_BunnyExpertTexture` (`:121-123`)
         2 => 3, // `_BunnyMasterTexture` (`:124-126`)
         3 => 1, // `_BunnyCreativeTexture` (`:127-129`)
-        _ => 0,
+        _ => 4, // no `default` (`:116-130`)
     };
-    (bg, draft.size as usize, draft.evil as usize, bunny)
+    let size = if draft.size <= 2 {
+        draft.size as usize
+    } else {
+        3
+    };
+    let evil = if draft.evil <= 2 {
+        draft.evil as usize
+    } else {
+        3
+    };
+    (bg, size, evil, bunny)
 }
 
 /// XNA `Color.DarkGray` — the size/evil/bunny tint under Expert/Master
@@ -1211,11 +1225,38 @@ pub fn draw_preview(r: &mut SpriteRenderer, lookups: &assets::Lookups, l: &Layou
         1 | 2 => DARK_GRAY,          // `:85`, `:89`
         _ => [255, 255, 255, 255],   // `:81`
     };
+    // The sheet lookups are indexed through `.get()`: an out-of-range byte
+    // maps past the array in [`preview_layers`] and draws nothing, matching
+    // the C# switches' absent `default` arms (`UIWorldCreationPreview.cs:76-130`).
+    let sheet = |layers: &[Option<tr_render::SheetRect>], index: usize| {
+        layers.get(index).copied().flatten()
+    };
     // The background: White (`:80`, `:84`, `:88`).
-    push_whole(r, lookups, lookups.wc_preview_bg[bg], pos, frame, [1.0; 4]);
+    push_whole(
+        r,
+        lookups,
+        sheet(&lookups.wc_preview_bg, bg),
+        pos,
+        frame,
+        [1.0; 4],
+    );
     // The size and evil overlays (`:92-115`).
-    push_whole(r, lookups, lookups.wc_preview_size[size], pos, frame, color::tint(color));
-    push_whole(r, lookups, lookups.wc_preview_evil[evil], pos, frame, color::tint(color));
+    push_whole(
+        r,
+        lookups,
+        sheet(&lookups.wc_preview_size, size),
+        pos,
+        frame,
+        color::tint(color),
+    );
+    push_whole(
+        r,
+        lookups,
+        sheet(&lookups.wc_preview_evil, evil),
+        pos,
+        frame,
+        color::tint(color),
+    );
     // The bunny (`:116-130`), the Master one `* 1.2` (`:125`) — the XNA
     // `Color * float` `(byte)` wrap (mod 256, `color::mul`), not a clamp.
     let bunny_tint = if draft.difficulty == 2 {
@@ -1223,7 +1264,14 @@ pub fn draw_preview(r: &mut SpriteRenderer, lookups: &assets::Lookups, l: &Layou
     } else {
         color
     };
-    push_whole(r, lookups, lookups.wc_preview_bunny[bunny], pos, frame, color::tint(bunny_tint));
+    push_whole(
+        r,
+        lookups,
+        sheet(&lookups.wc_preview_bunny, bunny),
+        pos,
+        frame,
+        color::tint(bunny_tint),
+    );
     // The border at the element origin (`:131`), the element's own 84x84.
     push_whole(
         r,
@@ -1558,7 +1606,9 @@ pub(crate) fn trim_plate_display(
 /// DistanceFromTitleToOption` (`:98`; 20 default `:32`, 29 for the seed,
 /// `:270`). The value's `Left` is the title's inner width plus the distance —
 /// the title element's own `Left 10` is not part of it (K5-3). An empty value
-/// shows the empty text in Gray (`:88-91`). Both `UIText`s are `VAlign 0.5`
+/// shows the empty text in Gray (`:88-91`), and that placeholder is trimmed
+/// like a typed value (`SetContents("")` runs before the trim,
+/// `UIWorldCreation.cs:733-747`). Both `UIText`s are `VAlign 0.5`
 /// with the 16 px line box and `DrawSelf`'s `-2*scale` shift, so their glyph
 /// tops sit at `rect.y + (40-16)/2 - 2 = rect.y + 10` (`UIText.cs:130-139`,
 /// `:186`). The displayed value trims to fit through
@@ -1605,16 +1655,18 @@ pub(crate) fn draw_plate(
     let title_w = mouse_text_width(r, lookups, title);
     // The title `UIText`: `HAlign 0, VAlign 0.5, Left 10` (`:44-49`).
     border_string(r, lookups, rect[0] + 10.0, rect[1] + 10.0, [1.0; 4], title);
-    let (text, tint) = if value.is_empty() {
-        (empty_text.to_string(), color::tint([128, 128, 128, 255])) // `Color.Gray` (`:90`)
+    let (display, tint) = if value.is_empty() {
+        (empty_text, color::tint([128, 128, 128, 255])) // `Color.Gray` (`:90`)
     } else {
-        // `UpdateInputFields`/`FillSeedContent` run the trim after
-        // `SetContents` (`UIWorldCreation.cs:735-747`).
-        let trimmed = trim_plate_display(value, rect, title_w, distance, padding, |s| {
-            mouse_text_width(r, lookups, s)
-        });
-        (trimmed, [1.0; 4]) // `Color.White` (`:95`)
+        (value, [1.0; 4]) // `Color.White` (`:95`)
     };
+    // `UpdateInputFields`/`FillSeedContent` run the trim after `SetContents`
+    // (`UIWorldCreation.cs:735-747`). `SetContents("")` swaps in the
+    // empty-content placeholder first (`UICharacterNameButton.cs:85-99`), so
+    // the trim operates on the placeholder too, not just a typed value.
+    let text = trim_plate_display(display, rect, title_w, distance, padding, |s| {
+        mouse_text_width(r, lookups, s)
+    });
     border_string(
         r,
         lookups,
