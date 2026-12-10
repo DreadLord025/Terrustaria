@@ -2507,6 +2507,25 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                     &app.world,
                     &b,
                 );
+                // `:24283-24293` — the gore sibling, immediately after the dust
+                // half in C# order and on the SAME `UpdatePlayers` stream.
+                // `hair_dye_puff` owns the `Next(45)` dust half only; the
+                // `Next(225)` gate, the type/position argument draws,
+                // `Gore.NewGore`'s two velocity kicks and the five post rolls
+                // are `player_gore_b::hair_dye_gore_arm`'s complete body (the
+                // gate + spawn fire once — never run `hair_dye_dust_arm` here).
+                crate::player_gore_b::hair_dye_gore_arm(
+                    &crate::player_gore_b::HairDyeGoreState {
+                        x: b.x,
+                        y: b.y,
+                        vx: b.vx,
+                        vy: b.vy,
+                        width: b.width as i32,
+                    },
+                    &mut app.gore,
+                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                    &app.world,
+                );
             }
             if let Some(b) = p.take_mana_heat_dust() {
                 crate::player_dust2::mana_heat_ambient(
