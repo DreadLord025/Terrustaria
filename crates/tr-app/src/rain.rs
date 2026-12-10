@@ -701,15 +701,18 @@ impl Rain {
                     s.alpha = 255.0; // `:1421`
                 }
             } else {
-                if s.scale < 0.8 {
-                    s.scale -= 0.01; // `:1426-1429`
-                }
-                if s.scale < 0.5 {
-                    s.scale -= 0.01; // `:1430-1433`
-                }
+                // `:1424-1434` — the shrink tail is unreachable at the port's
+                // exact scale: `alpha` only reaches 255 on the tick `scale` is
+                // snapped to 1.0 (`:1418-1421`), and both `scale < 0.8` /
+                // `scale < 0.5` are then false. Vanilla retires the dust on the
+                // light threshold (`:1435-1437`, `num48/49/50 < 0.05`); the port
+                // has no type-43 light sink here (docs/ANALYSIS.md), and an
+                // alpha-255 sparkle is fully invisible, so it is retired on the
+                // next tick instead of lingering forever (the pre-fix bug).
+                s.alpha = 255.0;
             }
         }
-        self.sparkles.retain(|s| s.scale > 0.0);
+        self.sparkles.retain(|s| s.alpha < 255.0);
     }
 
     /// `Main.UpdateWeather`'s lightning chain (`Main.cs:58737-58829`) — the
