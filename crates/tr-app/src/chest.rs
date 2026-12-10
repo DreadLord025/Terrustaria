@@ -502,9 +502,9 @@ fn create_chest_at(app: &mut App, x: i32, y: i32, id: i32) {
     while app.world_chests.len() <= idx {
         // The gap slots are the C# `new Chest[8000]`'s nulls (`Main.cs:66994`):
         // padding with the removed tombstone (rather than a live
-        // `unplaced_tile` entry) keeps them out of `to_wld`,
-        // `find_empty_chest`'s reuse scan and `update_chest_frames`, exactly
-        // like a null array slot.
+        // `unplaced_tile` entry) makes `to_wld` and `update_chest_frames` skip
+        // them and lets `find_empty_chest` reuse them, exactly like a null
+        // array slot.
         app.world_chests.push(WorldChest {
             tile: REMOVED_TILE,
             max_items: DEFAULT_MAX_ITEMS as usize,
