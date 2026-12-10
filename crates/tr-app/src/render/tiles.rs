@@ -2643,6 +2643,80 @@ pub(crate) fn draw_tiles(
                         join_uv,
                     );
                     stats.quads += 1;
+                } else if td::SET_CRITTER_CAGE_LID_STYLE[tile.kind as usize] >= 0 {
+                    // `DrawBasicTile`'s cage-lid arm (`TileDrawing.cs:1647-1678`):
+                    // on a lid row it draws the lower body strip at +8 and the
+                    // `TextureAssets.CageTop[style]` cap at -2; every other row
+                    // falls through to the plain `normalTileRect` draw.
+                    let lid_style = td::SET_CRITTER_CAGE_LID_STYLE[tile.kind as usize];
+                    let rect_x = dd.frame_x_override.unwrap_or(tile.frame_x) + dd.add_fr_x;
+                    let rect_y = dd.frame_y_override.unwrap_or(tile.frame_y) + dd.add_fr_y;
+                    let cw = dd.width as f32;
+                    let ch = dd.height as f32;
+                    if (lid_style < 3 && rect_y % 54 == 0)
+                        || (lid_style >= 3 && rect_y % 36 == 0)
+                    {
+                        // `sourceRectangle4.Y += 8; Height -= 8`; `position.Y += 8`.
+                        let body_uv = sub_uv_frac(tf.uv, 0.0, 8.0, cw, ch - 8.0, cw, ch);
+                        push_lit(
+                            r,
+                            [pos[0], pos[1] + 8.0],
+                            [cw, ch - 8.0],
+                            body_uv,
+                            l,
+                            style,
+                            tx,
+                            ty,
+                            anim_time,
+                            tile.paint(),
+                            &dd,
+                            color_override,
+                        );
+                        stats.quads += 1;
+                        // `LookupCageTopDrawTexture` (`TileDrawing.cs:1667-1672`):
+                        // `CageTop[style]`, source Y 0 / height 10; style 0 folds
+                        // the source X modulo 108. `position.Y -= 2`.
+                        let lid_x = if lid_style == 0 { rect_x % 108 } else { rect_x };
+                        if let Some(lid_uv) = lookups.glow_uv(
+                            &format!("CageTop_{lid_style}"),
+                            lid_x as i32,
+                            0,
+                            dd.width.max(1) as u32,
+                            10,
+                        ) {
+                            push_lit(
+                                r,
+                                [pos[0], pos[1] - 2.0],
+                                [cw, 10.0],
+                                lid_uv,
+                                l,
+                                style,
+                                tx,
+                                ty,
+                                anim_time,
+                                tile.paint(),
+                                &dd,
+                                color_override,
+                            );
+                            stats.quads += 1;
+                        }
+                    } else {
+                        push_lit(
+                            r,
+                            pos,
+                            [TILE_PX, TILE_PX],
+                            flat_src_uv(&dd, tile, tf, atlas, lookups),
+                            l,
+                            style,
+                            tx,
+                            ty,
+                            anim_time,
+                            tile.paint(),
+                            &dd,
+                            color_override,
+                        );
+                        stats.quads += 1;
+                    }
                 } else if style.sliced_blocks
                     && td::TILE_SOLID.has(tile.kind)
                     // W4-g80: `flag = !TileID.Sets.DontDrawTileSliced`
