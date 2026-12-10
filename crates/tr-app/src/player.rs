@@ -10381,8 +10381,10 @@ impl Player {
     /// `(DamageDealt, DamageReceived)` when the NPC's banner stands in the
     /// scene window, `None` otherwise. Reads the per-tick
     /// `npc_banner_buff` snapshot (`Player.SceneMetrics.NPCBannerBuff`,
-    /// `:44197-44199`); the classic `BannerEffect(1f)` sample is the port's
-    /// 1.5/0.75 pair (`tr_core::bestiary`, the `ItemID.cs:23-32` ctor).
+    /// `:44197-44199`); the strength is the per-banner `BannerEffect` Classic
+    /// sample — `1.5/0.75` for the default `BannerEffect(1f)`, `1.1/0.9167`
+    /// for the DD2 `Reduced` (0.2) banners (`ItemID.cs:23-31,44,1301-1302`,
+    /// [`tr_core::bestiary::banner_effect_classic`]).
     /// W4-g4 P1 (the W4-d22 reconcile fold).
     pub fn banner_buff_for_npc(&self, net_id: i32) -> Option<(f32, f32)> {
         let banner = tr_core::bestiary::npc_to_banner(net_id);
@@ -10393,12 +10395,7 @@ impl Player {
             .get(banner as usize)
             .copied()
             .filter(|b| *b)
-            .map(|_| {
-                (
-                    tr_core::bestiary::BANNER_DAMAGE_DEALT,
-                    tr_core::bestiary::BANNER_DAMAGE_RECEIVED,
-                )
-            })
+            .map(|_| tr_core::bestiary::banner_effect_classic(banner))
     }
 
     /// S1-P-i35 — `Player.GetFishingConditions` (`Player.cs:42176-42206`)
