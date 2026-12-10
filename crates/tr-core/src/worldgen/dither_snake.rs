@@ -130,6 +130,35 @@ impl SnakeStyle {
     }
 }
 
+impl From<super::dungeon_control_line::SnakeStyle> for SnakeStyle {
+    /// Bridge the Dunes-pass setup quads (`dungeon_genvars::DualDungeonSetup`,
+    /// which carries the `dungeon_control_line::SnakeStyle` paint fields) onto
+    /// this pass's `StyleId`-carrying row. The brick/wall pair identifies the
+    /// style (`DungeonGenerationStyles` statics, `DungeonGenerationStyles.cs`);
+    /// the rolled current-dungeon colour has no fixed pair, so it maps to the
+    /// identity-only `Dungeon0` arm.
+    fn from(s: super::dungeon_control_line::SnakeStyle) -> SnakeStyle {
+        let id = match (s.brick_tile, s.brick_wall) {
+            (38, 349) => StyleId::Cavern,
+            (25, 3) => StyleId::Corruption,
+            (203, 83) => StyleId::Crimson,
+            (59, 64) => StyleId::Jungle,
+            (161, 71) => StyleId::Snow,
+            (396, 187) => StyleId::Desert,
+            (117, 28) => StyleId::Hallow,
+            (226, 87) => StyleId::Temple,
+            _ => StyleId::Dungeon0(DungeonColor::Blue),
+        };
+        SnakeStyle {
+            id,
+            brick_tile: s.brick_tile,
+            brick_wall: s.brick_wall,
+            tier: s.unbreakable_tier,
+            edge_dither: s.edge_dither,
+        }
+    }
+}
+
 /// `DungeonCrawler.SetupDungeonGenVarVariables`'s dual-dungeon style lists
 /// (`DungeonCrawler.cs:111-127`): dungeon 0 walks Cavern тЖТ the world's evil
 /// тЖТ Jungle тЖТ the colour style; dungeon 1 walks Snow тЖТ Desert тЖТ Hallow тЖТ

@@ -3231,13 +3231,12 @@ fn step_dither_snake(
             None
         };
         let side_left = d.dungeon_side < 0;
-        dungeons.push((
-            style_quad.clone(),
-            bounds,
-            hitbox,
-            side_left,
-            d.dungeon_location,
-        ));
+        // The Dunes setup stores the paint-fields row
+        // (`dungeon_control_line::SnakeStyle`); the pass compares its
+        // `StyleId`, so bridge the quads (`From` below).
+        let styles: Vec<dither_snake::SnakeStyle> =
+            style_quad.iter().copied().map(Into::into).collect();
+        dungeons.push((styles, bounds, hitbox, side_left, d.dungeon_location));
     }
     gv.dither_snakes =
         dither_snake::apply_dither_snake_pass(world, &mut rng, width, &dungeons, safe);

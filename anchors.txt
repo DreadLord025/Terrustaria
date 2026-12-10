@@ -3602,7 +3602,7 @@ crates/tr-app/src/ui/minimap.rs|pub fn main_m_h(minimap_live: bool, screen_h: f3
 crates/tr-app/src/ui/pointer.rs|if self.left.was_down && self.left.last_down.is_some()|K10-18 - MouseCaptured requires WasDown && LastDown != null (UserInterface.cs:113-124)
 crates/tr-app/src/ui/resources.rs|if p.ghost {|K10-16 - DrawLife/DrawMana early-return for a ghost player (ClassicPlayerResourcesDisplaySet.cs:39-42/131-133)
 crates/tr-app/src/ui/mod.rs|mouse_text_no_override|K10-20 - MinimapFrame.MouseTextNoOverride suppresses the later world-hover MouseText (Main.cs:20164-20180)
-crates/tr-app/src/app/clicks.rs|self.audio.play("Menu_Tick")|K10-21 - minimap button hover/release plays sound 12 (MinimapFrame.cs:165-175)
+crates/tr-app/src/app/clicks.rs|self.audio.play_menu("Menu_Tick")|K10-21 - minimap button hover/release plays sound 12 (MinimapFrame.cs:165-175); the cue now rides the `play_menu` helper (the bare `play` was retired by wave7)
 crates/tr-core/src/worldgen/micro_surface.rs|spread::convert_cleanse_cell(world, x, y, &mut rng.0, tiles, walls)|F1 - DoNoInfection purifies via Convert type 0 with the per-cell tiles/walls flags (WorldGen.cs:1905-1948, :55527-55664); it never zeroes tiles
 crates/tr-core/src/worldgen/micro_surface.rs|pub(crate) fn world_is_frozen|F2 - DoWorldIsFrozen draws Next(3) per ROW in the band condition (WorldGen.cs:2227-2229)
 crates/tr-core/src/worldgen/micro_surface.rs|fn hallow_on_the_surface|F3/F7 - DoHallowOnSurface per-row Next(3) band; noSurface rockLayer/2 only when worldIsInfected AND noInfection (WorldGen.cs:1957-1963)
