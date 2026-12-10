@@ -488,18 +488,20 @@ fn rainbow_stuff(world: &mut World, rng: &mut super::Rng, micro: MicroSeedFlags,
                 let right_water = right.is_some_and(|t| {
                     t.liquid == u8::MAX && t.liquid_kind() == crate::tile::LiquidKind::Water
                 });
-                if left_water
-                    && (!right.is_some_and(|t| t.active()) || right.is_some_and(|t| t.half_brick()))
-                    && right.is_some_and(|t| t.liquid == 0)
-                {
+                // Read every neighbour fact before the writes: `tile()` borrows
+                // the world immutably while `set_kind` needs it mutably.
+                let left_active = left.is_some_and(|t| t.active());
+                let right_active = right.is_some_and(|t| t.active());
+                let left_half = left.is_some_and(|t| t.half_brick());
+                let right_half = right.is_some_and(|t| t.half_brick());
+                let left_dry = left.is_some_and(|t| t.liquid == 0);
+                let right_dry = right.is_some_and(|t| t.liquid == 0);
+                if left_water && (!right_active || right_half) && right_dry {
                     set_kind(world, x, y, 160);
                     clear_block_paint_and_coating(world, x, y);
                     kind = 160;
                 }
-                if right_water
-                    && (!left.is_some_and(|t| t.active()) || left.is_some_and(|t| t.half_brick()))
-                    && left.is_some_and(|t| t.liquid == 0)
-                {
+                if right_water && (!left_active || left_half) && left_dry {
                     set_kind(world, x, y, 160);
                     clear_block_paint_and_coating(world, x, y);
                     kind = 160;
