@@ -44,8 +44,12 @@ pub(crate) fn feed_gore_lights(pool: &mut GorePool, lights: &mut EntityLights) {
         // unlike the tail's whole-sheet `Width()`).
         if gore.active && tr_core::gore_id::special_ai_checked(gore.gore_type) == 7 {
             let num = (255.0 - gore.alpha as f32) / 255.0 * gore.scale;
-            let x = ((gore.position.x + gore.width() / 2.0) / TILE_PX) as i32;
-            let y = ((gore.position.y + gore.height() / 2.0) / TILE_PX) as i32;
+            // `Gore.cs:257-259`: the C# adds the light at `position` BEFORE
+            // the `position += velocity` at `:259`. The pool has already
+            // moved this tick, so step back once for the anchor.
+            let anchor = gore.position - gore.velocity;
+            let x = ((anchor.x + gore.width() / 2.0) / TILE_PX) as i32;
+            let y = ((anchor.y + gore.height() / 2.0) / TILE_PX) as i32;
             lights.add(x, y, [num * 0.4, num, num]);
             continue;
         }

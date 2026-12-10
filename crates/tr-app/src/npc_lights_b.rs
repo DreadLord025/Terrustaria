@@ -35,7 +35,7 @@
 //! | 62 | `:60896` | slime herb content 314 | cited skip (content init deferred) |
 //! | 63 | `:61057` | RainbowSlime 244 disco | [`slime_lights`] |
 //! | 64 | `:61112` | GoldenSlime 667 | [`slime_lights`] |
-//! | 65 | `:61130` | ShimmerSlime 676 torch 23 | [`slime_lights`] |
+//! | 65 | `:61130` | ShimmerSlime 676 torch 23 | `npc_lights::shimmer_slime_light` (draw feed; not [`slime_lights`]) |
 //! | 66 | `:61454` | LavaSlime 59 | [`slime_lights`] |
 //! | 67 | `:62420` | HeadlessHorseman gallop | landed W-10 (`npc_ai_unicorn_b::horseman_light`) — no double-feed |
 //! | 68 | `:90841` | trail mode 4 (120/137/138) | [`trail_light`] |
@@ -566,6 +566,8 @@ pub(crate) fn fighter_tail_light(n: &Npc) -> Option<Light> {
 /// * `:61128-61130` — ShimmerSlime 676: `AddLight(Center, 23)` — the
 ///   torch-id overload (`Lighting.cs:151-155`) truncates the centre
 ///   BEFORE dividing (`(int)position.X / 16`), full shimmer-torch colour.
+///   Fed by `npc_lights::shimmer_slime_light` (the draw pass), NOT below
+///   (`slime_lights`) — the two copies fed it twice per frame.
 /// * `:61451-61454` — LavaSlime 59: (1, 0.3, 0.1) at the
 ///   quotient-truncated centre, netOffset ADDED (`:61453`/`:61457` —
 ///   the only slime light arm that wraps).
@@ -573,7 +575,7 @@ pub(crate) fn fighter_tail_light(n: &Npc) -> Option<Light> {
 /// content arms are the cited skips (module docs). Every dust gate is
 /// the wholesale skip. The `ai[0] == -999` freeze return (`:61046-61052`)
 /// only ever hits the type-1 balloon slimes (`:47908`) whose sole light
-/// arm sits BEFORE it — the 244/667/676/59 arms below are unaffected.
+/// arm sits BEFORE it — the 244/667/59 arms below are unaffected.
 pub(crate) fn slime_lights(n: &Npc, p: &LightParams) -> Vec<Light> {
     let mut out = Vec::new();
     let t = cs_type(n);
@@ -610,13 +612,10 @@ pub(crate) fn slime_lights(n: &Npc, p: &LightParams) -> Vec<Light> {
             ],
         ));
     }
-    if t == 676 {
-        out.push((
-            tile_x(raw, w, XAnchor::CenterTruncated),
-            tile_y(raw, h, XAnchor::CenterTruncated),
-            tr_core::tile_light::torch_color(23, p),
-        ));
-    }
+    // `:61128-61130` ShimmerSlime 676 is NOT fed here: the draw pass calls
+    // the dedicated `npc_lights::shimmer_slime_light` (same CenterTruncated
+    // + torch 23), and feeding it here too fed the light TWICE per frame
+    // (audit bundle-463 B463-1).
     if t == 59 {
         let pos = raw + n.net_offset;
         out.push((
@@ -1010,8 +1009,10 @@ mod tests {
 
     #[test]
     fn the_disco_gold_shimmer_slime_arms_wait_on_their_kinds() {
-        // 244/667/676 have no port kinds yet — the arms are ported whole
-        // behind their type gates; a blue slime never matches them.
+        // 244/667 have no port kinds yet — their arms are ported whole
+        // behind their type gates; 676 is fed by the dedicated
+        // `npc_lights::shimmer_slime_light` (the draw feed) to avoid the
+        // double-feed; a blue slime never matches any of them.
         let n = Npc::new(NpcKind::Slime, 160.0, 160.0, 1, 0.0);
         let p = LightParams::default();
         assert!(slime_lights(&n, &p).is_empty());

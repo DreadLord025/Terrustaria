@@ -45,16 +45,51 @@ const MENU_NIGHT_RATE: f64 = 30.857142857142858;
 /// `time = 13500`). The C# keeps these process-global; the port keeps them in
 /// a thread-local because the live menu background outlives the parked legacy
 /// `Menu` while a 888 screen is up.
-#[derive(Default)]
 struct MenuCycle {
     started: bool,
     changed_day: bool,
     changed_night: bool,
+    /// `Main.lockMenuBGChange` (`Main.cs:1861`): set while a world is
+    /// generating/loading, cleared on the title screen (`menuMode == 0`).
+    /// The port generates on a worker job (`App.world_gen_job`), so the flag
+    /// has a real producer here.
+    locked: bool,
+    /// `Main.seedMoonGoal` (`Main.cs:2239`, init 16200 at `:67243`): the
+    /// don't-starve drunk menu clock's target tick.
+    seed_moon_goal: i32,
+    /// `WorldGen.isGeneratingOrLoadingWorld` / `Main.menuMode == 0` as sampled
+    /// by `menu_background_update` for the `lockMenuBGChange` gate.
+    generating: bool,
+    root_menu: bool,
+}
+
+impl Default for MenuCycle {
+    fn default() -> Self {
+        Self {
+            started: false,
+            changed_day: false,
+            changed_night: false,
+            locked: false,
+            // `Main.cs:67243`: `Main.seedMoonGoal = 16200;`
+            seed_moon_goal: 16200,
+            generating: false,
+            root_menu: false,
+        }
+    }
 }
 
 thread_local! {
     static MENU_CYCLE: std::cell::RefCell<MenuCycle> =
         std::cell::RefCell::new(MenuCycle::default());
+    /// `Main.UpdateMenu` runs from `Main.Update` at the fixed 60 Hz cadence,
+    /// not per drawn frame (`Main.cs:17168`). The title camera's `+4` and the
+    /// fast clock ride this accumulator so a 120/144 Hz display does not run
+    /// them 2-2.4x fast.
+    static MENU_STEP: std::cell::RefCell<crate::world_sim::step::FixedStepper> =
+        std::cell::RefCell::new(crate::world_sim::step::FixedStepper::new(
+            1.0 / 60.0,
+            8,
+        ));
 }
 
 /// `WorldGen.RandomizeBackgrounds`'s `setBG` write half: the C# interleaves
@@ -102,40 +137,86 @@ fn menu_clock_tick(
             world.time = 13500.0;
         }
     }
-    // `Main.cs:19894-19902`: the day-side reroll keeps the live corrupt style
-    // and retries twice when the rolled forest set's first tree id is 173.
-    if world.day_time {
-        cycle.changed_day = false;
-    } else if !cycle.changed_day && world.time >= 16200.0 {
-        cycle.changed_day = true;
-        let corrupt_style = world.corrupt_bg_style as i32;
-        let mut styles = tr_core::worldgen::bg_rolls::randomize_backgrounds(rng);
-        let mut tries = 0;
-        while tries < 2 && tr_core::World::forest_bg_set(styles.forest[0]).1[0] == 173 {
-            styles = tr_core::worldgen::bg_rolls::randomize_backgrounds(rng);
-            tries += 1;
+    // `Main.cs:19875-19882`: `lockMenuBGChange` is armed while a world
+    // generates/loads and cleared only on the title screen (`menuMode == 0`).
+    if cycle.generating {
+        cycle.locked = true;
+    } else if cycle.root_menu {
+        cycle.locked = false;
+    }
+    if !cycle.locked {
+        // `Main.cs:19894-19902`: the day-side reroll keeps the live corrupt
+        // style and retries twice when the rolled forest set's first tree id
+        // is 173.
+        if world.day_time {
+            cycle.changed_day = false;
+        } else if !cycle.changed_day && world.time >= 16200.0 {
+            cycle.changed_day = true;
+            let corrupt_style = world.corrupt_bg_style as i32;
+            let mut styles = tr_core::worldgen::bg_rolls::randomize_backgrounds(rng);
+            let mut tries = 0;
+            while tries < 2 && tr_core::World::forest_bg_set(styles.forest[0]).1[0] == 173 {
+                styles = tr_core::worldgen::bg_rolls::randomize_backgrounds(rng);
+                tries += 1;
+            }
+            apply_menu_background_styles(world, &styles);
+            world.set_surface_bg_style(1, corrupt_style);
         }
-        apply_menu_background_styles(world, &styles);
-        world.set_surface_bg_style(1, corrupt_style);
-    }
-    // `Main.cs:19904-19915`: the night-side reroll picks the new moon type,
-    // rerolls everything and restores the night's first forest set.
-    if !world.day_time {
-        cycle.changed_night = false;
-    } else if !cycle.changed_night && world.time >= 27000.0 {
+        // `Main.cs:19904-19915`: the night-side reroll picks the new moon type,
+        // rerolls everything and restores the night's first forest set.
+        if !world.day_time {
+            cycle.changed_night = false;
+        } else if !cycle.changed_night && world.time >= 27000.0 {
+            cycle.changed_night = true;
+            world.moon_type = rng.next_max(9) as u8;
+            let tree_bg = world.forest_bg_styles[0] as i32;
+            let styles = tr_core::worldgen::bg_rolls::randomize_backgrounds(rng);
+            apply_menu_background_styles(world, &styles);
+            world.set_surface_bg_style(0, tree_bg);
+        }
+    } else {
+        // `Main.cs:19917-19921`: while the rerolls are locked both edge flags
+        // are forced true, so the first unlocked frame does not reroll.
+        cycle.changed_day = true;
         cycle.changed_night = true;
-        world.moon_type = rng.next_max(9) as u8;
-        let tree_bg = world.forest_bg_styles[0] as i32;
-        let styles = tr_core::worldgen::bg_rolls::randomize_backgrounds(rng);
-        apply_menu_background_styles(world, &styles);
-        world.set_surface_bg_style(0, tree_bg);
     }
-    // `Main.cs:19963-19993`: the fast day/night tick and its wraps.
-    if world.day_time {
+    // `Main.cs:19927-19962`: the drunk world replaces the fast clock with a
+    // slow backwards crawl (`time -= 1000` by day, `-= 6` by night; the
+    // don't-starve variant chases `seedMoonGoal` by ±200).
+    if world.seeds.contains(tr_core::seeds::SeedFlags::DRUNK)
+        && !world.seeds.contains(tr_core::seeds::SeedFlags::REMIX)
+    {
+        if world.day_time {
+            world.time -= 1000.0;
+        }
+        if world.seeds.contains(tr_core::seeds::SeedFlags::DONT_STARVE) {
+            let num2 = 200;
+            if rng.next_max(300) == 0 {
+                cycle.seed_moon_goal = rng.next_range(100, 32300);
+            }
+            if world.time < (cycle.seed_moon_goal - num2 - 1) as f64 {
+                world.time += num2 as f64;
+            } else if world.time > (cycle.seed_moon_goal + num2 + 1) as f64 {
+                world.time -= num2 as f64;
+            } else {
+                world.time = cycle.seed_moon_goal as f64;
+            }
+        } else {
+            world.time -= 6.0;
+        }
+        if world.time < 0.0 {
+            world.time = 32400.0;
+            world.day_time = false;
+        }
+    } else if world.day_time {
+        // `Main.cs:19963-19969`: the fast day/night tick (one fixed update).
         world.time += MENU_DAY_RATE;
     } else {
         world.time += MENU_NIGHT_RATE;
     }
+    // `Main.cs:19971-19993`: the wraps. `Main.starGame`'s night-hold arm is
+    // unreachable in 1.4.5.8 — the field is only ever written `false`
+    // (`UIWorldGenDebug.cs:1224`/`:1435`), never true.
     if !world.day_time {
         if world.time > 32400.0 {
             world.blood_moon = false;
@@ -167,24 +248,33 @@ fn menu_camera_anchor(camera: &mut Vec2, world_surface: f64, screen: Vec2) {
 impl App {
     /// The menu/888 loop's `Main.UpdateMenu` + `Main.DrawMenu` head: the fast
     /// title clock, the dawn/dusk background rerolls and the surface-bottom
-    /// camera anchor. Runs once per drawn frame while the front end is live
-    /// (the C# `gameMenu` region), before the sky/world passes read the clock
-    /// and camera.
-    fn menu_background_update(&mut self, screen: Vec2) {
+    /// camera anchor. `Main.UpdateMenu` runs from the fixed `Main.Update`
+    /// (`Main.cs:17168`), so the work is driven by the shared 60 Hz
+    /// accumulator — not once per drawn frame (audit #186 B4).
+    fn menu_background_update(&mut self, screen: Vec2, dt: f32) {
         if self.menu.is_none() && self.front.is_none() {
             return;
         }
+        let generating = self.world_gen_job.is_some();
+        let root_menu = self.menu.is_some();
         let Self {
             world,
             rngs,
             camera,
             ..
         } = self;
-        MENU_CYCLE.with(|cycle| {
-            let mut cycle = cycle.borrow_mut();
-            menu_clock_tick(world, &mut cycle, rngs.global());
+        MENU_STEP.with(|step| {
+            let mut step = step.borrow_mut();
+            step.tick(dt, |_| {
+                MENU_CYCLE.with(|cycle| {
+                    let mut cycle = cycle.borrow_mut();
+                    cycle.generating = generating;
+                    cycle.root_menu = root_menu;
+                    menu_clock_tick(world, &mut cycle, rngs.global());
+                });
+                menu_camera_anchor(camera, world.world_surface, screen);
+            });
         });
-        menu_camera_anchor(camera, world.world_surface, screen);
     }
 }
 
@@ -227,9 +317,8 @@ impl App {
     /// `if (Main.mapFullscreen) { Main.mapFullscreen = false; ... }`
     /// (`Player.cs:4972-4981`), so with the map already open the call closes
     /// THE MAP and leaves the dialog/inventory as they are.
-    /// The port currently inverts that: it keeps the map open and clears
-    /// `talk_npc`/`npc_chat_text`/`inventory_open` (audit #186 F2 — the W4-e18
-    /// test pins this interim state and must flip with the behaviour fix).
+    /// (The earlier port inverted this — it kept the map and cleared
+    /// `talk_npc`/`npc_chat_text`/`inventory_open`; audit #187 F2.)
     /// The capture gate's `!Active` arm keeps the inventory while a capture
     /// renders the interface; the sign editor has no port state.
     pub(crate) fn close_dialog_behind_fullmap(&mut self) {
@@ -239,9 +328,13 @@ impl App {
         let dialog_open = self.talk_npc.is_some();
         let inv_open = self.inventory_open && !self.capture.interface.active;
         if dialog_open || inv_open {
-            self.talk_npc = None; // `SetTalkNPC(-1)` (`:5007`)
-            self.npc_chat_text.clear(); // `:5009`
-            self.inventory_open = false; // `:5015`/`:5035`
+            // `Player.cs:4974-4976`: close the MAP (`releaseInventory = false`
+            // is the unported sign-editor latch) and play Menu_Close; the
+            // dialog/inventory state is deliberately left alone.
+            if let Some(m) = self.map.as_mut() {
+                m.set_open(false);
+            }
+            self.audio.play("Menu_Close"); // `SoundEngine.PlaySound(11)`
         }
     }
 
@@ -269,7 +362,7 @@ impl App {
             // and the horizon sits at the backbuffer bottom, exactly like the
             // C# front end. Must run before any sky/background read of
             // `world.time` or `camera`.
-            self.menu_background_update(screen);
+            self.menu_background_update(screen, dt);
             // `Main.PreDrawMenu` / `PlayerInput.SetZoom_UI`
             // (`Main.cs:52283-52296`, `PlayerInput.cs:2502-2505`): the whole
             // `gameMenu` UI — the legacy lobby **and** the 888 `ui` screens —
@@ -1389,8 +1482,14 @@ impl App {
                     // is absent wholesale, and a rand-gated light is absent
                     // wholesale (the e6 RNG rule). No ported arm draws
                     // `Main.rand`, so the placement leaves the
-                    // UpdateProjectiles stream untouched.
-                    for p in projectiles.slots().iter().filter(|p| p.active) {
+                    // UpdateProjectiles stream untouched. `Lighting.AddLight`
+                    // refuses while `Main.gamePaused` (`Lighting.cs:157-162`),
+                    // so the feed is skipped on paused draws too.
+                    for p in projectiles
+                        .slots()
+                        .iter()
+                        .filter(|p| p.active && !game_paused_for_specials)
+                    {
                         // The hooks' anchor is the owner's `MountedCenter`
                         // (`AI_007`, `Projectile.cs:52572`). Single-player
                         // fold: `owner == 0` resolves the local player (the
@@ -1907,6 +2006,14 @@ impl App {
                             params.sky[2].to_bits(),
                         ],
                         hell_glow: params.hell_glow.to_bits(),
+                        // NOTE (audit #186 B6): this identity includes the
+                        // per-draw clocks (`time`/`global_time`/
+                        // `mouse_text_color`), so the G6 range cannot hit in
+                        // normal play. It cannot be narrowed here without an
+                        // A/B: every field can reach a tile pixel through the
+                        // light map, and `light_generation` below is only an
+                        // equality guard, not a proof that the other fields
+                        // never matter. Tracked as a performance-only issue.
                         light_params: params.identity(),
                         light_mode: *light_mode as u32,
                         anim: if style.perturb > 0.0 || legacy_active {
@@ -2776,7 +2883,10 @@ impl App {
                         hit_tile,
                         mine_crack_styles,
                         mine_crack_rng,
-                        crate::env::show_invisible(),
+                        // W4-g78: the ONE per-frame computed value (env pin
+                        // included at the definition above); the raw env pin
+                        // here would ignore the Spectre Goggles/echo scan.
+                        show_invisible,
                     );
                     // W4-g86: the smart-cursor tile-outline overlay
                     // (`TileDrawing.GetTileOutlineInfo` :4478-4489 + the
@@ -2808,7 +2918,9 @@ impl App {
                         wind,
                         &self.wiring,
                         crate::world_events::party_is_up(&self.world_events),
-                        crate::env::show_invisible(),
+                        // Same ONE computed `ShouldShowInvisibleBlocksAndWalls`
+                        // value the crack/tile/pylon passes read.
+                        show_invisible,
                         player.as_ref().map(|p| p.center().0),
                         anim_time % 3600.0,
                         self.tile_anim.weather_vane_bobframe,
@@ -3308,7 +3420,9 @@ impl App {
                     // text (W4-g57): the reforge reveal's rise/fade + the
                     // best-tier rainbow. Same `TargetScale` the update tick
                     // used (`PopupText.cs:88` + the `:62398-62400` guard).
-                    {
+                    // `Main.cs:62334`: the whole popup-text pair sits inside the
+                    // `if (!Main.hideUI)` block, so F11 suppresses it.
+                    if !self.hide_ui {
                         let ui_scale = settings.applied_ui_scale(screen.x, screen.y);
                         let mut target_scale = if world_zoom > 0.0 {
                             ui_scale / world_zoom
@@ -4261,89 +4375,6 @@ impl App {
                                 &inp,
                             );
                         }
-                        let craft_available = if self.crafting_open {
-                            // `Recipe.UpdateRecipeList` (`Recipe.cs:230-259`): the
-                            // owned counts fold the inventory and the in-range
-                            // chests; the environment reads the adjacency scan
-                            // and the zone flags.
-                            // The reach (`Player.tileRangeX/Y` +
-                            // `TileReachCheckSettings.Simple`): the Extendo Grip /
-                            // the Architect's Gizmo Pack / the Hand of Creation
-                            // (5126), the equipped Toolbox, the Journey mode's Far
-                            // Placement Range power and the artisan loaf. The
-                            // accessory scan is `UpdateEquips`' 3..10 loop
-                            // (`Player.cs:13040-13044`); the Toolbox's +1/+1 rides
-                            // `ApplyEquipFunctional` on the equipped accessory,
-                            // not the cursor item (`Player.cs:14954-14958`).
-                            let reach = player.as_ref().map_or((5, 3), |p| {
-                                let range_acc = p.equipped[3..10]
-                                    .iter()
-                                    .any(|k| matches!(k, 2215 | 3061 | 5126));
-                                let toolbox = p.equipped[3..10].contains(&1923);
-                                craft::tile_reach(
-                                    range_acc,
-                                    toolbox,
-                                    self.creative_powers.far_placement_range(),
-                                    p.ate_artisan_bread,
-                                )
-                            });
-                            let (adj, in_range) = player
-                                .as_ref()
-                                .map(|p| {
-                                    (
-                                        craft::scan_adjacent(world, p, reach),
-                                        craft::chests_in_range(
-                                            world,
-                                            p,
-                                            &self.world_chests,
-                                            settings.craft_from_nearby_chests,
-                                        ),
-                                    )
-                                })
-                                .unwrap_or_else(|| {
-                                    (
-                                        craft::Adjacent {
-                                            tiles: Vec::new(),
-                                            water: false,
-                                            honey: false,
-                                            lava: false,
-                                            alchemy_table: false,
-                                        },
-                                        Vec::new(),
-                                    )
-                                });
-                            let zones = craft::Zones {
-                                snow: self.scene_metrics.zone_snow,
-                                graveyard: self.scene_metrics.zone_graveyard,
-                            };
-                            // `Recipe.CanCraft`'s two gates (`Recipe.cs:349-356`).
-                            let gates = craft::Gates {
-                                unlocked_biome_torches: player
-                                    .as_ref()
-                                    .map_or(false, |p| p.unlocked_biome_torches),
-                                // `SpecialSeedFeatures.Mechdusa`
-                                // (`SpecialSeedFeatures.cs:119-127`).
-                                mechdusa: world.seeds.contains(tr_core::seeds::SeedFlags::REMIX)
-                                    && world
-                                        .seeds
-                                        .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY),
-                            };
-                            // `NewCraftingUI.cs:596-611`: the grid shows only the
-                            // recipes whose product passes the filterer.
-                            self.craft_filters.shown(craft::available_with_gates(
-                                inventory,
-                                &self.equip,
-                                &self.world_chests,
-                                &in_range,
-                                &adj,
-                                &zones,
-                                self.craft_filter.as_ref(),
-                                None,
-                                &gates,
-                            ))
-                        } else {
-                            Vec::new()
-                        };
                         // `Recipe.UpdateRecipeList` (`Recipe.cs:230-259`) +
                         // its refocus tail (`:232-233`, `:257`,
                         // `TryRefocusingRecipe` `:477-495`): the RAW
@@ -5332,10 +5363,11 @@ impl App {
                             // branch too — no backdrop/frame until the first
                             // `DrawToMap` completes (`MapRenderer.cs:196`).
                             && map.map_ready
-                            // Layer 16 is after the layer-8 hide check; the
-                            // fullscreen map draws on its own branch above
-                            // (F11 never reaches it — `Main.cs:62147-62181`).
-                            && !self.hide_ui
+                            // `Main.cs:62147-62182`: the fullscreen map draws on
+                            // its own branch BEFORE `DrawInterface` and the F11
+                            // `!Main.hideUI` block (`:62334`), and returns early
+                            // — so `hide_ui` must NOT gate it (we used to, which
+                            // blanked the map under F11).
                         {
                             if map.open {
                                 // `Main.cs:55483`: the biome `MapBG` backdrop is
@@ -5366,7 +5398,7 @@ impl App {
                                 // `Main.cs:55996`: the icon overlay layers ride the
                                 // fullscreen map's offset/scale — the layer walk in
                                 // registration order, the hover text collected.
-                                let (map_offset, map_draw_scale) =
+                                let (map_offset, _map_draw_scale) =
                                     map.draw_full(renderer, lookups, world, screen);
                                 let digtoise = crate::map_layers::digtoise_marker(
                                     player.as_ref(),
@@ -5463,38 +5495,6 @@ impl App {
                                         global_time: anim_time % 3600.0,
                                     },
                                 );
-                                let (hover, click, pylon_hovered) = crate::map_layers::map_layers_draw(
-                                    renderer,
-                                    lookups,
-                                    &crate::map_layers::MapIconInputs {
-                                        world,
-                                        player: player.as_ref(),
-                                        item_drops: items,
-                                        digtoise,
-                                        pings: crate::map_layers::map_pings(map),
-                                        pylons: &map_layer_pylons,
-                                        near_pylon,
-                                        map: Some(map),
-                                        team_based_spawns,
-                                        mouse: self.mouse_pos,
-                                        map_fullscreen: true,
-                                        pylon_tile: map.pylon_tile,
-                                        screen,
-                                        left_press: self.map_left_press,
-                                    },
-                                    [0.0, 0.0],
-                                    map_offset,
-                                    None,
-                                    map.scale,
-                                    map_draw_scale,
-                                    1.0,
-                                );
-                                pylon_click = click;
-                                // `TeleportPylonsMapLayer.cs:81`: a pylon
-                                // marker hover claims `Main.cancelWormHole`.
-                                if pylon_hovered {
-                                    map.cancel_wormhole = true;
-                                }
                                 // `Main.cs:55931-55976`: the 255-player head
                                 // loop — the local head plus the remote
                                 // peers, each with the name hover; then the
@@ -5590,6 +5590,48 @@ impl App {
                                         }
                                     }
                                 }
+                                // `Main.cs:55996`: `Main.MapIcons.Draw(...)`
+                                // runs LAST in the fullscreen branch — after
+                                // the player pins and the death markers, over
+                                // their heads. The layer walk in registration
+                                // order; the hover text is collected.
+                                let (hover, click, pylon_hovered) =
+                                    crate::map_layers::map_layers_draw(
+                                        renderer,
+                                        lookups,
+                                        &crate::map_layers::MapIconInputs {
+                                            world,
+                                            player: player.as_ref(),
+                                            item_drops: items,
+                                            digtoise,
+                                            pings: crate::map_layers::map_pings(map),
+                                            pylons: &map_layer_pylons,
+                                            near_pylon,
+                                            map: Some(map),
+                                            team_based_spawns,
+                                            mouse: self.mouse_pos,
+                                            map_fullscreen: true,
+                                            pylon_tile: map.pylon_tile,
+                                            screen,
+                                            left_press: self.map_left_press,
+                                        },
+                                        [0.0, 0.0],
+                                        map_offset,
+                                        None,
+                                        map.scale,
+                                        // `Main.cs:55920-55921`/`:55996`: the
+                                        // icon draw-scale is `num77 =
+                                        // Main.UIScale`, NOT the map zoom
+                                        // (`mapFullscreenScale`).
+                                        num77,
+                                        1.0,
+                                    );
+                                pylon_click = click;
+                                // `TeleportPylonsMapLayer.cs:81`: a pylon
+                                // marker hover claims `Main.cancelWormHole`.
+                                if pylon_hovered {
+                                    map.cancel_wormhole = true;
+                                }
                                 // The hover precedence is the C#'s write
                                 // order: the tile name (`:55784-55913`),
                                 // the revenge/misc (`:55922-55923`), the NPC
@@ -5614,34 +5656,12 @@ impl App {
                                         &t,
                                     );
                                 }
-                                // `Main.cs:55931-55954`: the local player's head icon,
-                                // drawn after the map tiles (`Main.cs:55609`).
-                                if let Some(p) = player.as_ref() {
-                                    let (cx, cy) = p.center();
-                                    // `Main.cs:55938`: `position.Y + gfxOffY + height/2`.
-                                    let center_px = [cx, cy + p.gfx_off_y];
-                                    let icon_pos =
-                                        map::head_icon_pos(center_px, map.pos, map.scale, screen);
-                                    // `Main.GetPlayerHeadBordersColor` (`Main.cs:56610-56618`):
-                                    // ghost/dead → `Color.Transparent` (`:56612-56615`),
-                                    // else `Main.teamColor[0]` = White (singleplayer,
-                                    // `:56616-56618`). W4-c46 final: the ghost/dead arm.
-                                    let border = if p.ghost || p.dead {
-                                        [0.0; 4]
-                                    } else {
-                                        [1.0; 4]
-                                    };
-                                    draw_player_map_icon(
-                                        renderer,
-                                        player_assets,
-                                        p,
-                                        icon_pos,
-                                        settings.applied_ui_scale(screen.x, screen.y),
-                                        border,
-                                        // Fullscreen `b = 255` (`Main.cs:55291`).
-                                        1.0,
-                                    );
-                                }
+                                // `Main.cs:55931-55954`: the local player's head
+                                // is drawn once by the 255-player loop above (the
+                                // `:5515-5535` block); the former second copy here
+                                // was a merge artifact (audit #187 F1) — it
+                                // bypassed the `dead` gate and painted a white
+                                // border over the team border.
                                 // `:55988-55995`: no death hover → the
                                 // revenge marker's UseMouseOver money row.
                                 if !death_hovered {
@@ -5739,7 +5759,9 @@ impl App {
                     // graph / TimeLogger draws (`:62485/:62494`) are unported
                     // (W4-g21 batch 2). The port's fps rides `frame_history`.
                     let show_fps = self.show_frame_rate || self.draw_diag > 0;
-                    if show_fps && !crate::env::no_hud() {
+                    // `Main.cs:62334`/`:62407`: `DrawFPS` runs inside the
+                    // `if (!Main.hideUI)` block, so F11 suppresses it too.
+                    if show_fps && !crate::env::no_hud() && !self.hide_ui {
                         let avg = if frame_history.is_empty() {
                             0.0
                         } else {
@@ -5794,17 +5816,20 @@ impl App {
                     // `ScreenSize - (5, 22)` with anchorx 1 — the right edge sits
                     // at `screen.x - 5`. The guard is the stepper's own `Paused`
                     // (`:53-54`), so it draws while stepper-paused regardless of
-                    // `game_paused`; `Color.White` at scale 1.
-                    if let Some(text) = self.stepper.hud_text(self.game_update_count) {
-                        let w = hud_text_width(renderer, lookups, &text, 1.0);
-                        border_string(
-                            renderer,
-                            lookups,
-                            ui_screen.x - 5.0 - w,
-                            ui_screen.y - 22.0,
-                            [1.0, 1.0, 1.0, 1.0],
-                            &text,
-                        );
+                    // `game_paused`; `Color.White` at scale 1. `Main.cs:62409`
+                    // sits inside the `!Main.hideUI` block, so F11 suppresses it.
+                    if !self.hide_ui {
+                        if let Some(text) = self.stepper.hud_text(self.game_update_count) {
+                            let w = hud_text_width(renderer, lookups, &text, 1.0);
+                            border_string(
+                                renderer,
+                                lookups,
+                                ui_screen.x - 5.0 - w,
+                                ui_screen.y - 22.0,
+                                [1.0, 1.0, 1.0, 1.0],
+                                &text,
+                            );
+                        }
                     }
 
                     let frame = match gpu.surface.get_current_texture() {
