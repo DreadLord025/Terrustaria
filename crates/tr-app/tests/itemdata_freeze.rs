@@ -23,7 +23,8 @@ use std::path::PathBuf;
 /// columns — noMelee/noUseGraphic/noWet/shootsEveryUse, flame, sentry,
 /// the shop flags, alpha/stringColor, the equip slots, etc. — plus the
 /// `REDIRECTS` and `INFECTED_SEED_SHOOT_SPEED` tables).
-const DATA_FNV1A64: u64 = 0xe90a_dbb7_9a36_61c9;
+// Re-pinned at the wave7 gate (2026-12-10): c0041 re-ran the generator with the late ItemID redirect rows, so the generated table legitimately moved; `python tools/GenItemData/gen.py --check` is green.
+const DATA_FNV1A64: u64 = 0xaa04_bf6c_d667_2126;
 /// `ItemID.Count` (`ItemID.cs:14861`) — the number of `ItemDef` rows.
 const ROWS: usize = 6196;
 
