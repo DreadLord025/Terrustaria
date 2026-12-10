@@ -11985,7 +11985,9 @@ impl Npc {
                 return false;
             }
         }
-        Self::strike_pooled(npcs, idx, amount, from_x, knock_back, crit, owner, expert)
+        Self::strike_pooled(
+            npcs, idx, amount, from_x, knock_back, crit, owner, expert, None,
+        )
     }
 
     /// `NPC.StrikeNPC` from a projectile: the same pool arm, without the
@@ -12007,7 +12009,39 @@ impl Npc {
         if npcs[idx].hp <= 0 {
             return false;
         }
-        Self::strike_pooled(npcs, idx, amount, from_x, knock_back, crit, owner, expert)
+        Self::strike_pooled(
+            npcs, idx, amount, from_x, knock_back, crit, owner, expert, None,
+        )
+    }
+
+    /// `NPC.StrikeNPC` with the caller's explicit `hitDirection`
+    /// (`NPC.cs:81235`). The Inferno aura's `ApplyDamageToNPC(..., 0f, 0, ...)`
+    /// (`Player.cs:10235`) passes `0`, so the knockback X sign / `HitEffect`
+    /// dust are symmetric instead of derived from the hit source's side.
+    pub fn strike_projectile_with_hit_direction(
+        npcs: &mut [Npc],
+        idx: usize,
+        amount: i32,
+        knock_back: f32,
+        crit: bool,
+        owner: Option<u8>,
+        expert: bool,
+        hit_direction: i32,
+    ) -> bool {
+        if npcs[idx].hp <= 0 {
+            return false;
+        }
+        Self::strike_pooled(
+            npcs,
+            idx,
+            amount,
+            0.0,
+            knock_back,
+            crit,
+            owner,
+            expert,
+            Some(hit_direction),
+        )
     }
 
     /// `NPC.StrikeNPC_Inner` (`NPC.cs:81235-81458`) with the `realLife`
@@ -12025,6 +12059,7 @@ impl Npc {
         crit: bool,
         owner: Option<u8>,
         expert: bool,
+        dir_override: Option<i32>,
     ) -> bool {
         // `NPC.takenDamageMultiplier` (`NPC.cs:81244-81246`): the solar
         // crawltipede's tail (414) takes ten times the damage
@@ -12073,8 +12108,10 @@ impl Npc {
         // projectile lane's C# caller passes `num23 = base.direction`
         // (`Projectile.cs:13598`, `:13649`) and the melee lane the
         // attacker's side — both resolve to this same comparison for the
-        // ported single-player callers.
-        let dir = if n.x + w * 0.5 >= from_x { 1 } else { -1 };
+        // ported single-player callers. A caller with an explicit
+        // `hitDirection` (the Inferno aura's `0`, `Player.cs:10235`) passes
+        // it in instead.
+        let dir = dir_override.unwrap_or_else(|| if n.x + w * 0.5 >= from_x { 1 } else { -1 });
         // W4-c12: the strike side for the death feed's HitEffect draws.
         n.last_hit_dir = dir;
         let (vx, vy) = tr_core::damage::knock_back_npc(
