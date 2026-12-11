@@ -6020,7 +6020,11 @@ impl App {
             Action::None => {}
             Action::Quit => {
                 // `Main.QuitGame` (`Main.cs:47849-47856`): `SaveSettings()`
-                // (the live display block) then the exit.
+                // (the live display block) then the exit. The open menu owns
+                // the live Settings clone (the language pick, volumes, binds),
+                // so fold it back before the save or the file gets the stale
+                // boot copy and the chosen language reverts (B11).
+                self.fold_menu_settings();
                 crate::ui::ingame_options::sync_display(self);
                 let _ = self.settings.save();
                 self.save_world();
@@ -6316,13 +6320,28 @@ impl App {
         }
     }
 
-    pub(crate) fn close_menu(&mut self) {
-        if let Some(m) = self.menu.take() {
-            self.settings = m.settings;
+    /// Folds the open menu's live Settings clone back into `App.settings`
+    /// without closing it — the quit path's save must write the picked
+    /// language/volumes/binds the menu holds, not the stale boot copy (B11).
+    pub(crate) fn fold_menu_settings(&mut self) {
+        if let Some(m) = self.menu.as_ref() {
+            let mut settings = m.settings.clone();
             // The settings screen's bind edits (`Main.cs:4602`'s `KeyStatus`
             // re-seed): the menu owns the rebind UI, `Settings` owns the table.
-            self.settings.keybinds = m.keybinds;
-            self.settings.map_binds = m.map_binds;
+            settings.keybinds = m.keybinds.clone();
+            settings.map_binds = m.map_binds.clone();
+            self.settings = settings;
+        }
+    }
+
+    pub(crate) fn close_menu(&mut self) {
+        if let Some(m) = self.menu.take() {
+            let mut settings = m.settings;
+            // The settings screen's bind edits (`Main.cs:4602`'s `KeyStatus`
+            // re-seed): the menu owns the rebind UI, `Settings` owns the table.
+            settings.keybinds = m.keybinds;
+            settings.map_binds = m.map_binds;
+            self.settings = settings;
         }
         self.apply_settings();
     }
@@ -7263,6 +7282,23 @@ mod tests {
         let m = app.menu.as_ref().unwrap();
         assert!(!m.connecting);
         assert_eq!(m.page, crate::menu::Page::Main, "menuMode = 0");
+    }
+
+    /// B11 — the quit save reads `App.settings`, but the live language pick
+    /// and bind edits live in the open `Menu`'s Settings clone. Folding it
+    /// before `SaveSettings` is what keeps the chosen culture on the next boot.
+    #[test]
+    fn b11_quit_folds_the_live_menu_settings_before_saving() {
+        let mut app = flow_app(None, vec![], vec![]);
+        let mut m = crate::menu::Menu::new(app.settings.clone(), "T".into());
+        m.settings.language = "ru-RU".into();
+        m.keybinds[crate::input_map::Action::Inventory.index()] = "X".into();
+        m.map_binds[crate::input_map::MapAction::Style.index()] = "Y".into();
+        app.menu = Some(m);
+        app.fold_menu_settings();
+        assert_eq!(app.settings.language, "ru-RU", "the picked culture survives");
+        assert_eq!(app.settings.keybinds[crate::input_map::Action::Inventory.index()], "X");
+        assert_eq!(app.settings.map_binds[crate::input_map::MapAction::Style.index()], "Y");
     }
 
     /// W4-g22 DOC-SWEEP witness — the Load Backup probe end to end

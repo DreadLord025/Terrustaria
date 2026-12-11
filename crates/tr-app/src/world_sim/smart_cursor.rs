@@ -78,59 +78,18 @@ fn clamp_tile(v: i32, max_tiles: i32) -> i32 {
     }
 }
 
-/// The render zoom the world is actually drawn at — `Main.GameViewMatrix.
-/// RenderZoom` (`Main.cs:61999`): the `ForcedMinimumZoom` floor
-/// (`Main.cs:61989-61994`, `max(1, screenWidth / MaxWorldViewSize.X,
-/// screenHeight / MaxWorldViewSize.Y)`) times the clamped `GameZoomTarget`
-/// (the port's [`App::zoom`]). The pixel draw maps
-/// `(world - camera) * this + screen/2`; the mouse inverse divides by the same
-/// value.
-fn render_zoom(app: &App) -> f32 {
-    let (sw, sh) = app.screen_size();
-    crate::app::App::forced_minimum_zoom((sw, sh)) * app.zoom
-}
-
-/// `Main.MouseWorld` (`Main.cs:2747-2757`) with `PlayerInput.SetZoom_MouseInWorld`
-/// (`PlayerInput.cs:2528-2542`): `MouseWorld = screenPosition + screen/2 +
-/// (raw - screen/2) / RenderZoom` = `camera + (raw - screen/2) / RenderZoom`.
-///
-/// `reported` is the caller's mapping with the bare `GameZoomTarget`
-/// (`camera + (raw - screen/2) / GameZoomTarget`), so on a forced-minimum-zoom
-/// view its camera-relative offset is `RenderZoom / GameZoomTarget` too large.
-/// Rescaling it by `GameZoomTarget / RenderZoom` recovers the vanilla point
-/// (pixel-exact: the same `ForcedMinimumZoom` term is the whole difference).
-fn mouse_world_at_render_zoom(
-    reported: (f32, f32),
-    camera: (f32, f32),
-    game_zoom: f32,
-    render_zoom: f32,
-) -> (f32, f32) {
-    let scale = if render_zoom.abs() > f32::EPSILON {
-        game_zoom / render_zoom
-    } else {
-        1.0
-    };
-    (
-        camera.0 + (reported.0 - camera.0) * scale,
-        camera.1 + (reported.1 - camera.1) * scale,
-    )
-}
-
 /// `Player.cs:25446` — the lookup re-points the tile target; returns the
 /// re-pointed `(x, y)` or `None` (nothing better was found). The
 /// `screen_target` is the un-re-pointed cursor tile and `mouse` the mouse
 /// world position.
 ///
-/// `mouse`/`tx,ty` arrive from the caller's `App::zoom`-only mapping
-/// (`world_sim/editing.rs`: `camera + (pointer - screen/2) / zoom`). Vanilla's
-/// `Main.MouseWorld` divides the pointer by `Main.GameViewMatrix.RenderZoom`
-/// instead (`Main.cs:2747-2757` + `PlayerInput.SetZoom_MouseInWorld`,
-/// `PlayerInput.cs:2528-2542`), and `ForcedMinimumZoom` (`Main.cs:61989-61994`)
-/// makes that product `bg_zoom * zoom` at a large backbuffer. This seam
-/// re-derives the vanilla point/tile from the reported one (see
-/// [`mouse_world_at_render_zoom`]) so the smart-cursor box drawn by
-/// `render/tile_outlines.rs` — which already maps the cell back with that same
-/// RenderZoom — stays 1:1 with the cursor (bug 44).
+/// `mouse`/`tx,ty` arrive from the caller's `App::mouse_world(screen)`
+/// (`Main.MouseWorld`, `Main.cs:2747-2757` + `PlayerInput.SetZoom_MouseInWorld`,
+/// `PlayerInput.cs:2528-2542`): `camera + (pointer - screen/2) / RenderZoom`.
+/// The caller already applies the `ForcedMinimumZoom` factor the old bare
+/// `GameZoomTarget` mapping missed (bug 44), so no rescale happens here — the
+/// smart-cursor box drawn by `render/tile_outlines.rs` maps the cell back with
+/// that same RenderZoom and stays 1:1 with the cursor.
 pub(crate) fn repoint(app: &mut App, tx: i32, ty: i32, mouse: (f32, f32)) -> Option<(i32, i32)> {
     // `SmartCursorHelper.cs:63` — `Main.SmartCursorShowing = false` runs at
     // the head of every `SmartCursorLookup`, before the early returns.
@@ -138,21 +97,6 @@ pub(crate) fn repoint(app: &mut App, tx: i32, ty: i32, mouse: (f32, f32)) -> Opt
     if !enabled(app) {
         return None;
     }
-    // `Main.MouseWorld` (`Main.cs:2747-2757` + `PlayerInput.cs:2528-2542`):
-    // undo the caller's missing `ForcedMinimumZoom` factor. With the floor at
-    // 1 the transforms agree and the caller's tile is authoritative; on a
-    // 2560x1440/4K backbuffer the old tile sat `ForcedMinimumZoom` times too
-    // far from the camera and the selection cell ran away from the cursor.
-    let rz = render_zoom(app);
-    let mouse = mouse_world_at_render_zoom(mouse, (app.camera.x, app.camera.y), app.zoom, rz);
-    let (tx, ty) = if (rz - app.zoom).abs() < f32::EPSILON {
-        (tx, ty)
-    } else {
-        (
-            (mouse.0 / tr_core::TILE_PX).floor() as i32,
-            (mouse.1 / tr_core::TILE_PX).floor() as i32,
-        )
-    };
     // `SmartCursorHelper.cs:86-87` — the screen target is `Utils.Clamp`ed to
     // the 10-tile world margin before any step or the block gate reads it.
     let (tx, ty) = (
@@ -491,61 +435,52 @@ mod tests {
         );
     }
 
-    /// Bug 44 — the mouse→world seam divides by `Main.GameViewMatrix.RenderZoom`
-    /// (`Main.cs:61999`: `ForcedMinimumZoom * GameZoomTarget`), not by the bare
-    /// GameZoomTarget. The caller's mapping is the latter, so on a
-    /// forced-minimum-zoom view its offset is `RenderZoom / GameZoomTarget` too
-    /// long and the selection cell ran away from the cursor.
+    /// Bug 44 / B04 — the mouse→world seam divides by
+    /// `Main.GameViewMatrix.RenderZoom` (`Main.cs:61999`:
+    /// `ForcedMinimumZoom * GameZoomTarget`), not by the bare GameZoomTarget,
+    /// and `repoint` trusts that render-corrected point instead of rescaling
+    /// it a second time. The negative control (bare zoom) must miss the cell.
     #[test]
-    fn bug44_the_mouse_world_uses_the_render_zoom_1_to_1() {
+    fn b04_the_mouse_world_uses_the_render_zoom_1_to_1() {
         // `Main.MouseWorld` (`Main.cs:2747-2757`) via
         // `PlayerInput.SetZoom_MouseInWorld` (`PlayerInput.cs:2528-2542`):
         // ... = camera + (raw - screen/2) / RenderZoom.
         // `Main.DrawSmartCursor` (`Main.cs:46616-46617`) maps the cell back
         // with `GameViewMatrix.ZoomMatrix`, i.e. the same RenderZoom.
-        let camera = (1600.0, 900.0);
-        let screen = (1920.0, 1080.0);
-        let raw = (960.0 + 800.0, 540.0); // 800 px right of the screen centre
-        let game_zoom = 1.0;
-        let render_zoom = 2.0; // ForcedMinimumZoom 2 (`Main.cs:61989-61994`)
-        // The caller's App::zoom-only mapping (`world_sim/editing.rs`): 800 px.
-        let reported = (
-            camera.0 + (raw.0 - screen.0 * 0.5) / game_zoom,
-            camera.1 + (raw.1 - screen.1 * 0.5) / game_zoom,
-        );
-        let corrected =
-            mouse_world_at_render_zoom(reported, camera, game_zoom, render_zoom);
+        let mut app = wiring_app();
+        let camera = glam::Vec2::new(1600.0, 900.0);
+        let screen = glam::Vec2::new(3840.0, 2160.0); // ForcedMinimumZoom 2
+        let raw = glam::Vec2::new(1920.0 + 800.0, 1080.0);
+        app.camera = camera;
+        app.mouse_pos = raw;
+        app.zoom = 1.0;
+        let corrected = app.mouse_world(screen);
         assert_eq!(
             corrected,
-            (camera.0 + 400.0, camera.1),
+            camera + glam::Vec2::new(400.0, 0.0),
             "RenderZoom 2 halves the camera-relative offset"
         );
         // The tile containing the corrected point maps back through the draw
         // transform to the cursor's own screen rect (1:1).
-        let tx = (corrected.0 / tr_core::TILE_PX).floor();
-        let box_x = (tx * tr_core::TILE_PX - camera.0) * render_zoom + screen.0 * 0.5;
+        let render_zoom = 2.0;
+        let tx = (corrected.x / tr_core::TILE_PX).floor();
+        let box_x = (tx * tr_core::TILE_PX - camera.x) * render_zoom + screen.x * 0.5;
         assert!(
-            box_x <= raw.0 && raw.0 < box_x + tr_core::TILE_PX * render_zoom,
+            box_x <= raw.x && raw.x < box_x + tr_core::TILE_PX * render_zoom,
             "the cell rect [{box_x}, {}) must contain the cursor x {}",
             box_x + tr_core::TILE_PX * render_zoom,
-            raw.0
+            raw.x
         );
-        // Negative control: the un-corrected (App::zoom-only) tile does NOT
-        // contain the cursor — this is the ratio bug that was reported.
-        let bad_tx = (reported.0 / tr_core::TILE_PX).floor();
-        let bad_x = (bad_tx * tr_core::TILE_PX - camera.0) * render_zoom + screen.0 * 0.5;
+        // Negative control: the bare-zoom tile does NOT contain the cursor —
+        // the ratio bug the old call sites had.
+        let bad = camera + (raw - screen * 0.5) / app.zoom;
+        let bad_tx = (bad.x / tr_core::TILE_PX).floor();
+        let bad_x = (bad_tx * tr_core::TILE_PX - camera.x) * render_zoom + screen.x * 0.5;
         assert!(
-            !(bad_x <= raw.0 && raw.0 < bad_x + tr_core::TILE_PX * render_zoom),
+            !(bad_x <= raw.x && raw.x < bad_x + tr_core::TILE_PX * render_zoom),
             "the old App::zoom-only tile [{bad_x}, {}) must miss the cursor x {}",
-            bad_x + tr_core::TILE_PX * render_zoom,
-            raw.0
-        );
-        // Identity when ForcedMinimumZoom is 1 (`Main.cs:61989-61994`): the
-        // caller's mapping is already exact and must not move.
-        assert_eq!(
-            mouse_world_at_render_zoom(reported, camera, game_zoom, game_zoom),
-            reported,
-            "no forced-minimum-zoom: the reported point stands"
+            bad_x,
+            raw.x
         );
     }
 }

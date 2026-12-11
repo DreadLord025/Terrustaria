@@ -26,11 +26,21 @@ pub fn write_bitmap(w: &mut Writer, world: &World) {
     // the world's own bitmap, so a shorter or absent one reads as "not
     // important" — the emitted length is always the C#'s.
     let count = TILE_COUNT;
+    // A world that never ran the framing pass (a test fixture) carries the
+    // empty `World::new` table; emit the compiled one, matching the tile
+    // writer's fallback (`sections::tiles::frame_important`) or the reader
+    // would decode frame-less records as frame-bearing ones.
+    let empty = world.frame_important.is_empty();
     w.u16(count as u16);
     let mut byte = 0u8;
     let mut mask = 1u8;
     for kind in 0..count {
-        if world.frame_important.get(kind).copied().unwrap_or(false) {
+        let important = if empty {
+            crate::tileobject::frame_important(kind as u16)
+        } else {
+            world.frame_important.get(kind).copied().unwrap_or(false)
+        };
+        if important {
             byte |= mask;
         }
         if mask == 128 {

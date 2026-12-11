@@ -129,6 +129,21 @@ const MAGIC: &[u8; 8] = b"TRWLD01\0";
 /// and ends with a `u32` block-length footer so the test-only downgrade can
 /// peel it without parsing. A pre-v23 file keeps the `World::new` defaults.
 ///
+/// v24 replaced the tile body: the v2..v23 row-major RLE stored each run as a
+/// full 14-byte `Tile` + a `u16` count and ranked tiles by whole-`Tile`
+/// equality, so the baked `frame_x/frame_y`/wall-frame bytes broke nearly
+/// every run (9.24 B/tile measured on a real world). The body is now the
+/// vanilla `SaveWorldTiles` record stream (`WorldFile.cs:1432-1604`,
+/// `wld::sections::tiles::write`) — column-major chained headers with
+/// `Tile.isTheSameAs` batching (`wld::load_tiles` on the read side) — which
+/// reproduces the C# 0.58 B/tile. Frames of non-important tiles are not in
+/// the stream (the C# never writes them); a v24 load leaves them at the
+/// `-1` recompute sentinel and `framing::frame_world`/`frame_walls` rebuild
+/// them exactly as a generated world or a `.wld` load does. The v18 dense
+/// `World::variants` block is dropped (the C# runtime bits are not
+/// serialized either; `frame_world`'s seed-pinned re-roll restores the same
+/// values), and the v<=23 reader keeps the old row-major layout.
+///
 /// **Not** in this version, and why: the TownManager rooms
 /// (`WorldFile.cs:1687-1701`), the bestiary sights/chats
 /// (`Bestiary.Sights`/`Chats`) and the CreativePowers table live on the
@@ -140,7 +155,7 @@ const MAGIC: &[u8; 8] = b"TRWLD01\0";
 /// file-absent temps (`_tempSandstorm*`/`_tempParty*`/`_tempLanternNight*` - no
 /// writer or loader site in `WorldFile.cs`) reset on load by design, so the
 /// port saves none of them either (S1-J-7).
-pub const VERSION: u32 = 23;
+pub const VERSION: u32 = 24;
 
 /// The v7+ sections' payload — the world chests, the banner kill counts, the
 /// bestiary kill counts and the town NPCs. New sections grow this struct
@@ -436,6 +451,71 @@ pub fn world_path_in_dir(dir: &Path, name: &str) -> PathBuf {
 /// below 19, then patches the version field.
 /// The old-format tests (`tr-core` and `tr-app`) and fixtures use it;
 /// `#[doc(hidden)]` because this is a test seam, not a save API.
+/// Rewrites a v24 tile body (the vanilla record stream) into the v<=23
+/// row-major full-`Tile` RLE **in place**, so the old-version reader tests can
+/// downgrade a byte stream the current writer produced. Only the tile body is
+/// converted; the header and the later sections keep their offsets' meaning
+/// (the tile body is self-delimiting, the sections after it are shifted as a
+/// block). Frames of non-important tiles are already the `-1` sentinel in the
+/// v24 read, so the legacy copy carries them like the old writer did.
+fn rebase_v24_tiles_to_legacy(bytes: &mut Vec<u8>) -> Option<()> {
+    let mut r = crate::binio::Reader::new(&bytes[..]);
+    r.take(8)?; // magic
+    r.u32()?; // version
+    r.u64()?; // seed
+    let n = r.u32()? as usize;
+    r.take(n)?; // name
+    let width = r.i32()?;
+    let height = r.i32()?;
+    if width <= 0 || height <= 0 {
+        return None;
+    }
+    r.i32()?; // game_mode (v19)
+    r.u16()?; // seed bitmask (v22)
+    r.take(3)?; // hardmode / evil / moon lord
+    r.take(16)?; // creation / last played (v23)
+    r.i32()?; // spawn_x
+    r.i32()?; // spawn_y
+    r.f64()?; // world_surface
+    r.f64()?; // rock_layer
+    r.f64()?; // time
+    r.u8()?; // day_time
+    r.take(2)?; // moon type / phase
+    let imp_len = r.u32()? as usize;
+    let imp = r.take(imp_len)?;
+    let importance: Vec<bool> = imp.iter().map(|&b| b != 0).collect();
+    let tile_start = r.pos();
+
+    let mut world = World::new(String::new(), width, height);
+    world.frame_important = importance.clone();
+    // 105: the `.wld` pre-105 `FixHearts` arm must not run for a `.trwld`.
+    let tile_end =
+        crate::wld::load_tiles_at(&bytes[..], tile_start, &mut world, &importance, 105).ok()?;
+
+    let w = width as usize;
+    let mut body = Vec::with_capacity(tile_end - tile_start);
+    for y in 0..height as usize {
+        let row = &world.tiles[y * w..(y + 1) * w];
+        let mut runs: Vec<(Tile, u16)> = Vec::new();
+        for &t in row {
+            if let Some((last, count)) = runs.last_mut() {
+                if *last == t && *count < u16::MAX {
+                    *count += 1;
+                    continue;
+                }
+            }
+            runs.push((t, 1));
+        }
+        body.extend_from_slice(&(runs.len() as u32).to_le_bytes());
+        for (tile, count) in runs {
+            write_tile(&mut body, &tile).ok()?;
+            body.extend_from_slice(&count.to_le_bytes());
+        }
+    }
+    bytes.splice(tile_start..tile_end, body);
+    Some(())
+}
+
 #[doc(hidden)]
 pub fn downgrade_trwld_header(bytes: &mut Vec<u8>, version: u32) {
     // A test seam over caller-supplied bytes: a buffer too short to hold the
@@ -444,7 +524,30 @@ pub fn downgrade_trwld_header(bytes: &mut Vec<u8>, version: u32) {
     if bytes.len() < 24 {
         return;
     }
-    let current = u32::from_le_bytes(bytes[8..12].try_into().unwrap());
+    let mut current = u32::from_le_bytes(bytes[8..12].try_into().unwrap());
+    // v24 changed the tile body (and dropped the v18 dense variants block).
+    // The old-version readers below only know the pre-v24 layout, so re-encode
+    // before patching the version. A complete buffer is re-serialised at v23
+    // (which restores the variants block a v18..v23 reader expects); the
+    // older-version tests truncate their tails first, so their buffer is not
+    // parseable — those fall back to the in-place tile-body rebase (the target
+    // reader never looks at the v18+ trailers it ignores).
+    if current >= 24 && version < 24 {
+        let mut reserialised = false;
+        if version >= 18
+            && let Ok((world, side)) = parse(bytes)
+        {
+            let mut out = Vec::new();
+            if write_world_at(&mut out, &world, &side, 23).is_ok() {
+                *bytes = out;
+                current = 23;
+                reserialised = true;
+            }
+        }
+        if !reserialised && rebase_v24_tiles_to_legacy(bytes).is_some() {
+            current = 23;
+        }
+    }
     let name_len = u32::from_le_bytes(bytes[20..24].try_into().unwrap()) as usize;
     // v23's appended world tail (length-footered) rides AFTER v22's fixed 13
     // bytes, so it is peeled first; the fixed-prefix CreationTime/LastPlayed
@@ -621,8 +724,21 @@ pub fn to_bytes(world: &World, side: &WorldSide) -> Result<Vec<u8>> {
 }
 
 fn write_world(w: &mut impl Write, world: &World, side: &WorldSide) -> Result<()> {
+    write_world_at(w, world, side, VERSION)
+}
+
+/// The version-taking writer — [`write_world`] with a v<=23 body for the test
+/// seam [`downgrade_trwld_header`]'s re-encode (a v24 tile body cannot be read
+/// by the old-version parsers, and a v18..v23 file needs the dense variants
+/// block the current writer no longer emits).
+fn write_world_at(
+    w: &mut impl Write,
+    world: &World,
+    side: &WorldSide,
+    version: u32,
+) -> Result<()> {
     w.write_all(MAGIC)?;
-    w.write_all(&VERSION.to_le_bytes())?;
+    w.write_all(&version.to_le_bytes())?;
     w.write_all(&world.seed.to_le_bytes())?;
     let name = world.name.as_bytes();
     w.write_all(&(name.len() as u32).to_le_bytes())?;
@@ -658,32 +774,54 @@ fn write_world(w: &mut impl Write, world: &World, side: &WorldSide) -> Result<()
     w.write_all(&world.time.to_le_bytes())?;
     w.write_all(&[u8::from(world.day_time)])?;
     w.write_all(&[world.moon_type, world.moon_phase])?;
-    let imp = &world.frame_important;
-    w.write_all(&(imp.len() as u32).to_le_bytes())?;
-    let packed: Vec<u8> = imp.iter().map(|&b| u8::from(b)).collect();
+    // `Main.tileFrameImportant` (`Main.cs:1429`). A world that never ran the
+    // framing pass (a test fixture, a hand-built world) carries the empty
+    // `World::new` table; write the compiled one instead — the same table the
+    // `.wld` `SaveFileFormatHeader` emits (`WorldFile.cs:1186`) and the
+    // reader's `load_tiles` needs to know which records carry frames.
+    let packed: Vec<u8> = if world.frame_important.is_empty() {
+        (0..crate::tiledata::TILE_COUNT)
+            .map(|kind| u8::from(crate::tileobject::frame_important(kind as u16)))
+            .collect()
+    } else {
+        world.frame_important.iter().map(|&b| u8::from(b)).collect()
+    };
+    w.write_all(&(packed.len() as u32).to_le_bytes())?;
     w.write_all(&packed)?;
 
-    let width = world.width as usize;
-    let mut run_tiles: Vec<Tile> = Vec::new();
-    let mut run_counts: Vec<u16> = Vec::new();
-    for y in 0..world.height as usize {
-        run_tiles.clear();
-        run_counts.clear();
-        let row = &world.tiles[y * width..(y + 1) * width];
-        for &t in row {
-            if let Some(last) = run_tiles.last() {
-                if *last == t && *run_counts.last().unwrap() < u16::MAX {
-                    *run_counts.last_mut().unwrap() += 1;
-                    continue;
+    if version >= 24 {
+        // v24: the vanilla tile-record stream (`SaveWorldTiles`,
+        // `WorldFile.cs:1432-1604`) — column-major, the chained header bytes
+        // and `Tile.isTheSameAs` batching. The old v<=23 row-major full-`Tile`
+        // RLE wrote 9.24 B/tile on a real world; this is the C# 0.58 B/tile
+        // shape.
+        let mut sec = crate::binio::Writer::new();
+        crate::wld::sections::tiles::write(&mut sec, world);
+        w.write_all(&sec.into_inner())?;
+    } else {
+        // The pre-v24 layout, written only by the downgrade test seam.
+        let width = world.width as usize;
+        let mut run_tiles: Vec<Tile> = Vec::new();
+        let mut run_counts: Vec<u16> = Vec::new();
+        for y in 0..world.height as usize {
+            run_tiles.clear();
+            run_counts.clear();
+            let row = &world.tiles[y * width..(y + 1) * width];
+            for &t in row {
+                if let Some(last) = run_tiles.last() {
+                    if *last == t && *run_counts.last().unwrap() < u16::MAX {
+                        *run_counts.last_mut().unwrap() += 1;
+                        continue;
+                    }
                 }
+                run_tiles.push(t);
+                run_counts.push(1);
             }
-            run_tiles.push(t);
-            run_counts.push(1);
-        }
-        w.write_all(&(run_tiles.len() as u32).to_le_bytes())?;
-        for (t, n) in run_tiles.iter().zip(run_counts.iter()) {
-            write_tile(w, t)?;
-            w.write_all(&n.to_le_bytes())?;
+            w.write_all(&(run_tiles.len() as u32).to_le_bytes())?;
+            for (t, n) in run_tiles.iter().zip(run_counts.iter()) {
+                write_tile(w, t)?;
+                w.write_all(&n.to_le_bytes())?;
+            }
         }
     }
 
@@ -957,7 +1095,14 @@ fn write_world(w: &mut impl Write, world: &World, side: &WorldSide) -> Result<()
     // [51..56] + pet license [57..60]) — no byte is double-booked.
     w.write_all(&world.dungeon_x.to_le_bytes())?; // [115..119]
     w.write_all(&world.dungeon_y.to_le_bytes())?; // [119..123]
-    w.write_all(&world.variants)?; // [123..123 + width*height]
+    // v24: the v18 dense `World::variants` block is gone. The C# never
+    // serializes the runtime bits (`SaveWorldTiles` `WorldFile.cs:1432-1604`);
+    // the seed-pinned `frame_world`/`frame_walls` pass re-rolls the identical
+    // values on load, exactly like a `.wld` load or a generated world. The
+    // downgrade seam still emits it for a v18..v23 target.
+    if version < 24 {
+        w.write_all(&world.variants)?; // [123..123 + width*height]
+    }
     // v18: the banner claimable counts (`BannerSystem.Save`'s
     // `claimableBanners` half, `BannerSystem.cs:180-185`) — a u32 count, then
     // per banner the id (i32) and the count (u16). The port's sparse map
@@ -1421,22 +1566,37 @@ pub fn parse(data: &[u8]) -> Result<(World, WorldSide)> {
     }
     world.frame_important = r.take(imp_len)?.iter().map(|&b| b != 0).collect();
 
-    let w = width as usize;
-    for y in 0..height as usize {
-        let runs = r.u32()? as usize;
-        let mut x = 0usize;
-        for _ in 0..runs {
-            let t = read_tile(&mut r)?;
-            let n = r.u16()? as usize;
-            if x + n > w {
-                bail!("RLE run overflows row {y}");
+    if version >= 24 {
+        // v24: the vanilla `LoadWorldTiles` record stream (`WorldFile.cs:
+        // 2519-2721`) — `wld::load_tiles` is the exact inverse of the writer
+        // above, including the `-1` frame sentinel for active non-important
+        // tiles. The importance table is the file's own packed bitmap.
+        let importance = world.frame_important.clone();
+        let start = r.position();
+        // `load_tiles`'s only version arm is the pre-105 `FixHearts` walk
+        // (`WorldFile.cs:2716-2720`); a `.trwld` is not that old `.wld`
+        // namespace, so pass 105 to skip it.
+        let end = crate::wld::load_tiles_at(data, start, &mut world, &importance, 105)?;
+        r.seek_to(end)?;
+    } else {
+        // v2..v23: the old row-major full-`Tile` RLE.
+        let w = width as usize;
+        for y in 0..height as usize {
+            let runs = r.u32()? as usize;
+            let mut x = 0usize;
+            for _ in 0..runs {
+                let t = read_tile(&mut r)?;
+                let n = r.u16()? as usize;
+                if x + n > w {
+                    bail!("RLE run overflows row {y}");
+                }
+                let start = y * w + x;
+                world.tiles[start..start + n].fill(t);
+                x += n;
             }
-            let start = y * w + x;
-            world.tiles[start..start + n].fill(t);
-            x += n;
-        }
-        if x != w {
-            bail!("row {y} has {x} of {w} tiles");
+            if x != w {
+                bail!("row {y} has {x} of {w} tiles");
+            }
         }
     }
     // The `.trwld` only carries `World.crimson` from v18 on (the UNION head
@@ -1681,9 +1841,14 @@ pub fn parse(data: &[u8]) -> Result<(World, WorldSide)> {
     if version >= 18 {
         world.dungeon_x = r.i32()?;
         world.dungeon_y = r.i32()?;
-        let n = world.tiles.len();
-        world.variants = r.take(n)?.to_vec();
-        world.variants_from_save = true;
+        // v18..v23 carried the dense framing-variants block after the dungeon
+        // anchor; v24 dropped it (the seed-pinned framing re-roll restores the
+        // values, like the C# `.wld` load). Old files still read it.
+        if version < 24 {
+            let n = world.tiles.len();
+            world.variants = r.take(n)?.to_vec();
+            world.variants_from_save = true;
+        }
     }
     // v18: the banner claimable counts (`BannerSystem.Load`'s `version >= 289`
     // claimable half, `BannerSystem.cs:203-211`); a pre-v18 file loads none
@@ -1997,6 +2162,14 @@ impl<'a> Reader<'a> {
         Self(crate::binio::Reader::new(data))
     }
 
+    fn position(&self) -> usize {
+        self.0.pos()
+    }
+
+    fn seek_to(&mut self, pos: usize) -> Result<()> {
+        self.0.seek(pos).map(|_| ()).ok_or_else(|| eof(pos))
+    }
+
     fn take(&mut self, n: usize) -> Result<&'a [u8]> {
         self.0.take(n).ok_or_else(|| eof(self.0.pos()))
     }
@@ -2083,6 +2256,16 @@ mod tests {
         w.tiles[i].set_slope(2);
         w.tiles[i].set_paint(3);
         w.tiles[i].set_wall_frame(4, 2);
+        // A frame-important kind (5's bit is the only one set): its frames DO
+        // ride the stream (`SaveWorldTiles:1449-1481`).
+        let fi = w.index(10, 40);
+        w.tiles[fi] = Tile {
+            kind: 5,
+            frame_x: 18,
+            frame_y: 36,
+            flags: FLAG_ACTIVE,
+            ..Default::default()
+        };
         // v3 extras: wall paint + the Echo bit on (3, 0); the zero byte at
         // (7, 7) collapses back to absent.
         w.set_wall_paint(3, 0, 4);
@@ -2095,14 +2278,26 @@ mod tests {
         assert_eq!(back.name, "Test");
         assert_eq!(back.seed, 99);
         let t = back.tiles[back.index(5, 30)];
+        // The wall autotile cell (`Tile.wall_frame`) is a runtime variant the
+        // C# does not serialize (`SaveWorldTiles` `WorldFile.cs:1432-1604`);
+        // the slope/paint do ride the record, and the wall paint (extras) is
+        // carried by the v3 extras section, not this cell.
         assert_eq!(
             (t.slope(), t.paint(), t.wall_col(), t.wall_row()),
-            (2, 3, 4, 2)
+            (2, 3, 0, 0)
         );
         assert_eq!(back.world_surface, 12.5);
         assert_eq!((back.moon_type, back.moon_phase), (5, 3));
         assert!(back.frame_important[5]);
-        assert_eq!(back.tiles, w.tiles);
+        // v24: the vanilla stream writes frames only for frame-important
+        // kinds. The kind-5 tile keeps its frames; the non-important active
+        // cells load with the `-1` recompute sentinel (`WorldFile.cs:2574-2575`)
+        // that `framing::frame_world` consumes, exactly like a `.wld` load.
+        let imp = back.tiles[back.index(10, 40)];
+        assert_eq!((imp.frame_x, imp.frame_y), (18, 36));
+        assert_eq!((t.frame_x, t.frame_y), (-1, -1));
+        assert_eq!(back.tiles[back.index(0, 20)].kind, 2);
+        assert_eq!(back.tiles[back.index(0, 20)].frame_x, -1);
         // v3: the sparse paint/coating extras round-trip (the zero byte
         // collapses back to absent).
         assert_eq!(back.extras.len(), 1);
@@ -2111,6 +2306,64 @@ mod tests {
         assert!(back.invisible_block(3, 0), "the Echo bit rides bit 5");
         assert!(!back.invisible_wall(3, 0));
         assert!(!back.invisible_block(7, 7), "the zero byte collapses");
+    }
+
+    /// B03 — the v24 tile body must stay at the C# ~0.58 B/tile on the largest
+    /// world, not the old 9.24 B/tile (186 MB of a 210 MB save). The test fills
+    /// a full 8400x2400 world with non-important tiles whose baked frames vary
+    /// every cell: the old whole-`Tile` RLE could not batch any run, while the
+    /// v24 `isTheSameAs` stream ignores those frames. It also pins native
+    /// within 1 MB of the equivalent `.wld` body.
+    #[test]
+    fn v24_the_tile_body_stays_within_the_size_budget() {
+        const W: i32 = MAX_TILES_X;
+        const H: i32 = MAX_TILES_Y;
+        let mut w = World::new("size".into(), W, H);
+        w.frame_important = vec![false; crate::tiledata::TILE_COUNT];
+        for y in 0..H {
+            for x in 0..W {
+                if y < 300 {
+                    continue; // air: one long run per column
+                }
+                let idx = w.index(x, y);
+                // A constant kind + wall per band (so v24 batches), but a
+                // per-cell frame variation the old full-`Tile` equality split
+                // into single-tile runs.
+                w.tiles[idx] = Tile {
+                    kind: if y < 900 { 1 } else { 0 },
+                    wall: 2,
+                    frame_x: ((x * 7 + y * 13) % 90) as i16,
+                    frame_y: ((x * 11 + y * 5) % 54) as i16,
+                    flags: FLAG_ACTIVE,
+                    ..Default::default()
+                };
+            }
+        }
+        let native = to_bytes(&w, &WorldSide::default()).unwrap();
+        let wld = crate::wld::to_bytes(
+            &w,
+            &crate::wld::sections::SectionData::default(),
+            0,
+        )
+        .unwrap();
+        assert!(
+            native.len() < 20 * 1024 * 1024,
+            "v24 native body {} B exceeds the 20 MB bound",
+            native.len()
+        );
+        assert!(
+            native.len() < wld.len() + 1024 * 1024,
+            "native {} B vs wld {} B: the v24 body must track the .wld",
+            native.len(),
+            wld.len()
+        );
+        // It still round-trips the header/geometry (the frames re-roll on the
+        // caller's framing pass, exactly like a `.wld` load).
+        drop(w);
+        let (back, _) = parse(&native).unwrap();
+        assert_eq!((back.width, back.height), (W, H));
+        assert_eq!(back.tiles.len(), (W * H) as usize);
+        assert!(!back.variants_from_save, "v24 re-rolls the framing variants");
     }
 
     #[test]
@@ -2444,7 +2697,10 @@ mod tests {
     /// the callers that need the exact end ([`back_flags`]/[`back_micro`]).
     fn v18_tail_len(buf: &[u8]) -> usize {
         let version = u32::from_le_bytes(buf[8..12].try_into().unwrap());
-        if version < 18 {
+        // v24 dropped the dense variants block, so a current buffer has no
+        // v18 tail to peel (the old-version tests' truncation is a no-op for
+        // it; the target reader ignores the newer trailers after its own).
+        if !(18..24).contains(&version) {
             return 0;
         }
         // Header: magic(8) + version(4) + seed(8) + name_len(4) + name
@@ -3543,9 +3799,11 @@ mod tests {
     }
     // ---- W4-d109: the v18 framing-variants block (the save half of S1-A-3) ----
 
-    /// The packed variants round-trip byte-for-byte and arm `variants_from_save`
-    /// so the framing passes reuse them. Both 2-bit fields survive, including a
-    /// wall variant of 3 (the lazure fourth lookup column).
+    /// B03: v24 dropped the dense variants block (the C# resets and re-rolls
+    /// the runtime bits, `SaveWorldTiles` `WorldFile.cs:1432-1604`), so a
+    /// current file loads `variants_from_save == false`. The v18..v23 reader
+    /// still restores the block; the downgrade seam's v23 re-encode exercises
+    /// that path, including both 2-bit fields (a wall variant of 3).
     #[test]
     fn w4_d109_the_framing_variants_round_trip_in_v18() {
         let mut w = World::new("Test".into(), 16, 12);
@@ -3556,11 +3814,23 @@ mod tests {
                 w.set_wall_frame_number(i, ((x * 2 + y) % 4) as u8); // reaches 3
             }
         }
-        let mut buf = Vec::new();
-        write_world(&mut buf, &w, &WorldSide::default()).unwrap();
-        assert_eq!(&buf[8..12], VERSION.to_le_bytes(), "the writer emits the current version");
-        let (back, _) = parse(&buf).unwrap();
-        assert!(back.variants_from_save, "a v18 load arms the reuse seam");
+        // The current file does not carry the block: the framing pass re-rolls.
+        let mut current = Vec::new();
+        write_world(&mut current, &w, &WorldSide::default()).unwrap();
+        assert_eq!(
+            &current[8..12],
+            VERSION.to_le_bytes(),
+            "the writer emits the current version"
+        );
+        let (fresh, _) = parse(&current).unwrap();
+        assert!(!fresh.variants_from_save, "v24 re-rolls the runtime bits");
+        assert!(fresh.variants.iter().all(|&v| v == 0), "the World::new zeros");
+        // The v18..v23 layout still round-trips the dense block.
+        let mut legacy = Vec::new();
+        write_world_at(&mut legacy, &w, &WorldSide::default(), 23).unwrap();
+        assert_eq!(&legacy[8..12], 23u32.to_le_bytes());
+        let (back, _) = parse(&legacy).unwrap();
+        assert!(back.variants_from_save, "a v23 load arms the reuse seam");
         assert_eq!(back.variants, w.variants, "the packed bits round-trip");
         for y in 0..12 {
             for x in 0..16 {
@@ -3572,15 +3842,15 @@ mod tests {
         // The block is dense width*height and rides just ahead of the
         // claimable/creative/angler/v22 trailers (empty counts / false flags
         // here).
-        assert_eq!(v18_tail_len(&buf), 16 * 12);
-        let after_variants = buf.len()
+        assert_eq!(v18_tail_len(&legacy), 16 * 12);
+        let after_variants = legacy.len()
             - EMPTY_CLAIMABLE_TRAILER
             - EMPTY_CREATIVE_TRAILER
             - EMPTY_ANGLER_TRAILER
-            - v23_tail_len(&buf)
+            - v23_tail_len(&legacy)
             - V22_FLAGS_LEN;
         assert_eq!(
-            &buf[after_variants - 16 * 12..after_variants],
+            &legacy[after_variants - 16 * 12..after_variants],
             w.variants.as_slice()
         );
     }
@@ -3599,9 +3869,8 @@ mod tests {
         w.downed_fishron = true;
         let mut buf = Vec::new();
         write_world(&mut buf, &w, &WorldSide::default()).unwrap();
-        // Peel the dense v18 block and downgrade the version to 17. The v23
-        // trailer is stripped by the shared downgrader, so compute the dense
-        // block's length first.
+        // Downgrade the version to 17. A v24 buffer has no dense v18 block to
+        // peel (`v18_tail_len` is 0); the old reader re-rolls the bits.
         let v18 = v18_tail_len(&buf);
         downgrade(&mut buf, 17);
         buf.truncate(buf.len().saturating_sub(v18));
@@ -3620,7 +3889,8 @@ mod tests {
             w.set_frame_number(i, 1);
         }
         let mut buf = Vec::new();
-        write_world(&mut buf, &w, &WorldSide::default()).unwrap();
+        // Use the v23 layout: the current v24 stream has no variants block.
+        write_world_at(&mut buf, &w, &WorldSide::default(), 23).unwrap();
         // The dense block is followed by the claimable/creative/angler/v22
         // trailers; cut past all of them and 5 bytes into the variants.
         buf.truncate(

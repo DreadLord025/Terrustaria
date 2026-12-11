@@ -445,7 +445,10 @@ impl ApplicationHandler for App {
             WindowEvent::CloseRequested => {
                 // `Main.QuitGame` (`Main.cs:47849-47857`): `SaveSettings()`
                 // before the exit — the live window state (size, maximize,
-                // borderless/fullscreen) is read back into `config.json`.
+                // borderless/fullscreen) is read back into `config.json`. The
+                // open menu's Settings clone carries the live language/binds,
+                // so fold it first or the pick reverts (B11).
+                self.fold_menu_settings();
                 crate::ui::ingame_options::sync_display(self);
                 let _ = self.settings.save();
                 self.save_world();

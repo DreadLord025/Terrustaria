@@ -983,7 +983,12 @@ fn fix_endless_rain_worlds(world: &mut World, version: i32, seed_text: &str) {
     world.max_raining = 0.0;
 }
 
-fn load_tiles(r: &mut Reader, world: &mut World, importance: &[bool], version: i32) -> Result<()> {
+pub(crate) fn load_tiles(
+    r: &mut Reader,
+    world: &mut World,
+    importance: &[bool],
+    version: i32,
+) -> Result<()> {
     let width = world.width;
     let height = world.height;
 
@@ -1197,6 +1202,23 @@ fn load_tiles(r: &mut Reader, world: &mut World, importance: &[bool], version: i
     Ok(())
 }
 
+/// Reads the tile record stream starting at `pos` from a standalone buffer and
+/// returns the first offset past it — the `.trwld` v24 body's entry point. The
+/// `.wld` loader keeps its own cursor; this seam lets the other container
+/// reuse the exact `load_tiles` walk without duplicating it.
+pub(crate) fn load_tiles_at(
+    data: &[u8],
+    pos: usize,
+    world: &mut World,
+    importance: &[bool],
+    version: i32,
+) -> Result<usize> {
+    let mut r = Reader::new(data);
+    r.seek(pos)?;
+    load_tiles(&mut r, world, importance, version)?;
+    Ok(r.position())
+}
+
 /// Thin `anyhow` adapter over `crate::binio::Reader`: a short read becomes the
 /// parser's original `unexpected end of file at offset N` bail. All decoding
 /// lives in `crate::binio`. `pub(crate)` so the section codecs (the flags
@@ -1210,6 +1232,11 @@ fn eof(pos: usize) -> anyhow::Error {
 impl<'a> Reader<'a> {
     pub(crate) fn new(data: &'a [u8]) -> Self {
         Self(crate::binio::Reader::new(data))
+    }
+
+    /// Offset of the next byte (the `.trwld` reader resumes after the body).
+    pub(crate) fn position(&self) -> usize {
+        self.0.pos()
     }
 
     pub(crate) fn seek(&mut self, pos: usize) -> Result<()> {
@@ -1989,10 +2016,19 @@ mod tests {
             let at = 26 + 4 * i;
             assert_eq!(&buf[at..at + 4], &p.to_le_bytes(), "pointer {i}");
         }
-        // The file-format header tail: 754 tile types and the all-clear bitmap
-        // (no world frame-important bits on a fresh `World::new`).
+        // The file-format header tail: 754 tile types and the compiled
+        // `Main.tileFrameImportant` bitmap. A fresh `World::new` carries the
+        // empty table, and the writer emits the compiled one (the C#
+        // `SaveFileFormatHeader` writes its fixed array), so this is the same
+        // bitmap a real save has.
         assert_eq!(&buf[70..72], &754u16.to_le_bytes());
-        assert_eq!(&buf[72..167], &[0u8; 95], "importance bitmap");
+        let mut want_bitmap = [0u8; 95];
+        for kind in 0..754u16 {
+            if crate::tileobject::frame_important(kind) {
+                want_bitmap[kind as usize / 8] |= 1 << (kind as usize % 8);
+            }
+        }
+        assert_eq!(&buf[72..167], &want_bitmap, "importance bitmap");
         // The world head: name, the seed text "0", the generator version, the
         // zero GUID, world id 0, the derived bounds and the dims.
         assert_eq!(&buf[167..168], &[11], "name length");
@@ -2265,13 +2301,20 @@ mod tests {
     }
 
     #[test]
-    fn test_DW_2_1_the_importance_bitmap_is_empty_without_a_frame_table() {
-        // A `World::new` world carries no frame table: the bitmap is still
-        // C#'s 95 bytes, all clear.
+    fn test_DW_2_1_the_importance_bitmap_falls_back_to_the_compiled_table() {
+        // A `World::new` world carries no frame table; the writer emits the
+        // compiled `Main.tileFrameImportant` (the C# writer's fixed array), so
+        // the body's frame-bearing records and the header bitmap agree.
         let world = World::new("H".into(), 8, 6);
         let buf = to_bytes(&world, &SectionData::default(), 1).expect("writes");
         assert_eq!(&buf[70..72], &754u16.to_le_bytes());
-        assert_eq!(&buf[72..167], &[0u8; 95]);
+        let mut want = [0u8; 95];
+        for kind in 0..754u16 {
+            if crate::tileobject::frame_important(kind) {
+                want[kind as usize / 8] |= 1 << (kind as usize % 8);
+            }
+        }
+        assert_eq!(&buf[72..167], &want);
     }
 
     // --- DW-2.2: the header + flags round-trip ------------------------------

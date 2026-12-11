@@ -1456,6 +1456,14 @@ fn resample_i16(samples: &[i16], channels: u16, ratio: f32) -> Vec<i16> {
     out
 }
 
+impl Default for Audio {
+    /// The cheap content-less pair used by `mem::take` on a world swap and by
+    /// headless tests — no PCM decode, no output stream.
+    fn default() -> Self {
+        Self::new(None)
+    }
+}
+
 pub struct Audio {
     _stream: Option<rodio::OutputStream>,
     handle: Option<rodio::OutputStreamHandle>,
@@ -5250,6 +5258,13 @@ pub(crate) fn mushroom_background(
 /// This ports the XACT track lifecycle: `AudioTracks[i]` are the rodio [`Sink`]s,
 /// `musicFade[i]` is `Main.musicFade`, and `newMusic`/`curMusic` follow
 /// `Main.UpdateAudio` (`Main.cs:11017-11606`).
+impl Default for MusicSystem {
+    /// The content-less default (`|Audio::new(None)|` pair): no bank decode.
+    fn default() -> Self {
+        Self::new(None)
+    }
+}
+
 pub struct MusicSystem {
     wavebank_path: Option<PathBuf>,
     /// `Music_{id}` → wave bank entry index, from `Sound Bank.xsb`.

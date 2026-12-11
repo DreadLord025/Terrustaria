@@ -1006,7 +1006,11 @@ fn main() -> Result<()> {
         }
     };
 
-    log::info!("world: {}", world_path.display());
+    // The empty sentinel is the front-end lobby backdrop (`load_world("")`),
+    // not a file — don't log it as a real world path (B17).
+    if !world_path.as_os_str().is_empty() {
+        log::info!("world: {}", world_path.display());
+    }
     // The world plus its side sections — the `.wld`'s section payloads
     // (M6-SAVE-1) or the native `.trwld`'s v7-v10 records (M6-SAVE-1b/c/d) —
     // the loaded stores the `App` merges ahead of the load-time loot roll.
@@ -1057,6 +1061,10 @@ fn main() -> Result<()> {
     // enters that world immediately. Capture the split before the path moves
     // into `App::new`.
     let boot_world = !world_path.as_os_str().is_empty();
+    // The one PCM/wave-bank decode of the process: `swap_world` carries this
+    // live pair through `mem::take` instead of rebuilding it per world (B17).
+    let audio = crate::audio::Audio::new(Some(content_dir.as_path()));
+    let music = crate::audio::MusicSystem::new(Some(content_dir.as_path()));
     let mut app = app::App::new(
         settings,
         world,
@@ -1069,6 +1077,8 @@ fn main() -> Result<()> {
         // The boot has no played card yet — the front end parks one on
         // `CharPlay` (the W4-f44 hydration seam).
         None,
+        audio,
+        music,
     );
     // L1-11 — `playWorldCallBack`'s "world is live" tail (`WorldGen.cs:
     // 6755-6845`, called from `Player.Spawn`/`Hooks.EnterWorld`): the boot

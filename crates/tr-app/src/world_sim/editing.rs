@@ -565,10 +565,7 @@ pub(crate) fn start_swing_extras(app: &mut App, held_kind: u16) {
     }
     app.swing_style = crate::item::use_style(held_kind);
     let (sw, sh) = app.screen_size();
-    let mouse_world = Vec2::new(
-        app.camera.x + (app.mouse_pos.x - sw * 0.5) / app.zoom,
-        app.camera.y + (app.mouse_pos.y - sh * 0.5) / app.zoom,
-    );
+    let mouse_world = app.mouse_world(Vec2::new(sw, sh));
     let (cx, cy) = app
         .player
         .as_ref()
@@ -2624,10 +2621,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
     // 5 reads the mouse; `ItemCheck`'s shoot block, `Player.cs:47349-47376`).
     if app.swing > 0.0 && app.swing_style == 5 {
         let (sw, sh) = app.screen_size();
-        let mouse_world = Vec2::new(
-            app.camera.x + (app.mouse_pos.x - sw * 0.5) / app.zoom,
-            app.camera.y + (app.mouse_pos.y - sh * 0.5) / app.zoom,
-        );
+        let mouse_world = app.mouse_world(Vec2::new(sw, sh));
         let (cx, cy) = app
             .player
             .as_ref()
@@ -3146,7 +3140,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
             return;
         }
     }
-    let world_pos = app.camera + (m - screen * 0.5) / app.zoom;
+    let world_pos = app.mouse_world(screen);
     // S1-P-i36 — the bug net's catch arm (`Player.ItemCheck`'s
     // `Player.cs:43648-43661`): the swung-item rectangle is PLAYER-relative,
     // so the catch runs ahead of the cursor-reach gate (the C# `ItemCheck`
@@ -3512,10 +3506,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
             let aim = app.player.as_ref().map(|p| {
                 let (pcx, pcy) = p.center();
                 let (sw, sh) = app.screen_size();
-                let mouse_world = Vec2::new(
-                    app.camera.x + (app.mouse_pos.x - sw * 0.5) / app.zoom,
-                    app.camera.y + (app.mouse_pos.y - sh * 0.5) / app.zoom,
-                );
+                let mouse_world = app.mouse_world(Vec2::new(sw, sh));
                 let dir = (mouse_world - Vec2::new(pcx, pcy)).normalize_or_zero();
                 let raw = whip_weapon_damage(fx_dmg, p.weapon_damage_multiplier(def.class));
                 (dir, raw)
@@ -3926,10 +3917,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
             // `MinionNPCTargetAim` (`Player.cs:56913-56931`): the nearest
             // chaseable NPC to the mouse world point; the same target clears.
             let (sw, sh) = app.screen_size();
-            let mouse_world = Vec2::new(
-                app.camera.x + (app.mouse_pos.x - sw * 0.5) / app.zoom,
-                app.camera.y + (app.mouse_pos.y - sh * 0.5) / app.zoom,
-            );
+            let mouse_world = app.mouse_world(Vec2::new(sw, sh));
             if let Some(p) = app.player.as_mut() {
                 // `ItemCheck_MinionAltFeatureUse` passes
                 // `doNotDisableIfTheTargetIsTheSame: false` (`Player.cs:49777`).
@@ -19425,7 +19413,7 @@ mod tests {
         // The cursor sits 80 px right of the screen centre; the target tile
         // is the cursor cell (`Player.tileTargetX/Y`).
         let (sw, sh) = app.screen_size();
-        let world_pos = app.camera + (app.mouse_pos - Vec2::new(sw * 0.5, sh * 0.5)) / app.zoom;
+        let world_pos = app.mouse_world(Vec2::new(sw, sh));
         assert_eq!(fired[0].ai[0], (world_pos.x / TILE_PX).floor(), ":49390");
         assert_eq!(fired[0].ai[1], (world_pos.y / TILE_PX).floor(), ":49391");
         assert_eq!(fired[0].time_left, 600, ":5134");
@@ -24325,7 +24313,7 @@ mod tests {
     /// `world_pos`).
     fn staff_aim(app: &App) -> Vec2 {
         let (sw, sh) = app.screen_size();
-        app.camera + (app.mouse_pos - Vec2::new(sw * 0.5, sh * 0.5)) / app.zoom
+        app.mouse_world(Vec2::new(sw, sh))
     }
 
     /// The stream state after `n` draws from `seed` (the re-pinned
@@ -27686,7 +27674,7 @@ pub fn use_etherian_crystal(app: &mut App) -> bool {
     let m = app.mouse_pos;
     let (sw, sh) = app.screen_size();
     let screen = Vec2::new(sw, sh);
-    let world_pos = app.camera + (m - screen * 0.5) / app.zoom;
+    let world_pos = app.mouse_world(screen);
     let tx = (world_pos.x / TILE_PX).floor() as i32;
     let ty = (world_pos.y / TILE_PX).floor() as i32;
     use_etherian_crystal_at(app, tx, ty)
@@ -28662,7 +28650,7 @@ mod use_loop_tests {
         crate::world_sim::editing::update_editing(&mut app, 1.0 / 60.0, Vec2::new(800.0, 600.0));
         // The cursor uses the SAME screen the use path was given (800×600).
         let (sw, sh) = (800.0f32, 600.0f32);
-        let raw = app.camera + (app.mouse_pos - Vec2::new(sw * 0.5, sh * 0.5)) / app.zoom;
+        let raw = app.mouse_world(Vec2::new(sw, sh));
         let (pcx, pcy) = app.player.as_ref().unwrap().center();
         let cursor = limit_point_to_player_reachable_area(Vec2::new(pcx, pcy), raw, &app.world);
         let slot = app
@@ -28687,7 +28675,7 @@ mod use_loop_tests {
         crate::world_sim::editing::update_editing(&mut app, 1.0 / 60.0, Vec2::new(800.0, 600.0));
         // The cursor uses the SAME screen the use path was given (800×600).
         let (sw, sh) = (800.0f32, 600.0f32);
-        let raw = app.camera + (app.mouse_pos - Vec2::new(sw * 0.5, sh * 0.5)) / app.zoom;
+        let raw = app.mouse_world(Vec2::new(sw, sh));
         let (pcx, pcy) = app.player.as_ref().unwrap().center();
         let cursor = limit_point_to_player_reachable_area(Vec2::new(pcx, pcy), raw, &app.world);
         for s in app.projectiles.slots().iter().filter(|s| s.active && s.minion) {
@@ -28882,7 +28870,7 @@ mod use_loop_tests {
             count: 1,
             prefix: 0,
         };
-        let cursor = app.camera + (app.mouse_pos - Vec2::new(sw * 0.5, sh * 0.5)) / app.zoom;
+        let cursor = app.mouse_world(Vec2::new(sw, sh));
         (app, cursor)
     }
 
