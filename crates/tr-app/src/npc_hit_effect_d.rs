@@ -6626,6 +6626,25 @@ mod tests {
         let _ty = twin.next_range(-10, 6);
     }
 
+    /// The c0842 keep-one split: for a death-dust-lane-owned kind the
+    /// feed already paid the C# `Dust.NewDust` burst on this stream
+    /// before `hit_effect_d` runs, so the dispatcher draws no dust. The
+    /// unit witness must therefore advance its own rng by the same burst
+    /// the twin replays, keeping the gore arguments at the C# offset
+    /// (`NPC.cs`'s per-arm dust loop, then `Gore.NewGore`).
+    fn prepay(rng: &mut UnifiedRandom, ty: i32, count: usize, bw: i32, bh: i32, seven: bool) {
+        if !crate::npc_death_dust::dust_lane_owns(ty) {
+            return;
+        }
+        for _ in 0..count {
+            if seven {
+                twin_dust6(rng, bw, bh);
+            } else {
+                twin_dust(rng, bw, bh);
+            }
+        }
+    }
+
     /// `NPC.cs:85684` вЂ” the King Slime death spawns ONE gore 734 at
     /// Center + (-40, -height/2), scale 1f (no this.scale argument), after
     /// the 200x tinted dust-4 burst; the blue-slime spawn seam is returned.
@@ -6726,6 +6745,7 @@ mod tests {
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(5);
+            prepay(&mut rng, kind, 15, 48, 36, false);
             let _ = hit_effect_d(&n, kind, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
             let mut twin = UnifiedRandom::new(5);
             for _ in 0..15 {
@@ -6873,6 +6893,7 @@ mod tests {
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(37);
+            prepay(&mut rng, kind, 15, 30, 26, false);
             let _ = hit_effect_d(&n, kind, -1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
             let mut twin = UnifiedRandom::new(37);
             for _ in 0..15 {
@@ -6896,6 +6917,7 @@ mod tests {
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(41);
+            prepay(&mut rng, kind, 15, 30, 26, false);
             let _ = hit_effect_d(&n, kind, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
             let types: Vec<i32> = gore
                 .slots()
@@ -7577,6 +7599,7 @@ mod tests {
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(151);
+            prepay(&mut rng, kind, 10, 30, 40, false);
             let _ = hit_effect_d(&n, kind, -1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
             let types: Vec<i32> = gore.slots()[..5].iter().map(|g| g.gore_type).collect();
             assert_eq!(types, vec![528, 529, 530, 531, 532], "nutcracker {kind}");
@@ -7606,6 +7629,7 @@ mod tests {
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(157);
+            prepay(&mut rng, kind, 10, 30, 40, false);
             let _ = hit_effect_d(&n, kind, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
             let types: Vec<i32> = gore
                 .slots()
@@ -7643,6 +7667,7 @@ mod tests {
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(163);
+            prepay(&mut rng, kind, 10, 24, 22, false);
             let _ = hit_effect_d(&n, kind, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
             let types: Vec<i32> = gore
                 .slots()
@@ -7681,6 +7706,7 @@ mod tests {
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(167);
+            prepay(&mut rng, kind, 50, 30, 28, false);
             let _ = hit_effect_d(&n, kind, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
             let types: Vec<i32> = gore
                 .slots()
@@ -7689,8 +7715,14 @@ mod tests {
                 .map(|g| g.gore_type)
                 .collect();
             assert_eq!(types, want, "crimson mob {kind}");
-            let faded = dust.slots().iter().find(|d| d.active).unwrap();
-            assert_eq!(faded.alpha, 120, "the dust carries this.alpha");
+            if crate::npc_death_dust::dust_lane_owns(kind) {
+                // c0842: the 50x alpha-carrying burst is the death-dust
+                // lane's (`NPC.cs`), so the dispatcher draws none.
+                assert!(!dust.slots()[0].active, "crimson mob {kind}: the feed owns the dust");
+            } else {
+                let faded = dust.slots().iter().find(|d| d.active).unwrap();
+                assert_eq!(faded.alpha, 120, "the dust carries this.alpha");
+            }
             let mut twin = UnifiedRandom::new(167);
             for _ in 0..50 {
                 twin_dust(&mut twin, 30, 28);
@@ -7721,6 +7753,7 @@ mod tests {
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(173);
+            prepay(&mut rng, kind, 50, 30, 30, false);
             let _ = hit_effect_d(&n, kind, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
             let types: Vec<i32> = gore.slots()[..2].iter().map(|g| g.gore_type).collect();
             assert_eq!(types, want, "demon eye {kind}");
@@ -7753,6 +7786,7 @@ mod tests {
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(179);
+            prepay(&mut rng, kind, 50, 30, 30, false);
             let _ = hit_effect_d(&n, kind, -1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
             let types: Vec<i32> = gore.slots()[..2].iter().map(|g| g.gore_type).collect();
             assert_eq!(types, want, "demon eye {kind}");
@@ -7786,6 +7820,7 @@ mod tests {
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(181);
+            prepay(&mut rng, kind, 50, 30, 30, false);
             let _ = hit_effect_d(&n, kind, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
             let types: Vec<i32> = gore
                 .slots()
@@ -7828,6 +7863,7 @@ mod tests {
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(191);
+            prepay(&mut rng, kind, 50, 30, 26, false);
             let _ = hit_effect_d(&n, kind, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
             let types: Vec<i32> = gore
                 .slots()
@@ -7836,8 +7872,14 @@ mod tests {
                 .map(|g| g.gore_type)
                 .collect();
             assert_eq!(types, want, "antlion {kind}");
-            let sandy = dust.slots().iter().find(|d| d.active).unwrap();
-            assert_eq!(sandy.dust_type, 250, "the antlion puffs type 250");
+            if crate::npc_death_dust::dust_lane_owns(kind) {
+                // c0842: the 250 puff is the death-dust lane's (`NPC.cs`'s
+                // arm loop), so the dispatcher must not re-draw it here.
+                assert!(!dust.slots()[0].active, "antlion {kind}: the feed owns the dust");
+            } else {
+                let sandy = dust.slots().iter().find(|d| d.active).unwrap();
+                assert_eq!(sandy.dust_type, 250, "the antlion puffs type 250");
+            }
             let mut twin = UnifiedRandom::new(191);
             for _ in 0..50 {
                 twin_dust(&mut twin, 30, 26);
@@ -7953,6 +7995,7 @@ mod tests {
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(211);
+            prepay(&mut rng, kind, 50, 30, 44, false);
             let _ = hit_effect_d(&n, kind, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
             let types: Vec<i32> = gore.slots()[..5].iter().map(|g| g.gore_type).collect();
             assert_eq!(types, want, "blood zombie {kind}");
@@ -8012,6 +8055,7 @@ mod tests {
         let mut gore = GorePool::new();
         let mut dust = DustPool::new();
         let mut rng = UnifiedRandom::new(227);
+        prepay(&mut rng, 490, 50, 30, 30, false);
         let _ = hit_effect_d(&n, 490, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
         let types: Vec<i32> = gore.slots()[..5].iter().map(|g| g.gore_type).collect();
         assert_eq!(&types[..3], &[725, 726, 727]);
@@ -8054,6 +8098,7 @@ mod tests {
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(229);
+            prepay(&mut rng, kind, 75, 50, 30, false);
             let _ = hit_effect_d(&n, kind, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
             let types: Vec<i32> = gore.slots()[..4].iter().map(|g| g.gore_type).collect();
             assert_eq!(types, want, "shark {kind}");
@@ -8140,6 +8185,7 @@ mod tests {
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(241);
+            prepay(&mut rng, kind, 75, 30, 44, false);
             let _ = hit_effect_d(&n, kind, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
             let types: Vec<i32> = gore.slots()[..5].iter().map(|g| g.gore_type).collect();
             assert_eq!(types, vec![254, 255, 255, 256, 256], "nymph {kind}");
@@ -8224,11 +8270,13 @@ mod tests {
         let mut gore = GorePool::new();
         let mut dust = DustPool::new();
         let mut rng = UnifiedRandom::new(263);
+        prepay(&mut rng, 342, 50, 30, 44, false);
         let _ = hit_effect_d(&n, 342, -1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
         let types: Vec<i32> = gore.slots()[..5].iter().map(|g| g.gore_type).collect();
         assert_eq!(types, vec![500, 501, 501, 502, 502]);
-        let crumb = dust.slots().iter().find(|d| d.active).unwrap();
-        assert_eq!(crumb.dust_type, 0, "the gingerbread man crumbles type 0");
+        // c0842 keep-one: the type-0 crumb burst is the death-dust lane's
+        // (`NPC.cs`), so `hit_effect_d` draws none of it.
+        assert!(!dust.slots()[0].active, "the gingerbread man: the feed owns the dust");
         let mut twin = UnifiedRandom::new(263);
         for _ in 0..50 {
             twin_dust(&mut twin, 30, 44);
@@ -8250,6 +8298,7 @@ mod tests {
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(269);
+            prepay(&mut rng, kind, 50, 30, 44, false);
             let _ = hit_effect_d(&n, kind, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
             let types: Vec<i32> = gore.slots()[..4].iter().map(|g| g.gore_type).collect();
             assert_eq!(types, vec![head, 497, 498, 499], "zombie elf {kind}");
@@ -8278,6 +8327,7 @@ mod tests {
         let mut gore = GorePool::new();
         let mut dust = DustPool::new();
         let mut rng = UnifiedRandom::new(271);
+        prepay(&mut rng, 343, 50, 40, 50, false);
         let _ = hit_effect_d(&n, 343, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
         let types: Vec<i32> = gore.slots()[..4].iter().map(|g| g.gore_type).collect();
         assert_eq!(types, vec![503, 504, 505, 506]);
@@ -8689,6 +8739,7 @@ mod tests {
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(367);
+            prepay(&mut rng, kind, 20, 30, 30, false);
             let _ = hit_effect_d(&n, kind, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
             let types: Vec<i32> = gore.slots()[..3].iter().map(|g| g.gore_type).collect();
             assert_eq!(types, vec![61, 61, 61], "weapon {kind}");
@@ -8725,6 +8776,7 @@ mod tests {
         let mut gore = GorePool::new();
         let mut dust = DustPool::new();
         let mut rng = UnifiedRandom::new(373);
+        prepay(&mut rng, 262, 150, 50, 50, false);
         let _ = hit_effect_d(&n, 262, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
         let types: Vec<i32> = gore.slots()[..9].iter().map(|g| g.gore_type).collect();
         assert_eq!(types, vec![381, 382, 383, 384, 385, 386, 386, 387, 387]);
@@ -8753,6 +8805,7 @@ mod tests {
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(379);
+            prepay(&mut rng, kind, 150, 30, 30, false);
             let _ = hit_effect_d(&n, kind, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
             let types: Vec<i32> = gore.slots()[..2].iter().map(|g| g.gore_type).collect();
             assert_eq!(types, want, "plantera part {kind}");
@@ -8782,6 +8835,7 @@ mod tests {
         let mut gore = GorePool::new();
         let mut dust = DustPool::new();
         let mut rng = UnifiedRandom::new(383);
+        prepay(&mut rng, 266, 150, 60, 60, false);
         let _ = hit_effect_d(&n, 266, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
         let types: Vec<i32> = gore.slots()[..6].iter().map(|g| g.gore_type).collect();
         assert_eq!(types, vec![396, 397, 398, 399, 400, 401]);
@@ -8810,6 +8864,7 @@ mod tests {
         let mut gore = GorePool::new();
         let mut dust = DustPool::new();
         let mut rng = UnifiedRandom::new(389);
+        prepay(&mut rng, 267, 20, 30, 30, false);
         let _ = hit_effect_d(&n, 267, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
         assert_eq!(gore.slot(0).gore_type, 402);
         assert!(!gore.slot(1).active, "exactly one gore");
@@ -8950,6 +9005,7 @@ mod tests {
         let mut gore = GorePool::new();
         let mut dust = DustPool::new();
         let mut rng = UnifiedRandom::new(419);
+        prepay(&mut rng, 5, 20, 26, 26, false);
         let _ = hit_effect_d(&n, 5, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
         let types: Vec<i32> = gore.slots()[..2].iter().map(|g| g.gore_type).collect();
         assert_eq!(types, vec![6, 7]);
@@ -9048,6 +9104,7 @@ mod tests {
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(439);
+            prepay(&mut rng, kind, 10, 26, 26, false);
             let _ = hit_effect_d(&n, kind, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
             assert_eq!(gore.slot(0).gore_type, want, "leech {kind}");
             assert!(!gore.slot(1).active, "exactly one gore");
@@ -9108,6 +9165,7 @@ mod tests {
         let mut gore = GorePool::new();
         let mut dust = DustPool::new();
         let mut rng = UnifiedRandom::new(449);
+        prepay(&mut rng, 222, 50, 60, 60, false);
         let _ = hit_effect_d(&n, 222, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
         let types: Vec<i32> = gore.slots()[..6].iter().map(|g| g.gore_type).collect();
         assert_eq!(types, vec![303, 304, 305, 306, 307, 308]);
@@ -9143,6 +9201,7 @@ mod tests {
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(457);
+            prepay(&mut rng, kind, 50, 30, 30, false);
             let _ = hit_effect_d(&n, kind, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
             let types: Vec<i32> = gore
                 .slots()
@@ -9175,6 +9234,7 @@ mod tests {
         let mut gore = GorePool::new();
         let mut dust = DustPool::new();
         let mut rng = UnifiedRandom::new(461);
+        prepay(&mut rng, 101, 50, 30, 40, false);
         let _ = hit_effect_d(&n, 101, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
         let types: Vec<i32> = gore.slots()[..4].iter().map(|g| g.gore_type).collect();
         assert_eq!(types, vec![110, 114, 114, 115]);
@@ -9214,6 +9274,8 @@ mod tests {
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(463);
+            let count = if dye { 50 } else { 10 };
+            prepay(&mut rng, kind, count, 26, 26, false);
             let _ = hit_effect_d(&n, kind, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
             assert_eq!(gore.slot(0).gore_type, want, "worm {kind}");
             assert!(!gore.slot(1).active, "exactly one gore");
@@ -9221,7 +9283,6 @@ mod tests {
                 assert_eq!(gore.slot(0).alpha, 60, "the dye worm carries this.alpha");
             }
             let mut twin = UnifiedRandom::new(463);
-            let count = if dye { 50 } else { 10 };
             for _ in 0..count {
                 twin_dust(&mut twin, 26, 26);
             }
@@ -9241,6 +9302,7 @@ mod tests {
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(467);
+            prepay(&mut rng, kind, 50, 30, 30, false);
             let _ = hit_effect_d(&n, kind, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
             let types: Vec<i32> = gore.slots()[..2].iter().map(|g| g.gore_type).collect();
             assert_eq!(types, want, "eow {kind}");
@@ -9272,6 +9334,7 @@ mod tests {
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(479);
+            prepay(&mut rng, 17, 50, 30, 44, false);
             let _ = hit_effect_d(&n, 17, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
             let types: Vec<i32> = gore.slots()[..5].iter().map(|g| g.gore_type).collect();
             assert_eq!(types, want, "guide shimmer={shimmer}");
@@ -9304,6 +9367,7 @@ mod tests {
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(487);
+            prepay(&mut rng, 441, 50, 30, 44, false);
             let _ = hit_effect_d(&n, 441, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
             let types: Vec<i32> = gore.slots()[..5].iter().map(|g| g.gore_type).collect();
             assert_eq!(types, want, "tax collector shimmer={shimmer}");
@@ -9338,6 +9402,7 @@ mod tests {
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(491);
+            prepay(&mut rng, kind, 50, 40, 36, false);
             let _ = hit_effect_d(&n, kind, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
             let types: Vec<i32> = gore
                 .slots()
@@ -9377,12 +9442,19 @@ mod tests {
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(499);
+            prepay(&mut rng, kind, 50, 30, 22, false);
             let _ = hit_effect_d(&n, kind, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
             let types: Vec<i32> = gore.slots()[..5].iter().map(|g| g.gore_type).collect();
             assert_eq!(types, want, "spider {kind}");
             assert!(!gore.slot(5).active, "exactly five gores");
-            let puff = dust.slots().iter().find(|d| d.active).unwrap();
-            assert_eq!(puff.dust_type, 18);
+            if crate::npc_death_dust::dust_lane_owns(kind) {
+                // c0842 keep-one: the type-18 burst is the death-dust lane's
+                // (`NPC.cs`), so the dispatcher draws none.
+                assert!(!dust.slots()[0].active, "spider {kind}: the feed owns the dust");
+            } else {
+                let puff = dust.slots().iter().find(|d| d.active).unwrap();
+                assert_eq!(puff.dust_type, 18);
+            }
             let mut twin = UnifiedRandom::new(499);
             for _ in 0..50 {
                 twin_dust(&mut twin, 30, 22);
@@ -9443,6 +9515,7 @@ mod tests {
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(509);
+            prepay(&mut rng, kind, 50, 36, 30, false);
             let _ = hit_effect_d(&n, kind, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
             let types: Vec<i32> = gore
                 .slots()
@@ -9478,6 +9551,7 @@ mod tests {
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(521);
+            prepay(&mut rng, kind, 50, 30, 44, false);
             let _ = hit_effect_d(&n, kind, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
             let types: Vec<i32> = gore.slots()[..5].iter().map(|g| g.gore_type).collect();
             assert_eq!(types, want, "goblin {kind} shimmer={shimmer}");
@@ -9510,6 +9584,7 @@ mod tests {
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(523);
+            prepay(&mut rng, kind, 50, 30, 44, false);
             let _ = hit_effect_d(&n, kind, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
             let types: Vec<i32> = gore.slots()[..5].iter().map(|g| g.gore_type).collect();
             assert_eq!(types, want, "wizard {kind} shimmer={shimmer}");
@@ -9543,6 +9618,7 @@ mod tests {
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(541);
+            prepay(&mut rng, kind, 50, 30, 44, false);
             let _ = hit_effect_d(&n, kind, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
             let types: Vec<i32> = gore.slots()[..5].iter().map(|g| g.gore_type).collect();
             assert_eq!(types, want, "town {kind} shimmer={shimmer}");
@@ -9579,6 +9655,7 @@ mod tests {
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(547);
+            prepay(&mut rng, kind, 50, 30, 44, false);
             let _ = hit_effect_d(&n, kind, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
             let types: Vec<i32> = gore.slots()[..5].iter().map(|g| g.gore_type).collect();
             assert_eq!(types, want, "town {kind} shimmer={shimmer}");
@@ -9611,6 +9688,7 @@ mod tests {
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(557);
+            prepay(&mut rng, 633, 50, 30, 44, false);
             let _ = hit_effect_d(&n, 633, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
             let types: Vec<i32> = gore.slots()[..6].iter().map(|g| g.gore_type).collect();
             assert_eq!(types, want, "zoologist shimmer={shimmer}");
@@ -9643,6 +9721,7 @@ mod tests {
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(563);
+            prepay(&mut rng, 368, 50, 30, 44, false);
             let _ = hit_effect_d(&n, 368, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
             let types: Vec<i32> = gore.slots()[..5].iter().map(|g| g.gore_type).collect();
             assert_eq!(types, want, "merchant shimmer={shimmer}");
@@ -9669,6 +9748,7 @@ mod tests {
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(569);
+            prepay(&mut rng, kind, 25, 30, 30, false);
             let _ = hit_effect_d(&n, kind, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
             let types: Vec<i32> = gore.slots()[..4].iter().map(|g| g.gore_type).collect();
             for t in &types {
@@ -9715,6 +9795,7 @@ mod tests {
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(571);
+            prepay(&mut rng, kind, 50, 30, 44, false);
             let _ = hit_effect_d(&n, kind, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
             let types: Vec<i32> = gore.slots()[..5].iter().map(|g| g.gore_type).collect();
             assert_eq!(types, want, "town {kind} shimmer={shimmer}");
@@ -9743,12 +9824,12 @@ mod tests {
         let mut gore = GorePool::new();
         let mut dust = DustPool::new();
         let mut rng = UnifiedRandom::new(577);
+        prepay(&mut rng, 229, 50, 30, 44, false);
         let _ = hit_effect_d(&n, 229, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
         assert!(!gore.slot(0).active, "the shimmer pirate spawns no gore");
-        let sparkle = dust.slots().iter().find(|d| d.active).unwrap();
-        assert_eq!(sparkle.dust_type, 180);
-        assert_eq!(sparkle.scale, 1.4, "the scale pinned to 1.4");
-        assert!(sparkle.no_gravity);
+        // c0842 keep-one: the 180 shimmer sparkle is the death-dust lane's
+        // (`NPC.cs`), so `hit_effect_d` draws none of it.
+        assert!(!dust.slots()[0].active, "the shimmer pirate: the feed owns the dust");
         let mut twin = UnifiedRandom::new(577);
         for _ in 0..50 {
             twin_dust(&mut twin, 30, 44);
@@ -9759,6 +9840,7 @@ mod tests {
         let mut gore = GorePool::new();
         let mut dust = DustPool::new();
         let mut rng = UnifiedRandom::new(577);
+        prepay(&mut rng, 229, 50, 30, 44, false);
         let _ = hit_effect_d(&n, 229, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
         let types: Vec<i32> = gore.slots()[..5].iter().map(|g| g.gore_type).collect();
         assert_eq!(types, vec![328, 329, 329, 330, 330]);
@@ -9787,6 +9869,7 @@ mod tests {
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(587);
+            prepay(&mut rng, 142, 50, 30, 44, false);
             let _ = hit_effect_d(&n, 142, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
             let types: Vec<i32> = gore.slots()[..5].iter().map(|g| g.gore_type).collect();
             assert_eq!(types, want, "santa shimmer={shimmer}");
@@ -9822,6 +9905,7 @@ mod tests {
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(593);
+            prepay(&mut rng, kind, 50, 30, 44, false);
             let _ = hit_effect_d(&n, kind, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
             let types: Vec<i32> = gore
                 .slots()
@@ -9862,6 +9946,7 @@ mod tests {
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(599);
+            prepay(&mut rng, kind, 50, 30, 44, false);
             let _ = hit_effect_d(&n, kind, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
             let types: Vec<i32> = gore.slots()[..5].iter().map(|g| g.gore_type).collect();
             assert_eq!(types, want, "town {kind} shimmer={shimmer}");
@@ -9893,11 +9978,13 @@ mod tests {
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(601);
+            prepay(&mut rng, kind, 50, 30, 44, false);
             let _ = hit_effect_d(&n, kind, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
             let types: Vec<i32> = gore.slots()[..5].iter().map(|g| g.gore_type).collect();
             assert_eq!(types, want, "town {kind} shimmer={shimmer}");
-            let puff = dust.slots().iter().find(|d| d.active).unwrap();
-            assert_eq!(puff.dust_type, dt, "town {kind} dust");
+            // c0842 keep-one: the type-{dt} spore burst is the death-dust
+            // lane's (`NPC.cs`), so the dispatcher draws none.
+            assert!(!dust.slots()[0].active, "town {kind}: the feed owns the dust");
             let mut twin = UnifiedRandom::new(601);
             for _ in 0..50 {
                 twin_dust(&mut twin, 30, 44);
@@ -9927,6 +10014,7 @@ mod tests {
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(607);
+            prepay(&mut rng, kind, 50, 30, 44, false);
             let _ = hit_effect_d(&n, kind, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
             let types: Vec<i32> = gore.slots()[..5].iter().map(|g| g.gore_type).collect();
             assert_eq!(types, want, "town {kind} shimmer={shimmer}");
@@ -9959,6 +10047,7 @@ mod tests {
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(613);
+            prepay(&mut rng, kind, 50, 30, 44, false);
             let _ = hit_effect_d(&n, kind, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
             let types: Vec<i32> = gore.slots()[..5].iter().map(|g| g.gore_type).collect();
             assert_eq!(types, want, "town {kind} shimmer={shimmer}");
@@ -9991,6 +10080,7 @@ mod tests {
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(617);
+            prepay(&mut rng, kind, 50, 30, 44, false);
             let _ = hit_effect_d(&n, kind, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
             let types: Vec<i32> = gore.slots()[..5].iter().map(|g| g.gore_type).collect();
             assert_eq!(types, want, "town {kind} shimmer={shimmer}");
@@ -10019,6 +10109,7 @@ mod tests {
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(619);
+            prepay(&mut rng, kind, 50, 30, 44, false);
             let _ = hit_effect_d(&n, kind, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
             let types: Vec<i32> = gore.slots()[..5].iter().map(|g| g.gore_type).collect();
             assert_eq!(types, want, "pirate {kind}");
@@ -10047,6 +10138,7 @@ mod tests {
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(631);
+            prepay(&mut rng, kind, 50, 30, 44, false);
             let _ = hit_effect_d(&n, kind, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
             let types: Vec<i32> = gore.slots()[..5].iter().map(|g| g.gore_type).collect();
             assert_eq!(types, want, "pirate {kind}");
@@ -10072,6 +10164,7 @@ mod tests {
         let mut gore = GorePool::new();
         let mut dust = DustPool::new();
         let mut rng = UnifiedRandom::new(641);
+        prepay(&mut rng, 216, 50, 30, 44, false);
         let _ = hit_effect_d(&n, 216, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
         let types: Vec<i32> = gore.slots()[..5].iter().map(|g| g.gore_type).collect();
         assert_eq!(types, vec![348, 349, 349, 350, 350]);
@@ -10088,6 +10181,7 @@ mod tests {
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(643);
+            prepay(&mut rng, kind, 20, 30, 44, false);
             let _ = hit_effect_d(&n, kind, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
             let types: Vec<i32> = gore
                 .slots()
@@ -10096,8 +10190,9 @@ mod tests {
                 .map(|g| g.gore_type)
                 .collect();
             assert_eq!(types, want, "kind {kind}");
-            let ink = dust.slots().iter().find(|d| d.active).unwrap();
-            assert_eq!(ink.dust_type, 151);
+            // c0842 keep-one: the 20x dust-151 ink burst is the death-dust
+            // lane's (`NPC.cs`), so `hit_effect_d` draws none for these kinds.
+            assert!(!dust.slots()[0].active, "kind {kind}: the feed owns the ink");
             let mut twin = UnifiedRandom::new(643);
             for _ in 0..20 {
                 twin_dust(&mut twin, 30, 44);
@@ -10272,6 +10367,7 @@ mod tests {
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(677);
+            prepay(&mut rng, kind, 20, 30, 44, false);
             let _ = hit_effect_d(&n, kind, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
             let types: Vec<i32> = gore
                 .slots()
@@ -10307,6 +10403,7 @@ mod tests {
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(683);
+            prepay(&mut rng, kind, 20, 30, 44, false);
             let _ = hit_effect_d(&n, kind, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
             let types: Vec<i32> = gore
                 .slots()
@@ -10449,11 +10546,18 @@ mod tests {
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(719);
+            prepay(&mut rng, kind, 20, 40, 40, false);
             let _ = hit_effect_d(&n, kind, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
             let types: Vec<i32> = gore.slots()[..3].iter().map(|g| g.gore_type).collect();
             assert_eq!(types, vec![61, 62, 63], "mimic {kind}");
-            let puff = dust.slots().iter().find(|d| d.active).unwrap();
-            assert_eq!(puff.dust_type, dt, "mimic {kind} dust");
+            if crate::npc_death_dust::dust_lane_owns(kind) {
+                // c0842 keep-one: the mimic smoke burst is the death-dust
+                // lane's (`NPC.cs`), so the dispatcher draws none.
+                assert!(!dust.slots()[0].active, "mimic {kind}: the feed owns the dust");
+            } else {
+                let puff = dust.slots().iter().find(|d| d.active).unwrap();
+                assert_eq!(puff.dust_type, dt, "mimic {kind} dust");
+            }
             if kind == 473 {
                 for i in 0..3 {
                     assert_eq!(gore.slot(i).position, Vec2::new(120.0, 120.0));
@@ -10482,8 +10586,9 @@ mod tests {
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(727);
             let _ = hit_effect_d(&n, 85, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
-            let puff = dust.slots().iter().find(|d| d.active).unwrap();
-            assert_eq!(puff.dust_type, dt, "ai[3]={ai3}");
+            // c0842 keep-one: the ai[3]-selected smoke type is the death-dust
+            // lane's (`NPC.cs`), so the dispatcher draws none.
+            assert!(!dust.slots()[0].active, "the ai[3]={ai3} smoke is the feed's");
         }
     }
 
@@ -10576,6 +10681,7 @@ mod tests {
         let mut gore = GorePool::new();
         let mut dust = DustPool::new();
         let mut rng = UnifiedRandom::new(751);
+        prepay(&mut rng, 87, 10, 40, 40, false);
         let _ = hit_effect_d(&n, 87, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
         let mut twin = UnifiedRandom::new(751);
         for _ in 0..10 {
@@ -10600,6 +10706,7 @@ mod tests {
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(757);
+            prepay(&mut rng, kind, 20, 40, 40, false);
             let _ = hit_effect_d(&n, kind, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
             let got: Vec<i32> = gore.slots()[..3].iter().map(|g| g.gore_type).collect();
             assert_eq!(got, types, "kind {kind}");
@@ -10631,6 +10738,7 @@ mod tests {
         let mut gore = GorePool::new();
         let mut dust = DustPool::new();
         let mut rng = UnifiedRandom::new(761);
+        prepay(&mut rng, 315, 20, 40, 40, false);
         let _ = hit_effect_d(&n, 315, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
         let types: Vec<i32> = gore.slots()[..4].iter().map(|g| g.gore_type).collect();
         assert_eq!(types, vec![99, 99, 99, 446]);
@@ -10651,6 +10759,7 @@ mod tests {
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(769);
+            prepay(&mut rng, kind, 20, 40, 40, false);
             let _ = hit_effect_d(&n, kind, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
             let got: Vec<i32> = gore
                 .slots()
@@ -10683,6 +10792,7 @@ mod tests {
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(773);
+            prepay(&mut rng, kind, 20, 40, 40, false);
             let _ = hit_effect_d(&n, kind, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
             assert_eq!(gore.slot(0).gore_type, want, "serpent {kind}");
             assert!(!gore.slot(1).active, "exactly one gore");
@@ -10706,6 +10816,7 @@ mod tests {
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(787);
+            prepay(&mut rng, kind, 150, 40, 40, false);
             let _ = hit_effect_d(&n, kind, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
             let got: Vec<i32> = gore
                 .slots()
@@ -10979,6 +11090,7 @@ mod tests {
         let mut gore = GorePool::new();
         let mut dust = DustPool::new();
         let mut rng = UnifiedRandom::new(827);
+        prepay(&mut rng, 24, 50, 30, 44, true);
         let _ = hit_effect_d(&n, 24, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
         let types: Vec<i32> = gore.slots()[..5].iter().map(|g| g.gore_type).collect();
         assert_eq!(types, vec![45, 46, 46, 47, 47]);
@@ -11017,6 +11129,7 @@ mod tests {
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(829);
+            prepay(&mut rng, kind, 50, 30, 44, false);
             let _ = hit_effect_d(&n, kind, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
             let types: Vec<i32> = gore
                 .slots()
@@ -11057,6 +11170,7 @@ mod tests {
         let mut gore = GorePool::new();
         let mut dust = DustPool::new();
         let mut rng = UnifiedRandom::new(839);
+        prepay(&mut rng, 471, 50, 30, 44, false);
         let _ = hit_effect_d(&n, 471, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
         let types: Vec<i32> = gore.slots()[..5].iter().map(|g| g.gore_type).collect();
         assert_eq!(types, vec![675, 676, 677, 678, 678]);
@@ -11079,6 +11193,7 @@ mod tests {
         let mut gore = GorePool::new();
         let mut dust = DustPool::new();
         let mut rng = UnifiedRandom::new(853);
+        prepay(&mut rng, 472, 50, 30, 44, false);
         let _ = hit_effect_d(&n, 472, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
         let types: Vec<i32> = gore.slots()[..2].iter().map(|g| g.gore_type).collect();
         assert_eq!(types, vec![679, 680]);
@@ -11168,6 +11283,7 @@ mod tests {
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(863);
+            prepay(&mut rng, kind, 50, 30, 30, false);
             let _ = hit_effect_d(&n, kind, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
             let types: Vec<i32> = gore
                 .slots()
@@ -11180,9 +11296,15 @@ mod tests {
                 assert_eq!(gore.slot(i).position, Vec2::new(100.0, 100.0), "hornet {kind} gore {i}");
                 assert_eq!(gore.slot(i).scale, 1.25, "hornet {kind} gore {i} scale");
             }
-            let dyed = dust.slots().iter().find(|d| d.active).unwrap();
-            assert_eq!(dyed.dust_type, 18);
-            assert_eq!(dyed.alpha, 77, "the dust carries this.alpha");
+            if crate::npc_death_dust::dust_lane_owns(kind) {
+                // c0842 keep-one: the dyed type-18 burst is the death-dust
+                // lane's (`NPC.cs`), so the dispatcher draws none.
+                assert!(!dust.slots()[0].active, "hornet {kind}: the feed owns the dust");
+            } else {
+                let dyed = dust.slots().iter().find(|d| d.active).unwrap();
+                assert_eq!(dyed.dust_type, 18);
+                assert_eq!(dyed.alpha, 77, "the dust carries this.alpha");
+            }
             let mut twin = UnifiedRandom::new(863);
             for _ in 0..50 {
                 twin_dust(&mut twin, 30, 30);
@@ -11208,6 +11330,7 @@ mod tests {
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(877);
+            prepay(&mut rng, kind, 50, 30, 30, false);
             let _ = hit_effect_d(&n, kind, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
             let types: Vec<i32> = gore.slots()[..2].iter().map(|g| g.gore_type).collect();
             assert_eq!(types, want, "trapper {kind}");
@@ -11216,9 +11339,9 @@ mod tests {
                 assert_eq!(gore.slot(i).scale, 1.0, "trapper {kind} gore {i} scale 1f");
             }
             assert!(!gore.slot(2).active, "exactly two gores");
-            let dyed = dust.slots().iter().find(|d| d.active).unwrap();
-            assert_eq!(dyed.dust_type, 40);
-            assert_eq!(dyed.alpha, 77, "the dust carries this.alpha");
+            // c0842 keep-one: the type-40 alpha-carrying burst is the
+            // death-dust lane's (`NPC.cs`), so the dispatcher draws none.
+            assert!(!dust.slots()[0].active, "trapper {kind}: the feed owns the dust");
             let mut twin = UnifiedRandom::new(877);
             for _ in 0..50 {
                 twin_dust(&mut twin, 30, 30);
@@ -11248,6 +11371,7 @@ mod tests {
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(881);
+            prepay(&mut rng, kind, 50, 30, 44, false);
             let _ = hit_effect_d(&n, kind, 1.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
             let types: Vec<i32> = gore
                 .slots()

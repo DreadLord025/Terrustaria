@@ -5071,9 +5071,11 @@ mod tests_union_b {
                 "{kind:?}'s head arm fires"
             );
         }
-        // The Destroyer head: NOT wired in this lane (f5's keep-one).
+        // The Destroyer head arm (134) is NOT wired in this lane (f5's
+        // keep-one). The Probe is vanilla type 139 (`NPCID.cs:10955`); its
+        // cs_id is the raw type, not a folded head.
         let n = corpse(NpcKind::Probe);
-        assert_eq!(n.kind.cs_id(), 134, "the 139→134 fold");
+        assert_eq!(n.kind.cs_id(), 139, "the Probe's vanilla type");
         let mut dust = DustPool::new();
         let mut rng = UnifiedRandom::new(307);
         assert!(!death_dust(&n, 134, &mut dust, &ctx(), &mut rng, &w));

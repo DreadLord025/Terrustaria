@@ -10442,6 +10442,9 @@ impl Npc {
             | NpcKind::Duck2
             | NpcKind::DuckWhite
             | NpcKind::DuckWhite2 => 1.0,
+            // W4-d36 E4 batch 4 — the Lihzahrd's 0.4
+            // (`NPC.cs:11533-11545`); restored after the w7-04 merge dropped it.
+            NpcKind::Lihzahrd => 0.4,
             // W4-d36 E4 batch 5 — the Icy Merman's 0.5
             // (`NPC.cs:11640-11653`).
             NpcKind::IcyMerman => 0.5,
@@ -38013,22 +38016,28 @@ mod tests {
 
     #[test]
     fn wandering_eye_rides_the_eye_machine_with_four_frames() {
-        // aiStyle 2 (`NPC.cs` case 133) with Main.npcFrameCount[133] = 4
-        // (Main.cs:67082); stats: 300 life, 40 damage, 30x32.
+        // Case 133 (`NPC.cs:74061-74090`): the 8/16-tick two-row latch
+        // (rows 0/1 at full life) plus the below-half-life +2 offset — the
+        // four-row strip. Stats: 300 life, 30x32.
         let mut e = bare(NpcKind::WanderingEye);
         assert_eq!(e.max_hp, 300);
         for _ in 0..9 {
             e.find_frame();
         }
-        assert_eq!(e.frame, 1, "8 steps advance one of the 4 frames");
-        // Each further batch of 8 steps advances one frame: 2, 3, then the
-        // wrap 4 -> 0 (the strip never shows a fifth frame).
-        for expect in [2u32, 3, 0] {
-            for _ in 0..8 {
-                e.find_frame();
-            }
-            assert_eq!(e.frame, expect);
+        assert_eq!(e.frame, 1, "the 8th tick enters row 1");
+        // The counter resets on the 16th tick; rows 0/1 repeat.
+        for _ in 0..7 {
+            e.find_frame();
         }
+        assert_eq!(e.frame, 0, "the 16th tick resets to row 0");
+        // Below half life the latch adds the +2 row offset (2/3).
+        e.hp = 149;
+        e.frame_counter = 7.0;
+        e.find_frame();
+        assert_eq!(e.frame, 3, "row 1 + the half-life offset");
+        e.frame_counter = 15.0;
+        e.find_frame();
+        assert_eq!(e.frame, 2, "the reset row 0 + the offset");
     }
 
     pub(super) fn bare(kind: NpcKind) -> Npc {
@@ -39206,7 +39215,9 @@ mod tests {
         use crate::spawner::spawn_allowed_demolitionist;
         assert!(spawn_allowed_demolitionist(&[168]), "the grenade arrives");
         assert!(spawn_allowed_demolitionist(&[166]), "the bomb arrives");
-        assert!(spawn_allowed_demolitionist(&[157]), "the dynamite arrives");
+        // Dynamite is item 167 in the vanilla set (`ItemID.cs:343`);
+        // 157 is not in `ItemsThatCountAsBombsForDemolitionistToSpawn`.
+        assert!(spawn_allowed_demolitionist(&[167]), "the dynamite arrives");
         assert!(
             !spawn_allowed_demolitionist(&[97, 8]),
             "the bullets don't count"
@@ -45292,16 +45303,26 @@ mod tests {
         b.frame_counter = 6.1;
         b.find_frame();
         assert_eq!(b.frame, 0, "the cave bat wraps at 4");
-        // The Voodoo Demon cycles all five rows (66 has no `num292--`).
+        // The Voodoo Demon runs its OWN case 66 (`NPC.cs:73888-73902`):
+        // a 25-tick counter over five rows (`row = counter / 5`), not the
+        // bat flap.
         let mut v = bare(NpcKind::VoodooDemon);
-        v.frame = 4;
-        v.frame_counter = 6.1;
-        v.find_frame();
-        assert_eq!(v.frame, 0, "the demon wraps at 5");
-        v.frame = 4;
+        v.vx = 2.0;
+        v.frame = 0;
         v.frame_counter = 0.0;
+        for _ in 0..4 {
+            v.find_frame();
+        }
+        assert_eq!(v.frame, 0, "the 4-tick row holds (counter++ first)");
+        v.find_frame();
+        assert_eq!(v.frame, 1, "the fifth tick enters row 1");
+        assert_eq!(v.rotation, 0.2, "the tilt rides vx*0.1");
+        v.frame_counter = 22.0;
         v.find_frame();
         assert_eq!(v.frame, 4, "the fifth row is live before the wrap");
+        v.frame_counter = 24.0;
+        v.find_frame();
+        assert_eq!(v.frame, 0, "the 25-tick wrap restarts row 0");
         // The leftward tilt.
         let mut b2 = bare(NpcKind::CaveBat);
         b2.vx = -2.0;
@@ -45589,14 +45610,24 @@ mod tests {
         let mut d = Npc::new(NpcKind::Deerclops, 100.0 * 16.0, 100.0 * 16.0, 1, 0.0);
         d.hp = d.max_hp;
         let mut rng = UnifiedRandom::new(3);
-        // The damage gate (`:44024-44039`): the ramp only reaches 30
-        // after 30 ticks with a target in range — the fresh spawn starts
-        // at 0 (vulnerable); the spawn state -1 pins it at -10.
+        // The damage gate (`NPC.cs:44024-44026`): `localAI[3]` rises when
+        // the target is FAR (`Distance >= 450`) and falls when near; the
+        // shield is `localAI[3] >= 30`. The fresh spawn starts at 0.
         assert!(!d.dont_take_damage, "the fresh spawn is open");
         for _ in 0..31 {
             d.update_deerclops(&w, &mut player, &mut rng);
         }
+        assert!(!d.dont_take_damage, "the close-range ramp stays open");
+        // The far player (>450 px) raises the ramp to the 30-tick shield.
+        player.x += 600.0;
+        for _ in 0..31 {
+            d.update_deerclops(&w, &mut player, &mut rng);
+        }
         assert!(d.dont_take_damage, "the 450px ramp shields");
+        player.x -= 600.0;
+        // The far ramp may have queued state-1 spikes; this witness owns the
+        // shadow-hand burst, and the spike volley is checked separately.
+        d.wants_hostile_shot_ai.clear();
         // Tick the state 0 selection: the quiet close-range stall fires
         // the shadow-hand burst (state 5). Pin the state explicitly — the
         // 31-tick ramp can leave the deer mid-arm (e.g. the state-4 close
@@ -48255,7 +48286,14 @@ mod s1_d_3g_tests {
         player.x = 5000.0;
         player.y = 100.0;
         let mut rng = UnifiedRandom::new(9);
-        let before = rng.clone();
+        let dctx = crate::npc::permissive_dust_ctx(&w);
+        // W4-e2 batch 6 re-derivation: the tick now spawns the shrink ring
+        // (10x type-4, `NPC.cs:43249-43254`, `!flag3` holds at ai[0]=31)
+        // plus the every-tick body drip (1x type-4, `:43365`). The
+        // teleport-spot SEARCH still draws nothing (ai[2] < 300); the
+        // mirror replays those pool internals to pin the census.
+        let mut mirror = UnifiedRandom::new(9);
+        let mut mpool = tr_core::particles::DustPool::new();
         k.update_king_slime(&w, &mut player, &mut rng);
         // The guard skipped the state write: the timer ADVANCED, not reset.
         assert_eq!(k.ai[0], 31.0, "the shrink timer advances (guard held)");
@@ -48264,8 +48302,26 @@ mod s1_d_3g_tests {
         assert_eq!(k.king_slime_local[2], 888.0, "teleport target preserved");
         // EncourageDespawn(10) armed the despawn window (`:43155`).
         assert_eq!(k.despawn_timer, 10, "the boss is encouraged to despawn");
-        // No teleport-spot search this tick (ai[2] < 300): zero draws.
-        assert_eq!(rng, before, "the gated write consumes no draw");
+        let (kw, kh) = (98.0f32, 92.0f32); // the pre-resize SetDefaults box
+        for _ in 0..10 {
+            let idx = mpool.new_dust(
+                &mut mirror, &dctx, &w, glam::Vec2::new(k.x - 20.0, k.y),
+                kw as i32 + 40, kh as i32, 4, k.vx, k.vy, 150,
+                tr_core::particles::Color::new(78, 136, 255, 80), 2.0,
+            );
+            let d = mpool.slot_mut(idx);
+            d.no_gravity = true;
+            d.velocity *= 0.5;
+        }
+        let idx = mpool.new_dust(
+            &mut mirror, &dctx, &w, glam::Vec2::new(k.x, k.y),
+            kw as i32, kh as i32, 4, k.vx, k.vy, 255,
+            tr_core::particles::Color::new(0, 80, 255, 80), k.scale * 1.2,
+        );
+        let d = mpool.slot_mut(idx);
+        d.no_gravity = true;
+        d.velocity *= 0.5;
+        assert_eq!(rng.peek(), mirror.peek(), "the shrink ring + body drip census");
     }
 }
 
@@ -55306,7 +55362,9 @@ mod w4_d40_fritz_nailhead_tests {
         let rows = [
             (NpcKind::Fritz, 462u16, 3u8, 20.0, 24.0, 70, 14, 270, 0.7f32, 600.0),
             (NpcKind::Nailhead, 463u16, 3u8, 18.0, 40.0, 100, 34, 4000, 0.1f32, 3000.0),
-            (NpcKind::CrimsonBunny, 464u16, 3u8, 18.0, 20.0, 21, 5, 75, 0.4f32, 500.0),
+            // `SetDefaults` 464 writes no knockBackResist, so the class
+            // default 1f stands (`NPC.cs:14471-14482`, class default :8533).
+            (NpcKind::CrimsonBunny, 464u16, 3u8, 18.0, 20.0, 21, 5, 75, 1.0f32, 500.0),
             (NpcKind::Psycho, 466u16, 3u8, 18.0, 40.0, 70, 40, 550, 0.5f32, 1500.0),
         ];
         for (kind, ty, ai, ww, hh, dmg, def, life, kb, value) in rows {
@@ -55363,7 +55421,9 @@ mod w4_d40_deadlysphere_drmanfly_tests {
             (NpcKind::DeadlySphere, 467u16, 85u8, 22.0, 22.0, 100, 80, 350, 0.7f32, 900.0),
             (NpcKind::DrManFly, 468u16, 3u8, 18.0, 40.0, 65, 24, 500, 0.6f32, 1300.0),
             (NpcKind::ThePossessed, 469u16, 3u8, 38.0, 26.0, 68, 28, 600, 0.35f32, 1300.0),
-            (NpcKind::CrimsonPenguin, 470u16, 3u8, 16.0, 34.0, 21, 5, 75, 0.4f32, 500.0),
+            // `SetDefaults` 470 writes no knockBackResist, so the class
+            // default 1f stands (`NPC.cs:14496-14507`, class default :8533).
+            (NpcKind::CrimsonPenguin, 470u16, 3u8, 16.0, 34.0, 21, 5, 75, 1.0f32, 500.0),
             (NpcKind::ShadowFlameApparition, 472u16, 86u8, 40.0, 24.0, 50, 18, 180, 0.0f32, 0.0),
         ];
         for (kind, ty, ai, ww, hh, dmg, def, life, kb, value) in rows {
@@ -57248,7 +57308,11 @@ mod w4_d31_axis_census_tests {
                         NpcKind::MoonLordLeechBlob => legacy.update_moon_leech_blob(&w, &player_b),
                         _ => unreachable!(),
                     }
-                    legacy.find_frame();
+                    // c0690: the Moon Lord head's `find_frame` now threads
+                    // the tick rng (`Next(10)` counter boost, `NPC.cs:71954-
+                    // 71958`); the replica must use the same entry so the
+                    // streams stay bit-equal.
+                    legacy.find_frame_with_rng(&mut rng_b);
                     legacy.contact(&mut player_b, &mut rng_b);
                 }
                 assert_eq!(axis.x.to_bits(), legacy.x.to_bits(), "{kind:?} x @{tick}");

@@ -3598,6 +3598,11 @@ mod tests {
         let mut rng = UnifiedRandom::new(149);
         let mut dust = DustPool::new();
         replay_hit_dust(&s, &mut rng, &mut dust, &mut gore, &ctx, &world);
+        assert_eq!(
+            gore.slots().iter().filter(|g| g.active).count(),
+            5,
+            "the five confetti bodies emit (W7 c0855 B4)"
+        );
         let mut twin_rng = UnifiedRandom::new(149);
         let mut twin = DustPool::new();
         for _ in 0..10 {
@@ -3612,8 +3617,11 @@ mod tests {
         }
         for _ in 0..5 {
             let _ = twin_rng.next_range(276, 283);
+            // `Gore.NewGore`'s own two kicks (`Gore.cs:1327-1328`).
+            let _ = twin_rng.next_range(10, 31);
             let _ = twin_rng.next_range(-20, 21);
-            let _ = twin_rng.next_range(-50, 51);
+            let _ = twin_rng.next_range(-20, 21); // `:84739` scale jitter
+            let _ = twin_rng.next_range(-50, 51); // `:84740` velocity
         }
         for _ in 0..10 {
             twin.new_dust(

@@ -1201,9 +1201,12 @@ mod tests {
         retinazer_ai(&mut n, &w, &p, &mut rng, &env(), &mut tr_core::particles::DustPool::new(), &dctx());
         assert_eq!(rng.peek(), witness.peek(), "drip gate + spin pair");
         assert!((n.ai[2] - 0.005).abs() < 1e-6, "the ramp steps 0.005");
-        // The transition into phase 2: the 12 gore + 40 burst-argument
-        // draws, each dust followed by its own NewDust internals, then
-        // the per-tick pair.
+        // The transition into phase 2: the gore hand-off now pays
+        // `Gore.NewGore`'s two internal kicks per gore (`Gore.cs:1327-
+        // 1328`) after the two velocity rolls: 2 x 3 gores x 4 = 24 gore
+        // draws (`NPC.cs:26747-26752`), then the 20-dust burst (2 argument
+        // rolls + its own `NewDust` internals = 160), then the per-tick
+        // pair.
         n.ai = [1.0, 99.0, 0.5, 0.0];
         let mut witness = rng.clone();
         witness_drip(&mut witness, wpc as i32, hpc);
@@ -1211,6 +1214,8 @@ mod tests {
             for _ in 0..3 {
                 let _ = witness.next_range(-30, 31);
                 let _ = witness.next_range(-30, 31);
+                let _ = witness.next_range(10, 31); // NewGore Y kick
+                let _ = witness.next_range(-20, 21); // NewGore X kick
             }
         }
         for _ in 0..20 {

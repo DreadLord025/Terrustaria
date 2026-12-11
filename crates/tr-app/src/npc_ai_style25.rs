@@ -294,7 +294,8 @@ mod tests {
             assert_eq!(row.value, 100000.0);
             assert_eq!(row.rarity, 4);
             assert_eq!(row.cold_damage, cold);
-            assert_eq!(row.pre_hardmode, (30, 12, 300, 200.0));
+            // `Item.buyPrice(0, 2)` = 2 gold = 20000 copper (`NPC.cs:9917-9924`).
+            assert_eq!(row.pre_hardmode, (30, 12, 300, 20000.0));
         }
     }
 

@@ -299,6 +299,10 @@ fn w4_f18_the_twenty_kinds_round_trip_and_resolve() {
         assert!(crate::bestiary::has_entry(kind, SlimeVariant::Blue) || crate::bestiary::try_entry_for_npc(kind, SlimeVariant::Blue).is_some(), "{kind:?} resolves an entry");
         let rows = crate::render::entities::npc_rows(crate::render::entities::texture_net_id(kind));
         let mut n = Npc::new(kind, 0.0, 0.0, 1, 0.0);
+        // The butterfly's colour-bank input is `ai[2]` (1..8 in vanilla,
+        // `NPC.cs:72739-72750`); a fresh Npc leaves it 0, which is outside
+        // vanilla and would index below the sheet. Pin the valid minimum.
+        n.ai[2] = 1.0;
         // A few velocity/state samples — the frame must stay in-strip.
         for (vx, vy) in [(0.0, 0.0), (2.5, 0.0), (-2.5, 0.0), (0.0, 3.0), (0.0, -3.0)] {
             n.vx = vx;
