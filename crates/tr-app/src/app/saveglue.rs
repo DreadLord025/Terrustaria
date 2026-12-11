@@ -72,8 +72,8 @@ fn backup_path(path: &std::path::Path, i: usize) -> std::path::PathBuf {
 /// The v18 identity block's `LastPlayed` byte offset inside a written
 /// `.trwld` (`save.rs`'s writer order): the 115-byte head ends at
 /// [.. 115] with [107..115] the stamp, and the tail after the head is the
-/// 8-byte dungeon anchor, the packed `variants` block, the banner-claimable
-/// section (u32 count + 6 bytes per entry), the v20 creative-powers section
+/// 8-byte dungeon anchor, the packed `variants` block (v18..v23 only), the
+/// banner-claimable section (u32 count + 6 bytes per entry), the v20 creative-powers section
 /// (u32 count + per record: u16 id, kind byte, 1-byte bool or 4-byte f32) and
 /// the v21 Angler section (u32 name count + u32-length strings + 2 bools), the
 /// v22 saved/unlocked-seller tail (13 booleans, T21-2) and the v23
@@ -1659,7 +1659,8 @@ mod tests {
         let claimable = app.banners.claimable_pairs().count();
         let stamp_at = last_played_offset(
             one.len(),
-            app.world.variants.len(),
+            // v24 dropped the dense variants block from the native file.
+            0,
             claimable,
             creative_power_bytes(&app.creative_powers),
             angler_section_bytes(&app.world),
@@ -1987,6 +1988,8 @@ mod chest_save_tests {
             assets::Lookups::default(),
             (0, 0, 0, 0),
             None,
+            crate::audio::Audio::default(),
+            crate::audio::MusicSystem::default(),
         )
     }
 
@@ -2055,6 +2058,8 @@ mod chest_save_tests {
             assets::Lookups::default(),
             (0, 0, 0, 0),
             Some(plr.clone()),
+            crate::audio::Audio::default(),
+            crate::audio::MusicSystem::default(),
         );
         let live = app.player.as_ref().expect("the player spawns");
         // The character-load halves landed.
@@ -2654,7 +2659,8 @@ mod chest_save_tests {
         let claimable = app.banners.claimable_pairs().count();
         let stamp_at = last_played_offset(
             second.len(),
-            app.world.variants.len(),
+            // v24 dropped the dense variants block from the native file.
+            0,
             claimable,
             creative_power_bytes(&app.creative_powers),
             angler_section_bytes(&app.world),

@@ -266,6 +266,12 @@ fn write_tile_record(w: &mut Writer, world: &World, x: i32, y: i32, tile: Tile, 
 /// `Main.tileFrameImportant[tile.type]` — the world's own bitmap; a kind past
 /// the table's end is not important.
 fn frame_important(world: &World, kind: u16) -> bool {
+    // A world that never ran the framing pass (a test fixture) carries the
+    // empty `World::new` table; use the compiled one — the same fallback the
+    // `.trwld` header writes (`save.rs`) and the `.wld` header emits.
+    if world.frame_important.is_empty() {
+        return crate::tileobject::frame_important(kind);
+    }
     world
         .frame_important
         .get(kind as usize)

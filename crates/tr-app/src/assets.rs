@@ -1129,6 +1129,14 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         // `Acc_Waist_{n}`, `Acc_Face_{n}`, `Acc_HandsOff_{n}`,
         // `Acc_HandsOn_{n}`, `Acc_Shoes_{n}`, `Acc_Balloon_{n}`,
         // `Acc_Front_{n}` (ArmorIDs.*.Count bounds each table).
+        //
+        // Retail ships only the plain `Images/Acc_HandsOff_1..13` and
+        // `Images/Acc_HandsOn_1..21` sheets (`AssetInitializer.cs:187-202`
+        // loads those arrays from `Images/Acc_*`); the higher ArmorIDs slots
+        // exist solely as the 360x224 composites under `Images/Accessories`
+        // (`:195-202`), which are not this atlas's plain-slot sheets. The
+        // plain draw path already resolves `None` past 13/21, so the array
+        // count must not enumerate them here (B18).
         "Acc_Back_1", "Acc_Back_2", "Acc_Back_3", "Acc_Back_4", "Acc_Back_5",
         "Acc_Back_6", "Acc_Back_7", "Acc_Back_8", "Acc_Back_9", "Acc_Back_10",
         "Acc_Back_11", "Acc_Back_12", "Acc_Back_13", "Acc_Back_14", "Acc_Back_15",
@@ -1150,16 +1158,13 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "Acc_HandsOff_1", "Acc_HandsOff_2", "Acc_HandsOff_3", "Acc_HandsOff_4",
         "Acc_HandsOff_5", "Acc_HandsOff_6", "Acc_HandsOff_7", "Acc_HandsOff_8",
         "Acc_HandsOff_9", "Acc_HandsOff_10", "Acc_HandsOff_11", "Acc_HandsOff_12",
-        "Acc_HandsOff_13", "Acc_HandsOff_14", "Acc_HandsOff_15", "Acc_HandsOff_16",
-        "Acc_HandsOff_17", "Acc_HandsOff_18",
+        "Acc_HandsOff_13",
         "Acc_HandsOn_1", "Acc_HandsOn_2", "Acc_HandsOn_3", "Acc_HandsOn_4",
         "Acc_HandsOn_5", "Acc_HandsOn_6", "Acc_HandsOn_7", "Acc_HandsOn_8",
         "Acc_HandsOn_9", "Acc_HandsOn_10", "Acc_HandsOn_11", "Acc_HandsOn_12",
         "Acc_HandsOn_13", "Acc_HandsOn_14", "Acc_HandsOn_15", "Acc_HandsOn_16",
         "Acc_HandsOn_17", "Acc_HandsOn_18", "Acc_HandsOn_19", "Acc_HandsOn_20",
-        "Acc_HandsOn_21", "Acc_HandsOn_22", "Acc_HandsOn_23", "Acc_HandsOn_24",
-        "Acc_HandsOn_25", "Acc_HandsOn_26", "Acc_HandsOn_27", "Acc_HandsOn_28",
-        "Acc_HandsOn_29", "Acc_HandsOn_30", "Acc_HandsOn_31", "Acc_HandsOn_32",
+        "Acc_HandsOn_21",
         "Acc_Shoes_1", "Acc_Shoes_2", "Acc_Shoes_3", "Acc_Shoes_4", "Acc_Shoes_5",
         "Acc_Shoes_6", "Acc_Shoes_7", "Acc_Shoes_8", "Acc_Shoes_9", "Acc_Shoes_10",
         "Acc_Shoes_11", "Acc_Shoes_12", "Acc_Shoes_13", "Acc_Shoes_14", "Acc_Shoes_15",
@@ -7172,6 +7177,26 @@ mod tests {
                 assert!(uv.iter().all(|c| (0.0..=1.0).contains(c)), "{name} uv {uv:?}");
                 assert!(w > 0.0 && h > 0.0, "{name} has a size");
             }
+        }
+    }
+
+    /// B18 — every name in [`STATIC_SHEET_NAMES`] must decode from the retail
+    /// pack. The list is hand-maintained, so a slot count copied from
+    /// `ArmorIDs.*.Count` where retail only ships plain/composite subsets (the
+    /// old `Acc_HandsOff_14..18` / `Acc_HandsOn_22..32`) silently logs a
+    /// missing sheet on every boot; this pins the set to real files.
+    #[test]
+    fn every_static_sheet_name_packs() {
+        require_retail_content!();
+        let content = crate::app::find_content_dir()
+            .expect("assets/Content not found: the asset tests need the game content junction");
+        set_content_dir(content.clone());
+        let images_dir = content.join("Images");
+        for name in STATIC_SHEET_NAMES {
+            let img = load_png(&images_dir, name, SheetLayout::Raw).unwrap_or_else(|e| {
+                panic!("STATIC_SHEET_NAMES entry {name} does not pack: {e:#}")
+            });
+            assert!(img.width > 0 && img.height > 0, "{name} has a pixel size");
         }
     }
 

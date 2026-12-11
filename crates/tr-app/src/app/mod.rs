@@ -3151,6 +3151,24 @@ impl App {
         val.max(1.0).max(y_arm)
     }
 
+    /// `Main.GameViewMatrix.RenderZoom` (`Main.cs:61999`): the
+    /// `ForcedMinimumZoom` floor times the clamped game zoom.
+    pub(crate) fn render_zoom(&self, screen: Vec2) -> f32 {
+        Self::forced_minimum_zoom((screen.x, screen.y)) * self.zoom
+    }
+
+    /// `Main.MouseWorld` (`Main.cs:2747-2757` + `PlayerInput.SetZoom_MouseInWorld`,
+    /// `PlayerInput.cs:2528-2542`): the world point under the pointer.
+    ///
+    /// The world draw maps `world -> (world - camera) * RenderZoom + screen/2`
+    /// (`app/frame/draw.rs`, `world_zoom`; `Main.cs:61999`), so the inverse
+    /// divides by `RenderZoom = ForcedMinimumZoom * zoom`, **not** the bare
+    /// `GameZoomTarget` the old call sites used — at a 2560x1440/4K backbuffer
+    /// the bare zoom tile drifted from the cursor by the floor factor (B04).
+    pub(crate) fn mouse_world(&self, screen: Vec2) -> Vec2 {
+        self.camera + (self.mouse_pos - screen * 0.5) / self.render_zoom(screen)
+    }
+
     /// `Main.DoUpdate_AnimateDiscoRGB`: step the shared disco-ball colour cycle.
     pub(crate) fn advance_disco(&mut self) {
         world_sim::clock::advance_disco(self);
@@ -5296,11 +5314,12 @@ impl App {
         // to softcore on every Play — the hardcore ghost arm needs the draft.
         let session_draft = self.session_draft.take();
         let player_name = self.player_name.clone();
-        let audio = std::mem::replace(&mut self.audio, audio::Audio::new(assets::content_dir()));
-        let music = std::mem::replace(
-            &mut self.music,
-            audio::MusicSystem::new(assets::content_dir()),
-        );
+        // The live pair rides the rebuild: `App::new` no longer decodes its own
+        // copy, so entering a world re-uses the boot's ~645 PCM cues + the
+        // wave-bank index (B17). The taken-from halves are the cheap content-
+        // less defaults.
+        let audio = std::mem::take(&mut self.audio);
+        let music = std::mem::take(&mut self.music);
         let window = self.window.take();
         let gpu = self.gpu.take();
         let post = self.post.take();
@@ -5353,6 +5372,8 @@ impl App {
             lookups,
             atlas_stats,
             play_player,
+            audio,
+            music,
         );
         // W4-c24 seal — the carried per-character halves land back (the
         // `ActivePlayerFileData` survival above). The per-player powers
@@ -5380,8 +5401,7 @@ impl App {
         self.bind_achievements_save_path();
         self.window = window;
         self.gpu = gpu;
-        self.audio = audio;
-        self.music = music;
+        // `audio`/`music` went into the `App::new` call above (B17).
         self.post = post;
         self.noise_tex = noise_tex;
         self.water_mask = water_mask;
@@ -5475,6 +5495,8 @@ impl App {
         lookups: assets::Lookups,
         atlas_stats: (u32, u32, usize, usize),
         play_player: Option<PathBuf>,
+        audio: audio::Audio,
+        music: audio::MusicSystem,
     ) -> App {
         let mut world = world;
         // Only a world read from an existing file runs
@@ -7010,8 +7032,11 @@ impl App {
             team_cooldown: 0,
             hide_pvp_and_team_icons: false,
             pvp_icons_forced: crate::env::pvp_icons(),
-            audio: audio::Audio::new(assets::content_dir()),
-            music: audio::MusicSystem::new(assets::content_dir()),
+            // The decoded PCM cues + wave bank are world-independent: the boot
+            // builds one pair and `swap_world` carries it through `mem::take`,
+            // so a world entry never decodes the ~645 cues a second time (B17).
+            audio,
+            music,
             autosave: 0.0,
             mouse_item: EMPTY_SLOT,
             quick_mana_prev: false,
@@ -8836,6 +8861,8 @@ pub(crate) mod tr_hooks {
             assets::Lookups::default(),
             (0, 0, 0, 0),
             Some(plr.clone()),
+            audio::Audio::default(),
+            audio::MusicSystem::default(),
         );
         let p = app.player.as_ref().expect("the player spawns");
         // The look (the four fields the live struct models).
@@ -8906,6 +8933,8 @@ pub(crate) mod tr_hooks {
             lookups,
             stats,
             None,
+            audio::Audio::default(),
+            audio::MusicSystem::default(),
         );
         app.static_sheets = boot_static;
         app.fonts_cache = boot_fonts;
@@ -8987,6 +9016,8 @@ pub(crate) mod tr_hooks {
             lookups,
             stats,
             None,
+            audio::Audio::default(),
+            audio::MusicSystem::default(),
         );
         // The CharPlay hydration's landed state (app/flow.rs's read arm).
         app.research.register_sacrifice(8, 100); // Torch, fully

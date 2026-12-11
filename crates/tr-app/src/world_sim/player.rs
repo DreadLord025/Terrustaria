@@ -588,10 +588,7 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
         crate::potions::quick_buff(app);
     }
     let (sw, sh) = app.screen_size();
-    let mouse_world = Vec2::new(
-        app.camera.x + (app.mouse_pos.x - sw * 0.5) / app.zoom,
-        app.camera.y + (app.mouse_pos.y - sh * 0.5) / app.zoom,
-    );
+    let mouse_world = app.mouse_world(Vec2::new(sw, sh));
     // `Main.MouseOversClear` (`Main.cs:17035` -> `:46511-46512`) + the sign
     // hover scan (`Player.LookForTileInteractions` -> the long-distance
     // arm's `tileSign` block, `Player.cs:32098-32115`) — W4-f22: the
@@ -741,10 +738,8 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
         let override_slot = if can_change {
             let smart = app.player.as_ref().and_then(|p| {
                 let (sw, sh) = app.screen_size();
-                let mouse = (
-                    app.camera.x + (app.mouse_pos.x - sw * 0.5) / app.zoom,
-                    app.camera.y + (app.mouse_pos.y - sh * 0.5) / app.zoom,
-                );
+                let mw = app.mouse_world(Vec2::new(sw, sh));
+                let mouse = (mw.x, mw.y);
                 let ctx = crate::hotbar::SmartSelectCtx {
                     world: &app.world,
                     inv: &app.inventory,
