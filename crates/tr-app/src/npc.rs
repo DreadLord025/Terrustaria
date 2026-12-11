@@ -44972,6 +44972,10 @@ mod tests {
                 // +6/+12 colour offsets (`:73499-73507`) are unreachable
                 // for this kind — the grid/cell bound precedent.
                 NpcKind::PresentMimic => 18,
+                // The Ogre sheets are a 5x10 grid (`Frame(5, 10, cell/10,
+                // cell%10)`, `Main.cs:23792-23826`), so a cell index runs
+                // 0..50 rather than the strip's 10 rows.
+                NpcKind::DD2OgreT2 | NpcKind::DD2OgreT3 => 50,
                 _ => npc_rows(texture_net_id(kind)),
             };
             let mut n = Npc::new(kind, 0.0, 0.0, 1, 0.0);

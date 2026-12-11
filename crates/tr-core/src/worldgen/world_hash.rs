@@ -1118,13 +1118,11 @@ mod tests {
     // they touch. Re-measured on this tree (a == b in the same run, and the
     // dedicated `test_two_identical_seeds_generate_identical_worlds` witness is
     // green): 4252023261 -> 1712898788.
-    // wave7 re-pin (2026-12-10): the grass/wall conversion rewrite (c0528/
-    // c0535/c0536: `CopyPaintAndCoating`, the type-0/11/204 wall arms and the
-    // dirt->moss spread), the tenth-anniversary paint tail, the skyblock
-    // micro gates and the `QuickWater` toggle all move generated tiles.
-    // Measured on the merged wave7 tree (a == b in the same run;
-    // `test_two_identical_seeds_generate_identical_worlds` green).
-    const SEED42_512: u32 = 3636727625;
+    // wave9 re-pin (2026-12-11): the drip kinds 373/374/375/461/709 are now
+    // `frame_important` at generation (B19, `Main.cs:9491-9496`), so the 512
+    // world's drip cells keep their single-cell (0,0) frame instead of being
+    // block-autotiled. Measured on the merged fix2 tree.
+    const SEED42_512: u32 = 3060359484;
     // Re-pinned by WORLDGEN-CAVES (task/worldgen-caves): the `Surface Caves`
     // pass (`WorldGen.cs:12162-12270`, groups 1-4) now digs its
     // surface-opening tunnels before `Shinies`, so the default world's
