@@ -10,6 +10,7 @@
 //! tombstone tile on landing.
 
 use glam::Vec2;
+use tr_core::UnifiedRandom;
 
 use crate::app::{App, RngKey};
 use crate::regen::DotDeath;
@@ -567,6 +568,177 @@ pub fn slain_message(player_name: &str) -> String {
     crate::lang::text_args("DeathText.Slain", &[player_name.to_string()])
 }
 
+/// The deferred text source for [`death_pipeline`]: either the local DoT
+/// attribution or the wire `PlayerDeathReason` family.
+#[derive(Clone, Copy)]
+enum PendingDeath<'a> {
+    Dot(DotDeath),
+    Reason(&'a crate::net::PlayerDeathReason),
+}
+
+/// The `PlayerDeathReason.GetDeathText` inputs resolved BEFORE the call's RNG
+/// borrow (`PlayerDeathReason.cs:129-136` → `Lang.CreateDeathMessage`,
+/// `Lang.cs:1012-1134`): the C# reads the names first, then rolls the generic
+/// row and any variant.
+struct DeathReasonNames {
+    custom: Option<String>,
+    world: String,
+    player: Option<String>,
+    npc: Option<String>,
+    projectile: Option<String>,
+    item: Option<String>,
+    other: i16,
+}
+
+/// Resolves the wire reason's name lookups against the local maxima
+/// (`Lang.CreateDeathMessage`'s `GetGivenOrTypeNetName` / player name /
+/// projectile / item rows) without drawing from any RNG.
+fn resolve_reason_names(app: &App, reason: &crate::net::PlayerDeathReason) -> DeathReasonNames {
+    let player = if (0..255).contains(&reason.source_player_index) {
+        let idx = reason.source_player_index as u32;
+        Some(if idx == app.local_id {
+            app.player_name.clone()
+        } else {
+            app.remote_players
+                .get(&idx)
+                .map(|p| p.name.clone())
+                .unwrap_or_default()
+        })
+    } else {
+        None
+    };
+    let npc = if reason.source_npc_index >= 0 {
+        let slot = reason.source_npc_index as u32;
+        app.net_npcs
+            .get(&slot)
+            .or_else(|| app.npcs.get(slot as usize))
+            .map(|n| {
+                let type_name = crate::lang::npc_name(n.kind.cs_id() as i32);
+                if n.given_name.is_empty() {
+                    type_name
+                } else {
+                    crate::lang::text_args(
+                        "Game.NPCTitle",
+                        &[n.given_name.clone(), type_name],
+                    )
+                }
+            })
+    } else {
+        None
+    };
+    let projectile = if reason.source_projectile_local_index >= 0
+        && reason.source_projectile_type != 0
+    {
+        Some(crate::lang::projectile_name(
+            reason.source_projectile_type as i32,
+        ))
+    } else {
+        None
+    };
+    let item = if reason.source_item_type > 0 {
+        Some(crate::lang::item_name(reason.source_item_type as u16))
+    } else {
+        None
+    };
+    DeathReasonNames {
+        custom: reason.source_custom_reason.clone(),
+        world: app.world.name.clone(),
+        player,
+        npc,
+        projectile,
+        item,
+        other: reason.source_other_index,
+    }
+}
+
+/// `Lang.CreateDeathMessage` (`Lang.cs:1012-1134`): the generic
+/// `DeathTextGeneric` row always draws first, then the by-player / by-NPC /
+/// by-projectile family, else the `other` switch (whose multi-variant rows
+/// draw `Next(n) + 1`). `rng` is the caller's `UpdatePlayers` stream, because
+/// `GetDeathText` runs inside `Player.Update` (`Player.cs:38919`).
+fn reason_death_text(ctx: &DeathReasonNames, dead_name: &str, rng: &mut UnifiedRandom) -> String {
+    if let Some(custom) = &ctx.custom {
+        return custom.clone();
+    }
+    let generic_size = crate::lang::category_size("DeathTextGeneric");
+    let generic = if generic_size == 0 {
+        crate::lang::text_args("DeathText.Slain", &[dead_name.to_string()])
+    } else {
+        let idx = rng.next_max(generic_size as i32) as usize;
+        crate::lang::random_from_category("DeathTextGeneric", idx)
+            .replace("{0}", dead_name)
+            .replace("{1}", &ctx.world)
+    };
+    if let Some(player) = &ctx.player {
+        // `Lang.cs:1042`: the weapon is the projectile name when present,
+        // otherwise the player's held item name.
+        let weapon = ctx
+            .projectile
+            .clone()
+            .or_else(|| ctx.item.clone())
+            .unwrap_or_default();
+        return crate::lang::text_args(
+            "DeathSource.Player",
+            &[generic, player.clone(), weapon],
+        );
+    }
+    if let Some(npc) = &ctx.npc {
+        return crate::lang::text_args("DeathSource.NPC", &[generic, npc.clone()]);
+    }
+    if let Some(projectile) = &ctx.projectile {
+        return crate::lang::text_args(
+            "DeathSource.Projectile",
+            &[generic, projectile.clone()],
+        );
+    }
+    let name = dead_name.to_string();
+    let mut variant = |n: i32| rng.next_max(n) + 1;
+    let key: Option<String> = match ctx.other {
+        0 => Some(format!("DeathText.Fell_{}", variant(9))),
+        1 => Some(format!("DeathText.Drowned_{}", variant(7))),
+        2 => Some(format!("DeathText.Lava_{}", variant(5))),
+        3 => return crate::lang::text_args("DeathText.Default", &[generic]),
+        4 => Some("DeathText.Slain".to_string()),
+        5 => Some(format!("DeathText.Petrified_{}", variant(4))),
+        6 => Some("DeathText.Stabbed".to_string()),
+        7 => Some(format!("DeathText.Suffocated_{}", variant(2))),
+        8 => Some(format!("DeathText.Burned_{}", variant(4))),
+        9 => Some("DeathText.Poisoned".to_string()),
+        10 => Some(format!("DeathText.Electrocuted_{}", variant(4))),
+        11 => Some("DeathText.TriedToEscape".to_string()),
+        12 => Some(format!("DeathText.WasLicked_{}", variant(2))),
+        13 => Some("DeathText.Teleport_1".to_string()),
+        14 => Some("DeathText.Teleport_2_Male".to_string()),
+        15 => Some("DeathText.Teleport_2_Female".to_string()),
+        16 => Some("DeathText.Inferno".to_string()),
+        17 => Some("DeathText.DiedInTheDark".to_string()),
+        18 => Some(format!("DeathText.Starved_{}", variant(3))),
+        19 => Some(format!("DeathText.Space_{}", variant(5))),
+        20 => Some("DeathText.TeamTank".to_string()),
+        21 => Some(format!("DeathText.Underground_{}", variant(5))),
+        22 => Some(format!("DeathText.VampireBurningInDaylight_{}", variant(6))),
+        23 => Some("DeathText.Spored".to_string()),
+        255 => Some("DeathText.Slain".to_string()),
+        _ => None,
+    };
+    match key {
+        Some(k) => crate::lang::text_args(&k, &[name, ctx.world.clone()]),
+        None => String::new(),
+    }
+}
+
+/// The net-death entry point: `KillMe`'s drops run first, then the wire
+/// reason's text (`PlayerDeathReason.GetDeathText`, `Player.cs:38919`), so the
+/// variant draws land on the `UpdatePlayers` stream after the drops.
+pub fn on_player_death_reason(
+    app: &mut App,
+    x: f32,
+    y: f32,
+    reason: &crate::net::PlayerDeathReason,
+) -> String {
+    death_pipeline(app, x, y, None, Some(PendingDeath::Reason(reason)))
+}
+
 /// The death entry point for a caller that has already resolved the message
 /// (the literal-text tests and settled callers): the drops at the death spot
 /// plus the falling tombstone. `death_text` is the fully-resolved message (the
@@ -594,7 +766,7 @@ pub fn on_player_death_attributed(
     y: f32,
     pending: Option<DotDeath>,
 ) -> String {
-    death_pipeline(app, x, y, None, pending)
+    death_pipeline(app, x, y, None, pending.map(PendingDeath::Dot))
 }
 
 /// `KillMe`'s in-order body (`Player.cs:38846-38945`): the coin count and the
@@ -607,7 +779,7 @@ fn death_pipeline(
     x: f32,
     y: f32,
     premade: Option<String>,
-    pending: Option<DotDeath>,
+    pending: Option<PendingDeath<'_>>,
 ) -> String {
     // W4-c36 — `KillMe`'s achievement head (`Player.cs:38822-38828`): a trap
     // debuff source fires WATCH_YOUR_STEP ("Hit"), and a death inside the
@@ -654,15 +826,27 @@ fn death_pipeline(
     // (`DropItems`, `PlayDeathSound`, the anniversary dust, ...), so a caller
     // that deferred the message resolves it here on the same `UpdatePlayers`
     // stream. A pre-resolved text (the literal-text tests) draws nothing.
+    // The wire-reason names are resolved before the RNG borrow; only the
+    // generic/variant picks draw.
+    let reason_names = match pending {
+        Some(PendingDeath::Reason(reason)) => Some(resolve_reason_names(app, reason)),
+        _ => None,
+    };
     let death_text = match premade {
         Some(text) => text,
         None => {
             let name = app.player_name.clone();
-            crate::world_sim::npcs::dot_death_text(
-                pending,
-                &name,
-                app.rngs.stream(RngKey::UpdatePlayers),
-            )
+            let rng = app.rngs.stream(RngKey::UpdatePlayers);
+            match reason_names {
+                Some(ctx) => reason_death_text(&ctx, &name, rng),
+                None => {
+                    let dot = match pending {
+                        Some(PendingDeath::Dot(dot)) => Some(dot),
+                        _ => None,
+                    };
+                    crate::world_sim::npcs::dot_death_text(dot, &name, rng)
+                }
+            }
         }
     };
     app.death_text = death_text.clone();

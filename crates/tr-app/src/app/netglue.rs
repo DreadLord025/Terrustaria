@@ -31,11 +31,6 @@ use crate::world_sim::editing::apply_edit;
 /// ids; `12` is never needed (`b > 12` already rejects it).
 const GATE_WHITELIST: [u8; 8] = [93, 16, 42, 50, 38, 68, 147, 161];
 
-/// The `Lang.mp` kick texts the C# uses at these gates
-/// (`MessageBuffer.cs:160/167/171` = `LegacyMultiplayer.2`, `:218` = `.4`,
-/// `:2231` = `.1`, `:377-386` = the name keys).
-const TXT_INVALID_OP: &str = "Invalid operation at this state.";
-
 /// `Main.multiplayerNPCSmoothingRange` (`Main.cs:1663`, default 300,
 /// `Main.cs:67007`): the window inside which a networked position snap
 /// accrues a visual lag instead of jumping. Both the players'
@@ -63,11 +58,10 @@ const MAX_NPCS: usize = 200;
 /// 60 Hz (`Main.cs:64527-64529`) тАФ `net_player_sync::update_client_beat`
 /// owns it; the old 10 Hz 42-call stand-in is gone.
 
-const TXT_WRONG_VERSION: &str = "You are not using the same version as this server.";
-const TXT_BAD_PASSWORD: &str = "Incorrect password.";
-const TXT_NAME_EMPTY: &str = "Name is empty.";
-const TXT_NAME_TOO_LONG: &str = "Name is too long.";
-const TXT_NAME_TAKEN: &str = "That name is taken.";
+// The `GetData`/`case 4` kicks carry the C# `Lang` rows by key, not the
+// resolved English literals: `Lang.mp[1]` / `[2]` / `[4]`
+// (`MessageBuffer.cs:160/167/171/218/2231`) and the `Net.EmptyName` /
+// `Net.NameTooLong` / `Lang.mp[5]` name keys (`:373-381`).
 
 /// `WorldGen.IsChestRigged` (`WorldGen.cs:...`): the Dead Man's Chest is the
 /// 467 tile whose `frameX / 36 == 4`.
@@ -402,15 +396,18 @@ impl App {
         let st = server.state(id);
         let m = msg.msg_id();
         if st == slot_state::AWAITING_PASSWORD && m != id::PASSWORD {
-            server.kick(id, TXT_BAD_PASSWORD);
+            let text = crate::lang::mp(1);
+            server.kick(id, &text);
             return false;
         }
         if st < slot_state::IN_WORLD && m > 12 && !GATE_WHITELIST.contains(&m) {
-            server.kick(id, TXT_INVALID_OP);
+            let text = crate::lang::mp(2);
+            server.kick(id, &text);
             return false;
         }
         if st == slot_state::FRESH && m != id::CONNECT {
-            server.kick(id, TXT_INVALID_OP);
+            let text = crate::lang::mp(2);
+            server.kick(id, &text);
             return false;
         }
         true
@@ -424,7 +421,8 @@ impl App {
             match ev {
                 net::ServerEvent::BadFrame { id } => {
                     log::warn!("bad frame from slot {id}");
-                    server.kick(id, TXT_INVALID_OP);
+                    let text = crate::lang::mp(2);
+                    server.kick(id, &text);
                 }
                 net::ServerEvent::Closed { id } => self.host_slot_left(server, id),
                 net::ServerEvent::Frame { .. } => unreachable!(),
@@ -458,7 +456,8 @@ impl App {
                     return; // a duplicate Connect is ignored (`:200-202`)
                 }
                 if version != net::CONNECT_VERSION {
-                    server.kick(id, TXT_WRONG_VERSION);
+                    let text = crate::lang::mp(4);
+                    server.kick(id, &text);
                     return;
                 }
                 if server.password().is_empty() {
@@ -485,31 +484,47 @@ impl App {
                         },
                     );
                 } else {
-                    server.kick(id, TXT_BAD_PASSWORD);
+                    let text = crate::lang::mp(1);
+                    server.kick(id, &text);
                 }
             }
             // `case 4` тАФ the identity; the name checks (`MessageBuffer.cs:360-396`).
             C2s::PlayerInfo(pi) => {
+                // `MessageBuffer.cs:361-370`: the duplicate-name scan only runs
+                // while the slot is still below State 10, in the C# order
+                // (taken → too long → empty, `:371-381`). The C# `Length` is
+                // UTF-16 code units (`:375`), so count those, not scalar values.
+                if server.state(id) < slot_state::IN_WORLD {
+                    let duplicate = server
+                        .slot_ids()
+                        .iter()
+                        .any(|&other| other != id && server.slot_name(other) == pi.name);
+                    if duplicate {
+                        let text = crate::lang::text_args(
+                            "LegacyMultiplayer.5",
+                            &[pi.name.clone()],
+                        );
+                        server.kick(id, &text);
+                        return;
+                    }
+                }
+                if pi.name.encode_utf16().count() > net::NAME_LEN {
+                    let text = crate::lang::text("Net.NameTooLong");
+                    server.kick(id, &text);
+                    return;
+                }
                 if pi.name.is_empty() {
-                    server.kick(id, TXT_NAME_EMPTY);
-                    return;
-                }
-                if pi.name.chars().count() > net::NAME_LEN {
-                    server.kick(id, TXT_NAME_TOO_LONG);
-                    return;
-                }
-                let taken = server
-                    .slot_ids()
-                    .iter()
-                    .any(|&other| other != id && server.slot_name(other) == pi.name);
-                if taken {
-                    server.kick(id, TXT_NAME_TAKEN);
+                    let text = crate::lang::text("Net.EmptyName");
+                    server.kick(id, &text);
                     return;
                 }
                 server.set_slot_name(id, pi.name.clone());
-                // `MessageBuffer.cs:349-354` тАФ the server keeps its slot copy
-                // of the five shimmer unlocks from the identity's bitsByte17.
+                // `MessageBuffer.cs:349-355` — the server keeps its slot copy
+                // of ALL seven bitsByte17 unlock flags (Aegis Crystal/Fruit,
+                // Arcane Crystal, Galaxy Pearl, Gummy Worm, Ambrosia, Artisan
+                // Bread), not just the five shimmer rows.
                 server.set_slot_shimmer_unlocks(id, pi.flags3);
+                server.set_slot_artisan_bread(id, pi.flags3.get(6));
                 log::info!("slot {id} announced as {}", pi.name);
                 // `MessageBuffer.cs:391-396`: once the checks pass the host
                 // relays the accepted `4` identity to every OTHER client
@@ -547,20 +562,23 @@ impl App {
             // (`MessageBuffer.cs:671-806`, here the internal `15` chunks).
             C2s::SpawnRequest(s) => {
                 if server.state(id) == slot_state::WORLD_REQUESTED {
-                    let (mut sx, mut sy) = (s.x, s.y);
                     let (w, h) = (self.world.width, self.world.height);
                     // The C# range check falls back to the default spawn
                     // (`MessageBuffer.cs:676-682`); the bound is CLOSED at
                     // `maxTiles - 10` (`:679-686`), so `x == w-10` is valid.
                     let (hi_x, hi_y) = (w.saturating_sub(10), h.saturating_sub(10));
-                    if !(10..=hi_x).contains(&sx) || !(10..=hi_y).contains(&sy)
-                    {
-                        sx = self.world.spawn_x;
-                        sy = self.world.spawn_y;
-                    }
-                    log::info!("slot {id} spawn request {sx},{sy}");
+                    let valid =
+                        (10..=hi_x).contains(&s.x) && (10..=hi_y).contains(&s.y);
+                    let requested = valid.then_some((s.x, s.y));
+                    log::info!(
+                        "slot {id} spawn request {}",
+                        requested.map_or_else(
+                            || format!("{},{}", self.world.spawn_x, self.world.spawn_y),
+                            |(x, y)| format!("{x},{y}")
+                        )
+                    );
                     server.set_state(id, slot_state::SPAWN_REQUESTED);
-                    self.host_stream_sections(server, id, sx, sy);
+                    self.host_stream_sections(server, id, requested, s.team);
                 }
             }
             // `case 12` тАФ the player spawned in (`MessageBuffer.cs:901-950`).
@@ -717,12 +735,16 @@ impl App {
             // validates the generation (`MessageBuffer.cs:1781-1784`), applies
             // the strike and relays it, plus a full `23` update on death
             // (`MessageBuffer.cs:1805-1815`).
-            C2s::NpcStrike(st) => {
+            C2s::NpcStrike(mut st) => {
                 // `MessageBuffer.cs:1768-1771` тАФ the host acks EVERY `28`
                 // with a bodyless `162` to the sender, BEFORE the body reads
                 // and the generation gate (the client pops its pending entry
                 // even when the strike is refused). W4-g51 id-162.
                 server.send(id, &S2c::NpcStrikeAck);
+                // `MessageBuffer.cs:1785-1788`: the host floors a negative
+                // wire damage to 0 before `StrikeNPC`, and the `28` relay
+                // (`:1807`) carries that clamped value.
+                st.damage = st.damage.max(0);
                 let slot = st.npc as usize;
                 let gen_ok = self
                     .net_npc_gen
@@ -758,7 +780,7 @@ impl App {
                 crate::npc::Npc::strike_melee(
                     &mut self.npcs,
                     slot,
-                    st.damage.max(0) as i32,
+                    st.damage as i32,
                     strike_x,
                     st.knock_back,
                     st.crit,
@@ -1583,9 +1605,13 @@ impl App {
                         }
                     }
                     2 => {
-                        // `:3000-3028`: player-to-player тАФ teleport, relay to
-                        // ALL (`:3008`), then the nearest-peer chat.
+                        // `:3000-3028`: player-to-player тАФ teleport, the
+                        // destination's section catch-up, relay to ALL
+                        // (`:3008`), then the nearest-peer chat.
                         self.apply_player_teleport(id, t.x, t.y, t.style);
+                        // `MessageBuffer.cs:3007` тАФ `RemoteClient.CheckSection`
+                        // at the destination before the broadcast.
+                        self.host_check_section_at(server, id, t.x, t.y);
                         server.broadcast(&S2c::TeleportEntity(t)); // `:3008`
                         // The nearest active peer to the sender (`:3009-3022`).
                         let sender_pos = if id == 0 {
@@ -1791,8 +1817,10 @@ impl App {
                         3 => t.set_liquid_kind(tr_core::tile::LiquidKind::Shimmer),
                         _ => {}
                     }
-                    // `:2438` тАФ `WorldGen.SquareTileFrame(x, y)` (reset true).
-                    tr_core::framing::reframe_area(&mut self.world, x, y, 2, true);
+                    // `:2438` — `WorldGen.SquareTileFrame(x, y)` (reset true):
+                    // a 3×3 tiles-only frame, no wall pass (`WorldGen.cs:
+                    // 80185-80196`).
+                    tr_core::framing::reframe_tiles_area(&mut self.world, x, y, 1, true);
                     self.world_key = None;
                     if l.liquid == 0 {
                         // `:2441` тАФ the drained-tile re-push (the writer
@@ -2776,7 +2804,7 @@ impl App {
         };
         let player_top = (px + crate::player::WIDTH * 0.5, py);
         for npc in self.npcs.iter_mut() {
-            if npc.hp <= 0 || npc.kind.ai_style() != 7 || !npc.kind.is_town_npc_like() {
+            if npc.hp <= 0 || npc.kind.ai_style() != 7 || !npc.kind.is_town_npc_flag() {
                 continue;
             }
             if npc.ai[0] >= 2.0 {
@@ -2843,10 +2871,9 @@ impl App {
 
     /// The shared `118` apply (`MessageBuffer.cs:3898`): `Player.KillMe(reason,
     /// damage, hitDirection, pvp)`. The local player runs the ported death
-    /// pipeline (the npcs-pass `hp <= 0 && !dead` arm's shape тАФ drops, chat
-    /// broadcast, `start_death`); a peer snapshot marks dead (hp 0). The
-    /// death text resolves from the reason's `ByOther` family when present,
-    /// else the `DeathText.Slain` row.
+    /// pipeline (the npcs-pass `hp <= 0 && !dead` arm's shape — drops, the
+    /// full `PlayerDeathReason.GetDeathText` family, chat broadcast,
+    /// `start_death`); a peer snapshot marks dead (hp 0).
     fn apply_player_death(&mut self, subject: u8, d: &net::PlayerDeathV2) {
         if subject as u32 == self.local_id {
             let Some(pl) = self.player.as_ref() else {
@@ -2857,20 +2884,9 @@ impl App {
             }
             let (dx, dy) = (pl.x, pl.y);
             let boss_near = pl.boss_hinders(&self.npcs);
-            let name = self.player_name.clone();
-            // The death text: the reason's custom string wins, else the
-            // `ByOther` family, else `DeathText.Slain` (`GetDeathText`).
-            let death_text = if let Some(custom) = &d.reason.source_custom_reason {
-                custom.clone()
-            } else if d.reason.source_other_index >= 0 {
-                // The `ByOther(N)` family maps through the DoT attribution
-                // table; the port's `death_text_key` covers the drain lanes.
-                // A net other-index outside them falls back to Slain.
-                crate::death::slain_message(&name)
-            } else {
-                crate::death::slain_message(&name)
-            };
-            crate::death::on_player_death(self, dx, dy, &death_text);
+            // The drops run first, then `GetDeathText`'s family/variant
+            // (`Player.cs:38919`), matching the C# RNG order.
+            let death_text = crate::death::on_player_death_reason(self, dx, dy, &d.reason);
             crate::chat::broadcast_death(&mut self.chat, &death_text);
             if let Some(pl) = self.player.as_mut() {
                 pl.hp = 0;
@@ -3202,19 +3218,24 @@ impl App {
             }
         }
         self.world_key = None;
-        // The cut half's cached drops (`Item.DropCache`, `:3325-3326`) тАФ
+        // The cut half's cached drops (`Item.DropCache`, `:3325-3326`) —
         // the host is `netMode != 1`, so the kills' items really spawn.
+        // `DropCache` feeds `Item.NewItem(reason, (int)pos.X, (int)pos.Y,
+        // 0, 0, …)`, whose rect overload centres at the truncated position
+        // (`Item.cs:49649-49652`); `drop_point` is already `master.Center`
+        // (`Wiring.cs:436`), so the centre variant is the faithful one.
+        let centre = Vec2::new(drop_point.0 as i32 as f32, drop_point.1 as i32 as f32);
         for (kind, total) in [(530u16, cut_cache.0), (849u16, cut_cache.1)] {
             let mut left = total;
             while left > 0 {
                 let chunk = left.min(crate::registry::max_stack(kind) as i32);
                 left -= chunk;
-                crate::world_sim::items::spawn_item_drop_px(
+                crate::world_sim::items::spawn_item_drop_centre(
                     &mut self.items,
                     self.rngs.stream(crate::app::RngKey::UpdatePlayers),
                     kind,
                     chunk as u32,
-                    Vec2::new(drop_point.0, drop_point.1),
+                    centre,
                 );
             }
         }
@@ -3248,8 +3269,20 @@ impl App {
         if t.wall == 350 {
             return false;
         }
-        if !world.downed_golem && t.wall == 87 {
-            return false;
+        if !world.downed_golem {
+            // `Player.cs:46932-46941`: the dual-dungeons temple-wall arm
+            // precedes the plain wall-87 gate.
+            if world
+                .micro_seeds
+                .contains(tr_core::seeds::MicroSeedFlags::DUAL_DUNGEONS)
+                && (y as f64) > world.world_surface
+                && tr_core::worldgen::dungeon_styles::wall_is_temple_style(t.wall)
+            {
+                return false;
+            }
+            if t.wall == 87 {
+                return false;
+            }
         }
         true
     }
@@ -4351,19 +4384,91 @@ impl App {
         }
     }
 
-    /// Streams the world to a spawning client as `10 TileBlock` sections тАФ
-    /// the C#'s join-time box (`MessageBuffer.cs:692-811`): 5 sections wide
-    /// and 3 tall around the spawn, announced by one `9 Status`, streamed
-    /// row-major, closed by `49`. The NPC/item state follows on the regular
-    /// cadence tick (the C#'s `SendSection` pushes them inline).
-    fn host_stream_sections(&mut self, server: &net::Server, id: u32, cx: i32, cy: i32) {
+    /// Streams the world to a spawning client as `10 TileBlock` sections —
+    /// the C#'s join-time box (`MessageBuffer.cs:692-842`): the world-spawn
+    /// 5×3 box, then the requested-spawn 6×4 box (`flag21`), then the team
+    /// extra-spawn 6×4 box (`flag22`), each exclusive of the earlier ones.
+    /// Announced by one `9 Status`, streamed in that order, closed by `49`.
+    /// The portal sections (`PortalHelper.SyncPortalsOnPlayerJoin`, `:805`)
+    /// have no port: the portal system is not modelled (ANALYSIS).
+    fn host_stream_sections(
+        &mut self,
+        server: &net::Server,
+        id: u32,
+        requested: Option<(i32, i32)>,
+        team: u8,
+    ) {
         let (w, h) = (self.world.width, self.world.height);
         let (gx, gy) = (net::stream_sections_x(w), net::stream_sections_y(h));
-        let sx0 = (net::section_x(cx) - 2).clamp(0, gx - 1);
-        let sy0 = (net::section_y(cy) - 1).clamp(0, gy - 1);
-        let sx1 = (net::section_x(cx) + 2).clamp(0, gx - 1);
-        let sy1 = (net::section_y(cy) + 1).clamp(0, gy - 1);
-        let count = (sx1 - sx0 + 1) * (sy1 - sy0 + 1);
+        let mut list: Vec<(i32, i32)> = Vec::new();
+        // The primary world-spawn box (`MessageBuffer.cs:692-718`): start at
+        // `section(spawn) - (2,1)`, end at start + (5,3), THEN clamp start to
+        // 0 and end to the grid — the C# computes the end before clamping, so
+        // an edge spawn clips the box rather than shifting it.
+        let mut sx0 = net::section_x(self.world.spawn_x) - 2;
+        let mut sx1 = sx0 + 5;
+        if sx0 < 0 {
+            sx0 = 0;
+        }
+        if sx1 >= gx {
+            sx1 = gx;
+        }
+        let mut sy0 = net::section_y(self.world.spawn_y) - 1;
+        let mut sy1 = sy0 + 3;
+        if sy0 < 0 {
+            sy0 = 0;
+        }
+        if sy1 >= gy {
+            sy1 = gy;
+        }
+        for sy in sy0..sy1 {
+            for sx in sx0..sx1 {
+                list.push((sx, sy));
+            }
+        }
+        // Each extra rectangle is 6×4 (`:723-755`) and skips sections already
+        // listed. C# order: start - (2,1), end = start + (5,3) INCLUSIVE,
+        // then clamp start to 0 and end to the grid edge.
+        let union_box = |cx: i32, cy: i32, list: &mut Vec<(i32, i32)>| {
+            let mut bx0 = net::section_x(cx) - 2;
+            let mut bx1 = bx0 + 5;
+            if bx0 < 0 {
+                bx0 = 0;
+            }
+            if bx1 >= gx {
+                bx1 = gx - 1;
+            }
+            let mut by0 = net::section_y(cy) - 1;
+            let mut by1 = by0 + 3;
+            if by0 < 0 {
+                by0 = 0;
+            }
+            if by1 >= gy {
+                by1 = gy - 1;
+            }
+            for by in by0..=by1 {
+                for bx in bx0..=bx1 {
+                    if !list.contains(&(bx, by)) {
+                        list.push((bx, by));
+                    }
+                }
+            }
+        };
+        if let Some((cx, cy)) = requested {
+            union_box(cx, cy, &mut list);
+        }
+        // `flag22`: team-based spawns, team != 0 and a valid extra anchor.
+        if self
+            .world
+            .micro_seeds
+            .contains(tr_core::seeds::MicroSeedFlags::TEAM_BASED_SPAWNS)
+            && team != 0
+        {
+            if let Some(&(ex, ey)) = self.world.extra_spawn_points.get(team as usize) {
+                union_box(ex as i32, ey as i32, &mut list);
+            }
+        }
+        let count = list.len() as i32;
         server.ensure_sections(id, w, h);
         server.send(
             id,
@@ -4372,12 +4477,10 @@ impl App {
                 max: count,
             },
         );
-        for sy in sy0..=sy1 {
-            for sx in sx0..=sx1 {
-                server.mark_section_sent(id, sx, sy);
-                let block = self.tile_block_at(sx, sy);
-                server.send(id, &S2c::TileBlock(Box::new(block)));
-            }
+        for (sx, sy) in list {
+            server.mark_section_sent(id, sx, sy);
+            let block = self.tile_block_at(sx, sy);
+            server.send(id, &S2c::TileBlock(Box::new(block)));
         }
         // `57 Unknown57` rides the join arm ahead of `49`
         // (`MessageBuffer.cs:867` тАФ `TrySendData(57, this.whoAmI)` between
@@ -4423,6 +4526,48 @@ impl App {
             for sy in (psy - 1).max(0)..=(psy + 1).min(gy - 1) {
                 for sx in (psx - 1).max(0)..=(psx + 1).min(gx - 1) {
                     server.mark_section_checked(*id, sx, sy, now);
+                }
+            }
+        }
+    }
+
+    /// The immediate `RemoteClient.CheckSection(whoAmI, position)` arm
+    /// (`RemoteClient.cs:126-188`), used by the `65` kind-2 teleport
+    /// (`MessageBuffer.cs:3007`): stamp the destination's fluff box and
+    /// stream any unsent sections now, announcing the count once
+    /// (`RemoteClient.cs:177-188`).
+    fn host_check_section_at(&self, server: &net::Server, id: u32, x: f32, y: f32) {
+        let (w, h) = (self.world.width, self.world.height);
+        let (gx, gy) = (net::stream_sections_x(w), net::stream_sections_y(h));
+        server.ensure_sections(id, w, h);
+        let psx = net::section_x(x as i32 / TILE_PX as i32).clamp(0, gx - 1);
+        let psy = net::section_y(y as i32 / TILE_PX as i32).clamp(0, gy - 1);
+        let now = self.game_update_count;
+        let mut missing = 0;
+        for sy in (psy - 1).max(0)..=(psy + 1).min(gy - 1) {
+            for sx in (psx - 1).max(0)..=(psx + 1).min(gx - 1) {
+                server.mark_section_checked(id, sx, sy, now);
+                if !server.is_section_sent(id, sx, sy) {
+                    missing += 1;
+                }
+            }
+        }
+        if missing == 0 {
+            return;
+        }
+        server.send(
+            id,
+            &S2c::Status {
+                text: "Receiving tile data".into(),
+                max: missing,
+            },
+        );
+        for sy in (psy - 1).max(0)..=(psy + 1).min(gy - 1) {
+            for sx in (psx - 1).max(0)..=(psx + 1).min(gx - 1) {
+                if !server.is_section_sent(id, sx, sy) {
+                    server.mark_section_sent(id, sx, sy);
+                    let block = self.tile_block_at(sx, sy);
+                    server.send(id, &S2c::TileBlock(Box::new(block)));
                 }
             }
         }
@@ -5705,12 +5850,19 @@ impl App {
                         None => return,
                     }
                 };
-                // The smoothing: accrue the lag toward the new snap, then snap.
+                // `MessageBuffer.cs:1635-1647`: accrue `netOffset` only when
+                // the old position is within `multiplayerNPCSmoothingRange`
+                // of the wire position, and never wipe it here. The
+                // `Size * SyncAnchor[type]` term cancels because
+                // `NpcInfo::read_from` already subtracted it from the wire
+                // (`net.rs`), so `old - info` is the C#
+                // `position + anchor - vector7`.
                 if !recreate {
-                    npc.net_offset.x += npc.x - info.x;
-                    npc.net_offset.y += npc.y - info.y;
-                    if npc.net_offset.length() > SMOOTHING_RANGE {
-                        npc.net_offset = Vec2::ZERO;
+                    let dx = npc.x - info.x;
+                    let dy = npc.y - info.y;
+                    if dx * dx + dy * dy <= SMOOTHING_RANGE * SMOOTHING_RANGE {
+                        npc.net_offset.x += dx;
+                        npc.net_offset.y += dy;
                     }
                 }
                 npc.x = info.x;
@@ -6602,26 +6754,28 @@ impl App {
             // Item26 (default). W4-g49.
             S2c::InstrumentSound(s) => {
                 let peer = s.player_id as u32;
-                let (px, py, held) = if peer == self.local_id {
-                    // Our own echo: the local player's centre + held item.
+                let (left_x, left_y, cx, cy, held) = if peer == self.local_id {
+                    // Our own echo: the local player's top-left/centre + held item.
                     match self.player.as_ref() {
                         Some(p) => {
-                            let (cx, cy) = p.center();
-                            (cx, cy, self.inventory[self.selected].kind)
+                            let (ccx, ccy) = p.center();
+                            (p.x, p.y, ccx, ccy, self.inventory[self.selected].kind)
                         }
                         None => return,
                     }
                 } else {
                     match self.remote_players.get(&peer) {
                         Some(p) => {
-                            // The peer's centre: position + half the hitbox
-                            // (`Player.Center`, the port's 20├Ч42 stand-in).
+                            // The C# default branch plays at `player.position`
+                            // (top-left, `MessageBuffer.cs:2676`); the guitar
+                            // and drum bodies use `base.Center` (`Player.cs:
+                            // 46681/46710`).
                             let held = p
                                 .inventory
                                 .get(&(p.selected as i16))
                                 .map(|it| it.kind.max(0) as u16)
                                 .unwrap_or(0);
-                            (p.x + 10.0, p.y + 21.0, held)
+                            (p.x, p.y, p.x + 10.0, p.y + 21.0, held)
                         }
                         None => return, // no such peer тАФ the C# would NPE
                     }
@@ -6631,9 +6785,9 @@ impl App {
                 // bare-`Main.rand` stand-in (the `28` strike precedent).
                 match held {
                     // `:2656-2660` тАФ the guitar chords.
-                    4057 | 4372 | 4715 => self.play_guitar_chord(px, py, s.pitch),
+                    4057 | 4372 | 4715 => self.play_guitar_chord(cx, cy, s.pitch),
                     // `:2661-2663` тАФ the drums.
-                    4673 => self.play_drums(px, py, s.pitch),
+                    4673 => self.play_drums(cx, cy, s.pitch),
                     _ => {
                         // `:2666` тАФ `Main.musicPitch = num40`.
                         self.music_pitch = s.pitch;
@@ -6650,8 +6804,8 @@ impl App {
                         if let Some(idx) = idx {
                             self.audio.play_use_sound(
                                 idx as u16,
-                                px,
-                                py,
+                                left_x,
+                                left_y,
                                 0.0,
                                 self.rngs.global(),
                             );
@@ -9484,7 +9638,9 @@ impl App {
                     // when accepted; the nameless arm writes 0.
                     let (name_len, name) = match name {
                         Some(n) => {
-                            let len = n.chars().count();
+                            // `NetMessage.cs:893` counts `text3.Length` (UTF-16
+                            // code units), not Unicode scalar values.
+                            let len = n.encode_utf16().count();
                             if len == 0 || len > 20 {
                                 (255, String::new())
                             } else {
@@ -9931,7 +10087,9 @@ impl App {
         client.send(&C2s::ChestItem(net::ChestItem {
             chest: chest as i16,
             slot: slot as u8,
-            stack: it.count.min(i16::MAX as u32) as i16,
+            // `NetMessage.cs:874` writes `(short)item6.stack` — a truncating
+            // cast, not a saturating clamp.
+            stack: it.count as i16,
             prefix: it.prefix.min(255) as u8,
             kind: it.kind as i16,
         }));
