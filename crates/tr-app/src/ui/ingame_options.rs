@@ -2812,7 +2812,6 @@ pub fn draw_options(
     // `DrawBorderStringBig` (the **DeathText** font, `Utils.cs:2520-2536`),
     // centred on its anchor, lerps Gray->White by the scale fraction and
     // paints the selected category Gold (`:1464-1469`).
-    let (lmin, lmax, _) = left_scale_band();
     for (i, row) in LEFT_ROWS.iter().enumerate() {
         let a = left_row_anchor(screen, i);
         let scale = options.left_scale[i];
@@ -2822,10 +2821,14 @@ pub fn draw_options(
             _ => String::new(),
         };
         let selected = matches!(row.action, LeftAction::Category(c) if c == options.category);
+        // `:1464` — `DrawLeftSide`'s tint divides the scale by its OWN hard
+        // defaults (`minscale = 0.7`, `maxscale = 0.8`), not the culture
+        // band the scale machine uses: in the shrunk cultures the raw ratio
+        // is negative, so vanilla stays flat `Color.Gray` there.
         let colour = if selected {
             GOLD
         } else {
-            gray_to_white((scale - lmin) / (lmax - lmin))
+            gray_to_white((scale - LEFT_SCALE_MIN) / (LEFT_SCALE_MAX - LEFT_SCALE_MIN))
         };
         centred_big_text(r, lookups, a, scale, colour, &label);
     }
