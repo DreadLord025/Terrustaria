@@ -531,17 +531,24 @@ pub fn style83_step(
                 let d = npcs[me].local_ai[k + 1] as usize;
                 if d > 0 {
                     let d = d - 1;
-                    npcs[d].ai[1] = 1.0;
-                    npcs[d].net_update = true;
+                    // Bounds guard: C# indexes the fixed 200-slot array; the
+                    // port's pool is a dynamic slice (the solo wrapper's is
+                    // one slot), so an out-of-range link is an inactive slot.
+                    if let Some(n) = npcs.get_mut(d) {
+                        n.ai[1] = 1.0;
+                        n.net_update = true;
+                    }
                 }
                 let a = npcs[me].ai[k] as usize;
                 if a > 0 {
                     let a = a - 1;
-                    npcs[a].ai[3] = 0.0;
-                    // `:36801` — TargetClosest() (faceTarget default true).
-                    target_closest(&mut npcs[a], world, players, true, 3, ticker);
+                    if let Some(n) = npcs.get_mut(a) {
+                        n.ai[3] = 0.0;
+                        // `:36801` — TargetClosest() (faceTarget default true).
+                        target_closest(n, world, players, true, 3, ticker);
+                        n.net_update = true;
+                    }
                     out.retargets.push(a);
-                    npcs[a].net_update = true;
                 }
             }
         }
@@ -556,16 +563,20 @@ pub fn style83_step(
                 if d > 0 {
                     let d = d - 1;
                     // `:36810-36813` — active && type == 438.
-                    if npcs[d].hp > 0 && type_of(&npcs[d]) == 438 {
-                        flag94 = false;
+                    if let Some(n) = npcs.get(d) {
+                        if n.hp > 0 && type_of(n) == 438 {
+                            flag94 = false;
+                        }
                     }
                 }
                 let a = npcs[me].ai[k] as usize;
                 if a > 0 {
                     let a = a - 1;
                     // `:36814-36817` — active && type == 379.
-                    if npcs[a].hp > 0 && type_of(&npcs[a]) == 379 {
-                        flag94 = false;
+                    if let Some(n) = npcs.get(a) {
+                        if n.hp > 0 && type_of(n) == 379 {
+                            flag94 = false;
+                        }
                     }
                 }
             }

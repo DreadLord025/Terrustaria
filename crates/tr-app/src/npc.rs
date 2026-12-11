@@ -3721,7 +3721,7 @@ impl NpcKind {
     /// read the ctor seeds `Npc::boss` from (the death/loot paths keep the
     /// `Npc::is_boss_kind` delegate). C# sites: 4, 35, 50, 113, 125, 126,
     /// 127, 134, 222, 245, 262, 266, 370, 395, 396, 397, 398, 439, 636,
-    /// 657 (the 664/668 rows are unported). The DD2 bosses and the Dutchman
+    /// 657, 664 (`:17398-17402`), 668. The DD2 bosses and the Dutchman
     /// do NOT set it.
     pub fn is_boss_kind(self) -> bool {
         matches!(
@@ -3747,6 +3747,7 @@ impl NpcKind {
                 | NpcKind::Deerclops
                 | NpcKind::EmpressOfLight
                 | NpcKind::QueenSlimeBoss
+                | NpcKind::TorchGod
         )
     }
 }
@@ -5395,7 +5396,13 @@ pub(crate) fn angle_lerp(cur: f32, target: f32, amount: f32) -> f32 {
             cur + (target - cur) * amount
         };
     }
-    angle = (angle + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+    // `MathHelper.WrapAngle` folds the result back into (-π, π] (an exact
+    // ±π tie maps to +π, as XNA does), not the port's old [-π, π).
+    let mut angle = (angle + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)
+        - std::f32::consts::PI;
+    if angle <= -std::f32::consts::PI {
+        angle += std::f32::consts::TAU;
+    }
     angle
 }
 
@@ -5446,10 +5453,14 @@ pub(crate) fn moon_cruise_fly(
     }
     let (ex, ey) = (dx - *vx, dy - *vy);
     let len = (ex * ex + ey * ey).sqrt();
-    if len == 0.0 {
-        return; // XNA's `Normalize` leaves the zero vector alone
-    }
-    let (dvx, dvy) = (ex / len * 8.0, ey / len * 8.0);
+    // `Vector2.Normalize(0)` leaves the zero vector alone, but the
+    // `SimpleFlyMovement(0, …)` + `Lerp` below still run (the C#
+    // deceleration) — no early return here.
+    let (dvx, dvy) = if len == 0.0 {
+        (0.0, 0.0)
+    } else {
+        (ex / len * 8.0, ey / len * 8.0)
+    };
     let (ox, oy) = (*vx, *vy);
     simple_fly_step(vx, vy, dvx, dvy, 0.5);
     // `Vector2.Lerp(base.velocity, value, 0.5)` — new + (old − new)·0.5.
@@ -5801,7 +5812,7 @@ fn deerclops_find_best_y(world: &World, player: &Player, source_y: i32, x: i32) 
     let mut i = num;
     while i != stop {
         if active_and_walkable(world, x, i) {
-            let tile = Vec2::new(x as f32 * 16.0, i as f32 * 16.0);
+            let tile = Vec2::new(x as f32 * 16.0 + 8.0, i as f32 * 16.0 + 8.0);
             let d = tile.distance(Vec2::new(pcx, bottom_y));
             if best.is_none() || d < best_dist {
                 best = Some(i);
@@ -5839,9 +5850,14 @@ fn deerclops_find_best_y(world: &World, player: &Player, source_y: i32, x: i32) 
 /// `WorldGen.ActiveAndWalkableTile` (`WorldGen.cs:70300-70318`): the tile is
 /// active, solid and not the framed-off "inactive" state.
 fn active_and_walkable(world: &World, x: i32, y: i32) -> bool {
-    world
-        .tile(x, y)
-        .is_some_and(|t| t.active() && !t.inactive() && tr_core::tiledata::TILE_SOLID.has(t.kind))
+    // `WorldGen.ActiveAndWalkableTile` (`WorldGen.cs:70304-70308`): a null
+    // (out-of-bounds) tile reads TRUE.
+    match world.tile(x, y) {
+        None => true,
+        Some(t) => {
+            t.active() && !t.inactive() && tr_core::tiledata::TILE_SOLID.has(t.kind)
+        }
+    }
 }
 
 /// `Main.tile[x, y].nactive() && Main.tileSolid[type] || liquid > 0`
@@ -5857,14 +5873,112 @@ fn solid_or_liquid(world: &World, x: i32, y: i32) -> bool {
 /// `WorldGen.SolidTile` (`WorldGen.cs:70111-70132`): the full solid block
 /// (active, solid, not a top-only tile, no slope, not framed off).
 fn solid_block(world: &World, x: i32, y: i32) -> bool {
-    world.tile(x, y).is_some_and(|t| {
-        t.active()
-            && !t.inactive()
-            && tr_core::tiledata::TILE_SOLID.has(t.kind)
-            && !tr_core::tiledata::TILE_SOLID_TOP.has(t.kind)
-            && !t.half_brick()
-            && t.slope() == 0
-    })
+    // `WorldGen.SolidTile` (`WorldGen.cs:70115-70118`): a null
+    // (out-of-bounds) tile reads TRUE.
+    match world.tile(x, y) {
+        None => true,
+        Some(t) => {
+            t.active()
+                && !t.inactive()
+                && tr_core::tiledata::TILE_SOLID.has(t.kind)
+                && !tr_core::tiledata::TILE_SOLID_TOP.has(t.kind)
+                && !t.half_brick()
+                && t.slope() == 0
+        }
+    }
+}
+
+/// `NPC.AI_AttemptToFindTeleportSpot` (`NPC.cs:18937-19007`) — the shared
+/// teleport sampler: up to 100 tries, each drawing `Next(target ±range)` for
+/// X and Y, rejecting the 3×3 self box, lava above, a non-air centred box
+/// and any player hitbox (union with 20 ticks of velocity) inside the
+/// `telefrag`-inflated tile rect. `teleportInAir = true` for the Nebula
+/// Floater, so a solid floor is NOT required.
+pub(crate) fn ai_attempt_find_teleport_spot(
+    world: &World,
+    player: &Player,
+    self_cx: f32,
+    self_cy: f32,
+    target_tile_x: i32,
+    target_tile_y: i32,
+    range_from_target: i32,
+    telefrag_tiles: i32,
+    solid_fluff: i32,
+    rng: &mut UnifiedRandom,
+) -> Option<(i32, i32)> {
+    let nx = self_cx as i32 / 16;
+    let ny = self_cy as i32 / 16;
+    let mut attempts = 0i32;
+    let mut found: Option<(i32, i32)> = None;
+    // `:18944-18948` — the far-from-target shortcut makes the loop spin out.
+    if (nx * 16 - target_tile_x * 16).abs() + (ny * 16 - target_tile_y * 16).abs() > 2000 {
+        attempts = 100;
+    }
+    while found.is_none() && attempts < 100 {
+        attempts += 1;
+        // `:18952-18953` — one X draw + one Y start draw per attempt.
+        let x = rng.next_range(
+            target_tile_x - range_from_target,
+            target_tile_x + range_from_target + 1,
+        );
+        let mut y = rng.next_range(
+            target_tile_y - range_from_target,
+            target_tile_y + range_from_target + 1,
+        );
+        while y < target_tile_y + range_from_target {
+            if y >= ny - 1 && y <= ny + 1 && x >= nx - 1 && x <= nx + 1 {
+                y += 1;
+                continue;
+            }
+            if !(0..world.width).contains(&x) || !(0..world.height).contains(&y) {
+                y += 1;
+                continue;
+            }
+            // `:18967` — lava directly above disqualifies.
+            if world
+                .tile(x, y - 1)
+                .is_some_and(|t| t.liquid_kind() == tr_core::tile::LiquidKind::Lava)
+            {
+                y += 1;
+                continue;
+            }
+            // `:18976` — the centred box must be clear.
+            if crate::npc_ai_town::solid_tiles(
+                world,
+                x - solid_fluff,
+                x + solid_fluff,
+                y - solid_fluff,
+                y + solid_fluff,
+            ) {
+                y += 1;
+                continue;
+            }
+            // `:18980-18997` — the telefrag rect vs the player hitbox and
+            // its 20-tick velocity sweep.
+            let (rx0, ry0, rx1, ry1) = (
+                x * 16 - telefrag_tiles * 16,
+                y * 16 - telefrag_tiles * 16,
+                x * 16 + 16 + telefrag_tiles * 16,
+                y * 16 + 16 + telefrag_tiles * 16,
+            );
+            let hit = |px: f32, py: f32| {
+                px < rx1 as f32
+                    && px + crate::player::WIDTH > rx0 as f32
+                    && py < ry1 as f32
+                    && py + player.height > ry0 as f32
+            };
+            let sweep = (
+                player.x + (player.vx * 20.0) as i32 as f32,
+                player.y + (player.vy * 20.0) as i32 as f32,
+            );
+            if hit(player.x, player.y) || hit(sweep.0, sweep.1) {
+                break;
+            }
+            found = Some((x, y));
+            break;
+        }
+    }
+    found
 }
 
 /// `AI_015_KingSlime_FindTeleportSpot` + `BuildKingSlimeTeleportCache`
@@ -9663,7 +9777,7 @@ impl Npc {
             self.ai[1] -= 1.0;
         }
         // `:59091-59097` вЂ” justHit's interrupt: the shot cycle rests 30.
-        if self.hurt_cd > 0.0 {
+        if self.just_hit {
             self.ai[1] = 30.0;
             self.ai[2] = 0.0;
             self.net_update = true;
@@ -9671,6 +9785,11 @@ impl Npc {
         // `:59099-59102` вЂ” the 379/380 cooldown is 80; num163 = 40 (`:59184`).
         let cooldown = 80.0f32;
         let half = cooldown / 2.0;
+        // `:59197-59201` — confusion drops the aim/stop cycle.
+        if self.confused {
+            self.ai[1] = 0.0;
+            self.ai[2] = 0.0;
+        }
         if self.ai[2] > 0.0 {
             // `:59202-59207` вЂ” TargetClosest while aiming (flag18 true).
             let cand = crate::npc_target::session_candidate(player);
@@ -9718,7 +9837,8 @@ impl Npc {
             // `:59634-59713` вЂ” the aggression/stop entry: grounded +
             // ai[1] <= 0 + the player alive + CanHit + the aim under 700 px
             // в†’ the stop with the 80-tick timer + the octant.
-            if self.ai[1] <= 0.0
+            if self.vy == 0.0
+                && self.ai[1] <= 0.0
                 && player.hp > 0
                 && crate::projectile::can_hit(
                     world,
@@ -11919,7 +12039,7 @@ impl Npc {
         );
         self.vx = vx;
         self.vy = vy;
-        self.on_ground = false;
+        // `StrikeNPC` has no `onGround` write (`NPC.cs:81387-81488`).
         // `StrikeNPC`'s hit-dust tail (`NPC.cs:83000-86560`): the
         // strike-time snapshot queues for the `UpdateNPCs` replay; the 133
         // eye-pop latch fires at the C#'s write order (`:86531`).
@@ -11992,7 +12112,7 @@ impl Npc {
         );
         self.vx = vx;
         self.vy = vy;
-        self.on_ground = false;
+        // `StrikeNPC` has no `onGround` write.
         // `StrikeNPC`'s hit-dust tail — the `hurt` twin's capture.
         self.capture_hit_dust(amount, dir);
         // S1-D-3 W-9: the checkDead 371 re-arm (the `hurt` twin above).
@@ -12166,7 +12286,7 @@ impl Npc {
         );
         n.vx = vx;
         n.vy = vy;
-        n.on_ground = false;
+        // `StrikeNPC` has no `onGround` write (`NPC.cs:81387-81488`).
         // `StrikeNPC`'s hit-dust tail (`NPC.cs:83000-86560`) — the
         // strike-time snapshot queues on the STRUCK slot (the pool's own
         // position), and the 133 eye-pop latch lands here (`:86531`).
@@ -12311,26 +12431,24 @@ impl Npc {
         // && Main.netMode != 1` (the host path folds true).
         if self.carrier_uid == 0 && self.local_ai[0] == 0.0 {
             self.wants_force_bubble = true;
+            // `:56226` — the `localAI[0] = -1` latch at request time.
+            self.local_ai[0] = -1.0;
             self.net_update = true;
         }
-        // `:56231-56251` — the shield: a living linked bubble (the
-        // pre-pass clears `carrier_uid` when it pops) makes the officer
-        // untouchable; else the 180-tick re-spawn cooldown climbs down.
-        if self.carrier_uid != 0 {
+        // `:56231-56251` — the shield: a living linked bubble — or the one
+        // this tick's drain is about to spawn from the request above (the
+        // C# creates it synchronously, so it is active in the same pass)
+        // — makes the officer untouchable; else the 180-tick re-spawn
+        // cooldown climbs down.
+        if self.carrier_uid != 0 || self.wants_force_bubble {
             self.dont_take_damage = true;
         } else {
             self.dont_take_damage = false;
-            if self.wants_force_bubble {
-                // The spawn is pending this tick — the C#'s
-                // `localAI[0] = -1` latch (`:56226`), set at request time.
-                self.local_ai[0] = -1.0;
-            } else {
-                if self.local_ai[0] == -1.0 {
-                    self.local_ai[0] = 180.0;
-                }
-                if self.local_ai[0] > 0.0 {
-                    self.local_ai[0] -= 1.0;
-                }
+            if self.local_ai[0] == -1.0 {
+                self.local_ai[0] = 180.0;
+            }
+            if self.local_ai[0] > 0.0 {
+                self.local_ai[0] -= 1.0;
             }
         }
     }
@@ -15488,7 +15606,9 @@ impl Npc {
             }
             // The pirate ship: aiStyle 93's crew-carrier machine; its
             // cannons' aiStyle-75 ride claims the style axis.
-            NpcKind::FlyingDutchman => self.update_flying_dutchman(world, player, rng),
+            NpcKind::FlyingDutchman => {
+                self.update_flying_dutchman(world, player, rng, dust, dust_ctx)
+            }
             NpcKind::FlyingDutchmanCannon => {
                 unreachable!("aiStyle 75 rides the style axis (S1-D-3-wire-saucer)")
             }
@@ -16853,15 +16973,20 @@ impl Npc {
             // W4-d36 E4 batch 4 — the Lihzahrd 198's FindFrame humanoid
             // group (`NPC.cs:68579`): the air rest is row 1 (198 is absent
             // from the `:69647` row-0 list); the grounded walk is the
-            // humanoid band (row 2, counter |vx|*2+1, wrap 16 -> 2). The
-            // 199 crawler form rides the same group.
-            NpcKind::Lihzahrd | NpcKind::LihzahrdCrawler => {
+            // humanoid band (row 2, counter |vx|*2+1, wrap 16 -> 2).
+            NpcKind::Lihzahrd => {
                 if self.vy != 0.0 {
                     self.frame_counter = 0.0;
                     self.frame = 1;
                 }
                 self.humanoid_town_frame();
             }
+            // `case 199` (`NPC.cs:75030-75068`) owns the crawler's own
+            // two-clock; the humanoid-group fold above used to shadow it
+            // (the 8-row strip is not the humanoid band).
+            NpcKind::LihzahrdCrawler => self.find_frame_wave_extra1(
+                crate::npc_findframe_extra1::FindFrameExtra1Kind::LihzahrdCrawler,
+            ),
             NpcKind::CursedSkull => {
                 self.frame_counter += 1.0;
                 if self.frame_counter >= 4.0 {
@@ -17577,7 +17702,7 @@ impl Npc {
                     self.sprite_dir = -self.facing;
                 }
                 self.frame = if self.ai[2] > 0.0 {
-                    self.ai[2] as u32 - 1
+                    (self.ai[2] as i32 - 1).max(0) as u32
                 } else {
                     2
                 };
@@ -18328,10 +18453,11 @@ impl Npc {
                         self.sprite_dir = -self.facing;
                     }
                     if self.ai[2] > 0.0 {
+                        // `:70602` — ai[1] > 90 picks count-2; else count-1.
                         self.frame = if self.ai[1] > 90.0 {
-                            self.last_row(1)
-                        } else {
                             self.rows() - 2
+                        } else {
+                            self.last_row(1)
                         };
                         self.frame_counter = 0.0;
                     } else if self.vx == 0.0 {
@@ -18704,17 +18830,21 @@ impl Npc {
             // rows run 0/1/2/1 (the downstroke repeats) over the strip's
             // three rows (`Main.npcFrameCount[42] = 3`).
             NpcKind::Hornet => {
-                let phase = self.frame_counter as u32;
+                // `:74913-74933` — the counter increments FIRST, then the
+                // row band reads the new value (the 231-235 twin already did).
                 self.frame_counter += 1.0;
-                if self.frame_counter >= 8.0 {
+                let c = self.frame_counter;
+                if c < 2.0 {
+                    self.frame = 0;
+                } else if c < 4.0 {
+                    self.frame = 1;
+                } else if c < 6.0 {
+                    self.frame = 2;
+                } else if c < 8.0 {
+                    self.frame = 1;
+                } else {
                     self.frame_counter = 0.0;
                 }
-                self.frame = match phase / 2 {
-                    0 => 0,
-                    1 => 1,
-                    2 => 2,
-                    _ => 1,
-                };
             }
             // The volley bees' case 210/211 (`NPC.cs:74831-74884`, the
             // case-49 group): the spriteDirection rides the velocity's
@@ -18973,12 +19103,14 @@ impl Npc {
                         Self::seq_cell(&Self::DEERCLOPS_ATTACK_3, (self.ai[1] as i32 / 4) as usize)
                     }
                     _ => {
-                        // The walk (`:66817-66838`): the air frame while
-                        // the hop's velocity is live (the C#'s
-                        // `velocity.Y > 0 || localAI[0] == 1` — the
-                        // machine's hop drives both), the idle at
+                        // The walk (`:66817-66838`): the grounded flip, the
+                        // air frame while falling (`velocity.Y > 0`) or the
+                        // hop latch (`localAI[0] == 1`), the idle at
                         // `vx == 0`, the 2..11 stride otherwise.
-                        if self.vy != 0.0 {
+                        if self.vy == 0.0 {
+                            self.sprite_dir = self.facing;
+                        }
+                        if self.vy > 0.0 || self.local_ai[0] == 1.0 {
                             1
                         } else if self.vx == 0.0 {
                             self.frame_counter = 0.0;
@@ -20057,11 +20189,18 @@ impl Npc {
                 if self.frame >= self.rows() { self.frame = 0; }
             }
             // W4-d38 b6 — FindFrame humanoid-group case list (NPC.cs:68590-68601).
-            NpcKind::SkeletonTopHat => self.humanoid_town_frame(),
-            // W4-d38 b6 — FindFrame humanoid-group case list (NPC.cs:68590-68601).
-            NpcKind::SkeletonAstonaut => self.humanoid_town_frame(),
-            // W4-d38 b6 — FindFrame humanoid-group case list (NPC.cs:68590-68601).
-            NpcKind::SkeletonAlien => self.humanoid_town_frame(),
+            // The 316/317/318/322/323/324 fighter group's shared walk (and
+            // its air row-1 pin, `:69642-69650`) lives in extra7; the plain
+            // `humanoid_town_frame` lacks the airborne branch.
+            NpcKind::SkeletonTopHat => self.find_frame_wave_extra7(
+                crate::npc_findframe_extra7::FindFrameExtra7Kind::SkeletonTopHat,
+            ),
+            NpcKind::SkeletonAstonaut => self.find_frame_wave_extra7(
+                crate::npc_findframe_extra7::FindFrameExtra7Kind::SkeletonAstonaut,
+            ),
+            NpcKind::SkeletonAlien => self.find_frame_wave_extra7(
+                crate::npc_findframe_extra7::FindFrameExtra7Kind::SkeletonAlien,
+            ),
             // W4-d38 b6 — case 328 has no FindFrame arm (NPC.cs:66705-77291);
             // Main.npcFrameCount[328] = 1 — the single frame holds row 0.
             NpcKind::PumpkingBlade => { self.frame_counter = 0.0; self.frame = 0; }
@@ -20216,7 +20355,7 @@ impl Npc {
                     if self.facing == -1 { self.sprite_dir = -1; }
                     if self.ai[2] > 0.0 {
                         self.sprite_dir = self.facing;
-                        self.frame = (self.ai[2] as i32 - 1) as u32;
+                        self.frame = (self.ai[2] as i32 - 1).max(0) as u32;
                         self.frame_counter = 0.0;
                     } else {
                         if self.frame < 7 { self.frame = 7; }
@@ -20303,7 +20442,7 @@ impl Npc {
                     if self.facing == -1 { self.sprite_dir = -1; }
                     if self.ai[2] > 0.0 {
                         self.sprite_dir = self.facing;
-                        self.frame = (self.ai[2] as i32 - 1) as u32;
+                        self.frame = (self.ai[2] as i32 - 1).max(0) as u32;
                         self.frame_counter = 0.0;
                     } else {
                         if self.frame < 7 { self.frame = 7; }
@@ -21749,28 +21888,40 @@ impl Npc {
             // (`NPC.cs:73681-73715`, the shared `case 611 : case 689`): the
             // faithful `npc_findframe_extra12::find_frame_owl` machine
             // (rotation = vx*0.1, sprite_dir = -direction, the 5-tick flap
-            // band 8..12 and the 40-tick roost phases with the Next(80) hold
-            // and the Next(3) re-roll). `find_frame` has no rng, so the two
-            // roost rolls use the deterministic hash stand-in (the
-            // MoonLordHead Next(10) precedent); the pure machine takes them
-            // as inputs, so a real-stream owner can thread them later.
+            // band 8..12 and the 40-tick roost phases). The two roost rolls
+            // are drawn LAZILY from the live stream exactly where the C#
+            // `||`/`if` short-circuits evaluate them (`Next(80)` only on a
+            // counter multiple of 40, `Next(3)` only on the 39 edge).
             NpcKind::Owl | NpcKind::OwlMimic => {
+                let counter = self.frame_counter;
+                let mut rand80 = 0u32;
+                let mut rand3 = 0u32;
+                if let Some(r) = rng.as_deref_mut() {
+                    if counter as i32 % 40 == 0 {
+                        rand80 = r.next_max(80) as u32;
+                    }
+                    // The 39-edge read happens on the POST-increment counter.
+                    let post = if counter as i32 % 40 != 0 || rand80 == 0 {
+                        counter + 1.0
+                    } else {
+                        counter
+                    };
+                    if (post + 1.0) % 40.0 == 39.0 {
+                        rand3 = r.next_max(3) as u32;
+                    }
+                }
                 let mut s = crate::npc_findframe_extra12::OwlFrameState {
                     row: self.frame,
                     counter: self.frame_counter,
                     sprite_dir: self.sprite_dir,
                     rotation: self.rotation,
                 };
-                let h = (self.frame_counter as i32)
-                    .wrapping_mul(0x9E37_79B1u32 as i32)
-                    .wrapping_add((self.frame as i32).wrapping_mul(0x85EB_CA6Bu32 as i32));
-                let rolls = h.unsigned_abs();
                 let i = crate::npc_findframe_extra12::OwlFrameInput {
                     vx: self.vx,
                     vy: self.vy,
                     direction: self.facing,
-                    rand80: rolls % 80,
-                    rand3: (rolls / 80) % 3,
+                    rand80,
+                    rand3,
                 };
                 crate::npc_findframe_extra12::find_frame_owl(&mut s, &i);
                 self.frame = s.row;
@@ -25881,16 +26032,18 @@ impl Npc {
         if self.ai[1] > 0.0 {
             self.ai[1] -= 1.0;
         }
-        // `justHit`'s interrupt (`:59094`): the shot cycle rests 30.
-        if self.hurt_cd > 0.0 && self.ai[1] > 30.0 {
+        // `justHit`'s interrupt (`:59091-59097`): the shot cycle rests 30.
+        if self.just_hit {
             self.ai[1] = 30.0;
             self.ai[2] = 0.0;
+            self.net_update = true;
         }
         if self.ai[2] > 0.0 {
             // The fire (`:59204-59602`): at the half-cooldown the aim
             // carries the per-kind jitter (±100×0.4 for the martians'
             // rays, ±50 for the Captain's arrow) re-scaled ×(0.85..1.15);
-            // the spawn is the centre + 6 y, the velocity at the speed.
+            // the spawn is the per-kind muzzle (:59279-59304), the
+            // velocity at the speed.
             // The Captain's WOUNDED arm (`:59170-59235` + `:59603-59606`):
             // `localAI[2]` counts the shots (the port's `caster_counter`),
             // past 20 the barrage fires the 240 shell (100 dmg, 15 speed,
@@ -25932,12 +26085,13 @@ impl Npc {
                     (proj, dmg)
                 };
                 let inv = shot_speed / len;
-                // `:59286` — the Icy Merman's shot spawns at centre − 10;
-                // the martian shooters use centre + 6.
-                let shot_y = if self.kind == NpcKind::IcyMerman {
-                    cy - 10.0
-                } else {
-                    cy + 6.0
+                // `:59279-59304` — the muzzle offset: the martian rays
+                // 381/382 add +6 y, the Icy Merman 206 −10; the pirates
+                // 214/215/216 use the plain centre.
+                let shot_y = match self.kind {
+                    NpcKind::BrainScrambler | NpcKind::RayGunner => cy + 6.0,
+                    NpcKind::IcyMerman => cy - 10.0,
+                    _ => cy,
                 };
                 self.wants_hostile_shot.push((
                     shot_proj,
@@ -25956,7 +26110,8 @@ impl Npc {
             // The aggression/stop entry (`:59630-59697`): grounded +
             // `ai[1] <= 0` and the aim under 700 px → the stop with the
             // 80-tick timer.
-            if self.ai[1] <= 0.0
+            if self.vy == 0.0
+                && self.ai[1] <= 0.0
                 && player.hp > 0
                 && crate::projectile::can_hit(
                     world,
@@ -26432,7 +26587,14 @@ impl Npc {
     /// pre-pass's crew count + the write-through; the dust spawns are
     /// unmodelled; the cannons' stagger (the `60*seat` timeLeft) folds
     /// out (the port spawns them at once).
-    fn update_flying_dutchman(&mut self, world: &World, player: &Player, rng: &mut UnifiedRandom) {
+    fn update_flying_dutchman(
+        &mut self,
+        world: &World,
+        player: &Player,
+        rng: &mut UnifiedRandom,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+    ) {
         // The init (`:38859-38872`).
         if !self.wants_scutlix {
             self.wants_scutlix = true; // the init latch
@@ -26466,7 +26628,13 @@ impl Npc {
             let (cx, cy) = self.center();
             self.wants_dutchman_drop = Some((kind, cx + rx, cy + ry));
         }
-        self.ai[0] = self.ai[0].max(0.0) + 1.0; // the crew-monitor tick (the port's counter)
+        // `:38900-38903` — the 0..64 wrap lives on `localAI[3]` (ai[0..3]
+        // are the four cannon slots; the port folds the crew count onto
+        // `crew_cannons`).
+        self.local_ai[3] += 1.0;
+        if self.local_ai[3] >= 64.0 {
+            self.local_ai[3] = 0.0;
+        }
         // The roll (`AI_093`'s `NPC.cs:38844`): `rotation = velocity.X *
         // 0.025` — the ship banks with its drift and the 492 cannons (and
         // the drop offsets above) read it.
@@ -26502,6 +26670,21 @@ impl Npc {
             self.vx += self.facing as f32 * 0.06;
         }
         self.rotation = self.vx * 0.025;
+        // `:38952-38966` — the sprite flip and the two-iteration smoke
+        // trail (228 dust, rotated offset; the module owns the draws).
+        self.sprite_dir = -(self.vx.signum() as i32);
+        let (sw, sh) = self.size();
+        crate::npc_dust::dutchman_trail(
+            self.x + sw * 0.5,
+            self.y + sh * 0.5,
+            sw as i32,
+            sh as i32,
+            self.rotation,
+            rng,
+            dust,
+            dust_ctx,
+            world,
+        );
         // The flight (noGravity).
         self.x += self.vx;
         self.y += self.vy;
@@ -26579,13 +26762,19 @@ impl Npc {
         let (w, h) = self.size();
         let (cx, cy) = (self.x + w * 0.5, self.y + h * 0.5);
         let (pcx, pcy) = player.center();
+        // The per-tier walk speeds (`:63515-63531`): 555/556 = 0.88,
+        // 557 = 1.12.
+        let speed = match self.kind {
+            NpcKind::DD2GoblinBomberT3 => 1.12,
+            _ => 0.88,
+        };
         crate::npc_ai::walker_step(
             self,
             world,
             pcx,
             pcy,
             crate::npc_ai::WalkerParams {
-                speed: 1.0,
+                speed,
                 jump: -6.2,
                 aggro_x: 80.0 * TILE_PX,
                 aggro_y: 40.0 * TILE_PX,
@@ -29212,7 +29401,9 @@ impl Npc {
         self.ai[1] += 1.0;
         let mut armed = self.ai[1] >= 240.0;
         if !armed && self.vy == 0.0 {
-            armed = (pcx - cx).abs() < 20.0 && pcy > cy && (pcx - cx).hypot(pcy - cy) < 800.0;
+            // `:62478` — the player must be ABOVE the centre, within a
+            // 20-px column and 800 px away.
+            armed = (pcx - cx).abs() < 20.0 && pcy < cy && (pcx - cx).hypot(pcy - cy) < 800.0;
         }
         if armed {
             // `:62486-62492`'s three-shot burst + the self-destruct.
@@ -29267,18 +29458,20 @@ impl Npc {
         if self.ai[1] > 0.0 {
             self.ai[1] -= 1.0;
         }
-        // `:59208`'s fire at the 220th tick (the half-cooldown of 330).
-        if self.ai[1] * 2.0 >= 330.0 && self.ai[2] > 0.0 {
-            let (mut ax, mut ay) = (dx, dy);
-            let jit = 40.0;
+        // `:59208`/`:59193-59196` — the fire at `ai[1] == 220` (num163 for
+        // type 411), not the half-cooldown.
+        if self.ai[1] == 220.0 && self.ai[2] > 0.0 {
+            // `:59309-59310` — the aim carries the |dx|*0.1 lift.
+            let (mut ax, mut ay) = (dx, dy - dx.abs() * 0.1);
             // The type-411 catch-all `Next(-40, 41)` (`NPC.cs:59374-59377`).
             ax += rng.next_range(-40, 41) as f32;
             ay += rng.next_range(-40, 41) as f32;
             let len = (ax * ax + ay * ay).sqrt().max(0.001);
             ax = ax / len * 1.0;
             ay = ay / len * 1.0;
+            // `:59574-59577`/`:59279` — the plain centre muzzle.
             self.wants_hostile_shot
-                .push((537u16, cx + 2.0, cy - 12.0, ax, ay, 60));
+                .push((537u16, cx, cy, ax, ay, 60));
             self.ai[2] = 0.0;
         }
         if self.ai[1] <= 0.0 {
@@ -29595,31 +29788,29 @@ impl Npc {
         self.y += self.vy;
         // `:39537-39539`'s roll + the sprite flip.
         self.rotation = self.vx.abs() * self.facing as f32 * 0.1;
-        // The teleport cycle (`:39566-39575`'s counter).
+        // `:39510` — the sprite flip is `-direction`, not the facing.
+        self.sprite_dir = -self.facing;
+        // The teleport cycle (`:39566-39588`'s counter).
         self.ai[0] += 1.0;
         if self.ai[0] >= 480.0 {
             self.ai[0] = 0.0;
-            self.ai[1] = 20.0;
-            // The tile pick: a non-solid tile near the aim point.
-            let (tx, ty) = ((ax / TILE_PX) as i32, (ay / TILE_PX) as i32);
-            let mut spot = None;
-            for _ in 0..24 {
-                // The port's scatter pick (the C# floater teleports
-                // without a rand scatter — the stream stands in).
-                let bx = tx + (rng.next_float() * 40.0 - 20.0) as i32;
-                let by = ty + (rng.next_float() * 24.0 - 12.0) as i32;
-                if !(0..world.width).contains(&bx) || !(0..world.height).contains(&by) {
-                    continue;
-                }
-                let solid = world
-                    .tile(bx, by)
-                    .is_some_and(|t| t.active() && tr_core::tiledata::TILE_SOLID.has(t.kind));
-                if !solid {
-                    spot = Some((bx, by));
-                    break;
-                }
-            }
-            if let Some((sx, sy)) = spot {
+            // `:39581-39588` — the spot is sampled around the PLAYER's
+            // centre tile with the shared helper (range 20, telefrag 12,
+            // fluff 1, centred, in-air), and `ai[1]` latches only on a
+            // successful pick (C# sets it inside the `if`).
+            if let Some((sx, sy)) = ai_attempt_find_teleport_spot(
+                world,
+                player,
+                cx,
+                cy,
+                (pcx / TILE_PX) as i32,
+                (pcy / TILE_PX) as i32,
+                20,
+                12,
+                1,
+                rng,
+            ) {
+                self.ai[1] = 20.0;
                 self.ai[2] = sx as f32;
                 self.ai[3] = sy as f32;
             }
@@ -29787,7 +29978,7 @@ impl Npc {
     /// at `:59159-59192`/`:59475`/`:59578`) — the nebula pillar's shooter:
     /// the 180-tick cycle with the shot at the 179th tick fires four 573s
     /// (60) in the `(-3 + 2*i) * 0.15` fan from the muzzle.
-    fn update_nebula_predictor(&mut self, world: &World, player: &Player, _rng: &mut UnifiedRandom) {
+    fn update_nebula_predictor(&mut self, world: &World, player: &Player, rng: &mut UnifiedRandom) {
         let (w, h) = self.size();
         let (cx, cy) = (self.x + w * 0.5, self.y + h * 0.5);
         let (pcx, pcy) = player.center();
@@ -29801,10 +29992,13 @@ impl Npc {
         // `ai[1]` reaches 0), so one fan leaves per 180-tick cycle.
         if self.ai[2] > 0.0 {
             if self.ai[1] as i32 == 179 {
-                let (mx, my) = (cx + self.sprite_dir as f32 * 4.0, cy - 6.0);
+                // `:59582` — the muzzle is `Center.X - spriteDirection*4,
+                // Center.Y + 6`; each shot draws its own `Next(0,3)` vy.
+                let (mx, my) = (cx - self.sprite_dir as f32 * 4.0, cy + 6.0);
                 for i in 0..4 {
                     let vx = (-3.0 + 2.0 * i as f32) * 0.15;
-                    self.wants_hostile_shot.push((573u16, mx, my, vx, -0.1, 60));
+                    let vy = -(rng.next_max(3) as f32) * 0.2 - 0.1;
+                    self.wants_hostile_shot.push((573u16, mx, my, vx, vy, 60));
                 }
             }
             // `:59619-59623`: the finished cycle clears the shot state.
@@ -29864,11 +30058,10 @@ impl Npc {
             if self.ai[1] * 2.0 >= 60.0 {
                 // `:59204-59202`'s fire: the 581 at 60 (the classic
                 // constant of `GetAttackDamage_ForProjectiles(60, 45)`).
-                let jit = 30.0 * 0.3;
-                // The port's aim-spread stand-in (the C# 581 arm draws no
-                // per-shot scatter — recorded deviation).
-                let mut ax = dx + rng.next_float_direction() * jit;
-                let mut ay = dy + rng.next_float_direction() * jit;
+                // `:59374-59377` — the 426 jitter is the INTEGER
+                // `Next(-30, 31) * 0.3` on each axis (not a float direction).
+                let mut ax = dx + rng.next_range(-30, 31) as f32 * 0.3;
+                let mut ay = dy + rng.next_range(-30, 31) as f32 * 0.3;
                 let len = (ax * ax + ay * ay).sqrt().max(0.001);
                 ax = ax / len * 7.0;
                 ay = ay / len * 7.0;
@@ -29917,9 +30110,11 @@ impl Npc {
         let (w, h) = self.size();
         let (cx, cy) = (self.x + w * 0.5, self.y + h * 0.5);
         let (pcx, pcy) = player.center();
-        // `:56888-56889`'s metamorphosis counter (`localAI[0]` + |vx|/2).
-        self.caster_counter += 1 + (self.vx.abs() * 0.5) as i32;
-        if self.caster_counter >= 1200 {
+        // `:56888-56889`'s metamorphosis counter (`localAI[0] += 1 +
+        // |vx| / 2`, accumulated as a FLOAT — the port used to truncate the
+        // half-speed term to an int each tick).
+        self.local_ai[0] += 1.0 + self.vx.abs() * 0.5;
+        if self.local_ai[0] >= 1200.0 {
             // `:56892-56897`'s 5x5 probe + the heal + `Transform(426)`.
             let tx = (cx / TILE_PX) as i32;
             let ty = (cy / TILE_PX) as i32;
@@ -29946,7 +30141,7 @@ impl Npc {
                 self.ai = [0.0; 4];
                 self.frame = 0;
                 self.frame_counter = 0.0;
-                self.caster_counter = 0;
+                self.local_ai[0] = 0.0;
                 // W4-c10 final — `TransformVisuals` (`NPC.cs:81020-81031`):
                 // the 427→426 queen ring, 30×(SelectRandom Next(3) type pick
                 // + 6 NewDust internals + scale NextFloat) = 240 draws on
@@ -31943,7 +32138,9 @@ impl Npc {
                 if self.ai[1] == 40.0 {
                     self.target_closest_solo(world, player, 123);
                     if let Some((hx, hy)) = self.home {
-                        self.x = hx as f32 * 16.0 + 8.0 - w * 0.5;
+                        // `:44340` — `Bottom = (homeTileX*16, homeTileY*16)`
+                        // (no +8 X offset; `Entity.cs:128-131`).
+                        self.x = hx as f32 * 16.0 - w * 0.5;
                         self.y = hy as f32 * 16.0 - h;
                     }
                 }
@@ -31996,8 +32193,13 @@ impl Npc {
                 // for 720 ticks — the C# spawns NO projectile here.
                 halt_movement = true;
                 self.ai[1] += 1.0;
+                // `:44311-44314` — the state-3 re-target at the 30th tick.
+                if self.ai[1] == 30.0 {
+                    self.target_closest_solo(world, player, 123);
+                }
                 if (self.ai[1] as i32) % 4 == 0 && self.ai[1] >= 28.0 {
                     if !player.dead
+                        && !player.creative_god_mode
                         && player.buffs.find_buff_index(32).is_none()
                         && ((cx - pcx).powi(2) + (cy - pcy).powi(2)).sqrt() < 800.0
                     {
@@ -32028,6 +32230,8 @@ impl Npc {
                 halt_movement = true;
                 self.ai[1] += 1.0;
                 if self.ai[1] == 30.0 {
+                    // `:44386-44389` — the state-5 re-target before the burst.
+                    self.target_closest_solo(world, player, 123);
                     // The C#'s pick (`Projectile.RandomizeInsanityShadowFor`,
                     // `Projectile.cs:42408-42493`): the position, the velocity
                     // and the two `ai` slots — the arm's variation age and
