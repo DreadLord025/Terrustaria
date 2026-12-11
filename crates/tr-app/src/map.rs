@@ -1593,7 +1593,10 @@ impl WorldMap {
         center_tile: [f32; 2],
         map_scale: f32,
     ) {
-        let q = map_minimap_quad(center_tile, self.minimap_scale, map_scale, screen, world);
+        // `Main.cs:55515-55522` clamps `Main.mapMinimapScale` to `0.2..3`
+        // at DRAW time; the stored value stays raw (`ui::minimap::apply`).
+        let scale = crate::ui::minimap::clamp_minimap_scale(self.minimap_scale);
+        let q = map_minimap_quad(center_tile, scale, map_scale, screen, world);
         // `b = (byte)(255f * Main.mapMinimapAlpha)` (`Main.cs:55532`) →
         // `MapRenderer.DrawMap(..., b)` tints the tile pass
         // `new Color(alpha, alpha, alpha, alpha)` (`MapRenderer.cs:438`).

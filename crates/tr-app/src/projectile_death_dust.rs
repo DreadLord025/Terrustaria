@@ -104,6 +104,17 @@ fn safe_normalize(v: Vec2) -> Vec2 {
     v.normalize_or_zero()
 }
 
+/// XNA `Vector2.SafeNormalize(Vector2.UnitY)`: the default `UnitY` whenever
+/// `LengthSquared() <= 1e-8`, else the normalised vector. The exact-zero
+/// check `normalize_or_zero` uses diverges for |v| < 1e-4.
+fn safe_normalize_unit_y(v: Vec2) -> Vec2 {
+    if v.length_squared() <= 1e-8 {
+        Vec2::Y
+    } else {
+        v.normalize()
+    }
+}
+
 /// `base.position.X += base.width / 2` — the inline resize idiom's **integer**
 /// half widths (`Projectile.cs:73822-73827`, `:73869-73881`, `:74994-74999`).
 /// Distinct from `Entity.Center` (`Entity.cs:50-60`), which adds `width / 2f`;
@@ -3246,7 +3257,7 @@ fn death_bursts(
         // Y −= 0.3, += baseVel×0.2, scale 1 alpha 100.
         756 => {
             let center = Vec2::new(s.pos.x + s.w as f32 * 0.5, s.pos.y + s.h as f32 * 0.5);
-            let dir = if s.vel == Vec2::ZERO { Vec2::Y } else { safe_normalize(s.vel) };
+            let dir = safe_normalize_unit_y(s.vel);
             let mut num = 0.0f32;
             while num < 1.0 {
                 let pos = center + next_vector2_circular(rng, 16.0, 16.0) * s.scale + dir * num * 200.0 * s.scale;
@@ -3264,7 +3275,7 @@ fn death_bursts(
         // (4 iters).
         961 => {
             let center = Vec2::new(s.pos.x + s.w as f32 * 0.5, s.pos.y + s.h as f32 * 0.5);
-            let dir = if s.vel == Vec2::ZERO { Vec2::Y } else { safe_normalize(s.vel) };
+            let dir = safe_normalize_unit_y(s.vel);
             let mut num = 0.0f32;
             while num < 1.0 {
                 let pos = center + next_vector2_circular(rng, 16.0, 16.0) * s.scale + dir * num * 200.0 * s.scale;

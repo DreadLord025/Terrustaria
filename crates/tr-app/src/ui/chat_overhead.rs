@@ -73,10 +73,12 @@ pub(crate) fn draw(
     let msg = &p.chat_overhead;
     let (w, h) = text_wrap_size(lookups, &msg.text);
     let size = Vec2::new(w, h);
-    let mut anchor = chat_draw_position(p, camera, zoom, screen);
-    // `chat_draw_position`'s `-2` is physical px; this pass rides the scaled
-    // `ui` batch, so compensate to `-2 / UIScale` (the review's <=1.6 px).
-    anchor.y += 2.0 - 2.0 / ui_scale.max(1e-6);
+    let anchor = chat_draw_position(p, camera, zoom, screen);
+    // C# adds the `(0, -2)` lift BEFORE the `UIScaleMatrix` multiplies the
+    // whole position (`Main.cs:63245`), so the on-screen lift is `-2 *
+    // UIScale`; this pass rides the scaled ui batch and the local `-2` from
+    // `chat_draw_position` already scales that way. No pre-division.
+    let _ = ui_scale;
     let pos = overhead_origin(anchor, size);
     let c = [
         msg.color[0] as f32 / 255.0,

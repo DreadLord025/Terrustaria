@@ -27461,30 +27461,27 @@ impl Npc {
         // the `ai[1] == 2` arm above, the loss scene's the `ai[1] == 1`
         // arm.
         // B-6c (S1-E-12d): the arm's one-shot portal spawn
-        // (`NPC.cs:40744-40755`). The C# counts `ai[0]` DOWN from 180 to
-        // 0, rearms 180 (`:40742`) and — once per crystal
-        // (`localAI[0] == 0f && Main.netMode != 1`, `:40744`; the port is
-        // single-player, the net gate folds away) — runs
-        // `CheckArenaScore(base.Bottom)` and spawns the two 549 lane
-        // portals at the walker's ends (`:40746-40753`), the right one
-        // with `ai[2] = 1` (the `1f` rides `NewNPC`'s `ai2` slot,
-        // `:40751`). `DD2Event.FindArenaHitbox()` (`:40754`) is deferred
-        // with the arena-block pass (ANALYSIS). The port's
-        // `caster_counter` mirrors the countdown: the C#'s `ai[0] == 0`
-        // frame is the counter's 180th tick — checked at 179
-        // pre-increment, so the shield's release and the portal spawn
-        // land on the SAME tick, as in the C#. The spawn rides
-        // `wants_lane_portals` — the machine holds `&World`, the pool
-        // lives in the sim (`wants_dd2_spawn`'s seam). The walker draws
-        // NO RNG (`StrayMethods.cs:83-156` census — ANALYSIS "DD2 lane
-        // portals (S1-E-12d)").
-        if self.ai[1] == 0.0 && self.caster_counter == 179 && self.local_ai[0] == 0.0 {
-            self.local_ai[0] = 1.0;
-            let (cw, ch) = self.size();
-            // `base.Bottom` (`Entity.cs:122-127`): (x + w/2, y + h).
-            self.wants_lane_portals = Some((self.x + cw * 0.5, self.y + ch));
+        // (`NPC.cs:40744-40755`). The C# counts `ai[0]` DOWN; at zero it
+        // rearms 180, flags netUpdate and — once per crystal (`localAI[0] ==
+        // 0f && Main.netMode != 1`, `:40744`) — runs `CheckArenaScore(
+        // base.Bottom)` and spawns the two 549 lane portals. `ai[0]` starts
+        // at 0 (`SetDefaults` writes nothing), so the FIRST tick fires the
+        // spawn (`:40742-40744`), not tick 180.
+        if self.ai[1] == 0.0 {
+            if self.ai[0] > 0.0 {
+                self.ai[0] -= 1.0;
+            }
+            if self.ai[0] == 0.0 {
+                self.ai[0] = 180.0;
+                self.net_update = true;
+                if self.local_ai[0] == 0.0 {
+                    self.local_ai[0] = 1.0;
+                    let (cw, ch) = self.size();
+                    // `base.Bottom` (`Entity.cs:122-127`): (x + w/2, y + h).
+                    self.wants_lane_portals = Some((self.x + cw * 0.5, self.y + ch));
+                }
+            }
         }
-        self.caster_counter += 1;
         // 548 has NO spawn-time `dontTakeDamage`: its SetDefaults
         // (`:15998-16032`) and the `ai[1] == 0` arm (`:40734-40757`) only
         // count and spawn the portals. The `dontTakeDamage` row belongs to

@@ -6446,7 +6446,9 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             QUEEN_SPIDER => (66.0, 50.0, 53, 1, 36000, 0, true, false, false, RESET_STATE),
             // `Projectile.cs:4625` - the Queen Spider's egg: 16x16, aiStyle 14,
             // `penetrate = -1`, `timeLeft = 60`.
-            SPIDER_EGG => (16.0, 16.0, 14, -1, 60, 0, true, false, false, RESET_STATE),
+            // `Projectile.cs:4625-4634` - the Spider Egg (378): 16x16,
+            // aiStyle 14, friendly, pen -1, timeLeft 60, `scale = 0.9f`.
+            SPIDER_EGG => (16.0, 16.0, 14, -1, 60, 0, true, false, false, (false, -2, false, -1, 0, 0.9)),
             // W4-d7 wiring — `Projectile.cs:4635-4644` (379 BabySpider): 14x10,
             // aiStyle 63, friendly, `timeLeft = 300`, `penetrate = 1`,
             // `decidesManualFallThrough` (the overlay below). The stock

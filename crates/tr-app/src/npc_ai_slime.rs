@@ -668,17 +668,15 @@ pub(crate) fn init_slime_item(
     npc.net_update = true;
 }
 
-/// The target slot's candidate — the C# indexes `Main.player[this.target]`
-/// (255 slots always exist); the port's slice holds the session player, so
-/// an unset/stale slot falls back to slot 0 (the style55 precedent,
-/// `NPC.cs:77731-77734`).
-fn target_of<'a>(npc: &Npc, players: &'a [TargetCandidate]) -> &'a TargetCandidate {
-    let i = if npc.target >= 0 && (npc.target as usize) < players.len() {
-        npc.target as usize
-    } else {
-        0
-    };
-    &players[i]
+/// The target slot's candidate — `Main.player[this.target]`. The C# array
+/// always has 256 slots (an unset 255 reads the inactive placeholder), so an
+/// invalid/stale slot here maps to `None` rather than falling back to the
+/// live session player (`NPC.cs:61166`).
+fn target_of<'a>(npc: &Npc, players: &'a [TargetCandidate]) -> Option<&'a TargetCandidate> {
+    if npc.target < 0 {
+        return None;
+    }
+    players.get(npc.target as usize)
 }
 
 /// `this.TargetClosest()` — `faceTarget = true` default (`NPC.cs:77652`),
@@ -987,13 +985,14 @@ pub fn ai_001_slimes(
     // :61080-61083 — the Slimer/ToxicSludge proximity aggro (unported
     // kinds; the row is kept whole-arm). Vector2.Distance <= 200.
     if (t == 377 || t == 446) && npc.target != 255 {
-        let p = target_of(npc, ctx.players);
-        if !p.dead {
-            let (cx, cy) = npc.center();
-            let pcx = p.x + p.width as f32 * 0.5;
-            let pcy = p.y + p.height as f32 * 0.5;
-            if sqrt_f32(pcx - cx, pcy - cy) <= 200.0 && !ctx.wet {
-                flag3 = true;
+        if let Some(p) = target_of(npc, ctx.players) {
+            if !p.dead {
+                let (cx, cy) = npc.center();
+                let pcx = p.x + p.width as f32 * 0.5;
+                let pcy = p.y + p.height as f32 * 0.5;
+                if sqrt_f32(pcx - cx, pcy - cy) <= 200.0 && !ctx.wet {
+                    flag3 = true;
+                }
             }
         }
     }
@@ -1068,7 +1067,7 @@ pub fn ai_001_slimes(
             npc.local_ai[0] -= 1.0;
         }
         // :61166-61210 — the lob gate: !wet && the target alive/aggro.
-        let p = target_of(npc, ctx.players);
+        if let Some(p) = target_of(npc, ctx.players) {
         if !ctx.wet && p.active && !p.dead && !p.npc_type_no_aggro {
             // :61168-61171 — the aim: own centre (FLOAT half), the
             // player's centre X but TOP Y, f64 sqrt.
@@ -1137,6 +1136,7 @@ pub fn ai_001_slimes(
                     });
                 }
             }
+        }
         }
     }
     // :61212-61439 — the 535/658/659/204 shooter blocks: deferred. W4-d41
