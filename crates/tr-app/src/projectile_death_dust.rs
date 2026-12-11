@@ -104,11 +104,12 @@ fn safe_normalize(v: Vec2) -> Vec2 {
     v.normalize_or_zero()
 }
 
-/// XNA `Vector2.SafeNormalize(Vector2.UnitY)`: the default `UnitY` whenever
-/// `LengthSquared() <= 1e-8`, else the normalised vector. The exact-zero
-/// check `normalize_or_zero` uses diverges for |v| < 1e-4.
+/// `Utils.SafeNormalize(Vector2.UnitY)` (`Utils.cs:1837-1844`): the default
+/// `UnitY` when the vector is exactly zero OR has a NaN component, else XNA's
+/// `Vector2.Normalize` (which yields NaN for a non-zero input whose length
+/// underflows — unreachable through this guard's normal path).
 fn safe_normalize_unit_y(v: Vec2) -> Vec2 {
-    if v.length_squared() <= 1e-8 {
+    if v == Vec2::ZERO || v.is_nan() {
         Vec2::Y
     } else {
         v.normalize()
