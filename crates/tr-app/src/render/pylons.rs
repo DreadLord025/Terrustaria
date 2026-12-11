@@ -667,7 +667,12 @@ pub(crate) fn draw_pylons_trophies_void(
     // (`TileDrawing.cs:504-506`/`:6549-6573`).
     let area_rect = crate::render::tile_pass::get_screen_draw_area(
         true,
-        [camera.x, camera.y],
+        // B01: the view top-left (`Main.Camera.ScaledPosition`), not the centre.
+        crate::render::tile_pass::screen_draw_origin(
+            [camera.x, camera.y],
+            zoom,
+            [screen.x, screen.y],
+        ),
         [screen.x / zoom, screen.y / zoom],
         192,
         world.width as i32,

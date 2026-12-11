@@ -296,7 +296,12 @@ pub(crate) fn emit_liquid_drops_area(
     // walks (`render/tiles.rs:717`).
     let area = crate::render::tile_pass::get_screen_draw_area(
         true,
-        [camera.x, camera.y],
+        // B01: the view top-left (`Main.Camera.ScaledPosition`), not the centre.
+        crate::render::tile_pass::screen_draw_origin(
+            [camera.x, camera.y],
+            zoom,
+            [screen.x, screen.y],
+        ),
         [screen.x / zoom, screen.y / zoom],
         192,
         world.width,

@@ -369,9 +369,9 @@ fn moon_lord_bar(aimed: &Npc, npcs: &[Npc]) -> Option<BossBar> {
     if (!target_valid || aimed.hp <= 0) && !has_piece {
         return None;
     }
-    let max = NpcKind::MoonLordCore.max_hp()
-        + NpcKind::MoonLordHead.max_hp()
-        + NpcKind::MoonLordHand.max_hp() * 2;
+    let max = moon_lord_piece_max(npcs, NpcKind::MoonLordCore)
+        + moon_lord_piece_max(npcs, NpcKind::MoonLordHead)
+        + moon_lord_piece_max(npcs, NpcKind::MoonLordHand) * 2;
     let current = npcs
         .iter()
         .filter(|n| n.hp > 0 && is_moon_lord_piece(n.kind) && !moon_lord_bad_ai(n))
@@ -387,13 +387,24 @@ fn is_moon_lord_piece(kind: NpcKind) -> bool {
     )
 }
 
+/// B06: `MoonLordProgressBar` builds a fresh reference dummy with the aimed
+/// NPC's `GetMatchingSpawnParams().SetDefaults(type, params)` (`:32-38`), so
+/// the bar's max is the SCALED lifeMax, not `NpcKind::max_hp()`'s base value.
+/// The live parts already carry the spawn-scaled `max_hp`; use the first one
+/// per kind (falling back to the base when a part is absent).
+fn moon_lord_piece_max(npcs: &[Npc], kind: NpcKind) -> i32 {
+    npcs.iter()
+        .find(|n| n.kind == kind)
+        .map_or(kind.max_hp(), |n| n.max_hp)
+}
+
 /// `MoonLordProgressBar.IsInBadAI` (`:52-67`).
 fn moon_lord_bad_ai(n: &Npc) -> bool {
     if n.kind == NpcKind::MoonLordCore {
         if n.ai[0] == 2.0 || n.ai[0] == -1.0 {
             return true;
         }
-        if n.local_ai[3] == 0.0 {
+        if n.moon_local[3] == 0.0 {
             return true;
         }
     }
@@ -1040,7 +1051,7 @@ mod tests {
         // state (`MoonLordProgressBar.cs:52-67`).
         let mut core = npc(NpcKind::MoonLordCore);
         assert!(select_one(&core).is_none());
-        core.local_ai[3] = 1.0;
+        core.moon_local[3] = 1.0;
         assert_eq!(select_one(&core).unwrap().head_index, 8);
     }
 
@@ -1238,8 +1249,9 @@ mod tests {
         core.hp = 50000;
         hand_a.hp = 25000;
         hand_b.hp = 25000;
-        // `localAI[3]` nonzero keeps the core valid (`:58-61`).
-        core.local_ai[3] = 1.0;
+        // `localAI[3]` nonzero keeps the core valid (`:58-61`); the port's
+        // sim stores that slot in `moon_local`.
+        core.moon_local[3] = 1.0;
         let npcs = vec![head, core.clone(), hand_a, hand_b];
         let bar = select_boss(
             &npcs,

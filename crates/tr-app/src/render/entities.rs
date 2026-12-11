@@ -1489,6 +1489,27 @@ fn dark_mage_frame_uv(tex: &BgTex, cell: u32) -> [f32; 4] {
     ]
 }
 
+/// B08 — the Ogre's 5x10 grid cell (`Main.cs:23792`'s
+/// `value19.Frame(5, 10, frame.Y / 10, frame.Y % 10)`): NPC_576/577 are
+/// 1162x1740 sheets. `Utils.Frame` INTEGER-divides the sheet, so each cell is
+/// 232x174 px (the last column leaves the 2 px remainder unused) — dividing
+/// the UV span by 5 would smear that remainder across every column.
+fn ogre_frame_uv(tex: &BgTex, cell: u32) -> [f32; 4] {
+    let cw = (tex.w as u32 / 5) as f32;
+    let ch = (tex.h as u32 / 10) as f32;
+    let pu = (tex.uv[2] - tex.uv[0]) / tex.w;
+    let pv = (tex.uv[3] - tex.uv[1]) / tex.h;
+    let (col, row) = (cell / 10, cell % 10);
+    let x = col as f32 * cw;
+    let y = row as f32 * ch;
+    [
+        tex.uv[0] + x * pu,
+        tex.uv[1] + y * pv,
+        tex.uv[0] + (x + cw) * pu,
+        tex.uv[1] + (y + ch) * pv,
+    ]
+}
+
 /// W4-d43 — the distressed Foxparks' 6x27 grid cell (`Main.cs:23832`'s
 /// `value.Frame(6, 27, frame.Y / 9, frame.Y % 9)`): NPC_696's 384x1242 sheet
 /// is 6 columns x 27 rows of 64x46 cells; the cell index rides `npc.frame`.
@@ -3757,10 +3778,10 @@ fn ml_extra_quads(
                     });
                 }
                 if let Some(t) = eye {
-                    let a = n.local_ai[0];
+                    let a = n.moon_local[0];
                     let el = vector2_from_elipse(
                         [a.cos(), a.sin()],
-                        [27.0 * n.local_ai[1], 59.0 * n.local_ai[1]],
+                        [27.0 * n.moon_local[1], 59.0 * n.moon_local[1]],
                     );
                     let (cx, cy) = n.center();
                     out.push(ExtraQuad {
@@ -3788,10 +3809,10 @@ fn ml_hand_eye_quad(n: &Npc, eye: Option<&BgTex>) -> Option<ExtraQuad> {
         return None;
     }
     let t = eye?;
-    let a = n.local_ai[0];
+    let a = n.moon_local[0];
     let el = vector2_from_elipse(
         [a.cos(), a.sin()],
-        [30.0 * n.local_ai[1], 66.0 * n.local_ai[1]],
+        [30.0 * n.moon_local[1], 66.0 * n.moon_local[1]],
     );
     let dir = if n.ai[2] == 0.0 { -1.0 } else { 1.0 };
     let (hx, hy) = n.center();
@@ -3820,7 +3841,7 @@ fn ml_head_connector_quads(
     }
     let (cx, cy) = n.center();
     if let Some(t) = connector29 {
-        let row = (n.local_ai[3] / 5.0).max(0.0) as u32;
+        let row = (n.moon_local[3] / 5.0).max(0.0) as u32;
         let h = t.h / 4.0;
         let off = rotate_about([cx, cy + 4.0], [cx, cy], n.rotation);
         out.push(ExtraQuad {
@@ -3833,7 +3854,7 @@ fn ml_head_connector_quads(
         });
     }
     if let Some(t) = connector25 {
-        let row = (n.local_ai[2] / 7.0).max(0.0) as u32;
+        let row = (n.moon_local[2] / 7.0).max(0.0) as u32;
         let h = t.h / 3.0;
         let off = rotate_about([cx, cy + 214.0], [cx, cy], n.rotation);
         out.push(ExtraQuad {
@@ -5592,12 +5613,16 @@ impl NpcDrawPass {
     }
 }
 
-/// `Main.CacheNPCDraws`'s Moon Moon membership (`Main.cs:38090-38131`):
-/// for every active core (398) with `ai[0] >= 0`, find the two hands
-/// (`397`, `ai[2]` 0/1) and the head (`396`) whose carrier is that core;
-/// only when all three are found do the core and the three parts draw.
-fn moon_moon_mask(npcs: &[Npc]) -> Vec<bool> {
+/// `Main.CacheNPCDraws`'s Moon Moon membership AND draw order
+/// (`Main.cs:38090-38133`): for every active core (398) with `ai[0] >= 0`,
+/// find the two hands (`397`, `ai[2]` 0/1) and the head (`396`) whose carrier
+/// is that core; only when all three are found do the core and the three
+/// parts draw. The returned order is the C# list order — core, hand0, hand1,
+/// head, per core in slot order — because `DrawCachedNPCs` (`:38191`) walks
+/// the list FORWARD (B06).
+fn moon_moon_cache(npcs: &[Npc]) -> (Vec<bool>, Vec<usize>) {
     let mut mask = vec![false; npcs.len()];
+    let mut order = Vec::new();
     for (ci, core) in npcs.iter().enumerate() {
         if core.kind != NpcKind::MoonLordCore || core.ai[0] < 0.0 {
             continue;
@@ -5615,13 +5640,13 @@ fn moon_moon_mask(npcs: &[Npc]) -> Vec<bool> {
             }
         }
         if let (Some(a), Some(b), Some(c)) = (hand0, hand1, head) {
-            mask[ci] = true;
-            mask[a] = true;
-            mask[b] = true;
-            mask[c] = true;
+            for i in [ci, a, b, c] {
+                mask[i] = true;
+                order.push(i);
+            }
         }
     }
-    mask
+    (mask, order)
 }
 
 /// The C# selection for one `draw_npcs` pass. `hide` is the
@@ -5673,15 +5698,25 @@ pub(crate) fn draw_npcs(
 ) -> u32 {
     let mut quads = 0;
     // `Main.CacheNPCDraws`'s Moon Moon list is rebuilt once per frame;
-    // compute it once here (only when this pass needs it).
-    let moon_moon = if pass == NpcDrawPass::MoonMoon {
-        moon_moon_mask(npcs)
+    // compute it once here (only when this pass needs it). B06: the cached
+    // list walks FORWARD (core -> hand0 -> hand1 -> head), unlike the normal
+    // `DrawNPCs` reverse slot walk.
+    let (moon_moon, moon_order) = if pass == NpcDrawPass::MoonMoon {
+        moon_moon_cache(npcs)
     } else {
-        Vec::new()
+        (Vec::new(), Vec::new())
     };
     // R-23: `Main.cs:22329` walks `maxNPCs-1 -> 0`, so the lowest slot is
     // drawn last (on top). The ascending walk reversed the overlap order.
-    for (idx, npc) in npcs.iter().enumerate().rev() {
+    // The MoonMoon pass is the exception: `DrawCachedNPCs` walks its cached
+    // list forward (`Main.cs:38191`).
+    let order: Vec<usize> = if pass == NpcDrawPass::MoonMoon {
+        moon_order
+    } else {
+        (0..npcs.len()).rev().collect()
+    };
+    for &idx in &order {
+        let npc = &npcs[idx];
         // `Main.cs:22333-22336` - the `hide` + `behindTiles` filter, plus
         // the cache-layer membership (`CacheNPCDraws`, `:38080-38146`).
         if !npc_in_pass(npc, &moon_moon, idx, pass) {
@@ -6124,7 +6159,14 @@ pub(crate) fn draw_npcs(
                 assets.dd2_ogres.as_ref(),
                 assets.dd2_ogres.as_ref().map_or(174.0, |t| t.h / 10.0),
                 [232.0, 174.0],
-                [n.x + w * 0.5 - 116.0, n.y + h * 0.5 - 87.0],
+                // B08: the Ogre's own block (`Main.cs:23791-23826`) anchors
+                // at `Bottom` with `origin = (94 | frameWidth - 94, 170)`
+                // (`origin.Y` = frame half-height 87 + 4 less 4 = 170):
+                // top-left = (Bottom.X - origin.X, Bottom.Y - 170).
+                {
+                    let ox = if n.sprite_dir == 1 { 94.0 } else { 232.0 - 94.0 };
+                    [n.x + w * 0.5 - ox, n.y + h - 170.0]
+                },
             ),
             // The tavernkeeper: the 16-frame NPC_550 strip over the 18x40.
             NpcKind::DD2Bartender => (
@@ -8446,13 +8488,29 @@ pub(crate) fn draw_npcs(
         // fades in over 26 ticks (the others start at 0 — a no-op tint).
         let fade = 1.0 - n.alpha as f32 / 255.0;
         let base = if n.kind == NpcKind::Slime {
+            // B07: the C# draws the slime TWICE — `GetAlpha(npcColor)`
+            // (`Main.cs:25512`, the light*fade pass) and then, because
+            // `npc.color != default` (`:25513-25516`), `GetColor(npcColor)`
+            // whose type-1 arm is `color * light / 255` (`NPC.cs:93705-93710`).
+            // The port's premultiplied sprite pipeline composes the two in one
+            // quad: `out = src1 + (1-a1) * src2`, i.e.
+            // `rgb = c * (fade + k/255 * (1 - fade))`,
+            // `a   = fade + (1 - fade) * k.a/255`. The old single
+            // `c*k*fade` folded both multiplicands and lost the second draw
+            // (0.123 alpha instead of 0.583 for the classic blue slime).
             let k = n.slime.stats().color;
-            [
-                c[0] * k[0] as f32 / 255.0 * fade,
-                c[1] * k[1] as f32 / 255.0 * fade,
-                c[2] * k[2] as f32 / 255.0 * fade,
-                k[3] as f32 / 255.0 * fade,
-            ]
+            if k == [0, 0, 0, 0] {
+                // `GetColor` on a default colour emits nothing (`:25513` gate).
+                [c[0] * fade, c[1] * fade, c[2] * fade, fade]
+            } else {
+                let kf = |i: usize| k[i] as f32 / 255.0;
+                [
+                    c[0] * (fade + kf(0) * (1.0 - fade)),
+                    c[1] * (fade + kf(1) * (1.0 - fade)),
+                    c[2] * (fade + kf(2) * (1.0 - fade)),
+                    1.0 - (1.0 - fade) * (1.0 - kf(3)),
+                ]
+            }
         } else {
             // W4-d41 — the sand slime's (537) `color = new Color(255,
             // 250, 0, 0) * 0.2f` row (`NPC.cs:15869`, the byte-truncated
@@ -8803,6 +8861,11 @@ pub(crate) fn draw_npcs(
             // the generic `:23124-23128` flip, so the body faces the other
             // way whenever `spriteDirection != 1`.
             flip_uv(npc_frame_uv(tex, frame_h, npc_draw_frame(n)), flip_dir <= 0)
+        } else if matches!(n.kind, NpcKind::DD2OgreT2 | NpcKind::DD2OgreT3) {
+            // B08: the Ogre's own block (`Main.cs:23788-23826`) samples the
+            // raw cell on the 5x10 grid; its draw XORs the generic flip
+            // (`:23826`), so `spriteDirection == 1` draws unflipped.
+            flip_uv(ogre_frame_uv(tex, n.frame()), flip_dir != 1)
         } else {
             flip_uv(npc_frame_uv(tex, frame_h, npc_draw_frame(n)), flip_dir > 0)
         };
@@ -11530,20 +11593,23 @@ mod hide_layer_tests {
         let mut head = mk(MoonLordHead, 10);
         head.carrier_uid = 7;
         let all = vec![core.clone(), h0.clone(), h1.clone(), head.clone()];
-        let mask = moon_moon_mask(&all);
+        let (mask, order) = moon_moon_cache(&all);
         assert!(mask.iter().all(|b| *b), "all four parts draw");
+        // B06: `DrawCacheNPCsMoonMoon` appends core -> hand0 -> hand1 -> head
+        // (`Main.cs:38120-38132`) and `DrawCachedNPCs` walks it FORWARD.
+        assert_eq!(order, vec![0, 1, 2, 3]);
         // The spawn-in (`ai[0] == -1`) holds the parts back.
         let mut spawning = core.clone();
         spawning.ai[0] = -1.0;
-        let mask = moon_moon_mask(&[spawning, h0.clone(), h1.clone(), head.clone()]);
+        let mask = moon_moon_cache(&[spawning, h0.clone(), h1.clone(), head.clone()]).0;
         assert!(mask.iter().all(|b| !*b), "ai[0] < 0 draws nothing");
         // A missing head leaves the core out (`num4 == -1`).
-        let mask = moon_moon_mask(&[core.clone(), h0.clone(), h1.clone()]);
+        let mask = moon_moon_cache(&[core.clone(), h0.clone(), h1.clone()]).0;
         assert!(mask.iter().all(|b| !*b), "no head: no Moon Moon list");
         // A hand linked to a different core does not qualify.
         let mut stray = h1.clone();
         stray.carrier_uid = 99;
-        let mask = moon_moon_mask(&[core, h0, stray, head]);
+        let mask = moon_moon_cache(&[core, h0, stray, head]).0;
         assert!(mask.iter().all(|b| !*b), "foreign carrier");
         // A uid-less core (the lunar.rs push / a debug spawn) still links:
         // the spawn drain copies the core's 0 uid into every part's
@@ -11558,7 +11624,7 @@ mod hide_layer_tests {
         p1.carrier_uid = 0;
         let mut ph = mk(MoonLordHead, 13);
         ph.carrier_uid = 0;
-        let mask = moon_moon_mask(&[c0, p0, p1, ph]);
+        let mask = moon_moon_cache(&[c0, p0, p1, ph]).0;
         assert!(mask.iter().all(|b| *b), "uid-less core still draws");
     }
 

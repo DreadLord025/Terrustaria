@@ -17993,23 +17993,18 @@ impl Npc {
                     self.frame = (self.frame + 1) % 18;
                 }
             }
-            // The ogres stay on the v1 10-row strip. Their C# `FindFrame`
-            // arm (`NPC.cs:67584-67709`) writes the RAW `frame.Y` grid cell
-            // 0..47, and only the `Frame(5, 10, cell / 10, cell % 10)` grid
-            // draw (`Main.cs:23792`) can sample it — `render/entities.rs`
-            // still draws the ogre as a 10-row strip (`t.h / 10` +
-            // `npc_frame_uv`), so cells 10..47 would run the UV past v = 1
-            // (cell 43, the air pin, is always bad). The module header's
-            // grid-draw seam contract (`npc_findframe_extra12.rs:115-126`)
-            // requires the draw arm to convert FIRST, so `DD2OgreT2/T3`
-            // stay unwired here (the 435/436 pure-landing precedent) and
-            // the bounded strip stands.
-            NpcKind::DD2OgreT2 | NpcKind::DD2OgreT3 => {
-                self.frame_counter += (self.vx != 0.0) as i32 as f32 + 0.6;
-                if self.frame_counter >= 8.0 {
-                    self.frame_counter = 0.0;
-                    self.frame = (self.frame + 1) % 10;
-                }
+            // B08: the ogres' raw-cell GRID machine (`NPC.cs:67584-67709`)
+            // now that the draw samples the 5x10 grid (`ogre_frame_uv`,
+            // `Main.cs:23792`) — replacing the bounded v1 strip.
+            NpcKind::DD2OgreT2 => {
+                self.find_frame_extra12(
+                    crate::npc_findframe_extra12::FindFrameExtra12Kind::DD2OgreT2,
+                )
+            }
+            NpcKind::DD2OgreT3 => {
+                self.find_frame_extra12(
+                    crate::npc_findframe_extra12::FindFrameExtra12Kind::DD2OgreT3,
+                )
             }
             // The cultist + the towers: the 1-frame strips.
             NpcKind::AncientCultist

@@ -1105,6 +1105,15 @@ pub fn frame_of_variant(world: &World, x: i32, y: i32, variant: usize) -> Option
     if !tile.active() {
         return None;
     }
+    // B19: the five liquid-drip kinds became frame-important at boot
+    // (`Main.cs:9491-9496`); their draw arm only emits drops
+    // (`TileDrawing.cs:688-694`) and never reads a frame, so the canonical
+    // frame is 0/0. Saves written before the boot-statics fix framed them as
+    // ordinary blocks — returning 0/0 here lets `frame_world` heal them on
+    // load (and keeps edits at 0/0).
+    if matches!(tile.kind, 373 | 374 | 375 | 461 | 709) {
+        return Some((0, 0));
+    }
     // The `TileFrameCosmetic` switch arm (WorldGen.cs:84819-84833): the
     // gemspark ids bypass the merge chain entirely; 385/446/447/448 reach
     // the same arm through the inner-switch break + `goto case 255`
@@ -1721,7 +1730,14 @@ pub fn frame_world(world: &mut World) -> usize {
                 );
                 for x in 1..w - 1 {
                     let t = &world.tiles[y as usize * w + x];
-                    if !t.active() || important.get(t.kind as usize).copied().unwrap_or(false) {
+                    // B19: the drip kinds are frame-important (so they keep
+                    // their stored frames like the C#) but their canonical
+                    // frame is 0/0 — frame them anyway so `frame_of_variant`'s
+                    // heal reaches pre-fix saves.
+                    let drip = matches!(t.kind, 373 | 374 | 375 | 461 | 709);
+                    if !t.active()
+                        || (!drip && important.get(t.kind as usize).copied().unwrap_or(false))
+                    {
                         continue;
                     }
                     // Slopes and half bricks frame exactly like full blocks; the draw

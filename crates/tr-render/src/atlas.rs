@@ -369,10 +369,12 @@ impl Atlas {
         self.sheets.get(name)
     }
 
-    /// The packed virtual height [`build_ref`] would produce for `images`,
+    /// The packed page height [`build_ref`] would produce for `images`,
     /// WITHOUT copying any pixels — the same name-dedup, tallest-first stable
-    /// sort and page-bounded skyline pass, returning only
-    /// `page_rows * page_height` (the uv denominator). The atlas budget guard
+    /// sort and page-bounded skyline pass, returning only `plan.page_height`
+    /// (the tallest LAYER, NOT the virtual `rows * page_height` grid height —
+    /// B05: measuring the grid falsely overflowed the 8192 budget on
+    /// multi-page layouts). The atlas budget guard
     /// (`assets::fit_bg_styles_to_atlas`) trials candidate background-sheet
     /// sets through this so it can measure overflow cheaply (the full
     /// `build_ref` allocates the whole atlas pixel buffer per trial).
@@ -397,7 +399,8 @@ impl Atlas {
         order.sort_by(|a, b| b.height.cmp(&a.height).then(b.width.cmp(&a.width)));
         let rects: Vec<(u32, u32)> = order.iter().map(|i| (i.width + PAD, i.height + PAD)).collect();
         let plan = plan_pages(&rects, max_width);
-        plan.rows * plan.page_height
+        // B05: the guard measures the tallest LAYER, not the virtual grid.
+        plan.page_height
     }
 
     pub fn memory_bytes(&self) -> usize {
@@ -481,10 +484,12 @@ struct PagePlan {
 fn plan_pages(rects: &[(u32, u32)], max_width: u32) -> PagePlan {
     let page_width = max_width.max(1);
     let bin_width = (page_width - PAD).max(1);
-    // A single sheet taller than the page still needs one page of its own
-    // (retail sheets are all far under 8192; this keeps small test bins sane).
-    let tallest = rects.iter().map(|r| r.1).max().unwrap_or(0);
-    let bin_capacity = (page_width - PAD).max(tallest).max(1);
+    // B05: the page HEIGHT is bounded independently of the width — a 16384 px
+    // page (16k devices) must still pack a <= 8192 px tall layer so the
+    // strict-GPU bound holds. A single sheet taller than the page still owns
+    // its layer (`skyline_pack` always places the first rect; retail sheets
+    // are all far under 8192).
+    let bin_capacity = (page_width.min(8192) - PAD).max(1);
 
     let mut placements: Vec<(u32, u32, u32)> = Vec::with_capacity(rects.len());
     let mut page_used: Vec<u32> = Vec::new();
@@ -1062,8 +1067,9 @@ mod tests {
         }
     }
 
-    /// The cheap height probe must equal the built virtual height across page
-    /// counts (the bg-budget guard's contract).
+    /// The cheap height probe must equal the built page-layer height across
+    /// page counts (the bg-budget guard's contract; B05 measures the tallest
+    /// LAYER, not the virtual grid).
     #[test]
     fn multi_page_packed_height_matches_the_built_atlas() {
         let images: Vec<AtlasImage> = (0..30u32)
@@ -1071,29 +1077,33 @@ mod tests {
             .collect();
         let atlas = Atlas::build_ref(&images, 128);
         assert!(atlas.page_count > 1);
-        assert_eq!(Atlas::packed_height(&images, 128), atlas.height);
+        assert_eq!(Atlas::packed_height(&images, 128), atlas.page_height);
     }
 
     /// When the whole set fits one page, the page plan must be exactly the
     /// pre-paging unbounded skyline: same positions, same used height. This is
-    /// the layout-equivalence proof for the target GPU (a 16384 page).
+    /// the layout-equivalence proof for the target GPU (a 16384 page); B05
+    /// caps the HEIGHT at 8192 even at that width, so the reference pack uses
+    /// the same capacity.
     #[test]
     fn single_page_plan_matches_the_unbounded_skyline() {
-        let rects: Vec<(u32, u32)> = (0..400u32)
+        let rects: Vec<(u32, u32)> = (0..60u32)
             .map(|i| {
                 let w = 8 + (i * 37) % 900;
-                let h = 8 + (i * 53) % 1400;
+                let h = 8 + (i * 53) % 700;
                 (w + PAD, h + PAD)
             })
             .collect();
         let bin = 16384 - PAD;
-        let (positions, used, placed) = skyline_pack(&rects, bin, bin);
+        let cap = 8192 - PAD;
+        let (positions, used, placed) = skyline_pack(&rects, bin, cap);
         assert_eq!(placed, rects.len());
         let plan = plan_pages(&rects, 16384);
-        assert_eq!(plan.count, 1, "one 16384 page");
+        assert_eq!(plan.count, 1, "one 16384-wide page");
         assert_eq!(plan.cols, 1);
         assert_eq!(plan.rows, 1);
         assert_eq!(plan.page_width, 16384);
+        assert!(plan.page_height <= 8192, "B05: the page layer stays <= 8192 tall");
         assert_eq!(plan.page_height, used + PAD);
         for (i, &(x, y)) in positions.iter().enumerate() {
             let (page, px, py) = plan.placements[i];

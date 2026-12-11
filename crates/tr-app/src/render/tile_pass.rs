@@ -191,6 +191,19 @@ pub(crate) fn draw_loop_bounds(area: &ScreenDrawArea) -> (i32, i32, i32, i32) {
     )
 }
 
+/// `Main.Camera.ScaledPosition` (`Main.cs:58246-58249` and every other
+/// `GetScreenDrawArea` caller): the VIEW TOP-LEFT in world pixels. The
+/// renderer threads the view CENTRE as `camera`, so the scaled position is
+/// `camera - screen / (2 * zoom)` — passing the centre made the probe one
+/// half-screen too far right/down (B01: the world-edge margins and the
+/// offscreen 192 px pad were all anchored wrong).
+pub(crate) fn screen_draw_origin(camera: [f32; 2], zoom: f32, screen: [f32; 2]) -> [f32; 2] {
+    [
+        camera[0] - screen[0] / (2.0 * zoom),
+        camera[1] - screen[1] / (2.0 * zoom),
+    ]
+}
+
 // ---------------------------------------------------------------------------
 // The martian glow byte — TileDrawing.cs:498-499
 // ---------------------------------------------------------------------------
