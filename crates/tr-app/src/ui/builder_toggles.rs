@@ -147,26 +147,27 @@ fn on_off_keys(num3: usize) -> (&'static str, &'static str) {
     }
 }
 
-/// `Main.DrawBuilderAccToggles` (`Main.cs:47353-47590`). Returns the
-/// hovered row's index (the `state` the C# feeds `DoStatefulTickSound` —
-/// the port plays the Menu_Tick cue on the click instead, the sound-12
-/// the C# plays at `:47413` etc.). The click writes ride `p.builder_acc_status`
-/// in place; the caller plays the cue when the return is `Some(true)`.
+/// `Main.DrawBuilderAccToggles` (`Main.cs:47353-47590`). Returns
+/// `(hovered, clicked)`: `hovered` is the `Main.mouseInterface` latch the C#
+/// sets in every hover arm (`:47405`, `:47447`, `:47566` and the two side
+/// icons) so the same press cannot also fire the held item; `clicked` is the
+/// `DoStatefulTickSound` cue the caller plays. The click writes ride
+/// `p.builder_acc_status` in place.
 pub fn draw_builder_acc_toggles(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
     p: &mut Player,
     inp: &ToggleInputs,
-) -> Option<bool> {
+) -> (bool, Option<bool>) {
     if !inp.inventory_open {
-        return None;
+        return (false, None);
     }
     // `:47361-47364` — the sign gate (the port's sign field stays -1).
     if p.sign >= 0 {
-        return None;
+        return (false, None);
     }
     let Some(sheet) = lookups.builder_acc else {
-        return None;
+        return (false, None);
     };
     let (_, torch_god, total) = counts_to_show(p);
     let mut start = Vec2::new(10.0, 77.0);
@@ -174,6 +175,7 @@ pub fn draw_builder_acc_toggles(
     let push_up = total >= 10;
     let mut num = 0i32;
     let mut clicked = false;
+    let mut hovered_any = false;
     let mut hover_text: Option<String> = None;
     for i in 0..10usize {
         let num3 = row_status_index(i);
@@ -197,6 +199,8 @@ pub fn draw_builder_acc_toggles(
         // the click frame still draws the OLD status's tint.
         let c = row_color(num3, status);
         if hover {
+            // `:47405` et al. — every hover arm sets `mouseInterface`.
+            hovered_any = true;
             let text = if matches!(num3, 4 | 5 | 6 | 7 | 9) {
                 format!(
                     "{}: {}",
@@ -243,14 +247,14 @@ pub fn draw_builder_acc_toggles(
         num += 1;
     }
     // `:47575-47587` — the block-replacer + torch-swap side icons.
-    draw_block_replacement_icon(r, lookups, p, inp, push_up);
+    hovered_any |= draw_block_replacement_icon(r, lookups, p, inp, push_up);
     if p.unlocked_biome_torches {
-        draw_torch_biome_swap_icon(r, lookups, p, inp, push_up);
+        hovered_any |= draw_torch_biome_swap_icon(r, lookups, p, inp, push_up);
     }
     if let Some(t) = hover_text {
         tooltip::draw_mouse_text(r, lookups, inp.mouse, &t, inp.screen, inp.pulse);
     }
-    if clicked { Some(true) } else { None }
+    (hovered_any, if clicked { Some(true) } else { None })
 }
 
 /// `Main.DrawBlockReplacementIcon` (`Main.cs:42518-42556`): the 3-frame
@@ -264,9 +268,9 @@ fn draw_block_replacement_icon(
     p: &mut Player,
     inp: &ToggleInputs,
     push_up: bool,
-) {
+) -> bool {
     let Some(sheet) = lookups.block_replace_0 else {
-        return;
+        return false;
     };
     let y = if push_up { 23.0 } else { 44.0 };
     let scale = 0.9f32;
@@ -297,6 +301,7 @@ fn draw_block_replacement_icon(
         let t = crate::lang::game_ui(if on { "BlockReplacerOn" } else { "BlockReplacerOff" });
         tooltip::draw_mouse_text(r, lookups, inp.mouse, &t, inp.screen, inp.pulse);
     }
+    hover
 }
 
 /// `Main.DrawTorchBiomeSwapIcon` (`Main.cs:42558-42596`): the 4-frame
@@ -307,9 +312,9 @@ fn draw_torch_biome_swap_icon(
     p: &mut Player,
     inp: &ToggleInputs,
     push_up: bool,
-) {
+) -> bool {
     let Some(sheet) = lookups.extra_211 else {
-        return;
+        return false;
     };
     let y = if push_up { 47.0 } else { 68.0 };
     let scale = 0.9f32;
@@ -340,6 +345,7 @@ fn draw_torch_biome_swap_icon(
         let t = crate::lang::game_ui(if on { "TorchTypeSwapperOn" } else { "TorchTypeSwapperOff" });
         tooltip::draw_mouse_text(r, lookups, inp.mouse, &t, inp.screen, inp.pulse);
     }
+    hover
 }
 
 /// One BuilderIcons source-rect quad centred on `pos` (the column's

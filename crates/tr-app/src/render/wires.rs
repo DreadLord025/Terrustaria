@@ -33,10 +33,10 @@
 //! (`Player.cs:46946-46961`) — it gates ONLY the wire colours (`:58266`);
 //! the actuator plate (`:58643`) and the 423 collection (`:58660`) sit
 //! outside it and draw inside the temple too. The per-colour strip
-//! side-claims use the port's unified `claimed` walk (the C# red wire claims
-//! unconditionally, the later colours only on draw — a micro-asymmetry
-//! unreachable in practice, since the UI cycle wraps at 3 so Transparent is
-//! never selected, `Main.cs:47551-47555`).
+//! side-claims use the port's unified `claimed` walk; the red arm claims its
+//! sides BEFORE the transparency test (`Main.cs:58291-58314` vs `:58330`) and
+//! the later colours only on draw, matching the C# (`wires.rs`'s `ci == 0`
+//! arm).
 //! The per-mode `LightStyle::shade` transforms (White/Retro/Trippy) are NOT
 //! applied to the wire tints: the C# draws the raw `Lighting.GetColor` bytes
 //! in every light mode.
@@ -315,7 +315,7 @@ pub(crate) fn draw_wires(
                 // The earlier-colour side claims: [up, right, down, left]
                 // (`flag4`, `flag3`, `flag5`, `flag2` in the C#'s order).
                 let mut claimed = [false; 4];
-                for &(colour, row, ch) in &colours {
+                for (ci, &(colour, row, ch)) in colours.iter().enumerate() {
                     if !wires.get(tx, ty, colour) {
                         continue;
                     }
@@ -346,6 +346,17 @@ pub(crate) fn draw_wires(
                         wire_tint(light.get(tx, ty), gb, view.channels[ch], num7)
                     else {
                         num7 -= 1.0;
+                        // `Main.cs:58291-58314`: the RED arm claims its sides
+                        // (flag4/3/5/2) BEFORE the `Color.Transparent` test
+                        // (`:58330`), so a transparent red channel still
+                        // suppresses the later colours' strips on that side.
+                        if ci == 0 {
+                            for (k, s) in sides.iter().enumerate() {
+                                if *s {
+                                    claimed[k] = true;
+                                }
+                            }
+                        }
                         continue;
                     };
                     let mask = wire_mask(has) as f32;

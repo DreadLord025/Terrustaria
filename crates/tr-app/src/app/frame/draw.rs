@@ -4438,8 +4438,9 @@ impl App {
                         // just before `draw_hud` (which carries 25/27/30/33+);
                         // the column's own `playerInventory` gate is inside.
                         // The click's sound-12 (`Main.cs:47413` etc.) plays here.
+                        let mut builder_toggle_hover = false;
                         if let Some(p) = player.as_mut() {
-                            let toggled = ui::builder_toggles::draw_builder_acc_toggles(
+                            let (hovered, toggled) = ui::builder_toggles::draw_builder_acc_toggles(
                                 renderer,
                                 lookups,
                                 p,
@@ -4473,9 +4474,17 @@ impl App {
                                     },
                                 },
                             );
+                            // `Main.cs:47405` et al. — a builder-toggle hover
+                            // sets `mouseInterface`, so the same press cannot
+                            // also fire the held item. Applied after the player
+                            // borrow ends.
+                            builder_toggle_hover = hovered;
                             if toggled == Some(true) {
                                 self.audio.play("Menu_Tick");
                             }
+                        }
+                        if builder_toggle_hover {
+                            self.last_mouse_interface = true;
                         }
                         // `NewCraftingUI.OnActivate` (`:904`):
                         // `_selectedRecipeIndex = Main.numAvailableRecipes < 0

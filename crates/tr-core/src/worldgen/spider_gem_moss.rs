@@ -1114,6 +1114,47 @@ pub(crate) fn place_small_pile(
     }
 }
 
+/// `WorldGen.Place3x2` (`WorldGen.cs:52066-52196`) for the 186/187 large
+/// piles: the 5-tile bounds guard, the active-body clear scan, the per-column
+/// `InvalidTileForPilesOrSpeleothems` boulder veto and `SolidTile2` floor,
+/// then the row-major six-cell write (`frameX = 54*style + dx*18`,
+/// `frameY = dy*18`). `PlaceTile(187)` routes here (`:59994-60002`).
+fn place_large_pile_3x2(world: &mut World, x: i32, y: i32, kind: u16, style: i32) -> bool {
+    if !in_world(world, x, y, 5) {
+        return false;
+    }
+    let mut ok = true;
+    for i in (x - 1)..(x + 2) {
+        for j in (y - 1)..(y + 1) {
+            if world.tile(i, j).is_some_and(|t| t.active()) {
+                ok = false;
+            }
+        }
+        // `:52110` — the 186/187 boulder seat veto.
+        if invalid_tile_for_piles_or_speleothems(world, i, y + 1) {
+            ok = false;
+        }
+        // `:52118` — the coordinate SolidTile2 overload.
+        if !solid_tile2(world, i, y + 1) {
+            ok = false;
+        }
+    }
+    if !ok {
+        return false;
+    }
+    let frame = (54 * style) as i16;
+    // `:52171-52194`, C# row-major order (top row first).
+    for (dx, dy) in [(0i32, 0i32), (1, 0), (2, 0), (0, 1), (1, 1), (2, 1)] {
+        if let Some(t) = world.tile_mut(x - 1 + dx, y - 1 + dy) {
+            t.kind = kind;
+            t.flags |= FLAG_ACTIVE;
+            t.frame_x = frame + (dx * 18) as i16;
+            t.frame_y = (dy * 18) as i16;
+        }
+    }
+    true
+}
+
 /// A `PlaceTile(x, y, kind, mute: true, forced: false, style)`-shaped write:
 /// the port's single-tile idiom with the object style in `frame_x`.
 fn place_framed(world: &mut World, x: i32, y: i32, kind: u16, frame_x: i32) -> bool {
@@ -1335,7 +1376,7 @@ fn spread_spider(
                         place_tight(world, rng, item.0, item.1, true);
                     } else if solid_tile(world, item.0, item.1 + 1, false) {
                         let style = 9 + rng.range(0, 5);
-                        place_framed(world, item.0, item.1, TILE_LARGE_PILES, style * 18);
+                        place_large_pile_3x2(world, item.0, item.1, TILE_LARGE_PILES, style);
                         if rng.range(0, 3) == 0 {
                             let active = world.tile(item.0, item.1).is_some_and(|t| t.active());
                             if !active {
