@@ -827,14 +827,17 @@ mod tests {
         let mut scale = 2.0;
         apply(MinimapAction::Click(MinimapButton::Reset), &mut scale);
         assert_eq!(scale, 1.05);
-        // `ZoomInButton` (`:120-123`) on the clamp's ceiling (`Main.cs:55522`).
+        // `ZoomInButton` (`:120-123`) stores the raw product; the
+        // `Main.cs:55515-55521` clamp happens at DRAW time only.
         let mut scale = 3.0;
         apply(MinimapAction::Click(MinimapButton::ZoomIn), &mut scale);
-        assert_eq!(scale, 3.0);
-        // `ZoomOutButton` (`:133-136`) on the clamp's floor (`Main.cs:55516`).
+        assert!((scale - 3.0 * ZOOM_IN_MULTIPLIER).abs() < 1e-6);
+        assert_eq!(clamp_minimap_scale(scale), 3.0);
+        // `ZoomOutButton` (`:133-136`) likewise leaves the floor to the draw.
         let mut scale = 0.2;
         apply(MinimapAction::Click(MinimapButton::ZoomOut), &mut scale);
-        assert_eq!(scale, 0.2);
+        assert!((scale - 0.2 * ZOOM_OUT_MULTIPLIER).abs() < 1e-6);
+        assert_eq!(clamp_minimap_scale(scale), 0.2);
         // `Hover`/`None` never touch the scale.
         let mut scale = 1.5;
         apply(MinimapAction::Hover(MinimapButton::Reset), &mut scale);
@@ -845,30 +848,31 @@ mod tests {
     #[test]
     fn held_zoom_in_stops_at_the_clamp() {
         // Holding zoom-in multiplies by 1.025 per frame
-        // (`MinimapFrame.cs:169-171,120-123`) until `Clamp(0.2, 3)`
-        // (`Main.cs:55515-55522`) catches it. 40 frames from 1.05 land at
-        // `1.05 * 1.025^40 = 2.8193` — the saturation point is 45 frames
-        // (`1.05 * 1.025^45 = 3.19`, clamped), so the sequence *stops* at 3.0
-        // and can never exceed it.
+        // (`MinimapFrame.cs:169-171,120-123`). The stored value stays the raw
+        // product — `Main.cs:55515-55521` clamps only at DRAW time, so it
+        // keeps growing past 3.0. 40 frames from 1.05 land at
+        // `1.05 * 1.025^40 = 2.8193`; 60 frames at 4.6198.
         let mut scale = DEFAULT_ZOOM;
         for _ in 0..40 {
             apply(MinimapAction::Click(MinimapButton::ZoomIn), &mut scale);
         }
         assert!((scale - 2.8193).abs() < 1e-3);
         assert!(scale < 3.0);
-        // Holding longer pins it at exactly 3.0 (the clamp's ceiling).
+        // Holding longer passes the ceiling; the draw-side clamp pins it.
         for _ in 0..20 {
             apply(MinimapAction::Click(MinimapButton::ZoomIn), &mut scale);
         }
-        assert_eq!(scale, 3.0);
+        assert!((scale - 4.6198).abs() < 1e-3);
+        assert!(scale > 3.0);
+        assert_eq!(clamp_minimap_scale(scale), 3.0);
     }
 
     /// W4-f46 closeout census (written, not run - code-only): the keyboard
     /// zoom rows (`Player.cs:24911-24920`) share the buttons' constants
     /// (`MinimapFrame.cs:61-63`) — held `Add` multiplies by 1.025, held
     /// `Subtract` by 0.975, both-held applies in the C#'s order (in, then
-    /// out), and neither held is a no-op. The clamp is the draw-side range
-    /// (`Main.cs:55515-55522`), applied like `apply` does for the buttons.
+    /// out), and neither held is a no-op. Like `apply`, the stored value is
+    /// the raw product; the draw-side range clamp is `Main.cs:55515-55521`.
     #[test]
     fn w4_f46_key_zoom_matches_the_button_constants_and_order() {
         let mut scale = 1.0;
@@ -884,12 +888,15 @@ mod tests {
         let mut both = 2.0;
         apply_key_zoom(true, true, &mut both);
         assert_eq!(both, 2.0 * ZOOM_IN_MULTIPLIER * ZOOM_OUT_MULTIPLIER);
-        // The clamp bounds (`Main.cs:55516`/`:55520`).
+        // The clamp bounds are draw-side (`Main.cs:55515-55521`): the stored
+        // value is the raw product, `clamp_minimap_scale` bounds the draw.
         let mut hi = 3.0;
         apply_key_zoom(true, false, &mut hi);
-        assert_eq!(hi, 3.0);
+        assert!((hi - 3.0 * ZOOM_IN_MULTIPLIER).abs() < 1e-6);
+        assert_eq!(clamp_minimap_scale(hi), 3.0);
         let mut lo = 0.2;
         apply_key_zoom(false, true, &mut lo);
-        assert_eq!(lo, 0.2);
+        assert!((lo - 0.2 * ZOOM_OUT_MULTIPLIER).abs() < 1e-6);
+        assert_eq!(clamp_minimap_scale(lo), 0.2);
     }
 }

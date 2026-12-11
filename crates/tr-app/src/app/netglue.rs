@@ -11485,6 +11485,13 @@ mod handshake_tests {
     use crate::ui::save_list::{PlayerEntry, WorldEntry};
 
     pub(super) fn apps() -> (App, App) {
+        // The kick texts are the `Lang.mp[...]` rows (`MessageBuffer.cs:160/
+        // 167/171/218/2231`). The C# sends the row's KEY over the wire
+        // (`LocalizedText.ToNetworkText`, `LocalizedText.cs:136-139`) and the
+        // receiving client resolves it via `NetworkText.ToString()`
+        // (`MessageBuffer.cs:222`), so the process-global manager has to be
+        // loaded like `main` does before the disconnect is read back.
+        crate::lang::init(tr_core::localization::GameCulture::English);
         (
             flow_app(None, Vec::<PlayerEntry>::new(), Vec::<WorldEntry>::new()),
             flow_app(None, Vec::<PlayerEntry>::new(), Vec::<WorldEntry>::new()),
@@ -11585,7 +11592,9 @@ mod handshake_tests {
         drive_until_dropped(&mut host_app, &mut client_app);
         assert!(matches!(client_app.net, NetRole::Off));
         let err = client_app.menu.as_ref().and_then(|m| m.error.clone());
-        assert_eq!(err.as_deref(), Some("Disconnected: Incorrect password."));
+        // `Lang.mp[1]` (`MessageBuffer.cs:2231`) = "Incorrect password" (no
+        // trailing period; `Terraria.Localization.Content.en-US.Legacy.json`).
+        assert_eq!(err.as_deref(), Some("Disconnected: Incorrect password"));
     }
 
     #[test]
@@ -19454,7 +19463,7 @@ mod w4_g52_relay_tests {
     use super::*;
     use crate::app::netglue::handshake_tests::pump;
 
-    /// A joined pair on a 900x600 world (5x4 sections) with the host's
+    /// A joined pair on a 900x600 world (4x4 sections) with the host's
     /// player live тАФ the section grid is allocated by the join stream.
     fn wide_pair() -> (App, App) {
         let mut host_app = crate::app::flow::front_flow_tests::flow_app(
@@ -19848,7 +19857,9 @@ mod w4_g52_relay_tests {
 
     /// The `20` relay: a tile edit replicates only to the slots holding a
     /// corner section (`NetMessage.cs:1712`). The join box latched the
-    /// peer's (0..2, 0..1); section (3,2) was never streamed, so an edit
+    /// peer's 4x3 union (x 0..=3, y 0..=2: the world-spawn box plus the
+    /// `flag21` requested-spawn box, `MessageBuffer.cs:674-842`); section
+    /// (3,3) was never streamed, so an edit
     /// there is culled тАФ the peer's world keeps its old tile.
     #[test]
     fn w4_g52_a_tile_edit_replicates_only_to_latched_slots() {
@@ -19856,28 +19867,28 @@ mod w4_g52_relay_tests {
         pump(&mut host_app, &mut client_app, 15);
         if let NetRole::Host(server) = &host_app.net {
             assert!(server.is_section_sent(1, 0, 0), "the join box latched");
-            assert!(!server.is_section_sent(1, 3, 2), "never streamed");
+            assert!(!server.is_section_sent(1, 3, 3), "never streamed");
         }
         // Plant a tile in the un-latched section on BOTH worlds, then edit
         // it on the host only. The `20` relay must not carry the change.
         for app in [&mut host_app, &mut client_app] {
-            let i = app.world.index(700, 400);
+            let i = app.world.index(700, 500);
             app.world.tiles[i] = tr_core::Tile {
                 kind: 5,
                 ..Default::default()
             };
             app.world.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
         }
-        let _ = crate::world_sim::editing::apply_edit(&mut host_app.world, 700, 400, 0, 5);
-        host_app.request_edit(700, 400, 0, 5);
+        let _ = crate::world_sim::editing::apply_edit(&mut host_app.world, 700, 500, 0, 5);
+        host_app.request_edit(700, 500, 0, 5);
         pump(&mut host_app, &mut client_app, 15);
         assert_eq!(
-            host_app.world.tile(700, 400).map_or(0, |t| t.kind),
+            host_app.world.tile(700, 500).map_or(0, |t| t.kind),
             0,
             "the host applied the removal"
         );
         assert_eq!(
-            client_app.world.tile(700, 400).map_or(0, |t| t.kind),
+            client_app.world.tile(700, 500).map_or(0, |t| t.kind),
             5,
             "the un-latched section's edit was culled (NetMessage.cs:1712)"
         );

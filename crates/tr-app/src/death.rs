@@ -612,23 +612,16 @@ fn resolve_reason_names(app: &App, reason: &crate::net::PlayerDeathReason) -> De
         app.net_npcs
             .get(&slot)
             .or_else(|| app.npcs.get(slot as usize))
-            .map(|n| {
-                let type_name = crate::lang::npc_name(n.kind.cs_id() as i32);
-                if n.given_name.is_empty() {
-                    type_name
-                } else {
-                    crate::lang::text_args(
-                        "Game.NPCTitle",
-                        &[n.given_name.clone(), type_name],
-                    )
-                }
-            })
+            // `Lang.cs:1024` reads `NPC.GetGivenOrTypeNetName` — the given
+            // name alone, NOT `FullName`'s `Game.NPCTitle` ("{0} the {1}").
+            .map(crate::npc_names::given_or_type_name)
     } else {
         None
     };
-    let projectile = if reason.source_projectile_local_index >= 0
-        && reason.source_projectile_type != 0
-    {
+    // `Lang.cs:1018-1021` sets the by-projectile text whenever the index is
+    // valid; the type is NOT gated on non-zero. `ProjectileName.None`
+    // (type 0) is the empty string, so the branch still wins over `other`.
+    let projectile = if reason.source_projectile_local_index >= 0 {
         Some(crate::lang::projectile_name(
             reason.source_projectile_type as i32,
         ))
@@ -654,8 +647,9 @@ fn resolve_reason_names(app: &App, reason: &crate::net::PlayerDeathReason) -> De
 /// `Lang.CreateDeathMessage` (`Lang.cs:1012-1134`): the generic
 /// `DeathTextGeneric` row always draws first, then the by-player / by-NPC /
 /// by-projectile family, else the `other` switch (whose multi-variant rows
-/// draw `Next(n) + 1`). `rng` is the caller's `UpdatePlayers` stream, because
-/// `GetDeathText` runs inside `Player.Update` (`Player.cs:38919`).
+/// draw `Next(n) + 1`). `rng` is the caller's bare `Main.rand` stream: the
+/// net `118`→`KillMe` path runs from `Netplay.UpdateInMainThread`
+/// (`Main.cs:16895`) outside every `SwapRandom`, i.e. the `global` stream.
 fn reason_death_text(ctx: &DeathReasonNames, dead_name: &str, rng: &mut UnifiedRandom) -> String {
     if let Some(custom) = &ctx.custom {
         return custom.clone();
@@ -728,8 +722,10 @@ fn reason_death_text(ctx: &DeathReasonNames, dead_name: &str, rng: &mut UnifiedR
 }
 
 /// The net-death entry point: `KillMe`'s drops run first, then the wire
-/// reason's text (`PlayerDeathReason.GetDeathText`, `Player.cs:38919`), so the
-/// variant draws land on the `UpdatePlayers` stream after the drops.
+/// reason's text (`PlayerDeathReason.GetDeathText`, `Player.cs:38919`). The
+/// net path is driven from `Netplay.UpdateInMainThread` (`Main.cs:16895`),
+/// OUTSIDE every `SwapRandom`, so its variant draws are bare `Main.rand`
+/// (the `global` stream), not `UpdatePlayers`.
 pub fn on_player_death_reason(
     app: &mut App,
     x: f32,
@@ -823,11 +819,13 @@ fn death_pipeline(
         }
     }
     // `:38919` — `GetDeathText`: the variant roll happens AFTER the drops
-    // (`DropItems`, `PlayDeathSound`, the anniversary dust, ...), so a caller
-    // that deferred the message resolves it here on the same `UpdatePlayers`
-    // stream. A pre-resolved text (the literal-text tests) draws nothing.
-    // The wire-reason names are resolved before the RNG borrow; only the
-    // generic/variant picks draw.
+    // (`DropItems`, `PlayDeathSound`, the anniversary dust, ...). The net
+    // `118`→`KillMe` path runs in `Netplay.UpdateInMainThread`
+    // (`Main.cs:16895`), outside every `SwapRandom`, so its draws use the
+    // bare `Main.rand` = the `global` stream; the local dot-death path stays
+    // on `UpdatePlayers`. A pre-resolved text (the literal-text tests) draws
+    // nothing. The wire-reason names are resolved before the RNG borrow; only
+    // the generic/variant picks draw.
     let reason_names = match pending {
         Some(PendingDeath::Reason(reason)) => Some(resolve_reason_names(app, reason)),
         _ => None,
@@ -836,7 +834,10 @@ fn death_pipeline(
         Some(text) => text,
         None => {
             let name = app.player_name.clone();
-            let rng = app.rngs.stream(RngKey::UpdatePlayers);
+            let rng = match pending {
+                Some(PendingDeath::Reason(_)) => app.rngs.global(),
+                _ => app.rngs.stream(RngKey::UpdatePlayers),
+            };
             match reason_names {
                 Some(ctx) => reason_death_text(&ctx, &name, rng),
                 None => {
