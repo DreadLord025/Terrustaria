@@ -20,9 +20,13 @@
 //!   + [`vision_changer_light`] — after `GetTileDrawData` and before the
 //!   `flag` light test (`TileDrawing.cs:897-963`); the grass/vine deferred
 //!   passes call the same chain (`DrawGrass` :8348, `DrawMultiTileVines`
-//!   :8976). The dust rolls are returned as [`VisionDust`] requests in RNG
-//!   order — the caller owns the `_rand` stream (the d60 particles
-//!   convention); this module never rolls RNG.
+//!   :8976). Note the static `DrawSingleTile` copies' dust gates
+//!   (`:911/:930/:955`) have NO `canDoDust` term — unlike the animated
+//!   `DrawAnimatedTile_AdjustForVisionChangers` path (`:8497/:8516/:8543`)
+//!   that [`vision_changer_light`] models — so a static-tile caller must
+//!   pass `can_do_dust = true`. The dust rolls are returned as [`VisionDust`]
+//!   requests in RNG order — the caller owns the `_rand` stream (the d60
+//!   particles convention); this module never rolls RNG.
 //! * [`light_override`] — right after the vision floors, before the light
 //!   test (`:969`), and in `DrawGrass` (:8349).
 //! * [`tile_draw_gate`] — the `flag` light test + `IsVisible` + the
@@ -256,7 +260,9 @@ pub struct VisionLight {
 /// `active_and_not_paused && can_do_dust` (the C# `_isActiveAndNotPaused &
 /// canDoDust` gates, :8497/:8516/:8543 — the spelunker arm's bitwise `&`
 /// still ROLLS its gate whenever active even with dust suppressed; see
-/// [`VisionDust`] for the exact per-arm roll conditions).
+/// [`VisionDust`] for the exact per-arm roll conditions). The static
+/// `DrawSingleTile` copies (`:911/:930/:955`) have no `canDoDust` term at
+/// all, so a static-tile caller passes `true`.
 #[allow(clippy::too_many_arguments)]
 pub fn vision_changer_light(
     light: [u8; 4],

@@ -1900,6 +1900,10 @@ fn npc_rotation_origin(n: &Npc, frame_h: f32, size: [f32; 2]) -> [f32; 2] {
         // I7-11 — the Queen Slime's origin is `rect.Size() * (0.5, 1)`
         // (`Main.cs:23635`, the inflated 180x118 cell), i.e. bottom-centre.
         NpcKind::QueenSlimeBoss => return [size[0] * 0.5, size[1]],
+        // `Main.cs:23860-23863` / `:23877` — the Windy Balloon pivots on its
+        // TOP-CENTRE (`origin = frame.Size() * (0.5, 0)`), not the frame
+        // centre.
+        NpcKind::WindyBalloon => return [size[0] * 0.5, 0.0],
         _ => {}
     }
     let half_y = match boss_half_size(n.kind, frame_h) {
@@ -3977,6 +3981,19 @@ fn generic_anchor<'a>(
     )
 }
 
+/// The `Top`-anchored dedicated arms (`origin = (fw/2, 0)`): the whole frame
+/// sits at the NPC's top, not the box centre (`Main.cs:23879-23884`).
+fn top_anchor<'a>(
+    tex: Option<&'a BgTex>,
+    count: u32,
+    n: &Npc,
+    w: f32,
+) -> (Option<&'a BgTex>, f32, [f32; 2], [f32; 2]) {
+    let fh = tex.map_or(40.0, |t| t.h / count as f32);
+    let fw = tex.map_or(18.0, |t| t.w);
+    (tex, fh, [fw, fh], [n.x + w * 0.5 - fw * 0.5, n.y])
+}
+
 /// The boss draws (the Eye of Cthulhu and the Twins — the `case 4/125/126`
 /// family): the sheet's real rows at the generic anchor with the C#'s
 /// `halfSize` override applied as the delta it produces.
@@ -4055,6 +4072,9 @@ fn uses_generic_anchor(kind: NpcKind) -> bool {
             // (`Main.cs:23857-23878`) anchors at Top with origin
             // (fw/2, 0), NOT the generic bottom anchor.
             | NpcKind::WindyBalloon
+            // `Main.cs:23879-23884` — Bound Town Slime Purple (686) draws
+            // at `Top` with the top-centre origin.
+            | NpcKind::BoundTownSlimePurple
     )
 }
 
@@ -7028,7 +7048,10 @@ pub(crate) fn draw_npcs(
                 pumpkin_moon_draw(assets.npc_sheet(685), npc_rows(685), n, w, h)
             }
             NpcKind::BoundTownSlimePurple => {
-                pumpkin_moon_draw(assets.npc_sheet(686), npc_rows(686), n, w, h)
+                // `Main.cs:23879-23884` — `type == 686` draws the WHOLE frame
+                // at `rCurrentNPC.Top` with origin `(fw/2, 0)`; the port's
+                // `generic_anchor` centred it on the box instead.
+                top_anchor(assets.npc_sheet(686), npc_rows(686), n, w)
             }
             NpcKind::BoundTownSlimeYellow => {
                 pumpkin_moon_draw(assets.npc_sheet(687), npc_rows(687), n, w, h)
@@ -8502,8 +8525,10 @@ pub(crate) fn draw_npcs(
                 1.0,
             ],
             // R-31: `RainbowTownSlime` (`Main.cs:25397-25432`) cycles the hue
-            // instead of the plain light tint.
-            NpcKind::TownSlimeRainbow => {
+            // instead of the plain light tint. The C# shares the arm with
+            // 676 Shimmer Slime (`case 676: case 681:`), so both stand-ins
+            // cycle.
+            NpcKind::TownSlimeRainbow | NpcKind::ShimmerSlime => {
                 let rgb =
                     tr_core::tile_light::hsl_to_rgb((anim_time * 0.1).rem_euclid(1.0), 1.0, 0.5);
                 [

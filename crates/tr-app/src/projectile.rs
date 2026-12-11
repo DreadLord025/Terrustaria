@@ -9132,11 +9132,12 @@ impl Projectile {
                 self.local_ai[0] = 1.0;
             }
         }
-        // `:23950-23953` вЂ” the spin (the 503/1037/1049 rotation arm is not
-        // these kinds). `base.direction` is the velocity-sign stand-in (the
-        // C# updates it after movement, `:17016-17026` +
-        // `AutomaticallyChangesDirection` `:17281-17288`, true for aiStyle 5).
-        self.direction = if self.vel.x < 0.0 { -1 } else { 1 };
+        // `:23950-23953` — the spin (the 503/1037/1049 rotation arm is not
+        // these kinds). `base.direction` still holds the PREVIOUS tick's
+        // velocity sign here: the C# rewrites it after `HandleMovement`
+        // (`:17016-17026`) and the port's central post-AI write does the
+        // same (`automatically_changes_direction`, true for aiStyle 5), so a
+        // fresh spawn keeps Entity's default 1 for its first spin.
         if self.kind == METEOR_WHIP_METEOR {
             // W4-d17 FOLLOW-UP вЂ” `:23946-23949`: the 1037's rotation is the
             // velocity angle minus a quarter turn (the 503/1049 arm).
@@ -18304,10 +18305,10 @@ impl Projectile {
                 self.local_ai[0] = 1.0;
             }
         }
-        // `:23946-23953` — the rotation. `base.direction` is the velocity-sign
-        // stand-in (the C# updates it after movement, `:17016-17026` +
-        // `AutomaticallyChangesDirection` `:17281-17288`, true for aiStyle 5).
-        self.direction = if self.vel.x < 0.0 { -1 } else { 1 };
+        // `:23946-23953` — the rotation. `base.direction` is the PREVIOUS
+        // tick's velocity sign (the central post-AI write owns it,
+        // `:17016-17026` + `AutomaticallyChangesDirection` `:17281-17288`),
+        // so the spawn tick spins with Entity's default 1.
         if kind == STAR_WRATH || kind == METEOR_WHIP_METEOR || kind == METEOR_STORM_METEOR {
             // `:23948` — `rotation = velocity.ToRotation() − π/2`.
             self.rot = self.vel.y.atan2(self.vel.x) - std::f32::consts::FRAC_PI_2;
@@ -30989,7 +30990,9 @@ impl ProjectilePool {
                 let cx = (ppx + pw * 0.5) as i32 / 16;
                 let cy = (ppy + ph * 0.5) as i32 / 16;
                 let mut found_solid = false;
-                for dy in 1..=12 {
+                // `Searches.Down(12)` visits `origin.Y + 0 .. origin.Y + 11`
+                // (`Searches.cs:60-69`), i.e. the origin tile is INCLUDED.
+                for dy in 0..12 {
                     if aura_solid_at(world, cx, cy + dy) {
                         found_solid = true;
                         break;

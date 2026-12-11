@@ -3837,7 +3837,9 @@ impl App {
             }
             Some(i) => {
                 let pc = self.player.as_ref().map(|p| p.center()).unwrap_or((0.0, 0.0));
-                let raining = self.world.raining;
+                // `Main.raining` is the LIVE latch (`Rain.is_raining`); the
+                // world field is only the save-time mirror.
+                let raining = self.rain.is_raining();
                 // The Princess head draws the bare `Main.rand` stand-in
                 // (`NamedRngs::global()`) — the talk-open call chain runs
                 // outside every SwapRandom stage (`Main.cs:43081`).

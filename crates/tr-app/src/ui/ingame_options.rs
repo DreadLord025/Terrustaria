@@ -1175,14 +1175,15 @@ pub fn panel_origin(screen: Vec2) -> [f32; 2] {
     ]
 }
 
-/// `IngameOptions._GUIHover` (`:128-129`): the padded panel.
+/// `IngameOptions._GUIHover` (`:128-129`): the padded panel, each component
+/// int-truncated like the C#'s `new Rectangle((int)…, …)` (`:133`/`:135`).
 pub fn panel_rect(screen: Vec2) -> [f32; 4] {
     let o = panel_origin(screen);
     [
-        o[0] - PAD,
-        o[1] - PAD,
-        PANEL_W + PAD * 2.0,
-        PANEL_H + PAD * 2.0,
+        (o[0] - PAD) as i32 as f32,
+        (o[1] - PAD) as i32 as f32,
+        (PANEL_W + PAD * 2.0) as i32 as f32,
+        (PANEL_H + PAD * 2.0) as i32 as f32,
     ]
 }
 
@@ -2251,10 +2252,9 @@ pub fn update(app: &mut crate::app::App, mouse_down: bool) -> Option<&'static st
 
 /// The click pass (`:128`'s `flag4`): a left row selects a category or runs an
 /// action, a right bar grabs, a toggle flips and a cycle advances. Returns
-/// `true` when the click was consumed. The bar's *value* write happens in
-/// [`update`] on the following frames (`Main.mouseLeft && rightLock == i`,
-/// `:422-425`) — the C# sets `rightLock` only at the end of the click's Draw
-/// (`:1409-1412`), so the press frame itself never writes.
+/// `true` when the click was consumed. The bar writes its value on the press
+/// frame too (`:419-425` — `rightLock` is already latched from hover,
+/// `:1409-1412`); [`update`] keeps the held drag live.
 pub fn click(app: &mut crate::app::App, screen: Vec2, mouse: Vec2) -> bool {
     if !app.ingame_options.open {
         return false;
@@ -2413,7 +2413,7 @@ pub fn click(app: &mut crate::app::App, screen: Vec2, mouse: Vec2) -> bool {
                     app.ingame_options.not_bar = true;
                     return true;
                 }
-                let (_rect, hit) = sliders::value_bar_rects_at(
+                let (rect, hit) = sliders::value_bar_rects_at(
                     right_x,
                     cy,
                     BAR_SCALE,
@@ -2424,10 +2424,20 @@ pub fn click(app: &mut crate::app::App, screen: Vec2, mouse: Vec2) -> bool {
                     // Music/Parallax bar LABEL arms, `:413`/`:917`, not by this
                     // arm).
                     app.audio.play_menu("Menu_Tick");
-                    // The grab only — the value follows in `update` while the
-                    // button is held (`:422-425`).
                     app.ingame_options.right_lock = i as i32;
                     app.ingame_options.not_bar = false;
+                    // `:419-425`: the value is written on the PRESS frame
+                    // (`rightLock` already holds the hovered row from the
+                    // previous frame), not one `update` later.
+                    let v = sliders::value_bar_value_at(rect, mouse.x, BAR_SCALE);
+                    match row.act {
+                        RowAct::Bar(bar) => {
+                            set_bar_value(&mut app.settings, bar, v);
+                            app.apply_settings();
+                        }
+                        RowAct::ColorBar(bar) => set_color_bar_value(&mut app.settings, bar, v),
+                        _ => {}
+                    }
                     return true;
                 }
             }

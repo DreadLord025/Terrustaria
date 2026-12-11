@@ -200,11 +200,11 @@ impl App {
                             .as_ref()
                             .map_or(true, |d| crate::ui::char_creation::is_male(d.skin_variant));
                         // `Player.HasItem(5275)` (`Player.cs:55894-55904`): the
-                        // inventory + the trash slot, a real stack only.
+                        // inventory slots 0..58 (the grid + coin/ammo rows);
+                        // the trash slot is NOT part of `HasItem`.
                         let has_cola = self
                             .inventory
                             .iter()
-                            .chain(std::iter::once(&self.equip.trash))
                             .any(|s| s.kind == 5275 && s.count > 0);
                         let rng = self.rngs.global();
                         let mut draw = |n: i32| rng.next_max(n);
@@ -276,6 +276,10 @@ impl App {
         if self.reforge_cooldown > 0 {
             self.reforge_cooldown -= 1;
         }
+        // `Main.CheckInvasionProgressDisplay()` (`Main.cs:17183`): the
+        // near-scan + the report refresh run EVERY frame ABOVE the pause
+        // gate (not inside the step-gated `update_npcs`).
+        crate::world_sim::npcs::check_invasion_progress_display(self);
                 let paused = self.can_pause_game();
                 if paused {
                     self.do_update_while_paused();

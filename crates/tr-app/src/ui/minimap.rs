@@ -296,19 +296,21 @@ pub fn update(
 
 /// The zoom handlers (`MinimapFrame.cs:107-136`) applied to the minimap scale
 /// (`Main.mapMinimapScale`): `ResetZoom` pins `1.05` (`:109`), `ZoomInButton`
-/// multiplies by `1.025` (`:122`), `ZoomOutButton` by `0.975` (`:135`), clamped
-/// to the draw-side range (`Main.cs:55515-55522`). `Hover`/`None` are no-ops.
+/// multiplies by `1.025` (`:122`), `ZoomOutButton` by `0.975` (`:135`). The
+/// C# stores the raw product; `Main.cs:55515-55522` clamps only at draw time
+/// (the port does the same in [`crate::map::WorldMap::draw`]). `Hover`/`None`
+/// are no-ops.
 pub fn apply(action: MinimapAction, scale: &mut f32) {
     match action {
         MinimapAction::None | MinimapAction::Hover(_) => {}
         MinimapAction::Click(MinimapButton::Reset) => {
-            *scale = clamp_minimap_scale(DEFAULT_ZOOM);
+            *scale = DEFAULT_ZOOM;
         }
         MinimapAction::Click(MinimapButton::ZoomIn) => {
-            *scale = clamp_minimap_scale(*scale * ZOOM_IN_MULTIPLIER);
+            *scale *= ZOOM_IN_MULTIPLIER;
         }
         MinimapAction::Click(MinimapButton::ZoomOut) => {
-            *scale = clamp_minimap_scale(*scale * ZOOM_OUT_MULTIPLIER);
+            *scale *= ZOOM_OUT_MULTIPLIER;
         }
     }
 }
@@ -317,15 +319,15 @@ pub fn apply(action: MinimapAction, scale: &mut f32) {
 /// fullscreen and `Main.mapStyle == 1`, held `MapZoomIn` (`Main.cMapZoomIn`,
 /// default `Add`) multiplies `Main.mapMinimapScale` by `1.025` and held
 /// `MapZoomOut` (`Subtract`) by `0.975`, once per update — the same constants
-/// as the frame buttons (`MinimapFrame.cs:61-63`). The C# clamps on the draw
-/// side (`Main.cs:55515-55522`); the port clamps here too, matching `apply`.
-/// Both held in one frame multiply in the C#'s order (in, then out).
+/// as the frame buttons (`MinimapFrame.cs:61-63`). The stored value stays raw;
+/// the `0.2..3` clamp is draw-side (`Main.cs:55515-55522`). Both held in one
+/// frame multiply in the C#'s order (in, then out).
 pub fn apply_key_zoom(zoom_in: bool, zoom_out: bool, scale: &mut f32) {
     if zoom_in {
-        *scale = clamp_minimap_scale(*scale * ZOOM_IN_MULTIPLIER);
+        *scale *= ZOOM_IN_MULTIPLIER;
     }
     if zoom_out {
-        *scale = clamp_minimap_scale(*scale * ZOOM_OUT_MULTIPLIER);
+        *scale *= ZOOM_OUT_MULTIPLIER;
     }
 }
 
