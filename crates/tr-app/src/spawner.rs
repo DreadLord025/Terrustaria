@@ -4966,6 +4966,10 @@ mod tests {
             }
         }
         let s = piranha_seed.expect("a Piranha seed in the sweep");
+        // `spawnFriendly` now takes the terminal refusal at the C# position
+        // (`NPC.cs:2096-2322`, c1153 B2): a town-friendly attempt never
+        // falls through to an enemy after the water arms miss, so the whole
+        // call is `None` rather than a non-Piranha spawn.
         let n = spawn_npc_at(
             &c,
             &mut UnifiedRandom::new(s as i32),
@@ -4974,12 +4978,10 @@ mod tests {
             false,
             false,
             true,
-        )
-        .expect("the control spawn exists");
-        assert_ne!(
-            n.kind,
-            NpcKind::Piranha,
-            "spawn_friendly must gate the piranha arm"
+        );
+        assert!(
+            n.is_none(),
+            "spawn_friendly must gate the piranha arm and refuse the fall-through"
         );
     }
 
@@ -5168,11 +5170,18 @@ mod tests {
             let b = spawn_npc_at(&c, &mut UnifiedRandom::new(seed as i32), 210, 340 * 16, false, false, false);
             assert_eq!(a.map(|n| (n.kind, n.x.to_bits(), n.ai[3])), b.map(|n| (n.kind, n.x.to_bits(), n.ai[3])), "seed {seed}");
         }
-        // Pre-Skeletron: the Guardian arm (68, unported) returns None.
+        // Pre-Skeletron: the Guardian arm spawns the 68 Dungeon Guardian
+        // (`NPC.cs:2643-2652`, c1156 F4). The arm is unconditional and
+        // terminal, so every seed yields it.
         let mut c = dungeon_ctx(&w, false);
         c.flags.downed_boss3 = false;
         for seed in 1..200u64 {
-            assert!(spawn_npc_at(&c, &mut UnifiedRandom::new(seed as i32), 210, 340 * 16, false, false, false).is_none(), "the Guardian arm spawns nothing (seed {seed})");
+            let n = spawn_npc_at(&c, &mut UnifiedRandom::new(seed as i32), 210, 340 * 16, false, false, false);
+            assert_eq!(
+                n.map(|n| n.kind),
+                Some(NpcKind::DungeonGuardian),
+                "the Guardian arm (seed {seed})"
+            );
         }
     }
 
@@ -5545,6 +5554,9 @@ mod tests {
                 // spends the gate draw either way). When the gate passes,
                 // the `Next(319, 322)` pick lands on Doctor/Superman/
                 // Pixie — a spawn is never LOST by the early return.
+                // The holiday arm also carries the c1157 F9 Halloween
+                // demon-eye arm (`NPC.cs:4556-4560`), so the demon-eye
+                // variants are valid holiday outcomes too.
                 assert!(
                     matches!(
                         b.1,
@@ -5552,6 +5564,10 @@ mod tests {
                             | Some(NpcKind::ZombieDoctor)
                             | Some(NpcKind::ZombieSuperman)
                             | Some(NpcKind::ZombiePixie)
+                            | Some(NpcKind::DemonEye)
+                            | Some(NpcKind::WanderingEye)
+                            | Some(NpcKind::DemonEyeOwl)
+                            | Some(NpcKind::DemonEyeSpaceship)
                     ),
                     "the holiday arm's outcome kind, got {:?}",
                     b.1
@@ -5794,7 +5810,7 @@ mod tests {
     /// (`kind_from_net_id` maps them), so a hit RETURNS the spawn and the
     /// skeleton arm never runs. The DRAWS are the contract — the post-call
     /// stream equals the hand-replayed vanilla chain (spider gate 3,
-    /// zombie 7, worm 50, worm 50, miner 20, grid 3, row 2, col 3). The
+    /// zombie 7, worm 50, miner 20, grid 3, row 2, col 3). The
     /// Tim gate is OFF here (`350 > (rock 320 + height 700) / 2` is false)
     /// and the underworld arm is off, so neither Next(200)/Next(14) draws.
     #[test]
@@ -5819,11 +5835,10 @@ mod tests {
                 let _ = probe.next_range(5, 15); // the spider radius scan
             }
             let _ = probe.next_max(7); // GetZombieSettings
+            // ONE worm arm (`NPC.cs:4813-4829`, c1153 F3): the pre-fix
+            // second Next(50) is gone.
             if probe.next_max(50) == 0 {
                 continue; // the underground worm arm returns early
-            }
-            if probe.next_max(50) == 0 {
-                continue; // the Giant Worm
             }
             // The Tim gate is OFF at y=350 (`(320 + 700) / 2 = 510`), and
             // the Fire Imp's `underworld_depth` gate is off — NEITHER
@@ -5844,7 +5859,7 @@ mod tests {
             if want.next_max(3) == 0 {
                 let _ = want.next_range(5, 15);
             }
-            for m in [7, 50, 50, 20, 3, 2, 3] {
+            for m in [7, 50, 20, 3, 2, 3] {
                 let _ = want.next_max(m);
             }
             assert_eq!(
@@ -6458,7 +6473,11 @@ mod tests {
                 w.tiles[i].flags |= FLAG_ACTIVE;
             }
         }
-        w.world_surface = 310.0;
+        // The water-critter gate (`NPC.cs:1996`) needs an inland column
+        // (`x > 250`, impossible in this narrow world) OR
+        // `spawnTileY > worldSurface + 50`; set the surface so the y=340
+        // pool satisfies the second term and the Goldfish arm is reachable.
+        w.world_surface = 280.0;
         w.rock_layer = 320.0;
         w.spawn_x = 200;
         w.spawn_y = 296;
@@ -6625,7 +6644,8 @@ mod tests {
         let w = ground();
         let c = probe_ctx(&w);
         // The skyMob candidate: tile (2, 5) — under the 0.35 worldSurface
-        // band, inside the edge band, air.
+        // band, inside the edge band, air. The Harpy default now spawns on
+        // every miss (c1160 F2), so sweep for the probe kind itself.
         let mut found = None;
         for seed in 0..400u64 {
             if let Some(n) = spawn_npc_at(
@@ -6637,13 +6657,17 @@ mod tests {
                 false,
                 false,
             ) {
-                found = Some(n);
-                break;
+                if n.kind == NpcKind::MartianProbe {
+                    found = Some(n);
+                    break;
+                }
             }
         }
         let n = found.expect("the probe roll lands within 400 seeds");
         assert_eq!(n.kind, NpcKind::MartianProbe);
-        assert_eq!((n.x, n.y), (2.0 * TILE_PX + 8.0, 80.0));
+        // `NewNPC` assigns `Bottom = (X, Y)` (`NPC.cs:80770`), so the 42x72
+        // probe's top-left is `(x*16 + 8 - 21, y*16 - 72)` (c1160 F1).
+        assert_eq!((n.x, n.y), (2.0 * TILE_PX + 8.0 - 21.0, 5.0 * 16.0 - 72.0));
         assert_eq!(n.facing, 0, "TargetClosest resolves on the first tick");
     }
 
@@ -6671,20 +6695,42 @@ mod tests {
             // both streams identically (probe_exists closes the arm but
             // the rolls still draw — `:1399`'s condition order).
             let n = spawn_npc_at(&c, &mut rng, 2, 5 * 16, true, false, false);
-            // Replay: zombie 7, probe mv2/mv3 (downed_martians false →
-            // both draw on a miss), then the Wyvern Next(10), then the
-            // town-slime Next(25) on a Wyvern miss.
+            // Replay: zombie 7, the two duplicated probe pairs (c1153 F2:
+            // `NPC.cs:1399-1406`, both pairs draw regardless of the hit),
+            // then the Wyvern Next(10) pair (`:1407-1413`), then the
+            // town-slime Next(25) on a double Wyvern miss.
             reference.next_max(7);
-            let probe_hit = reference.next_max(8) == 0;
-            if !probe_hit {
-                reference.next_max(30);
-            }
+            let _p1 = if reference.next_max(8) == 0 {
+                true
+            } else {
+                reference.next_max(30) == 0
+            };
+            let _p2 = if reference.next_max(8) == 0 {
+                true
+            } else {
+                reference.next_max(30) == 0
+            };
             let wyvern_hit = reference.next_max(10) == 0;
+            let mut should_spawn = false;
             if !wyvern_hit {
-                reference.next_max(25);
+                // The duplicated Wyvern arm re-rolls and only returns when
+                // the draw hits AND `ZoneWaterCandle` holds (c1153 B1,
+                // `NPC.cs:1411-1413`); with the candle off the ladder still
+                // reaches the town-slime draw.
+                let _wyvern_hit2 = reference.next_max(10) == 0;
+                let town = reference.next_max(25) == 0;
+                should_spawn = !town;
             }
             assert_eq!(rng, reference, "seed {seed}: the open-gate stream tail");
-            assert!(n.is_none(), "the tail arms spawn nothing yet");
+            // The Harpy is the terminal default (c1160 F2); the town-slime
+            // arm is the only other outcome (its hit returns `None`).
+            match n {
+                Some(x) => {
+                    assert!(should_spawn, "seed {seed}: no gate returned early");
+                    assert_eq!(x.kind, NpcKind::Harpy, "seed {seed}: the terminal default");
+                }
+                None => assert!(!should_spawn, "seed {seed}: the gate returned None"),
+            }
         }
         // A live wyvern (or the noWorms block) SKIPS the Next(10): the
         // tail is Next(25) directly after the probe rolls.
@@ -6701,10 +6747,17 @@ mod tests {
                 let mut reference = UnifiedRandom::new(seed as i32);
                 let _ = spawn_npc_at(&c2, &mut rng, 2, 5 * 16, true, no_worms, false);
                 reference.next_max(7);
-                let probe_hit = reference.next_max(8) == 0;
-                if !probe_hit {
-                    reference.next_max(30);
-                }
+                // Both duplicated probe pairs draw before the roster gate.
+                let _p1 = if reference.next_max(8) == 0 {
+                    true
+                } else {
+                    reference.next_max(30) == 0
+                };
+                let _p2 = if reference.next_max(8) == 0 {
+                    true
+                } else {
+                    reference.next_max(30) == 0
+                };
                 reference.next_max(25); // the town-slime draw, no Next(10)
                 assert_eq!(rng, reference, "{block} seed {seed}: the skipped draw");
             }
@@ -6731,7 +6784,14 @@ mod tests {
                 false,
                 false,
             );
-            assert!(n.is_none(), "seed {seed}: the sky default spawns nothing yet");
+            // The Harpy default is the terminal sky arm (`NPC.cs:1419-1422`,
+            // c1160 F2): a latched candidate is either the town-slime refusal
+            // (`None`) or the Harpy — never a ground-ladder kind.
+            assert!(
+                matches!(n.as_ref().map(|x| x.kind), None | Some(NpcKind::Harpy)),
+                "seed {seed}: the sky default stays terminal, got {:?}",
+                n.map(|x| x.kind)
+            );
         }
         // The same world WITHOUT the skyMob latch runs the ground ladder
         // (the control — the fallthrough the old port took). Give the rig
@@ -6799,9 +6859,14 @@ mod tests {
         // day surface ladder and dropped slimes into the air.
         for seed in 0..600u64 {
             let mut rng = UnifiedRandom::new(seed as i32);
+            let n = try_spawn_an_npc(&c, &mut rng);
+            // c1160 F2: the Harpy is the sky arm's terminal default. A
+            // latched sky candidate never reaches the ground ladders, so the
+            // only allowed outcomes are the Harpy (or the town-slime None).
             assert!(
-                try_spawn_an_npc(&c, &mut rng).is_none(),
-                "seed {seed}: no sky fallthrough, no ground in range"
+                matches!(n.as_ref().map(|x| x.kind), None | Some(NpcKind::Harpy)),
+                "seed {seed}: no sky fallthrough, got {:?}",
+                n.map(|x| x.kind)
             );
         }
     }
@@ -8289,6 +8354,9 @@ mod tests {
         // plain arm MISSES, replay the arm's draws, and compare.
         let mut w = ground();
         w.rock_layer = 40.0;
+        // c1154 B4 moved the bound-goblin draw behind `downedGoblins`
+        // (`NPC.cs:2084`): the roll only exists once the invasion is down.
+        w.downed_goblins = true;
         let mut lucky = ctx(&w, 100.0 * 16.0, true);
         lucky.bound_goblin_ok = true;
         lucky.luck = 1.0;
@@ -8775,15 +8843,10 @@ mod tests {
             let mut mirror = UnifiedRandom::new(seed as i32);
             let gate = mirror.next_max(2);
             let got = bird_spawn_anytime_pick(&underground, &mut rng);
-            if gate == 0 {
-                // The hit still draws the pick + gold before the surface
-                // refusal returns None.
-                let _ = mirror.next_max(4);
-                let _ = mirror.next_max(400);
-                assert_eq!(got, None, "non-surface spawns nothing");
-            } else {
-                assert_eq!(got, None);
-            }
+            // c1159 F15 (`NPC.cs:2532-2534`): a non-surface hit refuses
+            // AFTER the Next(2) but BEFORE the Next(4) pick and gold roll —
+            // one draw, not three.
+            assert_eq!(got, None, "non-surface spawns nothing");
             assert_eq!(rng.next_max(1000), mirror.next_max(1000), "the draw consumed");
         }
     }

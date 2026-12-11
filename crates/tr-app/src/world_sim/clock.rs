@@ -2188,9 +2188,12 @@ mod tests {
         assert_eq!(app.world.time, 27000.0, "the target endpoint");
         assert_eq!(app.world.moon_phase, 4, "StartDay bumps the moon phase");
         assert!(!app.world.blood_moon, "StartDay clears the blood moon");
+        // `Main.cs:65373`: the dawn now resolves `AnglerQuestSwap` inside
+        // StartDay (`start_day_angler_swap`), so the request flag is
+        // consumed by the time `skip_to_time` returns (c0382 B3).
         assert!(
-            app.world.angler_swap_pending,
-            "StartDay arms the AnglerQuestSwap (`Main.cs:65373`)"
+            !app.world.angler_swap_pending,
+            "StartDay resolves the AnglerQuestSwap (`Main.cs:65373`)"
         );
     }
 
@@ -2273,7 +2276,9 @@ mod tests {
     }
 
     /// I9-17 — the dawn `if (stopEvents) return;` (`Main.cs:65416-65419`)
-    /// leaves the eclipse/invasion RNG untouched during the apocalypse.
+    /// leaves the eclipse/invasion RNG untouched during the apocalypse;
+    /// `AnglerQuestSwap` still draws BEFORE that gate (`Main.cs:65373`,
+    /// c0382 B3), so only its ladder advances the stream.
     #[test]
     fn i9_17_stop_events_skips_the_dawn_eclipse_and_invasion_draws() {
         let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
@@ -2289,10 +2294,25 @@ mod tests {
             .clone();
         let (_, eclipse, _) = advance_time_with_events(&mut app, 5.0, false);
         assert!(!eclipse);
+        // The only intended draw under stopEvents is the AnglerQuestSwap
+        // ladder (`resolve_angler_swap` -> `angler_quest_swap`): mirror it on
+        // the pre-dawn stream and require exact equality.
+        let mut expected = before.clone();
+        let gates = crate::angler::QuestGates {
+            hard_mode: app.world.hard_mode,
+            crimson: app.world.crimson,
+            downed_boss1: app.world.downed_eoc,
+            downed_boss2: app.world.downed_eow,
+            downed_boss3: app.world.downed_skeletron,
+            downed_slime_king: app.world.downed_slime_king,
+            downed_queen_bee: app.world.downed_queen_bee,
+            has_world_surface: true,
+        };
+        let _ = crate::angler::angler_quest_swap(&gates, &mut expected);
         assert_eq!(
             *app.rngs.stream(crate::app::RngKey::UpdateTime),
-            before,
-            "no eclipse/invasion draws under stopEvents"
+            expected,
+            "only the AnglerQuestSwap draws under stopEvents"
         );
     }
 

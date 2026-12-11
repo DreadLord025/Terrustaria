@@ -19137,10 +19137,14 @@ mod tests {
                 .iter()
                 .find(|n| n.kind == NpcKind::WallOfFlesh)
                 .expect("the wall spawned");
+            // c0873 B5: `NewNPC` takes `Bottom = (X, Y)` (`NPC.cs:80770`), so
+            // the stored top is `row*16 - height`; the row clamp is
+            // `[height-190, height-120]`.
+            let (_, wall_h) = NpcKind::WallOfFlesh.size();
             let band_top = (app.world.height as i32 - 200 + 10) as f32 * TILE_PX;
             let band_bottom = (app.world.height as i32 - 200 + 80) as f32 * TILE_PX;
             assert!(
-                wall.y >= band_top && wall.y <= band_bottom,
+                wall.y >= band_top - wall_h && wall.y <= band_bottom - wall_h,
                 "the wall row clamped into the band ({})",
                 wall.y
             );
@@ -20110,9 +20114,10 @@ mod pirate_invasion_tests {
 
     #[test]
     fn the_pirate_spawn_table_picks_the_crew() {
-        // `invasionType == 3`'s table: the Captain 1/30, the Deadeye 1/11,
-        // the Corsair 1/9, the Archer 1/7, the CaptainsMate 1/3, else the
-        // Deckhand — always the pirate crew.
+        // `invasionType == 3`'s table: the Captain 1/30, the Crossbower
+        // (Corsair) 1/11, the Parrot 1/9, the Deadeye (Archer) 1/7, the
+        // Corsair (CaptainsMate) 1/3, else the Deckhand — always the pirate
+        // crew. c1316 F11 wired the 1/9 Parrot (252).
         let mut rng = UnifiedRandom::new(11);
         for _ in 0..80 {
             assert!(matches!(
@@ -20122,6 +20127,7 @@ mod pirate_invasion_tests {
                     | NpcKind::PirateArcher
                     | NpcKind::PirateCorsair
                     | NpcKind::PirateCaptain
+                    | NpcKind::Parrot
             ));
         }
         // The Captain roll fires within the 1/30 odds.
@@ -20604,7 +20610,9 @@ mod probe_tests {
         let ret = &app.npcs[0];
         let spaz = &app.npcs[1];
         assert_eq!(ret.twin_time_lefts, vec![300], "the pre-pass fed the sibling's timeLeft");
-        assert_eq!(spaz.twin_time_lefts, vec![5], "the feed is symmetric (slot order)");
+        // c0798 B3: the slot turn re-stamps LIVE, so Spazmatism (slot 1)
+        // reads Retinazer's post-AI timer 299, not the tick-start 5.
+        assert_eq!(spaz.twin_time_lefts, vec![299], "the live slot-turn feed");
         // 300 - 1 = 299 raised the 5, then the tail tick decremented it.
         assert_eq!(ret.despawn_timer, 298, "the discourage raise ran through the axis");
         assert_eq!(spaz.despawn_timer, 299, "the healthy timer only ticks down");
@@ -22210,6 +22218,7 @@ mod dutchman_tests {
                     | NpcKind::PirateCorsair
                     | NpcKind::PirateCaptainsMate
                     | NpcKind::PirateDeckhand
+                    | NpcKind::Parrot
             ));
         }
     }
@@ -23126,9 +23135,12 @@ mod dd2_goblin_tests {
     }
     #[test]
     fn the_eternia_crystal_shields_then_opens() {
-        // `AI()`'s aiStyle-105 block (`NPC.cs:40971-41040`): the 180-tick
-        // spawn-in shield (`localAI[0]` — the port's caster_counter) holds
-        // `dontTakeDamage` until the count passes 180.
+        // `AI()`'s aiStyle-105 spawn-in arm (`NPC.cs:40734-40757`): 548's
+        // SetDefaults (`:15998-16032`) and this arm apply NO shield — the
+        // old port's `dontTakeDamage = caster_counter < 180` was invented
+        // (c0686 B2). The counter still runs the one-shot portal spawn at
+        // 180. The test name is historical; the assertions below pin the
+        // real contract.
         let (_app, mut player) = app_with_player();
         let world = surface_world();
         let mut rng = UnifiedRandom::new(7);
@@ -23145,12 +23157,13 @@ mod dd2_goblin_tests {
         for _ in 0..60 {
             n.update_rng(&world, &mut player, 1.0 / 60.0, &mut rng);
         }
-        assert!(n.dont_take_damage, "the spawn-in shield holds");
+        assert!(!n.dont_take_damage, "the crystal has no spawn-in shield");
         assert_eq!(n.caster_counter, 60);
         for _ in 0..121 {
             n.update_rng(&world, &mut player, 1.0 / 60.0, &mut rng);
         }
-        assert!(!n.dont_take_damage, "the crystal opens at 180");
+        assert!(!n.dont_take_damage, "the crystal stays vulnerable");
+        assert!(n.wants_lane_portals.is_some(), "the 180-tick portal spawn");
     }
 
     /// W4-f4 — site 40834 (`NPC.cs:40804-40842`): the win-scene ambient
@@ -23385,10 +23398,12 @@ mod crystal_summon_tests {
         // The stand at (150, 119), frame (0, 0): sx = 150*16+40 = 2440,
         // sy = 119*16+64 = 1968; the drop seam's +1 px X offset rides
         // `spawn_item_drop_px` (`Item.NewItem`'s box-left convention).
+        // `NewNPC` takes `Bottom = (X, Y)` (`NPC.cs:80770`), so the 40x40
+        // crystal's centre is `(sx, sy - 20)` (c0467 B4).
         let (sx, sy) = (150.0 * TILE_PX + 40.0, 119.0 * TILE_PX + 64.0);
         assert!(
             crystals.iter().all(|d| (d.pos.x - (sx + 1.0)).abs() < 1e-3
-                && (d.pos.y - sy).abs() < 1e-3),
+                && (d.pos.y - (sy - 20.0)).abs() < 1e-3),
             "the crystal's centre (`:937`)"
         );
         // RNG census: the summon's gates draw nothing (the arena walker is
@@ -23746,9 +23761,11 @@ mod dd2_wave_tests {
         assert!(!app.world.dd2_latches.dark_mage_t1);
         report_invasion_kill(&mut app, NpcKind::DD2DarkMage);
         assert!(app.world.dd2_latches.dark_mage_t1, "`:1112`'s latch");
-        // `:998-1005`: the wave-6 sentinel rewrites the wave BACK to 5 and
-        // runs `StartVictoryScene` — `WonThisRun` latches (S1-E-12c).
-        assert_eq!(app.world.dd2_wave, 5, "the sentinel's rewrite (`:999`)");
+        // `:998-1005`: the wave-6 sentinel reports a `ref`-local 5 and
+        // runs `StartVictoryScene` — `WonThisRun` latches; `NPC.waveNumber`
+        // is never written back (c0411 F3), so the world stays at the
+        // sentinel 6.
+        assert_eq!(app.world.dd2_wave, 6, "the sentinel keeps the wave (`:999`)");
         assert_eq!(app.world.dd2_wave_kills, 0.0);
         assert!(app.world.dd2_won, "WonThisRun (`:483`)");
         // `:384-395`: the win arm's report is the sentinel's 1/1 pair under
@@ -23782,8 +23799,9 @@ mod dd2_wave_tests {
         assert_eq!(app.invasion_progress_max, 0);
         report_invasion_kill(&mut app, NpcKind::DD2OgreT2);
         assert!(app.world.dd2_latches.ogre_t2, "`:1205`'s latch");
-        // `:1186-1193`: the tier-2 wave-8 sentinel rewrites to 7 and wins.
-        assert_eq!(app.world.dd2_wave, 7, "the sentinel's rewrite (`:1187`)");
+        // `:1186-1193`: the tier-2 wave-8 sentinel reports 7 but does not
+        // write `NPC.waveNumber` back (c0411 F3) — the world stays at 8.
+        assert_eq!(app.world.dd2_wave, 8, "the sentinel keeps the wave (`:1187`)");
         assert!(app.world.dd2_won, "WonThisRun (`:483`)");
     }
 
@@ -24305,7 +24323,9 @@ mod dd2_victory_tests {
         app.world.dd2_wave_kills = 139.0;
         report_invasion_kill(&mut app, NpcKind::DD2DarkMage);
         assert!(app.world.dd2_won, "WonThisRun (`:483`)");
-        assert_eq!(app.world.dd2_wave, 5, "the sentinel rewrite (`:999`)");
+        // The sentinel rewrite is a `ref`-local report only (c0411 F3): the
+        // world keeps the incremented sentinel wave 6.
+        assert_eq!(app.world.dd2_wave, 6, "the sentinel keeps the wave (`:999`)");
         assert_eq!(app.world.dd2_spawn_hold, 0, "no break on the win arm");
         let c = app
             .npcs
@@ -24545,10 +24565,11 @@ mod dd2_victory_tests {
 
     #[test]
     fn the_winning_crystal_cannot_enter_the_loss_scene() {
-        // The win machine holds `life = lifeMax` every tick (`NPC.cs:
-        // 40760-40761`), so the checkDead intercept (`:78087`) never sees
-        // a winning crystal; the resolve's `ai[1] != 2` guard pins it. A
-        // zero-hp winning crystal stays in the win scene — no ReportLoss.
+        // `NPC.checkDead`'s only guard is `ai[1] != 1` (`NPC.cs:78087`,
+        // c0874): the port-only `ai[1] != 2` term was removed, so a
+        // zero-hp crystal forced into the win scene DOES enter the loss
+        // scene. The test name is historical; the assertions pin the C#
+        // checkDead contract.
         let mut app = base_app();
         crystal(&mut app);
         let ci = app
@@ -24558,11 +24579,14 @@ mod dd2_victory_tests {
             .unwrap();
         app.npcs[ci].ai[1] = 2.0;
         app.npcs[ci].ai[0] = 10.0;
-        app.npcs[ci].hp = 0; // the forced edge the guard refuses
+        app.npcs[ci].hp = 0;
         update_dd2_event(&mut app, 1.0 / 60.0);
-        assert!(!app.world.dd2_lost, "no loss on the winning crystal");
-        assert_eq!(app.npcs[ci].ai[1], 2.0, "the win scene holds");
-        assert_eq!(app.npcs[ci].hp, 0, "the intercept did not refill it");
+        assert!(
+            app.world.dd2_lost,
+            "the ai[1] != 1 gate enters the loss scene"
+        );
+        assert_eq!(app.npcs[ci].ai[1], 1.0, "checkDead flips to the loss scene");
+        assert_eq!(app.npcs[ci].hp, app.npcs[ci].max_hp, "checkDead refills life");
     }
 
     #[test]
@@ -25146,8 +25170,11 @@ mod tower_shield_tests {
     }
 
     #[test]
-    fn the_reset_zeroes_when_all_towers_fall() {
-        // `NPC.cs:95247-95251`: the reset fires once every tower is down.
+    fn the_towers_falling_never_zeroes_the_shields() {
+        // c0875 B1: the port's invented "all four towers dead → zero
+        // shields" reset is gone. `NPC.cs:95247-95251` is the one-time
+        // static initializer (`NPC.cs:95149`); `WorldGen.cs:86693-86748`
+        // never zeroes at runtime, so `update_tower_shields` is a no-op.
         let mut w = world_with_shields();
         w.tower_active_solar = false;
         w.tower_active_vortex = false;
@@ -25157,7 +25184,7 @@ mod tower_shield_tests {
         let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
         app.world = w;
         update_tower_shields(&mut app);
-        assert_eq!(app.world.tower_shield_stardust, 0, "the reset zeroes");
+        assert_eq!(app.world.tower_shield_stardust, 40, "no runtime reset");
         assert_eq!(app.world.lunar_shield_power_normal, 100);
     }
 
@@ -25424,10 +25451,13 @@ mod pillar_shield_loop_tests {
             app.npcs.push(t);
         }
         update_npcs(&mut app, 1.0 / 60.0);
-        assert_eq!(app.world.tower_shield_solar, 0, "the reset");
-        assert_eq!(app.world.tower_shield_vortex, 0);
-        assert_eq!(app.world.tower_shield_nebula, 0);
-        assert_eq!(app.world.tower_shield_stardust, 0);
+        // c0875 B1: there is no all-towers-dead reset (`WorldGen.cs:86693-
+        // 86748` never zeroes), so the shields keep their raised value.
+        let shield = tower_shield_max(&app.world);
+        assert_eq!(app.world.tower_shield_solar, shield, "no reset");
+        assert_eq!(app.world.tower_shield_vortex, shield);
+        assert_eq!(app.world.tower_shield_nebula, shield);
+        assert_eq!(app.world.tower_shield_stardust, shield);
     }
 }
 
@@ -25694,10 +25724,12 @@ mod lunar_chain_tests {
 
     #[test]
     fn anyone_near_cultists_reads_the_live_cultist() {
-        // `NPC.cs:80290-80313`'s 2500×1500 rect around the cultist.
+        // `NPC.cs:80290-80313`'s 2500×1500 rect around the CULTIST TABLET
+        // (437) — `FindFirstNPC(437)` (`:80292`), not the Ancient Cultist
+        // boss (c0462 B2).
         let mut app = app_ready();
         let cultist = Npc::new(
-            NpcKind::AncientCultist,
+            NpcKind::CultistTablet,
             150.0 * TILE_PX,
             112.0 * TILE_PX,
             1,
@@ -28008,6 +28040,10 @@ mod worm_tests {
         app3.world
             .seeds
             .insert(tr_core::seeds::SeedFlags::SKYBLOCK);
+        // `WorldGen.Skyblock.lowTiles` is the computed census, not the seed
+        // identity (`NPC.cs:79449-79452`, c0394 F2); the dense fixture is
+        // not low-tile, so set the computed flag explicitly.
+        app3.world.skyblock_low_tiles = true;
         let mut brain3 = Npc::new(NpcKind::BrainOfCthulhu, 100.0, 100.0, 1, 0.0);
         brain3.hp = 0;
         app3.npcs.push(brain3);
@@ -30284,17 +30320,28 @@ mod shard_tests {
             let pick = tr_core::dd2::lane_spawn_roll_d2(7, &empty, 10, 60, true, || 0.25);
             assert_eq!(pick.first, Some(576), "the right lane's Ogre");
             let pick = tr_core::dd2::lane_spawn_roll_d2(7, &empty, 10, 60, true, || 0.75);
-            assert_eq!(pick.first, Some(553), "the coin misses, the squire pair");
+            // c0411 F2: `pair` puts the rolled body FIRST and the squire
+            // SECOND (`DD2Event.cs:1309-1313`), so the coin miss yields
+            // `(None, Some(553))`.
+            assert_eq!(
+                (pick.first, pick.second),
+                (None, Some(553)),
+                "the coin misses, the squire pair"
+            );
             let pick = tr_core::dd2::lane_spawn_roll_d2(7, &empty, 6, 60, false, || 0.9);
-            assert_eq!(pick.first, Some(553), "under the 10% kill gate");
+            assert_eq!(
+                (pick.first, pick.second),
+                (None, Some(553)),
+                "under the 10% kill gate"
+            );
             // D2 wave 3's squire pair: the chain's rolls fail (`Next(7)/(10)/(8)`)
-            // and `Next(4) == 0` drops the 556 beside the 553.
+            // and `Next(4) == 0` drops the 556 FIRST beside the 553 squire.
             let pick = tr_core::dd2::lane_spawn_roll_d2(3, &empty, 0, 60, false, || 0.2);
-            assert_eq!(pick.first, Some(553));
-            assert_eq!(pick.second, Some(556));
+            assert_eq!(pick.first, Some(556));
+            assert_eq!(pick.second, Some(553));
             let pick = tr_core::dd2::lane_spawn_roll_d2(3, &empty, 0, 60, false, || 0.9);
-            assert_eq!(pick.first, Some(553));
-            assert_eq!(pick.second, None);
+            assert_eq!(pick.first, None);
+            assert_eq!(pick.second, Some(553));
             // D2 wave 5's flyer arm: the ogre's and archer's rolls fail, the
             // flyer's `Next(4)` gate passes, then `Next(2)` coins between the
             // hound's 574 and the 572.
@@ -30336,8 +30383,10 @@ mod shard_tests {
             let pick = tr_core::dd2::lane_spawn_roll_d3(1, &empty, || 0.01);
             assert_eq!(pick.first, Some(563));
             let pick = tr_core::dd2::lane_spawn_roll_d3(1, &empty, || 0.1);
-            assert_eq!(pick.first, Some(554));
-            assert_eq!(pick.second, Some(557));
+            // c0411 F2 (`DD2Event.cs:1586-1592`): the rolled 557 is FIRST,
+            // the 554 squire SECOND.
+            assert_eq!(pick.first, Some(557));
+            assert_eq!(pick.second, Some(554));
         }
 
         #[test]
@@ -30438,9 +30487,10 @@ mod shard_tests {
             }
             // D2 wave 3's pair: two bodies, never three.
             let pick = tr_core::dd2::lane_spawn_roll_d2(3, &empty, 0, 60, false, || 0.2);
+            // c0411 F2: the rolled 556 FIRST, the 553 squire SECOND.
             assert_eq!(
                 (pick.first, pick.second, pick.third),
-                (Some(553), Some(556), None)
+                (Some(556), Some(553), None)
             );
             // D3 waves 1-5/7: single chains + squire pairs, max two
             // (`:1581-1690`, `:1729-1750`).
@@ -30450,9 +30500,10 @@ mod shard_tests {
             }
             // D3 wave 1's squire pair on the `Next(7)` hit: exactly two.
             let pick = tr_core::dd2::lane_spawn_roll_d3(1, &empty, || 0.1);
+            // c0411 F2: the rolled 557 FIRST, the 554 squire SECOND.
             assert_eq!(
                 (pick.first, pick.second, pick.third),
-                (Some(554), Some(557), None)
+                (Some(557), Some(554), None)
             );
         }
 

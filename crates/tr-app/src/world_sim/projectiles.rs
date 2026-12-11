@@ -3079,6 +3079,11 @@ mod w4_c15_wall_drain_tests {
         }
         let i = app.world.index(20, 20);
         app.world.tiles[i].wall = 7;
+        // `ShouldWallExplode` (`WorldGen.cs:78616-78633`): the crater only
+        // breaks walls when some in-radius tile has an EMPTY wall. Leave one
+        // background-less cell beside the blast so the wall walk arms.
+        let open = app.world.index(22, 20);
+        app.world.tiles[open].wall = 0;
         app.projectiles.spawn_with_data(BOMB, 20.0 * 16.0, 20.0 * 16.0, 0.0, 0.0, 0, 0.0);
         app.audio.set_listener(crate::sound::Listener {
             camera_center: (320.0, 320.0),
@@ -3184,6 +3189,11 @@ mod summon_fixture_tests {
     #[test]
     fn the_summon_fixture_spawns_one_pair_per_activation() {
         let mut app = flow_app(None, vec![], vec![]);
+        // The flow world is 8x8 (spawn row 2); the pair's `cy - 48` anchors
+        // clamp to the top edge and the pool's out-of-world guard
+        // (`Projectile.cs:16683-16703`) then deactivates the sentry. Use a
+        // world large enough for the anchors so the pair survives Phase 3.
+        app.world = tr_core::World::new("summon".into(), 32, 32);
         app.player = Some(crate::player::Player::spawn(&app.world));
         let (cx, cy) = app.player.as_ref().unwrap().center();
         app.summon_shot = true;

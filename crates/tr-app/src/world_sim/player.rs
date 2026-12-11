@@ -6587,14 +6587,13 @@ mod tests {
                 "the dead path still recounts (:24752-24753)"
             );
             assert_eq!(app.projectiles.active_count(), 1, "the pool is intact");
-            // The buff arms did not run — the C# dead path returns before
-            // `UpdateBuffs` (`:24755`), so no arm refreshed buff 64 and the flag
-            // was never re-affirmed. The port's dead path runs no buff timer
-            // either (the C#'s non-persistent-buff wipe at `:16995-17001` is a
-            // death-system behavior outside this phase — recorded in the
-            // discovery).
-            let b = p.buffs.find_buff_index(64).unwrap();
-            assert_eq!(p.buffs.buff_time[b], 100);
+            // The C# dead tick wipes every non-persistent buff
+            // (`Player.cs:16993-17001`), so buff 64 is gone rather than
+            // frozen; the dead path still returns before `UpdateBuffs`.
+            assert!(
+                p.buffs.find_buff_index(64).is_none(),
+                "the death wipe clears non-persistent buffs (:16993-17001)"
+            );
             assert!(!p.slime);
         }
 
@@ -6648,40 +6647,46 @@ mod tests {
         /// 1158-1161 range +1, the held 1864/1845 +1, 1167 no delta.
         #[test]
         fn test_DW_2_3_the_armor_and_held_rows_move_the_budgets() {
+            // c0561 B3: `grant_summon_caps` now applies the C# slot gates —
+            // slots 0/1/2 need `head_slot`/`body_slot`/`leg_slot` and 3..10
+            // need `accessory` (`Player.cs:12869-12890`). Each row must sit
+            // in its matching slot; check each delta in isolation.
+            for (kind, idx, want_minions, want_turrets, label) in [
+                (3777u16, 1usize, 2i32, 1i32, "3777 body: +1"),
+                (3381, 0, 2, 2, "3381 head: +1 minion +1 turret"),
+                (3382, 1, 3, 1, "3382 body: +2"),
+                (3383, 2, 3, 1, "3383 legs: +2"),
+                (1159, 0, 2, 1, "1159 head: +1"),
+                (1864, 3, 2, 1, "1864 accessory: +1"),
+                (1845, 4, 2, 1, "1845 accessory: +1"),
+                (1167, 5, 1, 1, "1167 accessory: no delta"),
+            ] {
+                let mut app = ammo_app();
+                app.equip.armor[idx] = slot(kind);
+                tick_ammo(&mut app);
+                let p = app.player.as_ref().unwrap();
+                assert_eq!(
+                    (p.max_minions, p.max_turrets),
+                    (want_minions, want_turrets),
+                    "{label}"
+                );
+            }
+            // Stacking through the matching slots: head + body + legs +
+            // the three accessories.
             let mut app = ammo_app();
-            app.equip.armor[0] = slot(3777);
-            tick_ammo(&mut app);
-            assert_eq!(app.player.as_ref().unwrap().max_minions, 2, "3777: +1");
-            app.equip.armor[1] = slot(3381);
+            app.equip.armor[0] = slot(3381);
+            app.equip.armor[1] = slot(3382);
+            app.equip.armor[2] = slot(3383);
+            app.equip.armor[3] = slot(1864);
+            app.equip.armor[4] = slot(1845);
+            app.equip.armor[5] = slot(1167);
             tick_ammo(&mut app);
             let p = app.player.as_ref().unwrap();
-            assert_eq!(p.max_minions, 3, "3381: +1");
-            assert_eq!(p.max_turrets, 2, "3381: +1 turret");
-            app.equip.armor[2] = slot(3382);
-            tick_ammo(&mut app);
-            assert_eq!(app.player.as_ref().unwrap().max_minions, 5, "3382: +2");
-            // The held rows: 1864 in an accessory slot, 1845 in the port's
-            // misc-equips host (the `ApplyEquipFunctional` scopes).
-            app.equip.armor[3] = slot(1864);
-            tick_ammo(&mut app);
-            assert_eq!(app.player.as_ref().unwrap().max_minions, 6);
-            app.equip.misc_equips[0] = slot(1845);
-            tick_ammo(&mut app);
-            assert_eq!(app.player.as_ref().unwrap().max_minions, 7);
-            // The 1158-1161 range row (1159 also carries the minionDamage half
-            // this phase does not port — only the budget delta lands).
-            app.equip.armor[4] = slot(1159);
-            tick_ammo(&mut app);
-            assert_eq!(app.player.as_ref().unwrap().max_minions, 8);
-            // A 1167 held item carries NO budget delta (only the minionKB/
-            // minionDamage halves — out of scope).
-            app.equip.misc_equips[1] = slot(1167);
-            tick_ammo(&mut app);
-            assert_eq!(app.player.as_ref().unwrap().max_minions, 8);
-            // The double row: 3383.
-            app.equip.armor[5] = slot(3383);
-            tick_ammo(&mut app);
-            assert_eq!(app.player.as_ref().unwrap().max_minions, 10);
+            assert_eq!(
+                (p.max_minions, p.max_turrets),
+                (8, 2),
+                "the rows stack by their matching slots"
+            );
             // Unequip everything — the per-tick reset returns the base.
             let empty = EquipSlots::empty();
             app.equip.armor = empty.armor;

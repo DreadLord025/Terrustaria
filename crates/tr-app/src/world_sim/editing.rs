@@ -23050,7 +23050,9 @@ mod tests {
     }
 
     // Beyond the DW list: the `drop_ctx` torch scan mirrors the C# inventory
-    // loop — torch items by their placed tile, capped at the 20 threshold.
+    // loop — torch items by their placed tile, summing the stacks. The 20
+    // threshold is the consumer's `flag5` compare, not a scan cap
+    // (`WorldGen.cs:57476-57497`, c0463/c0468 F1).
     #[test]
     fn drop_ctx_counts_torch_stacks_to_the_threshold() {
         let mut app = flow_app(None, vec![], vec![]);
@@ -23060,9 +23062,9 @@ mod tests {
         app.inventory[0] = slot(8, 30); // the torch item (places tile 4)
         app.inventory[1] = slot(8, 30);
         let ctx = drop_ctx(&app);
-        assert_eq!(ctx.torches, 20, "60 torches cap at the 20 threshold");
+        assert_eq!(ctx.torches, 60, "the stacks sum (no 20 scan cap)");
         app.inventory[1] = slot(2, 30); // dirt is no torch
-        assert_eq!(drop_ctx(&app).torches, 20, "one 30-stack still caps");
+        assert_eq!(drop_ctx(&app).torches, 30, "one 30-stack remains");
         app.inventory[0] = slot(2, 30);
         assert_eq!(drop_ctx(&app).torches, 0, "no torches → flag5's true side");
     }
@@ -26745,8 +26747,10 @@ mod loot_summon_tests {
         assert!(!use_blood_moon_starter(&mut app));
         assert_eq!(app.inventory[app.selected].count, 1);
         // Night with an empty phase: the flag rises, the phase bumps to 5.
+        // `MoonPhase.Empty == 4` (`Player.cs:44017-44020`, c0466 B3): the
+        // bump tests `moonPhase % 8 == 4`, not Full (0).
         app.world.day_time = false;
-        app.world.moon_phase = 0;
+        app.world.moon_phase = 4;
         assert!(use_blood_moon_starter(&mut app));
         assert!(app.world.blood_moon);
         assert_eq!(app.world.moon_phase, 5);
@@ -27263,9 +27267,10 @@ mod loot_summon_tests {
         assert!(!use_solar_tablet(&mut app));
         assert_eq!(app.audio.played_count(), before);
         assert_eq!(app.inventory[app.selected].count, 1);
-        // The Blood Moon Starter: night gate, the phase-0 bump.
+        // The Blood Moon Starter: night gate, the Empty-phase (4) bump
+        // (`Player.cs:44017-44020`, c0466 B3).
         app.world.day_time = false;
-        app.world.moon_phase = 0;
+        app.world.moon_phase = 4;
         app.inventory[app.selected] = ItemSlot {
             kind: 4271,
             name: "Blood Moon Starter".into(),
@@ -27321,12 +27326,14 @@ mod loot_summon_tests {
         app.world.lunar_apocalypse_is_up = false;
         app.inventory[app.selected].kind = 3601;
         app.inventory[app.selected].count = 1;
-        // The ritual cultists (`WorldGen.cs:86767`); `anyone_near_cultists`
-        // only tests the AncientCultist, so these do not gate the use.
+        // The ritual cultists (`WorldGen.cs:86767`). `anyone_near_cultists`
+        // now reads the 437 Cultist Tablet (`NPC.cs:80292`, c0462 B2) with
+        // a ±2500/-±1500 box around the player at x=64 — keep the tablet
+        // outside that range so the sigil use is not refused.
         for (kind, x) in [
-            (NpcKind::CultistTablet, 1000.0),
-            (NpcKind::CultistDevote, 1100.0),
-            (NpcKind::CultistArcherBlue, 1200.0),
+            (NpcKind::CultistTablet, 3000.0),
+            (NpcKind::CultistDevote, 3100.0),
+            (NpcKind::CultistArcherBlue, 3200.0),
         ] {
             app.npcs.push(Npc::new(kind, x, 100.0, 1, 0.0));
         }
@@ -30231,12 +30238,12 @@ mod item_mechanics {
             .find(|p| p.active)
             .expect("the bone javelin spawns");
         assert_eq!(shot.kind, 598, "ItemID.BoneJavelin's shoot is 598");
-        // The spawn Y is the upper third (`Player.cs:47227`): the port's
-        // generic spawn point is the centre + dir*10, but the javelin arm
-        // overrides `spawn.y = position.Y + height/3`, and
-        // `spawn_with_data_ai` takes that point as the projectile's TOP-LEFT
-        // (`pos`, not a centre). So `shot.pos.y` is exactly `p.y + height/3`.
-        let expected_y = py + (ph as i32 / 3) as f32;
+        // The spawn Y is the upper third, passed as a CENTRE to NewProjectile
+        // (`Player.cs:47227`); the C# then applies `position.Y = Y -
+        // height*0.5` (`Projectile.cs:10876-10877`, c0464 B10). The port's
+        // seam takes the top-left, so the stored y is the centre minus half
+        // the projectile height.
+        let expected_y = py + (ph as i32 / 3) as f32 - shot.h * 0.5;
         assert!(
             (shot.pos.y - expected_y).abs() < 1e-3,
             "the javelin throws from the upper third, got {} want {}",
@@ -31975,16 +31982,37 @@ mod wall_placement_tests {
         let mut w = empty_world();
         set_wall(&mut w, 10, 10, 7); // blue dungeon unsafe, pre-Skeletron
         let mut app = wall_app(w, 10, 10);
+        let frame_start = app.world.frame_rng.clone();
         break_wall(&mut app, 10, 10);
         assert_eq!(app.world.tile(10, 10).unwrap().wall, 7, "the refusal keeps the wall");
         assert!(app.items.is_empty(), "the fail return drops nothing");
+        // The fail arm plays the Dig cue (two draws) and then runs the C#
+        // three-dust burst (`WorldGen.cs:60387-60393`, c1310 B1); the dust
+        // spawn blocks draw on `UpdatePlayers` after the cue. Mirror both on
+        // the pre-call stream state.
         let mut witness = tr_core::UnifiedRandom::new(0);
         let _ = witness.next_range(0, 3);
         let _ = witness.next_range(-10, 11);
+        let mut frame_gen = frame_start;
+        let mut dust = tr_core::particles::DustPool::new();
+        let ctx = app.spawn_ctx();
+        for _ in 0..3 {
+            let _ = tr_core::worldgen_dust_wall::kill_wall_make_wall_dust(
+                10,
+                10,
+                7,
+                (app.disco[0], app.disco[1], app.disco[2]),
+                &mut witness,
+                &mut frame_gen,
+                &mut dust,
+                &ctx,
+                &app.world,
+            );
+        }
         assert_eq!(
             *app.rngs.stream(crate::app::RngKey::UpdatePlayers),
             witness,
-            "the fail arm's Dig cue drew exactly twice, no drop rolls"
+            "the fail arm's Dig cue + three-dust burst, no drop rolls"
         );
         // Post-Skeletron the break lands: the cue plays AND the drop rolls.
         app.world.downed_skeletron = true;
