@@ -109,9 +109,9 @@ pub fn big_bomb_gores(
 /// 78470-78497`): FOUR INDEPENDENT `Next(2)` gates, each taken →
 /// `NewGore(pos, Zero, Next(276,283))`, post `velocity *= 0.4` then the
 /// ±1 sign (+,+ / -, + / +, - / -, -). The type range is the confetti
-/// 276-283, NOT the corner 61-64. The caller recentered first (`position =
-/// Center; width = height = 22; Center = position`, `:78452-78454`), so
-/// `p.pos` here IS the pre-resize center.
+/// 276-283, NOT the corner 61-64. The caller recentred to 22×22 first
+/// (`position = Center; width = height = 22; Center = position`,
+/// `:78452-78454`), so the anchor below is the old centre minus (11, 11).
 pub fn confetti_bomb_gores(
     p: &Projectile,
     gore: &mut GorePool,
@@ -119,12 +119,16 @@ pub fn confetti_bomb_gores(
     world: &World,
 ) {
     let signs = [(1.0, 1.0), (-1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)];
+    // `:78452-78454` - C# sets `position = Center; width = height = 22;
+    // Center = position`, so the gore anchor is the old centre minus (11, 11),
+    // NOT the un-resized top-left the module used to pass.
+    let pos = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5) - Vec2::splat(11.0);
     for (sx, sy) in signs {
         if rng.next_max(2) != 0 {
             continue;
         }
         let ty = rng.next_range(276, 283);
-        let idx = gore.new_gore(&mut crate::projectile::DynGoreRng(rng), world, p.pos, Vec2::ZERO, ty, 1.0);
+        let idx = gore.new_gore(&mut crate::projectile::DynGoreRng(rng), world, pos, Vec2::ZERO, ty, 1.0);
         let g = gore.slot_mut(idx);
         g.velocity *= 0.4;
         g.velocity.x += sx;

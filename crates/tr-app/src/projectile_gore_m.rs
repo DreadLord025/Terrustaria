@@ -69,12 +69,16 @@ pub fn fluid_bomb_gores(
 ) {
     // `:77715-77726` - the nested loop emits (-,-), (-,+), (+,-), (+,+)
     // (the fluid bombs are NOT the `:76912` kill312 row, which is (+,+) first).
+    // C# runs `Resize(22, 22)` first (`:77734`), so `base.position` is the old
+    // centre minus (11, 11) - 4 px left/up from the un-resized top-left on a
+    // 14x14 row.
+    let pos = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5) - Vec2::splat(11.0);
     let signs = [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)];
     for pass in 0..2 {
         let scale = if pass == 1 { 0.8 } else { 0.4 };
         for (sx, sy) in signs {
             let ty = rng.next_range(61, 64);
-            let idx = gore.new_gore(&mut crate::projectile::DynGoreRng(rng), world, p.pos, Vec2::ZERO, ty, 1.0);
+            let idx = gore.new_gore(&mut crate::projectile::DynGoreRng(rng), world, pos, Vec2::ZERO, ty, 1.0);
             let g = gore.slot_mut(idx);
             g.velocity *= scale;
             g.velocity.x += sx;
@@ -93,13 +97,16 @@ pub fn bomb_bundle_gores(
     rng: &mut dyn DropRng,
     world: &World,
 ) {
+    // `:77903` - C# runs `Resize(50, 50)` first, so `base.position` is the
+    // old centre minus (25, 25) (the 18 px shift on a 14x14 row).
+    let pos = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5) - Vec2::splat(25.0);
     // `:77966-77977` - the nested loop emits (-,-), (-,+), (+,-), (+,+).
     let signs = [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)];
     for pass in 1..=3 {
         let scale = pass as f32 / 3.0;
         for (sx, sy) in signs {
             let ty = rng.next_range(61, 64);
-            let idx = gore.new_gore_direct(&mut crate::projectile::DynGoreRng(rng), world, p.pos, Vec2::ZERO, ty, 1.0);
+            let idx = gore.new_gore_direct(&mut crate::projectile::DynGoreRng(rng), world, pos, Vec2::ZERO, ty, 1.0);
             let g = gore.slot_mut(idx);
             g.velocity *= scale;
             g.velocity.x += sx;

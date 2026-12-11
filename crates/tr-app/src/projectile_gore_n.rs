@@ -85,7 +85,12 @@ pub fn dynamite_gores(
     rng: &mut dyn DropRng,
     world: &World,
 ) {
-    kill312_gores(p, gore, rng, world);
+    // `:78097-78103` - C# recentres to 22x22 before the gores, so its
+    // `base.position` is the old centre minus (11, 11). The shared
+    // `kill312_gores` reads `p.pos`, so hand it the recentred copy.
+    let mut q = p.clone();
+    q.pos = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5) - Vec2::splat(11.0);
+    kill312_gores(&q, gore, rng, world);
 }
 
 /// Sites 148-151 — the 139-341 sticky bomb's twelve-gore three-pass block
