@@ -24046,6 +24046,15 @@ impl ProjectilePool {
         }
     }
 
+    /// `Main.projectile[num].magic = true` — the post-spawn damage-class stamp
+    /// the Bee Gun's bees get (`Player.cs:48329`); the per-hit crit block's
+    /// magic arm reads it (`Projectile.cs:12898`).
+    pub fn set_magic(&mut self, slot: usize, magic: bool) {
+        if let Some(p) = self.slots.get_mut(slot) {
+            p.magic = magic;
+        }
+    }
+
     /// `Main.projectile[num].noDropItem = true` вЂ” the multi-shot bows stamp it
     /// on each spawned arrow right after `NewProjectile` (`Player.cs:47806`
     /// the Tsunami, `:48305` the Chlorophyte Shotbow, `:47497` the Blood Rain

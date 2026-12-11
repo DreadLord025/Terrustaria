@@ -881,7 +881,7 @@ pub(crate) fn resolve_pending_invasion(app: &mut App) {
     // The armed type: 1 for the goblin dawn roll, 3 for the pirate roll
     // (`Main.cs:65454`/`:65464`).
     let invasion_type = app.world.invasion_arm_pending_type.max(1);
-    let life_max = app.player.as_ref().map(|p| p.max_hp).unwrap_or(0);
+    let life_max = app.player.as_ref().map(|p| p.life_max_base).unwrap_or(0);
     if can_start_invasion(&app.world, life_max) {
         // `Main.StartInvasion()`'s full body (`Main.cs:64435-64486`),
         // called from `UpdateTime_StartDay` (`:65454`) — its `Next(2)`

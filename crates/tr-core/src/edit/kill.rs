@@ -295,6 +295,13 @@ pub struct TileKill {
     /// cell that really dies, so their records stay non-survived (do not
     /// propagate the flag into the cascade).
     pub survived: bool,
+    /// The survival return happened BEFORE `KillTile`'s dust loop
+    /// (`WorldGen.cs:63699`): the TE item-frame/rack/platter/jar arms
+    /// (`:63655-63690`) and the 470/475 `ShouldTileSurvive` arm
+    /// (`:63695-63698`). The chest (21/467) / dresser (88) survival return is
+    /// LATER (`:63852`), so its dust (and the fossil-shatter probe at `:63708`)
+    /// still runs. Only meaningful when [`Self::survived`] is true.
+    pub survived_before_dust: bool,
     pub object_drops: Vec<ObjectDrop>,
     pub events: Vec<PotEvent>,
     pub herb_events: Vec<HerbEvent>,
@@ -629,6 +636,7 @@ fn kill_tile_cascading(
         return Some(TileKill {
             kind,
             survived: true,
+            survived_before_dust: true,
             object_drops: vec![drop],
             ..Default::default()
         });
@@ -644,6 +652,9 @@ fn kill_tile_cascading(
         return Some(TileKill {
             kind,
             survived: true,
+            // 470/475 return at `:63695-63698` (before the dust); the
+            // chest 21/467 and dresser 88 return at `:63852` (after it).
+            survived_before_dust: matches!(kind, 470 | 475),
             ..Default::default()
         });
     }

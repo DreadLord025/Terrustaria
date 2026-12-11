@@ -119,16 +119,23 @@ fn next_vector2_circular_edge(rng: &mut UnifiedRandom, hw: f32, hh: f32) -> Vec2
 /// slice — the use pass calls it under the live `app.player`/`app.rngs`
 /// borrows (the disjoint-field convention).
 fn sparkle_guitar_targets(center: Vec2, npcs: &[Npc]) -> Vec<usize> {
-    let (cx, cy) = (center.x, center.y);
-    let (bx0, by0, bx1, by1) = (cx - 500.0, cy - 400.0, cx + 500.0, cy + 400.0);
+    // `Utils.CenteredRectangle` (`Utils.cs:947-950`) truncates the corner to
+    // int and stores int extents; `NPC.Hitbox` is the int `position` box, so
+    // the intersection is tested on ints, not the float centre ± 500/400.
+    let bx0 = (center.x - 500.0) as i32;
+    let by0 = (center.y - 400.0) as i32;
+    let bx1 = bx0 + 1000;
+    let by1 = by0 + 800;
     let mut out = Vec::new();
     for (i, n) in npcs.iter().enumerate() {
         if !n.can_be_chased_by() {
             continue;
         }
         let (w, h) = n.size();
+        let nx = n.x as i32;
+        let ny = n.y as i32;
         // `Rectangle.Intersects`: the strict-overlap test on both axes.
-        if n.x < bx1 && n.x + w > bx0 && n.y < by1 && n.y + h > by0 {
+        if nx < bx1 && nx + w as i32 > bx0 && ny < by1 && ny + h as i32 > by0 {
             out.push(i);
         }
     }
@@ -810,8 +817,7 @@ fn spawn_whip_shot(
 
 /// `Player.GetWeaponDamage` (`Player.cs:53421-53429`): `(int)(damage *
 /// multiplier + 5E-06f)` — the epsilon guards the float truncation. The
-/// whip fire path reads it (the generic shoot path's `raw` is the same
-/// value; the epsilon is the C#'s own).
+/// whip fire path and the generic shoot path's `raw` both add it.
 fn whip_weapon_damage(base_damage: i32, multiplier: f32) -> i32 {
     if base_damage <= 0 {
         return base_damage;
@@ -1308,7 +1314,9 @@ fn drill_channel_start(app: &mut App, held: ItemSlot, world_pos: Vec2) -> bool {
     } else {
         fx_spd
     };
-    let raw = fx_dmg as f32 * p.weapon_damage_multiplier(class);
+    // `GetWeaponDamage` (`Player.cs:53421-53429`): `(int)((float)damage *
+    // multiplier + 5E-06f)` — the epsilon rides the cast.
+    let raw = (fx_dmg as f32 * p.weapon_damage_multiplier(class) + 5e-6) as i32;
     let spawn = Vec2::new(pcx, pcy) + dir * 10.0;
     let slot = app.projectiles.spawn_with_data_ai(
         proj,
@@ -1316,7 +1324,7 @@ fn drill_channel_start(app: &mut App, held: ItemSlot, world_pos: Vec2) -> bool {
         spawn.y,
         dir.x * speed,
         dir.y * speed,
-        raw as i32,
+        raw,
         fx_kb,
         0.0,
         0.0,
@@ -1760,19 +1768,42 @@ fn hammer_tile_hit(
         }
     }
     // `:45690-45697` - the fail arm (`KillTile(fail: true)`): W4-c14 plays
-    // the entry's fail cue (the dust stays the recorded visual skip).
+    // the entry's fail cue; the dust below follows the C# `:63699-63703`
+    // amount loop (3 on the default fail arm — the altar 26 included).
     if total < 100 {
         play_kill_fail_cue(app, tx, ty);
     }
     // `:45698-45701` - a non-zero damage prunes the book AFTER both
     // `:45690-45697` — the fail arm: `WorldGen.KillTile(x, y, fail: true)`.
-    // W4-g85 wires the orb-family dust half (`KillTile`'s :63699-63703 loop
-    // runs BEFORE the `fail` return at :63745, so every sub-100 hammer hit
-    // puffs 3 stage dusts); the fail SOUND is W4-c14's lane (its
-    // `play_kill_fail_cue` call lands here at the merge — keep-one comment).
+    // The dust loop (`:63699-63703`) runs BEFORE the `fail` return at
+    // `:63745`: every sub-100 hammer hit puffs
+    // `KillTile_GetTileDustAmount(fail: true)` dusts (3 for the default arm).
     // The break tick's 10-dust burst stays d54's `tile_break_burst` seam.
     if total < 100 {
-        orb_hammer_fail_dust(app, tx, ty, kind);
+        if matches!(kind, 31 | 696) {
+            orb_hammer_fail_dust(app, tx, ty, kind);
+        } else if let Some(t) = app.world.tile(tx, ty).filter(|t| t.active()).copied() {
+            // `KillTile_MakeTileDust`'s fail amount (`:63699-63703`):
+            // `KillTile_GetTileDustAmount(fail: true, tile)` — the default
+            // arm is 3, e.g. the demon altar 26 (no dust-switch case), so
+            // a sub-100 altar hit puffs 3 dusts exactly like vanilla.
+            let ctx = app.spawn_ctx();
+            let mut gen_rng = app.world.frame_rng.clone();
+            let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+            crate::world_dust_tile::tile_break_burst(
+                rng,
+                &mut gen_rng,
+                app.disco,
+                &mut app.dust,
+                &ctx,
+                &app.world,
+                tx,
+                ty,
+                &t,
+                true,
+            );
+            app.world.frame_rng = gen_rng;
+        }
     }
     // `:45698-45701` — a non-zero damage prunes the book AFTER both
     // branches (the break tick prunes TWICE: the ClearMiningCacheAt prune
@@ -2020,9 +2051,10 @@ fn wall_hammer_tick(app: &mut App, tx: i32, ty: i32, held: ItemSlot, mouse: (f32
     } else {
         // `:45957` — `WorldGen.KillWall(x, y, fail: true)`: the sub-100 tick
         // plays the sound table too (`WorldGen.cs:60385` precedes the fail
-        // return), the wall stays and the damage stays in the book. The cue
-        // rides the SAME `UpdatePlayers` stream, BEFORE the prune — the C#
-        // call order (W4-c15; the 3-dust burst is the dust-layer skip).
+        // return) and then THREE `KillWall_MakeWallDust` calls (`:60387-60394`)
+        // before the `SquareWallFrame` return; the wall stays and the damage
+        // stays in the book. The cue rides the SAME `UpdatePlayers` stream,
+        // BEFORE the prune — the C# call order (W4-c15).
         if let Some(edit::WallBreak::Failed(wall)) =
             edit::kill_wall(&mut app.world, wx, wy, true)
         {
@@ -2033,6 +2065,15 @@ fn wall_hammer_tick(app: &mut App, tx: i32, ty: i32, held: ItemSlot, mouse: (f32
                 wy as f32 * TILE_PX,
                 rng,
             );
+            // `WorldGen.cs:60387-60394` — `num = 3` on the fail arm; the
+            // dust runs after the sound and before the fail return.
+            let ctx = app.spawn_ctx();
+            let mut gen_rng = app.world.frame_rng.clone();
+            let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+            crate::world_dust_wall::wall_break_burst(
+                rng, &mut gen_rng, app.disco, &mut app.dust, &ctx, &app.world, wx, wy, wall, 3,
+            );
+            app.world.frame_rng = gen_rng;
         }
     }
     // `:45963-45966` — a non-zero damage prunes AFTER both branches (the
@@ -2443,14 +2484,6 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
     if app.swing <= 0.0 {
         app.swing_max = 0.0;
     }
-    // W4-d15 — `Player.cs:42673-42676`: `itemAnimation == 0 && altFunctionUse
-    // == 2` clears the alt latch at the animation-zero head (the 3858's alt
-    // swing ends → the next right-held tick re-arms 1, the repeated-right-
-    // click cadence). Runs after the `itemAnimationMax` reset, before the
-    // reuse conversion, exactly like the source.
-    if app.swing <= 0.0 && app.alt_function_use == 2 {
-        app.alt_function_use = 0;
-    }
     // `ApplyReuseDelay` (`Player.cs:42668-42671` → `:52835-52840`): the
     // animation-zero tick with a pending lock converts it into a silent
     // `itemAnimation = itemTime = reuseDelay` hold — the lock itself clears.
@@ -2469,6 +2502,14 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
         app.item_time = app.reuse_delay;
         app.attack_cd = app.attack_cd.max(app.reuse_delay);
         app.reuse_delay = 0.0;
+    }
+    // W4-d15 — `Player.cs:42673-42676`: `itemAnimation == 0 && altFunctionUse
+    // == 2` clears the alt latch at the animation-zero head (the 3858's alt
+    // swing ends → the next right-held tick re-arms 1, the repeated-right-
+    // click cadence). Runs AFTER `ApplyReuseDelay` like the source, so a
+    // hold started this tick (`itemAnimation > 0`) leaves the latch set.
+    if app.swing <= 0.0 && app.alt_function_use == 2 {
+        app.alt_function_use = 0;
     }
     // The two per-tick decrements (`:42814` animation, `:42836` itemTime),
     // floored at 0 — the C# `itemAnimation--` / `itemTime--` inside their
@@ -3039,20 +3080,12 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
         if held.kind == 2767 && held.count > 0 && use_solar_tablet(app) {
             return;
         }
-        if held.kind == 4271 && held.count > 0 && use_blood_moon_starter(app) {
         // W4-c36 — `ItemCheck_UseEventItems`' Blood Moon Starter arm
         // (`Player.cs:44009-44027`): the 4271 use at night with no blood moon
         // fires progression 4 (no shipped row listens — the faithful no-op
         // wire), raises the flag, bumps an empty moon phase to 5 and pays
         // the stack. The `Main.NewText` row rides the chat broadcast.
-        }
         if held.kind == 4271 && held.count > 0 && use_blood_moon_starter(app) {
-            return;
-        }
-        // W4-c36 — the Solar Tablet arm (`Player.cs:43988-44008`): the 2767
-        // use by day with no eclipse raises the flag (no achievement hook —
-        // the C# fires none on the item path).
-        if held.kind == 2767 && held.count > 0 && use_solar_tablet(app) {
             return;
         }
         // W4-c36 — the permanent power-ups (`ItemCheck_UseManaCrystal`
@@ -4654,12 +4687,15 @@ fn fire_non_ammo_shot(
     }
     // W4-d17 DOC-SWEEP — `Player.cs:47143-47146`: the Chlorophyte Saber
     // 1227's `Damage = (int)((double)Damage * 0.7)` pre-pass runs BEFORE
-    // every spawn arm (the rapier launch below reads it). The double
-    // multiply is the C#'s cast; the port keeps f64 for the truncation.
+    // every spawn arm (the rapier launch below reads it). `Damage` is the
+    // already-truncated `GetWeaponDamage` (`:53421-53429`, the `+5E-06f`
+    // epsilon), so the epsilon rides before the 0.7 cast; the double
+    // multiply is the C#'s cast, the port keeps f64 for the truncation.
     let raw = if held.kind == 1227 {
-        ((fx_dmg as f32 * p.weapon_damage_multiplier(class)) as f64 * 0.7) as i32 as f32
+        let gwd = (fx_dmg as f32 * p.weapon_damage_multiplier(class) + 5e-6) as i32;
+        ((gwd as f64) * 0.7) as i32 as f32
     } else {
-        fx_dmg as f32 * p.weapon_damage_multiplier(class)
+        fx_dmg as f32 * p.weapon_damage_multiplier(class) + 5e-6
     };
     // The spawn-stamp reads + the `UpdatePlayers` stream, hoisted above the
     // per-item arms (the Zenith launch rolls its profile + ai0 here). The
@@ -5579,9 +5615,9 @@ fn fire_non_ammo_shot(
             sx += off.x;
             sy += off.y;
         }
-        // `:49296-49304`: the damage multiplier and the
-        // RepeatsGem bonus.
-        let mut damage = (raw * features.damage_multiplier()) as i32;
+        // `:49296-49297` — `Damage` is the already-truncated `GetWeaponDamage`
+        // int; the gem multiplier then truncates `(float)Damage * mult`.
+        let mut damage = ((raw as i32) as f32 * features.damage_multiplier()) as i32;
         let mut kb = fx_kb;
         if features.repeats_gem() {
             damage += 4;
@@ -6061,6 +6097,8 @@ fn fire_non_ammo_shot(
                 bee_kind, spawn.x, spawn.y, vx, vy, bee_dmg, bee_kb, 0.0, 0.0,
             );
             if let Some(slot) = slot {
+                // `Player.cs:48329` — `Main.projectile[num].magic = true`.
+                app.projectiles.set_magic(slot, true);
                 // The resync spawn-crit conversion: no throw-time stamp —
                 // the per-hit roll reads the class flags; the
                 // ApplyStatsFromSource stamps ride every spawn (:11128-11132).
@@ -6943,10 +6981,11 @@ fn try_petting(
     app.place_released = false;
     // `GetPettingInfo` + `PetAnimal` (`Player.cs:33358-33399`). The grapple
     // teardown (`RemoveAllGrapplingHooks`, `:33379`) needs the pool — the
-    // caller-side order runs it BEFORE `pet_animal` when the snap is going
-    // to land (the sleep_down bobber-teardown precedent). The repeat-click
-    // toggle (`:33373-33377`) fires BEFORE the teardown in C# — probe it
-    // first so a toggle-off never kills the hooks.
+    // caller-side order runs it BEFORE `pet_animal` when the snap is going to
+    // land, after the `StopVanityActions` head (`:33378`, the sleep_down
+    // bobber-teardown precedent). The repeat-click toggle (`:33373-33377`)
+    // fires BEFORE the teardown in C# — probe it first so a toggle-off never
+    // kills the hooks.
     let info = get_petting_info(
         slot,
         q.kind,
@@ -6967,6 +7006,14 @@ fn try_petting(
             snap.1 as i32 / 16,
         );
     if !toggles_off && snap_ok {
+        // `:33378-33379` — `StopVanityActions()` runs BEFORE
+        // `RemoveAllGrapplingHooks()`; the pool teardown lives here, so the
+        // vanity stop is applied first (pet_animal repeats it as a no-op).
+        if let Some(p) = app.player.as_mut() {
+            p.stop_petting_animal();
+            p.sit_up();
+            p.stop_sleeping();
+        }
         let owner = app.local_id as u8;
         app.projectiles.remove_all_grappling_hooks(owner);
     }
@@ -7122,6 +7169,7 @@ fn melee_swing_tick(
     );
     let (pcx, _) = p.center();
     let melee_pen = p.get_armor_penetration(true);
+    let (ppx, ppy, ppw, pph) = (p.x, p.y, crate::player::WIDTH, p.height);
     let (kill_guide, kill_clothier) = p.doll_flags();
     let hits_town_npc = matches!(held.kind, 5129 | 3351);
     let held_fx = crate::prefix::prefixed_stats(held.kind, held.prefix);
@@ -7156,6 +7204,14 @@ fn melee_swing_tick(
             height: nh as i32,
         };
         if !rect.intersects(&npc_rect) {
+            continue;
+        }
+        // `ProcessHitAgainstNPC` (`:44287`): `!nPC.noTileCollide &&
+        // !this.CanHit(nPC)` refuses the hit — melee no longer reaches
+        // through solid tiles.
+        if !n.kind.no_tile_collide()
+            && !crate::projectile::can_hit(&app.world, ppx, ppy, ppw, pph, n.x, n.y, nw, nh)
+        {
             continue;
         }
         resolve_melee_strike(app, idx, held, held_weapon, held_fx, melee_pen, pcx);
@@ -7316,12 +7372,38 @@ fn item_use_arms(
                 .unwrap_or((false, false));
             let hits_town_npc = matches!(held.kind, 5129 | 3351);
             let hit_idx = app.npcs.iter().position(|n| {
-                n.contains(ax, ay)
-                    && !n.dont_take_damage
-                    && (!n.kind.is_friendly()
-                        || (n.kind == NpcKind::Guide && kill_guide)
-                        || (n.kind == NpcKind::Clothier && kill_clothier)
-                        || (n.kind.is_town_npc_like() && hits_town_npc))
+                if !n.contains(ax, ay) || n.dont_take_damage {
+                    return false;
+                }
+                if n.kind.is_friendly()
+                    && !(n.kind == NpcKind::Guide && kill_guide)
+                    && !(n.kind == NpcKind::Clothier && kill_clothier)
+                    && !(n.kind.is_town_npc_like() && hits_town_npc)
+                {
+                    return false;
+                }
+                // `ProcessHitAgainstNPC` (`:44287`): `!nPC.noTileCollide &&
+                // !this.CanHit(nPC)` refuses the hit.
+                if !n.kind.no_tile_collide() {
+                    let Some(p) = app.player.as_ref() else {
+                        return false;
+                    };
+                    let (nw, nh) = n.size();
+                    if !crate::projectile::can_hit(
+                        &app.world,
+                        p.x,
+                        p.y,
+                        crate::player::WIDTH,
+                        p.height,
+                        n.x,
+                        n.y,
+                        nw,
+                        nh,
+                    ) {
+                        return false;
+                    }
+                }
+                true
             });
             if let Some(idx) = hit_idx {
                 // S1-P-i05/i10/i11 keep-one (M1 re-sync): the landed-strike
@@ -8710,8 +8792,10 @@ fn fill_empty_wall_space(app: &mut App, tx: i32, ty: i32, create_wall: u16) {
     }
     for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
         let (num, num2) = (tx + dx, ty + dy);
-        // `:39663` — only empty cells.
-        if app.world.tile(num, num2).is_none_or(|t| t.wall != 0) {
+        // `:39663` — only empty cells. The C# `Main.tile` read answers an
+        // out-of-world index with the dummy tile (wall 0), so a missing cell
+        // is "empty" and proceeds rather than skipping.
+        if app.world.tile(num, num2).is_some_and(|t| t.wall != 0) {
             continue;
         }
         // `:39667-39692` — all four neighbours must carry the SAME wall.
@@ -8964,9 +9048,15 @@ pub(crate) fn play_kill_fail_cue(app: &mut App, tx: i32, ty: i32) {
         .into_iter()
         .flatten()
     {
-        if let Some((name, volume)) = kill_cue(cue) {
-            app.audio.play_at(name, px, py, volume);
-        }
+        // The per-case path keeps the C# picker's `Main.rand` draws
+        // (`LegacySoundPlayer.cs:440-452`/`:924-935`); the pinned map is
+        // fallback-only.
+        app.audio.play_kill_cue(
+            cue,
+            px,
+            py,
+            app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+        );
     }
     // `WorldGen.KillTile`'s fail tail (`WorldGen.cs:63709-63714`): a
     // `TileID.Sets.IsShakeable` tile composes `WorldGen.ShakeTree` on every
@@ -9412,7 +9502,10 @@ fn spawn_critter(
 ) {
     let sx = hit.x as f32 * TILE_PX + 10.0;
     let sy = hit.y as f32 * TILE_PX;
-    let mut npc = Npc::new(kind, sx, sy, 1, 0.0);
+    // `NPC.NewNPC` assigns `Bottom = (X, Y)` (`NPC.cs:80770`), so the
+    // top-left is `(X - w/2, Y - h)` — not the passed point.
+    let (w, h) = kind.size();
+    let mut npc = Npc::new(kind, sx - w * 0.5, sy - h, 1, 0.0);
     if let Some(p) = player.as_ref() {
         npc.facing = if p.center().0 >= sx { 1 } else { -1 };
     }
@@ -9627,20 +9720,26 @@ fn break_tile_inner(app: &mut App, tx: i32, ty: i32, no_item: bool) {
     // is the object's top-left cell, the same decode `can_kill_tile` uses
     // (`kill.rs:2640-2641`). S1-P-i43: the port previously relied on
     // `tick_open`'s dead-tile close (sound 11) — the C# closes here, silent.
-    if let Some(hit) = &hit {
-        let wide: i32 = match hit.kind {
-            21 | 467 => 2,
-            88 => 3,
-            _ => 0,
-        };
-        if wide > 0 {
-            let anchor_x = hit.x - i32::from(hit.frame_x) / 18 % wide;
-            let anchor_y = hit.y - i32::from(hit.frame_y) / 18;
-            if let Some(idx) = crate::chest::find_chest(&app.world_chests, anchor_x, anchor_y) {
-                crate::chest::remove_chest(&mut app.world_chests, idx);
-                if let Some(p) = app.player.as_mut() {
-                    if p.chest == idx as i32 {
-                        p.chest = crate::bank::CHEST_CLOSED; // `:642` — silent
+    // A SURVIVED chest/dresser break never reaches `Chest.DestroyChest`:
+    // `WorldGen.cs:62506` returns false on a stocked container, so
+    // `CheckTileBreakability2_ShouldTileSurvive` refuses the break at
+    // `:63852` and the store entry stays.
+    if !kill.survived {
+        if let Some(hit) = &hit {
+            let wide: i32 = match hit.kind {
+                21 | 467 => 2,
+                88 => 3,
+                _ => 0,
+            };
+            if wide > 0 {
+                let anchor_x = hit.x - i32::from(hit.frame_x) / 18 % wide;
+                let anchor_y = hit.y - i32::from(hit.frame_y) / 18;
+                if let Some(idx) = crate::chest::find_chest(&app.world_chests, anchor_x, anchor_y) {
+                    crate::chest::remove_chest(&mut app.world_chests, idx);
+                    if let Some(p) = app.player.as_mut() {
+                        if p.chest == idx as i32 {
+                            p.chest = crate::bank::CHEST_CLOSED; // `:642` — silent
+                        }
                     }
                 }
             }
@@ -9688,9 +9787,10 @@ fn break_tile_inner(app: &mut App, tx: i32, ty: i32, no_item: bool) {
     // and before the drops (W4-d54 batch 3). The type chain's genRand
     // rolls ride the `frame_rng` snapshot; the spawn blocks ride
     // `UpdatePlayers`.
-    // A survived break (the TE item arms / 470-475 gate) returned before the
-    // C# dust loop (`:63699`), so the tile's dust must not spawn.
-    if !kill.survived {
+    // A survival return BEFORE the C# dust loop (`:63655-63698`: the TE
+    // item arms / 470-475 gate) means no dust; the chest 21/467 and dresser
+    // 88 survive at `:63852`, AFTER this loop, so their dust still spawns.
+    if !kill.survived_before_dust {
         if let Some(t) = &dust_tile {
             let ctx = app.spawn_ctx();
             let mut gen_rng = app.world.frame_rng.clone();
@@ -9706,7 +9806,7 @@ fn break_tile_inner(app: &mut App, tx: i32, ty: i32, no_item: bool) {
     // branch / drop pass (`WorldGen.cs:63708`). The pre-kill `dust_tile`
     // carries the fossil 404 kind. The helper is re-entrancy-guarded (the
     // C# `fossilBreak` static).
-    if !kill.survived {
+    if !kill.survived_before_dust {
         if let Some(t) = &dust_tile {
             block_swap::attempt_fossil_shattering(app, tx, ty, t);
         }
@@ -9718,11 +9818,12 @@ fn break_tile_inner(app: &mut App, tx: i32, ty: i32, no_item: bool) {
     // the cascade's own `KillTile_PlaySounds` cues above. The pinned
     // `kill_cue` map (the D3 convention) resolves them.
     for &(id, style, sx, sy) in &kill.check_sounds {
-        if let Some((name, volume)) = kill_cue((id, style)) {
-            app.audio
-                .play_at(name, sx as f32 * TILE_PX, sy as f32 * TILE_PX, volume);
-
-        }
+        app.audio.play_kill_cue(
+            (id, style),
+            sx as f32 * TILE_PX,
+            sy as f32 * TILE_PX,
+            app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+        );
         }    // W4-g24 — the `Check*`-level cue tails (`TileKill::check_cues`):
     // `Check2x1`'s piggy/bowl Shatter (`WorldGen.cs:47235`/:47255) and
     // `CheckOrb`'s crimson-4 / shadow-13 tail (`:54337`/:54341), at the
@@ -9734,10 +9835,12 @@ fn break_tile_inner(app: &mut App, tx: i32, ty: i32, no_item: bool) {
     // `noItem`-gated (the C# plays them outside the drop gate), so they
     // drain unconditionally.
     for &(id, style, cx, cy) in &kill.check_cues {
-        if let Some((name, volume)) = kill_cue((id, style)) {
-            app.audio
-                .play_at(name, cx as f32 * TILE_PX, cy as f32 * TILE_PX, volume);
-        }
+        app.audio.play_kill_cue(
+            (id, style),
+            cx as f32 * TILE_PX,
+            cy as f32 * TILE_PX,
+            app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+        );
     }
     // B3-419 — `WorldGen.cs:63909-63912`: a broken logic lamp (419) pokes
     // the gate at `(i, j + 1)`. The core records the lamp cell; the app owns
@@ -10063,9 +10166,16 @@ pub(crate) fn replicated_break(app: &mut App, tx: i32, ty: i32, no_item: bool, s
         .into_iter()
         .flatten()
     {
-        if let Some((name, volume)) = kill_cue(cue) {
-            app.audio.play_at(name, px, py, volume);
-        }
+        // The C# sound picker consumes `Main.rand` (case 0's Dig picks
+        // `Next(3)` + `Next(-10,11)`, case 21's Tink `Next(3)`,
+        // `LegacySoundPlayer.cs:440-452`/`:924-935`), so the per-case path
+        // keeps the `UpdatePlayers` stream aligned.
+        app.audio.play_kill_cue(
+            cue,
+            px,
+            py,
+            app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+        );
     }
     let kill = {
         let chests = &app.world_chests;
@@ -11249,8 +11359,16 @@ pub(crate) fn dd2_shake_tile_drops(
                 rng,
             );
             if extra_wood {
-                for (_, count) in &mut drops {
-                    *count *= 2;
+                // `:65226-65229` — `ShouldDropExtraWood & dropIsWood`
+                // doubles only the wood stack; the canopy acorn (27) is the
+                // secondary item and is NOT wood (`dropIsWood` is set where
+                // the wood item is assigned, `:66221-66224`). A mushroom
+                // tree's `Next(2)` can zero the wood drop while the acorn
+                // still lands, so gate on the wood id, not the first slot.
+                if let Some((id, count)) = drops.first_mut() {
+                    if *id != 27 {
+                        *count *= 2;
+                    }
                 }
             }
             drops
@@ -12275,7 +12393,10 @@ pub(crate) fn can_place(app: &App, tx: i32, ty: i32) -> bool {
         let num5 = kind_of(right);
         let tree = kind_of(app.world.tile(tx - 1, ty - 1));
         let tree2 = kind_of(app.world.tile(tx + 1, ty - 1));
-        let tree3 = kind_of(app.world.tile(tx - 1, ty + 1));
+        // `:41156`/`:41178-41181` — `tree3` is initialised from
+        // `(x-1, y-1)` (the same cell as `tree`), while its `nactive()` fold
+        // reads `(x-1, y+1)`; the port reads the type from the former.
+        let tree3 = kind_of(app.world.tile(tx - 1, ty - 1));
         let tree4 = kind_of(app.world.tile(tx + 1, ty + 1));
         // `:41186-41188` — below: `tileSolid[num3] && (!tileNoAttach[num3]
         // || Platforms[num3])`.
@@ -13431,7 +13552,7 @@ fn spin_smart_platform(app: &mut App, tx: i32, ty: i32, kind: u16) {
         if platform(&app.world, tx + nx, ty + ny)
             && app.world.tile(tx + nx, ty + ny).is_some_and(|t| t.slope() == 0)
         {
-            let next2 = app.world.tile(tx + 2 * nx, ty + ny);
+            let next2 = app.world.tile(tx + 2 * nx, ty + 2 * ny);
             let next2_ok = next2.is_none_or(|t| {
                 !(t.active() && td::SET_PLATFORMS.has(t.kind) && t.half_brick())
             });
@@ -13439,10 +13560,10 @@ fn spin_smart_platform(app: &mut App, tx: i32, ty: i32, kind: u16) {
                 slope_quiet(app, tx + nx, ty + ny, slope as u8);
                 if app
                     .world
-                    .tile(tx + 2 * nx, ty + ny)
+                    .tile(tx + 2 * nx, ty + 2 * ny)
                     .is_some_and(|t| t.active() && td::SET_PLATFORMS.has(t.kind) && t.slope() == 0)
                 {
-                    slope_quiet(app, tx + 2 * nx, ty + ny, slope as u8);
+                    slope_quiet(app, tx + 2 * nx, ty + 2 * ny, slope as u8);
                 }
             }
         }
@@ -13890,8 +14011,9 @@ fn resolve_melee_strike(
                 // `Player.cs:44303-44306` — `if (this.GetBannerBuffEffect(nPC,
                 // out var effect)) dmg = (int)(dmg * effect.DamageDealt.Sample(
                 // Main.Difficulty))`: the placed-banner strength multiplies the
-                // CURRENT `dmg` (after the rapid/cane arms, before the crit
-                // roll `:44298` and DamageVar `:44342`), truncated to int like
+                // CURRENT `dmg` (after the crit roll `:44298`, before
+                // DamageVar `:44342` — RNG-free, so the port's earlier
+                // placement leaves the stream untouched), truncated to int like
                 // the C#. RNG-free. It must scale `dmg`, not the pre-trunacted
                 // product, or the arm is discarded by the `let raw = dmg`
                 // rebind below. The lookup key is the NPC's banner/net id
@@ -13904,6 +14026,32 @@ fn resolve_melee_strike(
                     .and_then(|p| p.banner_buff_for_npc(banner_net))
                 {
                     dmg = (dmg as f32 * dealt) as i32;
+                }
+                // `Player.cs:44313-44316` — the Breaker Blade (426) hits a
+                // victim at >= 90% life for ×2.5 (pre-DamageVar, like the
+                // C#).
+                if held.kind == 426
+                    && app.npcs[idx].hp as f32 >= app.npcs[idx].max_hp as f32 * 0.9
+                {
+                    dmg = (dmg as f32 * 2.5) as i32;
+                }
+                // `Player.cs:44317-44333` — the Ham Bat (5096) scales by the
+                // player's Well Fed (26) / Tipsy (206) / 207 stacks: +5% each
+                // (the later arm wins, the C#'s `num` overwrite order).
+                if held.kind == 5096 {
+                    let mut stacks = 0;
+                    if let Some(p) = app.player.as_ref() {
+                        if p.buffs.has_buff(26) {
+                            stacks = 1;
+                        }
+                        if p.buffs.has_buff(206) {
+                            stacks = 2;
+                        }
+                        if p.buffs.has_buff(207) {
+                            stacks = 3;
+                        }
+                    }
+                    dmg = (dmg as f32 * (1.0 + 0.05 * stacks as f32)) as i32;
                 }
                 let raw = dmg as f32;
                 // `Main.DamageVar(dmg, this.luck)` — the player-dealt roll
@@ -14211,7 +14359,15 @@ fn resolve_melee_strike(
                 // `ItemCheck_MeleeHitNPCs`' knockback (`Player.cs:43664-43679`):
                 // the item's `knockBack` times the glove/buff multipliers (the
                 // port's 1f — no ported accessory grants them).
-                let kb = held_fx.map_or(registry::get(held.kind).map_or(0.0, |d| d.knock_back), |s| s.knock_back);
+                let mut kb = held_fx.map_or(registry::get(held.kind).map_or(0.0, |d| d.knock_back), |s| s.knock_back);
+                // `Player.cs:43676-43679` — the Psycho Knife (3106) adds
+                // `knockBack * (1 - stealth)`, i.e. the full value at
+                // stealth 0 and nothing at stealth 1.
+                if held.kind == 3106 {
+                    if let Some(p) = app.player.as_ref() {
+                        kb += kb * (1.0 - p.stealth);
+                    }
+                }
                 // `NPC.StrikeNPC` (`NPC.cs:81189-81563`): the strike lands on
                 // the carrier's life pool when the hit NPC is a linked
                 // segment (`NPC.realLife`, `NPC.cs:81374-81378`). The owner is
@@ -14645,6 +14801,7 @@ fn thrust_stab_tick(
     let (rx, ry, rw, rh) = hitbox;
     let (pcx, _) = p.center();
     let melee_pen = p.get_armor_penetration(true);
+    let (ppx, ppy, ppw, pph) = (p.x, p.y, crate::player::WIDTH, p.height);
     let (kill_guide, kill_clothier) = p.doll_flags();
     let hits_town_npc = matches!(held.kind, 5129 | 3351);
     let held_fx = crate::prefix::prefixed_stats(held.kind, held.prefix);
@@ -14690,6 +14847,13 @@ fn thrust_stab_tick(
             && ry < ny + nh as i32
             && ry + rh > ny;
         if !intersects {
+            continue;
+        }
+        // `ProcessHitAgainstNPC` (`:44287`): `!nPC.noTileCollide &&
+        // !this.CanHit(nPC)` refuses the hit.
+        if !n.kind.no_tile_collide()
+            && !crate::projectile::can_hit(&app.world, ppx, ppy, ppw, pph, n.x, n.y, nw, nh)
+        {
             continue;
         }
         resolve_melee_strike(app, idx, held, true, held_fx, melee_pen, pcx);
@@ -19838,9 +20002,11 @@ mod tests {
     #[test]
     fn s1_p_i29_grass_converts_to_dirt_instead_of_breaking() {
         let mut app = pick_world_at(2, 30, 260);
-        // Dirt/grass takes the double pick-power add (`:53972`): the Iron
-        // Pickaxe's 40 → 80 per hit. Two hits reach 160 >= 100 → the
-        // conversion fires on the second.
+        // Grass (2) is NOT in the `:53972` double-add list (that list is
+        // 147/0/40/53/57/59/123/224/397), so the Iron Pickaxe adds its raw
+        // 40 per hit: 40, 80, then the preview at 120 crosses 100 and the
+        // conversion fires on the THIRD hit (the 30-frame window covers
+        // hits at ticks 2/15/28).
         mine_frames(&mut app, 30);
         let t = app.world.tile(30, 260).unwrap();
         assert!(t.active(), "the grass converts, it does not break");
@@ -25944,14 +26110,22 @@ pub(crate) fn use_boss_summon_item(app: &mut App) -> bool {
     // The biome gates (`:43775`'s ZoneCorrupt arm's USE-START twin, `:52249`;
     // 1133's ZoneJungle, `:52253`; 1331's ZoneCrimson in the use arm,
     // `:43889`; 560 runs ungated). The mech trio swaps the biome for the
-    // clock (`:52239-52248`): `!Main.IsItDay()`; the 1.4.5 item variant's
-    // DisabledBossSummonVariant folds out (no variant system). The Deer
-    // Thing 5120 gates on ZoneSnow (`:52257` in both halves).
+    // clock (`:52239-52248`): `!Main.IsItDay()`. The item VARIANT system exists
+    // (`variants.rs:210-213`, `itemdata.rs:7420-7422`), but item slots carry no
+    // variant id, so the C# `sItem.Variant != DisabledBossSummonVariant` gate
+    // (`Player.cs:43805`/`43823`/`43839`) has no reachable false side here —
+    // an unported gate, not an absent variant system. The Deer Thing 5120
+    // gates on ZoneSnow (`:52257` in both halves).
     let zone_ok = match item {
         70 => app.scene_metrics.zone_corrupt,
         1133 => app.scene_metrics.zone_jungle,
         1331 => app.scene_metrics.zone_crimson,
-        544 | 556 | 557 => !app.world.day_time,
+        // `!Main.IsItDay()` (`:52239-52248`): `IsItDay` is
+        // `Main.remixWorld ? false : dayTime` (`Main.cs:62825-62832`), so a
+        // remix world permits the mech summons at any hour.
+        544 | 556 | 557 => {
+            app.world.seeds.contains(tr_core::seeds::SeedFlags::REMIX) || !app.world.day_time
+        }
         // `:43890-43904` — the Gelatin Crystal needs the Hallow.
         4988 => app.scene_metrics.zone_hallow,
         5120 => app.scene_metrics.zone_snow,
@@ -26227,7 +26401,10 @@ pub(crate) fn use_goblin_battle_standard(app: &mut App) -> bool {
     let Some(player) = app.player.as_ref() else {
         return false;
     };
-    let life_max = player.max_hp;
+    // `Main.CanStartInvasion` reads `statLifeMax` (`Main.cs:64427`) — the
+    // BASE life, not the effective `statLifeMax2` (`Player.cs:32419` path);
+    // the port's `life_max_base` is the statLifeMax side.
+    let life_max = player.life_max_base;
     if !crate::world_sim::npcs::can_start_invasion(&app.world, life_max) {
         return false;
     }
@@ -26307,6 +26484,7 @@ pub(crate) fn use_celestial_sigil(app: &mut App) -> bool {
     // `ApplyItemTime(sItem)` (`Player.cs:44031`): the action cadence re-arms.
     app.item_time = crate::item::use_time_secs(3601);
     app.mine_target = None;
+    app.mine_timer = 0.0;
     true
 }
 
@@ -26315,7 +26493,7 @@ pub fn use_snow_globe(app: &mut App) -> bool {
     // `CanStartInvasion(2, ignoreDelay: true)` then `invasionDelay = 0` +
     // `StartInvasion(2)` — the shared body derives the size and the side roll
     // (`Main.cs:64435-64486`) on the `UpdatePlayers` stream.
-    let life_max = app.player.as_ref().map(|p| p.max_hp).unwrap_or(0);
+    let life_max = app.player.as_ref().map(|p| p.life_max_base).unwrap_or(0);
     if !crate::world_sim::npcs::can_start_invasion(&app.world, life_max) {
         return false;
     }
@@ -26488,31 +26666,6 @@ pub(crate) fn use_torch_gods_favor(app: &mut App) -> bool {
     true
 }
 
-/// W4-e10 — the Blood Moon Starter 4271 (`ItemCheck_UseEventItems`,
-/// `Player.cs:44009-44027`): the `!Main.dayTime && !Main.bloodMoon` gate,
-/// the roar FIRST (`:44011`), then `NotifyProgressionEvent(4)` (`:44015`),
-/// the blood-moon flag, the new-moon phase bump (`GetMoonPhase() == Empty`
-/// → `moonPhase = 5`, `:44017-44020`) and the `Lang.misc[8]` row. The C#
-/// sets `Main.bloodMoon` directly — NOT `startBloodMoon` (no dial-cooldown
-/// reset on this path).
-pub(crate) fn use_blood_moon_starter_v2(app: &mut App) -> bool {
-    if app.world.day_time || app.world.blood_moon {
-        return false;
-    }
-    // `:44011`: the case-15 slot-0 roar at the top-left, before the
-    // action-time re-arm.
-    let (plx, ply) = app
-        .player
-        .as_ref()
-        .map(|p| (p.x, p.y))
-        .unwrap_or((0.0, 0.0));
-    app.audio.play_roar(0, plx, ply);
-    app.item_time = crate::item::use_time_secs(5043);
-    app.mine_target = None;
-    app.mine_timer = 0.0;
-    true
-}
-
 /// W4-c36 — the permanent power-ups, in the C#'s call order:
 /// `ItemCheck_UseManaCrystal` (`Player.cs:45274-45288`, the 109 at
 /// `statManaMax < 200`), `ItemCheck_UseLifeFruit` (`:45290-45304`, the 1291
@@ -26602,7 +26755,12 @@ pub(crate) fn use_suspicious_looking_eye(app: &mut App) -> bool {
         .npcs
         .iter()
         .any(|n| n.kind == NpcKind::EyeOfCthulhu && n.hp > 0);
-    if app.world.day_time || eye_alive {
+    // `!Main.IsItDay()` (`Player.cs:43772`): `IsItDay` is
+    // `Main.remixWorld ? false : dayTime` (`Main.cs:62825-62832`), so a remix
+    // world permits the EoC summon at any hour.
+    if (!app.world.seeds.contains(tr_core::seeds::SeedFlags::REMIX) && app.world.day_time)
+        || eye_alive
+    {
         return false;
     }
     let Some(player) = app.player.as_ref() else {
@@ -27394,7 +27552,7 @@ pub fn use_pirate_map(app: &mut App) -> bool {
     // `Player.cs:43957-43984`: `CanStartInvasion(3, ignoreDelay: true)` then
     // `invasionDelay = 0` + `StartInvasion(3)` — the shared body sizes the
     // army (`80+40n + 40+20n`) and rolls the side on `UpdatePlayers`.
-    let life_max = app.player.as_ref().map(|p| p.max_hp).unwrap_or(0);
+    let life_max = app.player.as_ref().map(|p| p.life_max_base).unwrap_or(0);
     if !crate::world_sim::npcs::can_start_invasion(&app.world, life_max) {
         return false;
     }
@@ -27478,19 +27636,32 @@ pub(crate) fn use_etherian_crystal_at(app: &mut App, tx: i32, ty: i32) -> bool {
     let (sx, sy) = (tx * 16 - fx / 18 * 16 + 40, ty * 16 - fy / 18 * 16 + 64);
     // `if (DD2Event.Ongoing) DD2Event.RequestToSkipWaitTime(myX, myY);`
     // (`Player.cs:32419-32422`): clicking the stand during the event shortens
-    // the between-wave hold (`AttemptToSkipWaitTime`, `DD2Event.cs:1791-
-    // 1796`), gated on `TimeLeftBetweenWaves > 60 && IsStandActive(x, y)`.
+    // the between-wave hold (`AttemptToSkipWaitTime`, `DD2Event.cs:1795-1801`)
+    // — `TimeLeftBetweenWaves > 60 && IsStandActive(x, y)` play the
+    // `NPCDeath7` cue (`:1783`) and set the hold to 60.
     if app.world.dd2_event_ongoing {
         let target = Vec2::new(tx as f32 * 16.0 + 8.0, ty as f32 * 16.0 + 8.0);
-        let stand_active = app.npcs.iter().any(|n| {
-            if n.hp <= 0 || n.kind != NpcKind::DD2EterniaCrystal {
-                return false;
-            }
-            let (_, h) = n.size();
-            let bottom = Vec2::new(n.x + n.size().0 * 0.5, n.y + h);
-            bottom.distance(target) < 36.0
-        });
+        // `IsStandActive` (`DD2Event.cs:1765-1777`) returns on the FIRST
+        // active 548, so a closer second crystal never overrides it.
+        let stand_active = app
+            .npcs
+            .iter()
+            .find(|n| n.hp > 0 && n.kind == NpcKind::DD2EterniaCrystal)
+            .is_some_and(|n| {
+                let (_, h) = n.size();
+                let bottom = Vec2::new(n.x + n.size().0 * 0.5, n.y + h);
+                bottom.distance(target) < 36.0
+            });
         if app.world.dd2_spawn_hold > 60 && stand_active {
+            // `DD2Event.cs:1783` — `PlaySound(SoundID.NPCDeath7, x*16+8,
+            // y*16+8)`, the style façade (its GetRandomPitch draw rides the
+            // audio-only stream).
+            app.audio.play_npc_death_style(
+                7,
+                target.x,
+                target.y,
+                app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+            );
             app.world.dd2_spawn_hold = 60;
         }
         return false;
@@ -27501,10 +27672,13 @@ pub(crate) fn use_etherian_crystal_at(app: &mut App, tx: i32, ty: i32) -> bool {
     if app.world.snow_moon || app.world.pumpkin_moon {
         return false;
     }
+    // `NPC.AnyNPCs(548)` (`Player.cs:32425`, `DD2Event.cs:586`): any ACTIVE
+    // crystal counts — `AnyNPCs` ignores the life, so a dying slot still
+    // blocks the summon until it leaves the roster.
     let crystal_alive = app
         .npcs
         .iter()
-        .any(|n| n.hp > 0 && n.kind == NpcKind::DD2EterniaCrystal);
+        .any(|n| n.kind == NpcKind::DD2EterniaCrystal);
     if crystal_alive {
         return false;
     }
@@ -27515,10 +27689,17 @@ pub(crate) fn use_etherian_crystal_at(app: &mut App, tx: i32, ty: i32) -> bool {
     // (8,8) centre, `Utils.cs:1762-1765`), else the use fails with the
     // bartender warning (`FailureMessage`, `:614-627` — yellow 255,255,0,
     // `DungeonDefenders2.BartenderWarning`) and NOTHING consumes. The
-    // C#'s `num28` is the stand's bottom row (frameY 0/18/36 → +3/+2/+1,
-    // `Player.cs:32404-32417`); the port's single-tile stand fixture
-    // carries frameY 0, so +3. The walker draws no RNG.
-    let stand_y = ty + if fy == 0 { 3 } else if fy == 18 { 2 } else { 1 };
+    // C#'s `num28` is the stand's bottom row (`:32407-32417`): +3 for
+    // frameY 0, +2 for 18, +1 for 36 and NOTHING for the bottom row (54) or
+    // any other value. The port's single-tile stand fixture carries frameY 0,
+    // so +3. The walker draws no RNG.
+    let stand_y = ty
+        + match fy {
+            0 => 3,
+            18 => 2,
+            36 => 1,
+            _ => 0,
+        };
     let (left_end, right_end) = tr_core::stray::check_arena_score(
         &app.world,
         (tx as f32 * 16.0 + 8.0, stand_y as f32 * 16.0 + 8.0),
@@ -27571,6 +27752,35 @@ pub(crate) fn use_etherian_crystal_at(app: &mut App, tx: i32, ty: i32) -> bool {
         1,
         0.0,
     );
+    // `NPC.cs:16004-16028` — the 548 `SetDefaults` progression scaling:
+    // hardmode+any mech → 3000/def 18, Golem+hardmode → 5000/def 20, then
+    // master ×3 / expert ×2 (`Main.masterMode`/`expertMode` are the
+    // `Main.Difficulty` buckets, `Main.cs:2698-2727`).
+    let mut difficulty = match app.world.game_mode {
+        1 => 1,
+        2 => 2,
+        _ => 0,
+    };
+    if app
+        .world
+        .seeds
+        .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
+    {
+        difficulty += 1;
+    }
+    if app.world.hard_mode && app.world.downed_mech_boss_any() {
+        crystal.defense_override = Some(18);
+        crystal.max_hp = 3000;
+    }
+    if app.world.downed_golem && app.world.hard_mode {
+        crystal.defense_override = Some(20);
+        crystal.max_hp = 5000;
+    }
+    if difficulty >= 2 {
+        crystal.max_hp *= 3;
+    } else if difficulty >= 1 {
+        crystal.max_hp *= 2;
+    }
     crystal.hp = crystal.max_hp;
     // `DropStarterCrystals` (`DD2Event.cs:929-942`, `SummonCrystalDirect`'s
     // `:598` call — AFTER the crystal's `NewNPC` at `:597`): the FIRST
@@ -32127,12 +32337,10 @@ mod wall_placement_tests {
 /// roll (`Player.cs:48731-48735`), the 3858's right-click alt latch
 /// (`ItemCheck_ManageRightClickFeatures` `:31646-31650` → the use-start
 /// 1→2 conversion `:42735-42738` → the 708 alt arm `:48736-48747`) and
-/// the 707 normal arm. WRITTEN NOT RUN (code-only round).
+/// the 707 normal arm.
 #[cfg(test)]
 mod w4_d15_monk_staff_use_tests {
-    }
-    use super::*;
-    use super::tests::{hold, shooter_rig};
+    use super::super::*;
 
     /// The 3836 (Monk Staff T2, shoot 699): the use fires ONE 699 whose
     /// ai0 rides the `NextFloat() * speed * 0.75 * direction` roll
@@ -32266,8 +32474,9 @@ mod w4_d15_monk_staff_use_tests {
         assert_eq!(ex.alpha, 255, ":7390");
     }
 }
+}
 
-/// W4-e26 — the garden-gnome tile-567 placement witness. The census
+/// W4-e26 - the garden-gnome tile-567 placement witness. The census
 /// finding: the placement is ALREADY generic — item 4609 (`tile:
 /// Some(567)`, `place_style: 0`) routes through `place_item_tile` →
 /// `TileObject.CanPlace`/`Place` because the registry's `D_567` def
