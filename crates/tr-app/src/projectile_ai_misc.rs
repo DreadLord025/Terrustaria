@@ -3072,7 +3072,8 @@ pub(crate) fn ai_jumino(
 /// The row keeps stock `tileCollide = true`; the blocked-move arm
 /// (`:18057-18067`) reverses the blocked axis at ├Ч0.25 when |last| > 1 тАФ
 /// [`drone_move`] ports that (the `ai_music_note` per-axis probe stand-in).
-pub(crate) fn ai_jims_drone(
+#[allow(dead_code)]
+pub(crate) fn ai_jims_drone_legacy(
     p: &mut Projectile,
     world: &World,
     player: Option<&crate::player::Player>,
@@ -3230,7 +3231,8 @@ pub(crate) fn ai_jims_drone(
 /// per-axis destination-box probe stands in for the sweep: a hit axis
 /// contributes nothing to the step, and keeps the resolved zero when the
 /// speed gate does not fire.
-pub(crate) fn drone_move(p: &mut Projectile, world: &World) {
+#[allow(dead_code)]
+pub(crate) fn drone_move_legacy(p: &mut Projectile, world: &World) {
     let last = p.vel;
     let nx = p.pos.x + p.vel.x;
     let ny = p.pos.y + p.vel.y;
@@ -3263,6 +3265,27 @@ pub(crate) fn drone_move(p: &mut Projectile, world: &World) {
 /// (active, solid, not solid-top, no half-brick, no slope, not actuated).
 /// The flint's surface/ceiling walk reads it (the `npc.rs::solid_block`
 /// shape, kept local to avoid the cross-module private fn).
+/// The JimsDrone arm the dispatch actually runs — the `projectile_ai_rc_drone`
+/// machine (the `projectile.rs:42829` dispatch). This shim keeps the in-file
+/// drone tests on the LIVE copy; the old body above is
+/// [`ai_jims_drone_legacy`], kept only as a reference and no longer called.
+pub(crate) fn ai_jims_drone(
+    p: &mut Projectile,
+    world: &World,
+    player: Option<&crate::player::Player>,
+    local_owner: u8,
+    rng: &mut dyn DropRng,
+) {
+    crate::projectile_ai_rc_drone::ai_jims_drone(p, world, player, local_owner, rng);
+}
+
+/// The live drone movement (the `projectile_ai_rc_drone` copy the dispatch
+/// runs, `projectile.rs:42837`); the old in-file body is
+/// [`drone_move_legacy`].
+pub(crate) fn drone_move(p: &mut Projectile, world: &World) {
+    crate::projectile_ai_rc_drone::drone_move(p, world);
+}
+
 fn flint_solid_tile(world: &World, x: i32, y: i32) -> bool {
     world.tile(x, y).is_some_and(|t| {
         t.active()
