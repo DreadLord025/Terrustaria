@@ -1768,11 +1768,17 @@ pub(crate) fn draw_option_button(
     // The 16 px line box V-centred in 34 px, then `DrawSelf`'s
     // `position.Y -= 2*scale` (`UIText.cs:130-139`, `:186`) puts the glyph
     // top at `rect.y + (34-16)/2 - 2 = +7` (K5-3).
+    // `UIText`'s `SetText` minimum and `HAlign = 1` (`UIElement.cs:315-319`):
+    // the plate is `max(Width(-16,1), MinWidth)` and its right edge pins to the
+    // button's, so the centred glyphs land at
+    // `right - (box + w)/2`. When the text fits (`box = rect.w - 16`) this is
+    // the old centre + 8 px; when it overflows the box stays right-anchored.
     let w = mouse_text_width(r, lookups, title);
+    let box_w = (rect[2] - 16.0).max(w);
     border_string(
         r,
         lookups,
-        rect[0] + (rect[2] - w) * 0.5 + 8.0,
+        rect[0] + rect[2] - (box_w + w) * 0.5,
         rect[1] + (rect[3] - 16.0) * 0.5 - 2.0,
         color::tint(title_color),
         title,

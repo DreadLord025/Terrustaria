@@ -1244,15 +1244,15 @@ pub fn layout(screen: Vec2, state: &ManageControlsState) -> ControlsLayout {
         bar_h,
     ];
     // The tab buttons are the `Settings_Inputs` frames: `UIImageFramed` sizes
-    // itself to the source frame (`UIImageFramed.cs:20-21`), and the 2x2
-    // `Settings_Inputs` sheet halves to 76x76. The vs cells are the
-    // `Settings_Inputs_2` 40x40 halves. The 76 px offsets (`:155`) tile the
-    // two keyboard/gamepad cells edge to edge.
-    let tab = |dx: f32, size: f32| [inner[0] + dx, inner[1] + 8.0, size, size];
-    let keyboard = tab(0.0, 76.0);
-    let gamepad = tab(76.0, 76.0);
-    let gameplay = tab(172.0, 40.0);
-    let menu = tab(212.0, 40.0);
+    // itself to the source frame (`UIImageFramed.cs:20-21`). The retail
+    // `Settings_Inputs` sheet is 136x68, so its 2x2 cells are 68x34; the vs
+    // pair's `Settings_Inputs_2` is 68x68 → 34x34 cells. The Left offsets are
+    // the C# 0 / 76 / 172 / 212 (`UIManageControls.cs:146,155,180,189`).
+    let tab = |dx: f32, size: [f32; 2]| [inner[0] + dx, inner[1] + 8.0, size[0], size[1]];
+    let keyboard = tab(0.0, [68.0, 34.0]);
+    let gamepad = tab(76.0, [68.0, 34.0]);
+    let gameplay = tab(172.0, [34.0, 34.0]);
+    let menu = tab(212.0, [34.0, 34.0]);
     // HAlign=1 with MarginRight (`:211-230`).
     let glyph = [
         inner[0] + inner[2] - 100.0 - 220.0,
@@ -1917,9 +1917,11 @@ fn draw_simple_button(
 }
 
 /// One `UIImageFramed` tab cell (`UIManageControls.cs:143-210`): the 2x2
-/// `Settings_Inputs*` frame at `frame = (fx, fy)`, then the whole border
-/// sheet in the ManageBorder* colour. Missing sheets draw the cell's plate so
-/// the hit box stays visible (the port's atlas may lack the pair).
+/// `Settings_Inputs*` frame cell at `frame = (fx, fy)` at its natural size
+/// (`UIImageFramed` sizes to the source frame, `UIImageFramed.cs:20-21`), then
+/// the whole border sheet at its own size in the ManageBorder* colour. Missing
+/// sheets draw the cell's plate so the hit box stays visible (the port's atlas
+/// may lack the pair).
 fn tab_icon(
     r: &mut tr_render::SpriteRenderer,
     lookups: &crate::assets::Lookups,
@@ -1945,14 +1947,30 @@ fn tab_icon(
     let fh = (sheet.height / 2) as f32;
     let x0 = sheet.x as f32 + frame[0] as f32 * fw;
     let y0 = sheet.y as f32 + frame[1] as f32 * fh;
+    // `UIImageFramed` sizes itself to the frame cell (`UIImageFramed.cs:20-21`):
+    // `Settings_Inputs` is 136x68 → 68x34 cells, `_2` is 68x68 → 34x34.
     r.push_ui_sprite(
         [rect[0], rect[1]],
-        [rect[2], rect[3]],
+        [fw, fh],
         [x0 / aw, y0 / ah, (x0 + fw) / aw, (y0 + fh) / ah],
         [1.0; 4],
     );
     if let Some(border_sheet) = border_sheet {
-        crate::ui::push_whole(r, lookups, &border_sheet, rect, border);
+        // The border is its own single frame at its own size
+        // (`Settings_Inputs_Border` 66x32, `_2` 32x32) — not stretched to the
+        // tab cell.
+        crate::ui::push_whole(
+            r,
+            lookups,
+            &border_sheet,
+            [
+                rect[0],
+                rect[1],
+                border_sheet.width as f32,
+                border_sheet.height as f32,
+            ],
+            border,
+        );
     }
 }
 
@@ -2615,10 +2633,13 @@ mod tests {
         assert_eq!(list_view(l.list), 771.0);
         // The scrollbar is `inner height - 67`, bottom margin 11 (`:242-245`).
         assert_eq!(l.scrollbar, [1228.0, 188.0, 20.0, 759.0]);
-        // `UIImageFramed` sizes the keyboard/gamepad cells to the 76 px halves
-        // (`UIImageFramed.cs:20-21`, `:143-160`).
-        assert_eq!(l.keyboard, [672.0, 140.0, 76.0, 76.0]);
-        assert_eq!(l.gamepad, [748.0, 140.0, 76.0, 76.0]);
+        // `UIImageFramed` sizes the cells to the frame (`UIImageFramed.cs:20-21`,
+        // `:143-160`): `Settings_Inputs` 136x68 → 68x34 halves (`_2` 68x68 →
+        // 34x34). The C# Left offsets stay 0 / 76 / 172 / 212.
+        assert_eq!(l.keyboard, [672.0, 140.0, 68.0, 34.0]);
+        assert_eq!(l.gamepad, [748.0, 140.0, 68.0, 34.0]);
+        assert_eq!(l.gameplay, [844.0, 140.0, 34.0, 34.0]);
+        assert_eq!(l.menu, [884.0, 140.0, 34.0, 34.0]);
         // The menu container moves the panel down (`:694-705`).
         s.on_activate(true);
         let l = layout(Vec2::new(1920.0, 1080.0), &s);
