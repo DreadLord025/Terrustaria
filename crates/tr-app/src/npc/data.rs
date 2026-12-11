@@ -2992,17 +2992,16 @@ impl NpcKind {
                 no_gravity: false,
                 no_tile_collide: false,
             },
-            // `NPC.cs:32763-32765` — aiStyle 57 writes
-            // `noGravity = noTileCollide = true` every tick; SetDefaults
-            // leaves both false, so the kind row carries the AI state (the
-            // step's raw integration is the same no-collide movement).
+            // `NPC.cs:13115-13128` — the 325 SetDefaults row writes NO
+            // noGravity / noTileCollide lines (both stay false); aiStyle 57
+            // sets both true on every AI tick (`:32764-32765`).
             NpcKind::MourningWood => PumpkinDefaults {
                 vanilla_type: 325,
                 ai_style: 57,
                 scale: 1.0,
                 alpha: 0,
-                no_gravity: true,
-                no_tile_collide: true,
+                no_gravity: false,
+                no_tile_collide: false,
             },
             NpcKind::Splinterling => PumpkinDefaults {
                 vanilla_type: 326,

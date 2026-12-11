@@ -16674,11 +16674,10 @@ impl Npc {
 
     /// S1-D-3ff wave A — the bridge into `npc_findframe_a`'s pure
     /// machines: copy the four `FindFrame` fields out, run one tick,
-    /// copy them back. `ai_action` is 0 — the port carries no `aiAction`
-    /// field (the base Slime arm's `num2 == 4` attack class never fires
-    /// for these kinds either; the module's `FrameInput` keeps the row
-    /// for the later AI migration). `direction` is `facing` (the C#'s
-    /// `Entity.direction`).
+    /// copy them back. `ai_action` is forwarded from the live
+    /// `self.ai_action` field (the slime AI writes it, so the base Slime
+    /// arm's `num2 == 4` attack class does fire for these kinds).
+    /// `direction` is `facing` (the C#'s `Entity.direction`).
     fn find_frame_wave_a(&mut self, kind: crate::npc_findframe_a::FindFrameKind) {
         let mut s = crate::npc_findframe_a::FrameState {
             row: self.frame,
@@ -21993,26 +21992,29 @@ impl Npc {
             // (`NPC.cs:73681-73715`, the shared `case 611 : case 689`): the
             // faithful `npc_findframe_extra12::find_frame_owl` machine
             // (rotation = vx*0.1, sprite_dir = -direction, the 5-tick flap
-            // band 8..12 and the 40-tick roost phases). The two roost rolls
-            // are drawn LAZILY from the live stream exactly where the C#
-            // `||`/`if` short-circuits evaluate them (`Next(80)` only on a
-            // counter multiple of 40, `Next(3)` only on the 39 edge).
+            // band 8..12 and the 40-tick roost phases). The whole roost
+            // block — both rolls — is inside the C#'s `velocity.X == 0 &&
+            // velocity.Y == 0` gate (`:73685`); the flying branch
+            // (`:73733-73744`) draws nothing, so the live `UpdateNPCs`
+            // stream must not be consumed while it moves.
             NpcKind::Owl | NpcKind::OwlMimic => {
                 let counter = self.frame_counter;
                 let mut rand80 = 0u32;
                 let mut rand3 = 0u32;
-                if let Some(r) = rng.as_deref_mut() {
-                    if counter as i32 % 40 == 0 {
-                        rand80 = r.next_max(80) as u32;
-                    }
-                    // The 39-edge read happens on the POST-increment counter.
-                    let post = if counter as i32 % 40 != 0 || rand80 == 0 {
-                        counter + 1.0
-                    } else {
-                        counter
-                    };
-                    if (post + 1.0) % 40.0 == 39.0 {
-                        rand3 = r.next_max(3) as u32;
+                if self.vx == 0.0 && self.vy == 0.0 {
+                    if let Some(r) = rng.as_deref_mut() {
+                        if counter as i32 % 40 == 0 {
+                            rand80 = r.next_max(80) as u32;
+                        }
+                        // The 39-edge read happens on the POST-increment counter.
+                        let post = if counter as i32 % 40 != 0 || rand80 == 0 {
+                            counter + 1.0
+                        } else {
+                            counter
+                        };
+                        if (post + 1.0) % 40.0 == 39.0 {
+                            rand3 = r.next_max(3) as u32;
+                        }
                     }
                 }
                 let mut s = crate::npc_findframe_extra12::OwlFrameState {
@@ -26752,7 +26754,7 @@ impl Npc {
         let (cx, cy) = (self.x + w * 0.5, self.y + h * 0.5);
         let (pcx, _pcy) = player.center();
         // The ground clearance 10 tiles ahead (`:38904-38922`).
-        let ahead = (cx / TILE_PX) as i32 + self.vx.signum() as i32 * 10;
+        let ahead = (cx / TILE_PX) as i32 + math_sign(self.vx) as i32 * 10;
         let feet = ((self.y + h) / TILE_PX) as i32;
         let clear = ground_clearance(world, ahead, feet);
         let d = clear;
@@ -26772,16 +26774,16 @@ impl Npc {
         } else {
             self.vy *= 0.95;
         }
-        // The X drift (`:38944-38947`).
+        // The X drift (`:38944-38947`), `Math.Sign` = 0 on an exact zero.
         if (pcx - cx).abs() >= 300.0
-            && (self.vx.abs() < 6.0 || self.vx.signum() != self.facing as f32)
+            && (self.vx.abs() < 6.0 || math_sign(self.vx) != self.facing as f32)
         {
             self.vx += self.facing as f32 * 0.06;
         }
         self.rotation = self.vx * 0.025;
         // `:38952-38966` — the sprite flip and the two-iteration smoke
         // trail (228 dust, rotated offset; the module owns the draws).
-        self.sprite_dir = -(self.vx.signum() as i32);
+        self.sprite_dir = -(math_sign(self.vx) as i32);
         let (sw, sh) = self.size();
         crate::npc_dust::dutchman_trail(
             self.x + sw * 0.5,
@@ -32470,10 +32472,12 @@ impl Npc {
             let (hx, hy) = self.home.unwrap_or((0, 0));
             target_x = hx as f32 * 16.0 + 8.0;
             target_right = target_x + 8.0;
-            // `:44653` — the target rect becomes the home tile, so the
-            // bottom comparison is the home tile's top, not the player's
-            // bottom (`:44690`).
-            target_bottom = hy as f32 * 16.0;
+            // `:44650-44653` — the target rect becomes
+            // `new Rectangle(homeTileX*16, homeTileY*16, 16, 16)`, so the
+            // rect bottom is `rectangle.Y + rectangle.Height` = hy*16 + 16
+            // (the `- 16` at the `:44690` use site then yields hy*16, one
+            // tile rather than two below the tile top).
+            target_bottom = hy as f32 * 16.0 + 16.0;
             let home_c = Vec2::new(target_x, hy as f32 * 16.0 + 8.0);
             if (cx - home_c.x).hypot(self.y + h - home_c.y) < 240.0 {
                 target_x = cx + 160.0 * self.facing as f32;
@@ -33476,9 +33480,10 @@ impl Npc {
     /// `Next(-40, 41)` fallthrough), the normalized speed 9 (`num164 =
     /// 9f` for 111), the hostile Wooden Arrow Hostile 81 at the damage
     /// 11 (`num170 = 81`, `num169 = 11`, the `:59571` call). The justHit
-    /// staggers (`ai[1] = 30`, `ai[2] = 0`, `:59088-59094` — the port's
-    /// `hurt_cd` window re-arms it, the same ~30-tick pause); the state
-    /// exits on the cooldown end (`:59611-59615`'s `ai[1] <= 0` arm —
+    /// staggers (`ai[1] = 30`, `ai[2] = 0`, `NPC.cs:59091-59097`) on the
+    /// one-tick `self.just_hit` flag (cleared by the update tail), NOT
+    /// the `hurt_cd` cooldown; the state exits on the cooldown end
+    /// (`:59611-59615`'s `ai[1] <= 0` arm —
     /// the airborne exit folds).
     fn update_archer(&mut self, world: &World, player: &mut Player, rng: &mut UnifiedRandom) {
         let (w, h) = self.size();
@@ -43291,7 +43296,9 @@ mod tests {
         let w = ground();
         let player = Player::spawn(&w);
         let mut n = Npc::new(NpcKind::VortexAlien, 20.0 * TILE_PX, 10.0 * TILE_PX, 1, 0.0);
-        n.caster_counter = 1199; // vx 0 → +1 → 1200 this tick
+        // `:56888` — the counter is `localAI[0]` (`+= 1 + |vx| / 2`), not
+        // the `caster_counter` stand-in.
+        n.local_ai[0] = 1199.0; // vx 0 → +1 → 1200 this tick
         let mut a = UnifiedRandom::new(7);
         let mut b = UnifiedRandom::new(7);
         n.update_vortex_alien(&w, &player, &mut a);
@@ -43314,7 +43321,7 @@ mod tests {
         // The boxed probe: a hornet embedded in the ground keeps its
         // kind and draws NOTHING (the flip is the only draw site).
         let mut boxed = Npc::new(NpcKind::VortexAlien, 20.0 * TILE_PX, 32.0 * TILE_PX, 1, 0.0);
-        boxed.caster_counter = 1199;
+        boxed.local_ai[0] = 1199.0;
         let mut c = UnifiedRandom::new(8);
         let before = c.clone();
         boxed.update_vortex_alien(&w, &player, &mut c);
@@ -43799,7 +43806,11 @@ mod tests {
         o.martian_officer_bubble();
         assert!(o.wants_force_bubble, "the spawn gate raises the request");
         assert_eq!(o.local_ai[0], -1.0, "the :56226 latch");
-        assert!(!o.dont_take_damage, "no bubble yet — vulnerable");
+        // `:56224-56236` — `NPC.NewNPC` creates the bubble synchronously
+        // inside this same pass, so the `Main.npc[ai[2] - 1].active` check
+        // already sees it: the officer is shielded on the request tick
+        // too (`wants_force_bubble` stands in for the same-pass bubble).
+        assert!(o.dont_take_damage, "the same-pass bubble shields");
         // The drain links a living bubble (carrier_uid != 0) → shielded.
         o.wants_force_bubble = false;
         o.carrier_uid = 42;
@@ -45239,14 +45250,16 @@ mod tests {
         assert!(beast.frame >= 4);
 
         // 424: the aim band pins the last two rows; the walk rides 2..count-2.
+        // `:70602` — `ai[1] > 90` picks `npcFrameCount - 2`, otherwise
+        // `npcFrameCount - 1`.
         let mut pred = Npc::new(NpcKind::Predictor, 0.0, 0.0, 1, 0.0);
         pred.ai[2] = 1.0;
         pred.ai[1] = 120.0;
         pred.find_frame();
-        assert_eq!(pred.frame, rows(NpcKind::Predictor) - 1);
+        assert_eq!(pred.frame, rows(NpcKind::Predictor) - 2, "ai[1] > 90");
         pred.ai[1] = 40.0;
         pred.find_frame();
-        assert_eq!(pred.frame, rows(NpcKind::Predictor) - 2);
+        assert_eq!(pred.frame, rows(NpcKind::Predictor) - 1, "ai[1] <= 90");
         pred.ai[2] = 0.0;
         pred.vx = 1.0;
         pred.frame = 0;
@@ -45794,9 +45807,10 @@ mod tests {
         assert_eq!(m.frame, 0, "the meteor head holds for 7 ticks");
         m.find_frame();
         assert_eq!(m.frame, 1, "the meteor head advances on the eighth");
-        // The Hornet's case 42 (`NPC.cs:74907-74934`): the four-phase flap —
-        // two ticks a phase over the rows 0/1/2/1 (the downstroke repeats),
-        // not the 8-tick stride.
+        // The Hornet's case 42 (`NPC.cs:74907-74934`): the post-increment
+        // four-phase flap — `<2 → 0`, `2..4 → 1`, `4..6 → 2`, `6..8 → 1`,
+        // and the 8th tick's else zeroes the counter while LEAVING the row
+        // at 1 (so the first row rides one tick, not two).
         let mut h = bare(NpcKind::Hornet);
         h.frame = 0;
         h.frame_counter = 0.0;
@@ -45805,7 +45819,7 @@ mod tests {
             h.find_frame();
             rows.push(h.frame);
         }
-        assert_eq!(rows, vec![0, 0, 1, 1, 2, 2, 1, 1], "the four-phase flap");
+        assert_eq!(rows, vec![0, 1, 1, 2, 2, 1, 1, 1], "the four-phase flap");
         assert_eq!(h.frame_counter, 0.0, "the cycle restarts");
     }
 
@@ -45917,15 +45931,17 @@ mod tests {
         player.y = 110.0 * 16.0;
         let mut d = Npc::new(NpcKind::Deerclops, 100.0 * 16.0, 100.0 * 16.0, 1, 0.0);
         d.hp = d.max_hp;
-        // The walk: the idle row at rest, the air row in the hop, the
+        // The walk: the idle row at rest, the air row while FALLING, the
         // 2..11 stride while moving (the 150-wrap cycle).
         d.vx = 0.0;
         d.vy = 0.0;
         d.find_frame();
         assert_eq!(d.frame, 0, "the idle cell");
-        d.vy = -8.0;
+        // `:66819` — `velocity.Y > 0` is the falling row; a rising hop
+        // (negative Y) leaves the idle/stride selection intact.
+        d.vy = 8.0;
         d.find_frame();
-        assert_eq!(d.frame, 1, "the air cell");
+        assert_eq!(d.frame, 1, "the falling air cell");
         d.vy = 0.0;
         d.vx = 2.0;
         d.frame_counter = 0.0;
@@ -55243,7 +55259,9 @@ mod w4_d37_tests {
         let table = [
             (NpcKind::CochinealBeetle, 1.5), (NpcKind::CyanBeetle, 1.5),
             (NpcKind::LacBeetle, 1.5), (NpcKind::SeaSnail, 0.5),
-            (NpcKind::JungleCreeper, 2.0), (NpcKind::BloodCrawler, 2.0),
+            // `:57554` is the cap-2 group (JungleCreeper 236); BloodCrawler
+            // 239 rides the `:57606`/`:57608` num83 1.5 group.
+            (NpcKind::JungleCreeper, 2.0), (NpcKind::BloodCrawler, 1.5),
             (NpcKind::IceGolem, 1.0), (NpcKind::Eyezor, 1.0),
             (NpcKind::ZombieMushroom, 1.5), (NpcKind::ZombieMushroomHat, 1.0),
             (NpcKind::AnomuraFungus, 2.0), (NpcKind::MushiLadybug, 3.0),

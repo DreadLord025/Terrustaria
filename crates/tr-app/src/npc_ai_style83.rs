@@ -547,8 +547,8 @@ pub fn style83_step(
                         // `:36801` — TargetClosest() (faceTarget default true).
                         target_closest(n, world, players, true, 3, ticker);
                         n.net_update = true;
+                        out.retargets.push(a);
                     }
-                    out.retargets.push(a);
                 }
             }
         }

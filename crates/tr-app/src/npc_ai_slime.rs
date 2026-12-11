@@ -1832,6 +1832,10 @@ mod tests {
         let mut n = slime(NpcKind::SpikedIceSlime);
         n.ai[0] = -50.0;
         n.vx = 1.0;
+        // `:61166` reads `Main.player[this.target]` literally; the one
+        // candidate is slot 0 (a stale 255 is the inactive placeholder,
+        // which never fires the shooter).
+        n.target = 0;
         let mut rng = UnifiedRandom::new(42);
         let mut mirror = rng.clone();
         let fx = ai_001_slimes(&mut n, &w, &ctx, &mut rng);
@@ -1866,6 +1870,9 @@ mod tests {
         ctx.expert_mode = true;
         let mut n = slime(NpcKind::SpikedIceSlime);
         n.ai[0] = -50.0;
+        // `:61166`'s `Main.player[this.target]` — the one candidate is
+        // slot 0; 255 is the inactive placeholder (no shooter).
+        n.target = 0;
         let mut rng = UnifiedRandom::new(42);
         let mut mirror = rng.clone();
         let fx = ai_001_slimes(&mut n, &w, &ctx, &mut rng);
