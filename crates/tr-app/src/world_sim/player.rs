@@ -4426,13 +4426,16 @@ mod tests {
             app.update_minimap_zoom_keys();
         }
         assert_eq!(app.map.as_ref().unwrap().minimap_alpha, 1.0);
-        // The scale clamp: 3.0 max (`Main.cs:55519-55522`).
+        // The raw product passes the 3.0 ceiling; the clamp is draw-side
+        // (`Main.cs:55515-55521`, `ui::minimap::clamp_minimap_scale`).
         app.keys.clear();
         app.keys.insert(KeyCode::NumpadAdd);
         for _ in 0..200 {
             app.update_minimap_zoom_keys();
         }
-        assert_eq!(app.map.as_ref().unwrap().minimap_scale, 3.0);
+        let raw = app.map.as_ref().unwrap().minimap_scale;
+        assert!(raw > 3.0);
+        assert_eq!(crate::ui::minimap::clamp_minimap_scale(raw), 3.0);
     }
 
     /// W4-g53 doc-sweep — `Player.cs:24949-24965`: the MapStyle trigger
