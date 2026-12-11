@@ -1002,17 +1002,10 @@ mod tests {
         md.velocity.y -= 1.0;
         md.scale *= 0.7 + mirror.next_range(-30, 31) as f32 * 0.01;
         md.velocity += Vec2::new(1.0, -1.0) * 0.2;
-        // The gore sibling gate + its argument draws (whether or not it fires).
-        if mirror.next_max(225) == 0 {
-            let _ = mirror.next_range(276, 283);
-            let _ = mirror.next_max(20);
-            let _ = mirror.next_max(8);
-            let _ = mirror.next_range(-50, 51);
-            let _ = mirror.next_range(-50, 51);
-            let _ = mirror.next_range(-20, 21);
-            let _ = mirror.next_range(-50, 51);
-            let _ = mirror.next_range(-50, 51);
-        }
+        // The gore sibling (Next(225) gate + argument draws) moved to
+        // `player_gore_b::hair_dye_gore_arm`, which runs on the same
+        // `UpdatePlayers` stream after the dust half — nothing is consumed
+        // by `hair_dye_puff` itself (c0937).
         assert_eq!(pool.slot(0).dust_type, ty);
         assert_eq!(pool.slot(0).velocity, mpool.slot(0).velocity);
         assert_eq!(pool.slot(0).scale, mpool.slot(0).scale);

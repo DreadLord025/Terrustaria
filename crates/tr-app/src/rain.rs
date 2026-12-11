@@ -2491,7 +2491,13 @@ mod tests {
         for _ in 0..30 {
             rain.thunder_step(ThunderInputs::default(), &|_| false);
         }
-        assert_eq!(rain.flash, 0.0, "flash must decay to zero");
+        // `Main.cs:58776-58781` leaves the decay slightly negative (the next
+        // strike's rise starts from it); no floor at zero.
+        assert!(
+            rain.flash.abs() < 1e-5,
+            "flash must decay through zero, got {}",
+            rain.flash
+        );
     }
 
     #[test]
@@ -3142,7 +3148,10 @@ mod tests {
         rain.lady_bug_rain_boost = 100;
         let state = rain.rng;
         rain.update_time(1, &mut w, true, false, 0.0, false, true, false, 0.0, 100);
-        assert_eq!(rain.cloud_bg(), 0.0, "the lantern head clears the deck");
+        // `Main.cs:64825-64831` clamps the cloudBGActive TRIGGER, not the
+        // `cloudBGAlpha` opacity: the deck keeps its value and fades through
+        // the per-draw ramp (`:59358-59373`).
+        assert_eq!(rain.cloud_bg(), 0.8, "the lantern head leaves cloudBGAlpha");
         assert_eq!(rain.lady_bug_rain_boost, 99, "the drain still runs");
         assert_eq!(rain.rng, state, "the clamp draws nothing");
         // The contrast arm: no lanterns, the deck keeps its value.

@@ -5629,12 +5629,14 @@ mod tests {
         p.vel = Vec2::new(24.0, 0.0); // fast тЖТ reverses
         drone_move(&mut p, &w);
         assert!((p.vel.x - (-24.0 * 0.25)).abs() < 1e-6, "the ├Ч0.25 reversal");
-        // A slow blocked axis (|last| <= 1) does NOT reverse.
+        // A slow blocked axis (|last| <= 1) does NOT reverse; the collision
+        // already zeroed it, so the resolved 0 stays (`:18057-18067` only
+        // rewrites the velocity when the gate fires).
         let mut q = proj(1020);
         q.pos = Vec2::new(1620.0, 800.0); // right edge 1632, +0.5 overlaps wall
         q.vel = Vec2::new(0.5, 0.0);
         drone_move(&mut q, &w);
-        assert!((q.vel.x - 0.5).abs() < 1e-6, "the speed gate keeps the slow axis");
+        assert!(q.vel.x.abs() < 1e-6, "the gated slow axis keeps the resolved 0");
     }
 
     /// The dispatch wires style 195: one pool update packs the input and

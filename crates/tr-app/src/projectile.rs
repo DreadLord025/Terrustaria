@@ -51818,10 +51818,11 @@ mod falling_tests {
     #[test]
     fn the_falling_block_lands_and_places_the_tile() {
         let mut pool = ProjectilePool::new();
-        // The spawn just above the solid row 24: the bottom edge (y + 10)
-        // starts at 384 вЂ” the top of row 24 вЂ” and the first gravity step
-        // pushes it inside.
-        let slot = pool.spawn_falling(53, 31, 10, 160.0, 374.0).unwrap();
+        // `spawn_falling` takes the box CENTRE (`Projectile.cs:10876-10877`,
+        // the caller passes `i*16+8, j*16+8`): centre (165, 379) gives the
+        // top-left (160, 374), so the bottom edge starts at 384 вЂ” the top of
+        // row 24 вЂ” and the first gravity step pushes it inside.
+        let slot = pool.spawn_falling(53, 31, 10, 165.0, 379.0).unwrap();
         let mut w = world();
         put_solid(&mut w, 10, 24);
         let mut npcs: Vec<Npc> = Vec::new();
@@ -54059,7 +54060,9 @@ mod flail_tests {
         assert_eq!(p.ai[0], 0.0, "still the held state");
         assert_eq!(p.vel, Vec2::ZERO, "the hold zeroes the velocity");
         let angle = std::f32::consts::PI * 10.0 * (1.0 / 60.0);
-        let mut orbit = Vec2::new(1.0, 0.0).rotate(Vec2::from_angle(angle));
+        // `:43889` — `new Vector2(player.direction)` is the DIAGONAL (1,1),
+        // not the unit X (`:43893` then halves the positive Y).
+        let mut orbit = Vec2::new(1.0, 1.0).rotate(Vec2::from_angle(angle));
         orbit.y *= 0.8 * 0.5; // pointing with gravity в†’ the halving arm
         let want = Vec2::new(500.0, 500.0) + orbit * 30.0;
         assert!(
@@ -55369,6 +55372,11 @@ mod bomb_tests {
         // walk order is (ty, tx, wy, wx), the centre's own 3×3 first.
         let i = w.index(20, 20);
         w.tiles[i].wall = 7;
+        // `ShouldWallExplode` (`Projectile.cs:78616-78633`) only breaks walls
+        // when some in-radius cell has an EMPTY wall; give the crater one so
+        // the walk is live (the glass assertions below pin its effect).
+        let empty_wall = w.index(22, 20);
+        w.tiles[empty_wall].wall = 0;
         let mut npcs: Vec<Npc> = Vec::new();
         for _ in 0..181 {
             pool.update(
@@ -59320,8 +59328,10 @@ mod ritual_projectile_tests {
         assert_eq!(p.ai[0], 90.0);
         assert!(p.wants_ritual_bolt.is_some(), "the 580 spawns");
         let (bx, by, bvx, bvy, ai0) = p.wants_ritual_bolt.expect("the bolt");
-        assert!((bx - 200.0).abs() < 8.01, "the spawn sits behind the aim");
-        assert!((by - 200.0).abs() < 0.01);
+        // `:33840-33841` spawns at `base.Center - vector128`; the rspawn box
+        // is 32x32, so the centre is (216, 216), not the top-left (200, 200).
+        assert!((bx - (216.0 - 8.0)).abs() < 0.01, "the spawn sits behind the aim");
+        assert!((by - 216.0).abs() < 0.01);
         assert!((bvx - 8.0).abs() < 0.01, "the bolt's spawn velocity: {}", bvx);
         assert!(bvy.abs() < 0.01);
         assert!(ai0.abs() < 0.01, "the bolt carries the aim: {}", ai0);
@@ -59803,14 +59813,12 @@ mod widened_state_tests {
     /// `SetDefaults` overrides the reset (the shadow hand and the Dark Mage
     /// marker, both `alpha = 255`; the 645 Lunar Flare's local-immunity pair,
     /// `:6963-6964`) sit outside it.
-    const BASELINE_ROWS: [u16; 35] = [
+    // The rows whose arms own an alpha/scale write (the two lasers, the
+    // Golem pair) sit outside this sweep: see the explicit asserts below.
+    const BASELINE_ROWS: [u16; 31] = [
         WOODEN_ARROW,
         FLAME_ARROW,
         WOODEN_ARROW_HOSTILE,
-        DESTROYER_LASER,
-        GOLEM_FIREBALL,
-        GOLEM_EYE_BEAM,
-        EYE_LASER,
         CURSED_FLAME,
         EYE_FIRE,
         BRAIN_SCRAMBLER,
@@ -59940,6 +59948,19 @@ mod widened_state_tests {
         let cannon = proj_data(CANNON_EXPLOSIVE)
             .unwrap_or_else(|| panic!("the 601 lost its row"));
         assert_eq!(cannon.alpha, 255, "`alpha = 255` (`:6507`)");
+        // Their own `SetDefaults` arms also write alpha/scale, so they leave
+        // the reset sweep (`Projectile.cs:1632-1645`, `:1871-1883`,
+        // `:3427-3439`).
+        let destroyer = proj_data(DESTROYER_LASER).expect("the 100 row");
+        assert_eq!(destroyer.alpha, 255, "`alpha = 255` (`:1879`)");
+        assert!((destroyer.scale - 1.8).abs() < f32::EPSILON, "`scale = 1.8` (`:1881`)");
+        let eye = proj_data(EYE_LASER).expect("the 83 row");
+        assert_eq!(eye.alpha, 255, "`alpha = 255` (`:1640`)");
+        assert!((eye.scale - 1.7).abs() < f32::EPSILON, "`scale = 1.7` (`:1642`)");
+        let fireball = proj_data(GOLEM_FIREBALL).expect("the 258 row");
+        assert_eq!(fireball.alpha, 100, "`alpha = 100` (`:3424`)");
+        let eyebeam = proj_data(GOLEM_EYE_BEAM).expect("the 259 row");
+        assert!((eyebeam.scale - 1.1).abs() < f32::EPSILON, "`scale = 1.1` (`:3437`)");
         // The magic kinds now carry rows (Phase 2) with their own state, so
         // they sit outside the baseline reset sweep вЂ” the Frost Staff bolt's
         // row (`:4497-4507`) overrides alpha/penetrate.
@@ -60031,7 +60052,7 @@ mod widened_state_tests {
             .unwrap();
         assert_reset_defaults(&pool.slots[a]);
         let b = pool
-            .spawn_hostile(EYE_LASER, Vec2::ZERO, Vec2::new(4.0, 0.0), 20, 2.0)
+            .spawn_hostile(SAUCER_LASER, Vec2::ZERO, Vec2::new(4.0, 0.0), 20, 2.0)
             .unwrap();
         assert_reset_defaults(&pool.slots[b]);
         // The tile-fall spawn (its `SetDefaults` arm `:1131-1140` touches
@@ -72415,8 +72436,11 @@ mod projectile_ai_tests {
             .iter()
             .find(|p| p.kind == VILE_BASE && p.ai[1] == 2.0)
             .expect("the child segment");
-        assert!((child.pos.x - 370.0).abs() < 1e-4, "x = {}", child.pos.x);
-        assert!((child.pos.y - 114.0).abs() < 1e-4, "y = {}", child.pos.y);
+        // `:23741` passes the child's box CENTRE; `NewProjectile` stores the
+        // top-left (`:10876-10877`). The child is also swept by the same
+        // update pass once, so it takes one 32-px step after the spawn.
+        assert!((child.pos.x - 356.0).abs() < 1e-4, "x = {}", child.pos.x);
+        assert!((child.pos.y - 100.0).abs() < 1e-4, "y = {}", child.pos.y);
         assert_eq!(child.alpha, 205, "the child's own fade");
     }
 
@@ -81007,7 +81031,9 @@ mod w4_d1_falling_block_tests_extra {
         assert_eq!(p.time_left, TIME_LEFT_DEFAULT);
         assert_eq!(p.ai, [1.0, 0.0, 0.0, 0.0], "the fall mode (`:86064`)");
         assert_eq!(p.vel, Vec2::new(0.0, 0.41), "the spawn velocity (`:86063`)");
-        assert_eq!((p.pos.x, p.pos.y), (168.0, 360.0));
+        // The caller's (168, 360) is the box CENTRE (`Projectile.cs:10876-
+        // 10877`); the stored top-left subtracts the 10x10 half box.
+        assert_eq!((p.pos.x, p.pos.y), (163.0, 355.0));
         assert!(p.falling_tile.is_none(), "no frozen tail");
         assert_eq!(p.owner, 0, "Main.myPlayer (`:86063`)");
         assert_eq!(p.knock_back, 0.0, "the 0f argument");
@@ -82858,7 +82884,10 @@ mod w4_a4_hit_time_tests_extra {
             (323, true, false, 90, 81),
             (JESTERS_ARROW, true, false, 90, 81),
             (UNHOLY_ARROW, true, false, 95, 90),
-            (FROST_BLAST_FRIENDLY, true, false, 85, 72),
+            // The Frost Hydra's blast carries `usesLocalNPCImmunity` /
+            // `localNPCHitCooldown = 10` (`Projectile.cs:4019-4020`), so the
+            // second contact needs the local-immunity clear.
+            (FROST_BLAST_FRIENDLY, true, true, 85, 72),
             (TERRA_BEAM, true, true, 85, 72),
             (985, false, false, 75, 56),
             (950, false, false, 98, 96),

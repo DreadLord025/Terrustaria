@@ -1172,34 +1172,28 @@ mod tests {
         assert!(body.contains("[16.0, 16.0]"), "the 16x16 frame");
     }
 
-    /// W4-g12 render-sweep-2: the LIVE record path calls the pad redraw
-    /// per visible cell BEFORE the water/shimmer quad
-    /// (`LiquidRenderer.cs:664`/`:707`) — the earlier "only caller is the
-    /// retro oldDrawWater pass" staging note was wrong. Source scan pins
-    /// both call sites and their order (the redraw precedes the pass's
-    /// corner sample / base quad push).
+    /// W4-g12 render-sweep-2: the LIVE path issues the pad redraw once per
+    /// visible cell AFTER every water/shimmer batch has been pushed
+    /// (`Main.DrawTileInWater` rides `Main.spriteBatch`, which the C# flushes
+    /// after the liquid `tileBatch`, `LiquidRenderer.cs:664`/`:707`). Source
+    /// scan pins the single call site in `draw_waters` and its order.
     #[test]
-    fn w4_g12_sweep2_the_record_path_calls_the_pad_redraw_before_the_quads() {
+    fn w4_g12_sweep2_the_record_path_calls_the_pad_redraw_after_the_quads() {
         let src = include_str!("liquids.rs");
-        let liquids = &src[src.find("pub(crate) fn draw_liquids(").unwrap()..];
-        let liquids = &liquids[..liquids.find("pub(crate) fn draw_shimmer(").unwrap()];
-        let call = liquids.find("draw_tile_in_water(").expect("normal-path call");
-        let corners = liquids.find("light.corner4").expect("the corner sample");
-        assert!(call < corners, "the :664 redraw precedes the water quad");
-        assert!(liquids[..call].contains("LiquidRenderer.cs:664"), "citation");
-        let shimmer = &src[src.find("pub(crate) fn draw_shimmer(").unwrap()..];
-        let shimmer = &shimmer[..shimmer.find("fn solid_tile_probe").unwrap()];
-        let call = shimmer.find("draw_tile_in_water(").expect("shimmer-path call");
-        let val = shimmer.find("let val =").expect("the base opacity");
-        assert!(call < val, "the :707 redraw precedes the shimmer base quad");
-        assert!(shimmer[..call].contains("LiquidRenderer.cs:707"), "citation");
-        // Both sample the cell light (`Main.cs:57549`'s GetColor) through
-        // the port's `style.shade` stand-in, and pass the zero world-pixel
-        // draw offset.
-        assert!(liquids.contains("style.shade(light.get(d.x, d.y)"));
-        assert!(shimmer.contains("style.shade(light.get(d.x, d.y)"));
-        assert!(liquids.contains("[0.0, 0.0]"));
-        assert!(shimmer.contains("[0.0, 0.0]"));
+        let waters = &src[src.find("pub(crate) fn draw_waters(").unwrap()..];
+        let waters = &waters[..waters.find("pub(crate) fn draw_liquids(").unwrap()];
+        let call = waters.find("draw_tile_in_water(").expect("normal-path call");
+        let shimmer = waters.find("draw_shimmer(").expect("the shimmer pass");
+        assert!(
+            call > shimmer,
+            "the :664/:707 pad redraw flushes after the liquid batches"
+        );
+        assert!(waters[..call].contains("LiquidRenderer.cs:664"), "citation");
+        assert!(waters[..call].contains(":707"), "citation");
+        // The cell light (`Main.cs:57549`'s GetColor) goes through the port's
+        // `style.shade` stand-in, with the zero world-pixel draw offset.
+        assert!(waters.contains("style.shade(light.get(d.x, d.y)"));
+        assert!(waters.contains("[0.0, 0.0]"));
     }
 
     /// W4-g12 render-sweep-2: the tile pass's twin of `DrawSingleTile`'s

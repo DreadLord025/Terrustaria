@@ -25980,13 +25980,17 @@ mod tests {
         assert!((p.melee_damage - 1.0).abs() < 1e-4);
         // The Fossil Greaves (552) add 7% to every class and +8% move; the
         // Yoyo Bag-style rows stack per piece, so two pieces add twice.
-        p.equipped[1] = 552;
+        // The legs piece must sit in the LEG slot: `UpdateEquips`'
+        // `UpdateEquips_CanItemGrantBenefits` gates each armor slot on the
+        // item's own `head/body/legSlot` (`Player.cs:12919-12930`).
+        p.equipped[2] = 552;
         p.update(&w, PlayerInput::default());
         assert!((p.melee_damage - 1.07).abs() < 1e-4);
         assert!((p.minion_damage - 1.07).abs() < 1e-4);
         assert!((p.move_speed - 1.08).abs() < 1e-4);
         // The Solar Flare Breastplate (2764) alone is +29% melee damage.
         p.equipped[0] = 0;
+        p.equipped[2] = 0;
         p.equipped[1] = 2764;
         p.update(&w, PlayerInput::default());
         assert!((p.melee_damage - 1.29).abs() < 1e-4);
@@ -28717,8 +28721,11 @@ mod tests {
         let mut r = Player::spawn(&w);
         r.update(&w, PlayerInput::default());
         let (md0, ms0) = (r.minion_damage, r.move_speed);
-        r.equipped[0] = 1160;
-        r.equipped[1] = 5001;
+        // `UpdateEquips_CanItemGrantBenefits` (`Player.cs:12919-12930`): the
+        // Tiki Shirt is a BODY piece and the Moon Lord Legs a LEG piece, so
+        // each must sit in its own slot to grant.
+        r.equipped[1] = 1160;
+        r.equipped[2] = 5001;
         r.update(&w, PlayerInput::default());
         assert!((r.minion_damage - (md0 + 0.1)).abs() < 1e-5, "1160 +0.1 minion");
         assert!((r.move_speed - (ms0 + 0.25)).abs() < 1e-5, "5001 +0.25 move");
@@ -29039,9 +29046,12 @@ mod tests {
             p.vx
         );
         let dirt_top = walk(&ground_world(), 120);
+        // The input arm has no post-add clamp (`Player.cs:19904-19914`): the
+        // acceleration overshoots 3 then the next tick's friction pulls it
+        // back, so a fixed tick count lands anywhere in the 2.8..3.08 cycle.
         assert!(
-            dirt_top > 2.9 && dirt_top < 3.2,
-            "dirt top speed = 3, vx={dirt_top}"
+            dirt_top > 2.8 && dirt_top < 3.2,
+            "dirt top speed ≈ 3, vx={dirt_top}"
         );
     }
 
@@ -32242,10 +32252,11 @@ mod tests {
         p.update_frames(&w);
         assert_eq!(p.body_frame, 9, "the legs-140 walk keeps its own rows");
         assert_eq!(p.leg_frame, 7, "the zero offset pins the leg row");
-        // Airborne the leg row follows `velocity.Y != 0` -> 5.
+        // Airborne the leg row follows `velocity.Y != 0` -> 1
+        // (`Player.cs:36627`: `legFrame.Y = Height * (velocity.Y != 0)`).
         p.vy = 3.0;
         p.update_frames(&w);
-        assert_eq!(p.leg_frame, 5);
+        assert_eq!(p.leg_frame, 1);
         // The always-animated wings (22/28) still force row 0.
         p.wings_logic = 22;
         p.update_frames(&w);
@@ -32550,23 +32561,31 @@ mod tests {
         assert_eq!(p.performing_jump, Some(ExtraJump::Sandstorm));
         assert!(p.vy < 0.0, "ascending");
         assert!(p.sand_storm, "the visual set the flag (:21919)");
-        let v = p.take_sandstorm_jump().expect("the visual queued");
+        // The live `DoubleJumpVisuals` queue (`player_dust::drain_double_jump_dust`)
+        // snapshots the box/velocity at `:26767` (before `:28175` integrates).
+        let v = p.take_double_jump_dust().expect("the visual queued");
+        assert_eq!(v.kind, ExtraJump::Sandstorm);
         // num4 = (jump/75 + 1)/2 — jump 45 → (0.6 + 1)/2 = 0.8.
-        assert!((v.num4 - 0.8).abs() < 1e-6, "num4 = (45/75+1)/2");
-        // `:26767` runs after the gravity add but before `:28175` integrates
-        // the position, so the y is the tick-start one (`prev_*`) and the
-        // velocity is this tick's post-gravity value.
-        assert_eq!(v.dust_pos, Vec2::new(p.prev_x, p.prev_y + p.height / 2.0));
-        assert_eq!(v.dust_vel, Vec2::new(p.vx, p.vy) * 0.3);
+        let num4 = (v.jump as f32 / 75.0 + 1.0) / 2.0;
+        assert!((num4 - 0.8).abs() < 1e-6, "num4 = (45/75+1)/2");
+        assert_eq!((v.x, v.y), (p.prev_x, p.prev_y), "the tick-start box");
+        assert_eq!((v.width, v.height), (p.width, p.height));
+        assert!(v.vy < 0.0, "the snapshot keeps the ascent velocity");
+        assert!(v.sandstorm_gore_gate == (p.misc_counter % 3 == 0));
         // The ascent ends: the flag clears on the next rest tick.
         for _ in 0..300 {
             p.update(&w, PlayerInput::default());
+            let _ = p.take_double_jump_dust();
             if p.on_ground {
                 break;
             }
         }
         assert!(!p.sand_storm, "the per-tick clear dropped the flag");
-        assert!(p.take_sandstorm_jump().is_none(), "no visual at rest");
+        p.double_jump_visuals();
+        assert!(
+            p.pending_double_jump_dust.is_none(),
+            "no visual at rest"
+        );
     }
 
     /// W4-f42 — `Player.cs:26573-26577`: the sandStorm run boost —
@@ -34363,19 +34382,18 @@ mod tests {
     }
 
     #[test]
-    fn honey_does_not_extinguish_fire() {
-        // DW-2.2 (Assumption-2 fallback) — the port conditions the cure on the
-        // water-only `wet` flag; the C# `WetCollision` flag would cover honey
-        // too (Collision.cs:1608-1618) — deviation recorded for
-        // docs/ANALYSIS.md (Phase 4).
+    fn honey_also_extinguishes_fire() {
+        // `Collision.WetCollision` (`Collision.cs:1608-1618`) is true in
+        // honey, and `Player.cs:27728/27751-27761` deletes OnFire (24) /
+        // OnFire3 (323) whenever that flag is set and `!lavaWet`.
         let (mut p, dw) = drain_rig();
         p.buffs.add_buff(24, 600);
         p.in_water = true; // the physics probe covers water | honey
         p.honey_wet = true;
         p.update_survival(&dw, &mut tr_core::UnifiedRandom::default());
         assert!(
-            p.buffs.find_buff_index(24).is_some(),
-            "honey must not cure OnFire"
+            p.buffs.find_buff_index(24).is_none(),
+            "honey is a WetCollision liquid and cures OnFire"
         );
     }
 
@@ -35446,9 +35464,14 @@ mod tests {
                 ..Default::default()
             },
         );
-        let cues = p.take_cart_sounds();
-        assert_eq!(cues.len(), 1, "the first fuel tick plays");
-        assert_eq!(cues[0].cue, "Item_13", "tier 1 -> Item13");
+        // `Player.cs:26884-26896` queues the cue on `pending_rocket_sound`
+        // (the cart-string list would replay it a second time).
+        let cue = p.take_rocket_sound().expect("the first fuel tick plays");
+        assert_eq!(
+            crate::soundid::SOUND_STYLES[cue.0 as usize].name,
+            "Item13",
+            "tier 1 -> Item13"
+        );
         assert_eq!(p.rocket_sound_delay, 29, "30 armed, one tick spent");
         // The held thrust: the cadence blocks replays.
         for _ in 0..10 {
@@ -35459,7 +35482,7 @@ mod tests {
                     ..Default::default()
                 },
             );
-            assert!(p.take_cart_sounds().is_empty(), "the cadence blocks");
+            assert!(p.take_rocket_sound().is_none(), "the cadence blocks");
         }
         // Tier 2 arms 15 (14 after the same tick's decrement).
         let mut p = Player::spawn(&w);
@@ -35482,9 +35505,12 @@ mod tests {
                 ..Default::default()
             },
         );
-        let cues = p.take_cart_sounds();
-        assert_eq!(cues.len(), 1);
-        assert_eq!(cues[0].cue, "Item_24", "tier 2 -> Item24");
+        let cue = p.take_rocket_sound().expect("the tier-2 cue");
+        assert_eq!(
+            crate::soundid::SOUND_STYLES[cue.0 as usize].name,
+            "Item24",
+            "tier 2 -> Item24"
+        );
         assert_eq!(p.rocket_sound_delay, 14);
     }
 
@@ -35538,9 +35564,12 @@ mod tests {
         p.update(&w, PlayerInput { jump: true, ..Default::default() });
         assert_eq!(p.rocket_boots, 1, "the gameplay tier stays the thrust source");
         assert_eq!(p.vanity_rocket_boots, 6, "the 668 row wins the visual tier");
-        let cues = p.take_cart_sounds();
-        assert_eq!(cues.len(), 1);
-        assert_eq!(cues[0].cue, "Item_24", "vanity tier 6 -> Item24");
+        let cue = p.take_rocket_sound().expect("the vanity-tier cue");
+        assert_eq!(
+            crate::soundid::SOUND_STYLES[cue.0 as usize].name,
+            "Item24",
+            "vanity tier 6 -> Item24"
+        );
         assert_eq!(p.rocket_sound_delay, 14, "cadence 15, one tick spent");
     }
 
@@ -35842,6 +35871,9 @@ mod tests {
         let w = ground_world();
         let mut p = Player::spawn(&w);
         p.set_mount(62, false);
+        // `UpdateEffects` runs unconditionally at `Player.cs:25656`, before
+        // the `:26494` movement gate `update_mount` models.
+        p.update_mount_effects(&w, false, None);
         p.update_mount(&w, false, None);
         assert!((p.melee_damage - 1.1).abs() < 0.0001, "{}", p.melee_damage);
         assert!((p.ranged_damage - 1.1).abs() < 0.0001);
@@ -36304,12 +36336,14 @@ mod tests {
         p.set_mount(12, false); // Cute Fishron
         p.hp = p.max_hp;
         p.mount_fishron_special_counter = 0.0;
+        p.update_mount_effects(&w, false, None);
         p.update_mount(&w, false, None);
         let row = crate::mount::mount_data(12).unwrap();
         assert_eq!(p.max_run_speed_value(), row.run_speed / 2.0);
         assert_eq!(p.run_acceleration, row.acceleration / 2.0);
         // Hurt (`hp <= statLifeMax2 / 2`) arms the 60-tick window: no halving.
         p.hp = p.max_hp / 2;
+        p.update_mount_effects(&w, false, None);
         p.update_mount(&w, false, None);
         assert_eq!(p.mount_fishron_special_counter, 60.0);
         assert_eq!(p.max_run_speed_value(), row.run_speed);
@@ -36336,6 +36370,9 @@ mod tests {
         p.mount_fishron_special_counter = 0.0;
         p.hp = p.max_hp;
         p.wet = true;
+        // The wading re-arm is `Mount.UpdateEffects` (`Mount.cs:5005-5008`),
+        // not the `:26494` movement tail.
+        p.update_mount_effects(&w, false, None);
         p.update_mount(&w, false, None);
         assert_eq!(p.mount_fishron_special_counter, 420.0);
         assert_eq!(p.max_run_speed_value(), row.run_speed);
@@ -37197,6 +37234,9 @@ mod tests {
         // `flag` gate). Dirty test: the hitting stream would dodge if the
         // block ran.
         let mut p = dodge_player_with(&[963]);
+        // `Player.cs:38208`: the General cooldown gate is `!immune` (the
+        // `hurt_cd` seconds field is the port's mirror, not the gate).
+        p.immune = true;
         p.hurt_cd = 1.0;
         let hp = p.hp;
         let mut rng = DodgeRng::with_rolls(&[0]);
@@ -38260,6 +38300,7 @@ mod tests {
         assert!(p.set_mount(12, false));
         p.hp = p.max_hp;
         p.mount_fishron_special_counter = 0.0;
+        p.update_mount_effects(&w, false, None);
         p.update_mount(&w, false, None);
         assert_eq!(p.melee_damage, 1.0, "no special → no bonus");
         assert_eq!(p.minion_damage, 1.0);
@@ -38271,6 +38312,7 @@ mod tests {
         p.magic_damage = 1.0;
         p.minion_damage = 1.0;
         p.hp = p.max_hp / 2 - 1;
+        p.update_mount_effects(&w, false, None);
         p.update_mount(&w, false, None);
         assert_eq!(p.melee_damage, 1.15, "the special grants +0.15 melee");
         assert_eq!(p.ranged_damage, 1.15);
@@ -38287,6 +38329,7 @@ mod tests {
         let mut p = Player::spawn(&w);
         assert!(p.set_mount(46, false));
         p.has_jump_options[ExtraJump::Santank.index()] = false;
+        p.update_mount_effects(&w, false, None);
         p.update_mount(&w, false, None);
         assert!(
             p.has_jump_options[ExtraJump::Santank.index()],
@@ -40058,15 +40101,13 @@ mod s1_player_composite_tests {
         p.vy = 0.0;
         p.update(&w, PlayerInput::default());
         assert_eq!(p.mana, p.mana_max, "the last point landed");
-        assert_eq!(
-            p.take_mana_refill(),
-            Some((p.x, p.y, p.width as i32, p.height as i32)),
-            "the cue + burst queued at the live box"
-        );
+        // The live drain reads the box from the player at drain time
+        // (`world_sim/player.rs:3119`) — the queue is the one-shot flag.
+        assert!(p.take_mana_full(), "the cue + burst queued at the live box");
         // The idling full bar: chunks still cross 120, flag4 stays false.
         for _ in 0..60 {
             p.update(&w, PlayerInput::default());
-            assert!(p.take_mana_refill().is_none(), "no re-fire at full");
+            assert!(!p.take_mana_full(), "no re-fire at full");
         }
         // The animation gate: the point lands, the queue stays empty.
         let mut q = Player::spawn(&w);
@@ -40078,7 +40119,7 @@ mod s1_player_composite_tests {
         q.mana_regen_item_in_use = true;
         q.update(&w, PlayerInput::default());
         assert_eq!(q.mana, q.mana_max, "the grant precedes the gate");
-        assert!(q.take_mana_refill().is_none(), "flag4 = false mid-animation");
+        assert!(!q.take_mana_full(), "flag4 = false mid-animation");
     }
 
     /// W4-d79 PITCH FINAL — the Nebula owner-table contract

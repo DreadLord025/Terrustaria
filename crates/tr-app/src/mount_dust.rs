@@ -4285,6 +4285,10 @@ mod tests_union_b {
         for k in 0..100 {
             if k % 10 == 0 {
                 let _ = cprobe.next_range(61, 64);
+                // `Gore.NewGore`'s default block spends the two velocity
+                // kicks (`Gore.cs:1327-1328`: Y `Next(10,31)`, X `Next(-20,21)`).
+                let _ = cprobe.next_range(10, 31);
+                let _ = cprobe.next_range(-20, 21);
                 let _ = cprobe.next_double() * 6.2831854820251465;
             }
         }

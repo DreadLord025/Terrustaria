@@ -6193,13 +6193,14 @@ mod tests {
         let num22 = expect_rot - std::f32::consts::FRAC_PI_4 + std::f32::consts::PI
             + std::f32::consts::FRAC_PI_2;
         let (sin, cos) = (num22 + std::f32::consts::FRAC_PI_2).sin_cos();
+        // `Player.cs:51222`: `itemLocation = (MountedCenter + vector5).Floor()`.
         assert!(
-            (loc[0] - (120.0 - cos * 2.0)).abs() < 1e-4,
+            (loc[0] - (120.0 - cos * 2.0).floor()).abs() < 1e-4,
             "{:?}",
             loc
         );
         assert!(
-            (loc[1] - (231.0 - sin * 2.0)).abs() < 1e-4,
+            (loc[1] - (231.0 - sin * 2.0).floor()).abs() < 1e-4,
             "{:?}",
             loc
         );
@@ -6248,13 +6249,14 @@ mod tests {
         // added when facing right, `:51215-51218`).
         let num22 = expect_left - std::f32::consts::FRAC_PI_4 + std::f32::consts::PI;
         let (sin_l, cos_l) = (num22 + std::f32::consts::FRAC_PI_2).sin_cos();
+        // `Player.cs:51222`: the whole `MountedCenter + vector5` is floored.
         assert!(
-            (loc_left[0] - (120.0 - cos_l * 2.0)).abs() < 1e-4,
+            (loc_left[0] - (120.0 - cos_l * 2.0).floor()).abs() < 1e-4,
             "{:?}",
             loc_left
         );
         assert!(
-            (loc_left[1] - (231.0 - sin_l * 2.0)).abs() < 1e-4,
+            (loc_left[1] - (231.0 - sin_l * 2.0).floor()).abs() < 1e-4,
             "{:?}",
             loc_left
         );
@@ -7257,9 +7259,11 @@ mod tests {
             + FRAC_PI_2;
         let (sin8, cos8) = (num22 + FRAC_PI_2).sin_cos();
         let rotation8 = item_rot8 - FRAC_PI_2;
+        // `Player.cs:51222` floors the whole `MountedCenter + vector5`; the
+        // draw then subtracts origin (2,2) (`PlayerDrawLayers.cs:3188-3189`).
         let expected8 = [
-            120.0 - cos8 * 2.0 - 2.0,
-            231.0 - sin8 * 2.0 - 2.0,
+            (120.0 - cos8 * 2.0).floor() - 2.0,
+            (231.0 - sin8 * 2.0).floor() - 2.0,
         ];
         let item8 = &held_item_layers(&s8)[0];
         assert!((item8.rotation - rotation8).abs() < 1e-5);
