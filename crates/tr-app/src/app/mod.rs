@@ -8302,9 +8302,12 @@ fn build_atlas_inner(
     // (deterministic, `assets::fit_bg_styles_to_atlas`) and rebuild. The static
     // half + font are world-independent, so the candidate height is measured
     // over `bg trial ++ static ++ font` through the cheap `packed_height` (no
-    // pixel copies). The C# avoids this by drawing surface bgs outside the tile
-    // atlas (S1-G-13); until that lands, the revert keeps the atlas in bounds.
-    if atlas.height > 8192 {
+    // pixel copies). B05: the budget is the tallest PAGE LAYER (`page_height`),
+    // NOT the virtual `rows * page_height` grid height — a multi-page atlas is
+    // expected and still fits every layer on an 8k GPU. The C# avoids this by
+    // drawing surface bgs outside the tile atlas (S1-G-13); until that lands,
+    // the revert keeps the atlas in bounds.
+    if atlas.page_height > 8192 {
         let static_sheets = static_cache.as_deref().unwrap_or(&[]);
         let font_img = tr_render::atlas::font_sheet();
         // Decode each candidate bg sheet once across the trials (the guard
@@ -8379,7 +8382,14 @@ fn build_atlas_inner(
             rebuilt.extend(crate::resource_pack::icon_images());
             atlas = Atlas::build_ref(&rebuilt, 8192);
         } else {
-            log::warn!("atlas exceeds 8192 px in height; some sheets may be cut off on strict GPUs");
+            // B05: a single page LAYER above 8192 px is a genuine strict-GPU
+            // problem; the old `rows * page_height` measurement fired this
+            // warning on healthy multi-page layouts, so the message now names
+            // the actual layer height.
+            log::warn!(
+                "atlas page layer is {} px tall (> 8192); strict 8k GPUs may refuse it",
+                atlas.page_height
+            );
         }
     }
 

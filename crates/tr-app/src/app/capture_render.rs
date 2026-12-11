@@ -652,6 +652,8 @@ fn render_capture_layer(
                     cw.wind.speed_current,
                     cw.world.day_rate(),
                     cw.allow_sky_movement,
+                    // The capture renders a world, never the menu backdrop.
+                    false,
                 );
                 // `Main.cs:56840`: `DrawCapture` runs the hell parallax stack
                 // right after `DrawSurfaceBG` (the `settings.CameraSpaceEffects`

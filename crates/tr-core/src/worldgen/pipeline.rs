@@ -5706,6 +5706,13 @@ pub(crate) fn boot_statics(world: &mut World) {
     world.frame_important[634] = true;
     world.frame_important[3] = true;
     world.frame_important[4] = true;
+    // B19 — the five liquid-drip tiles (`Main.cs:9491-9496`:
+    // `tileFrameImportant[377/373/375/374/461/709] = true`; 377 is already
+    // placed elsewhere in this table). Their draw arm only emits drips
+    // (`TileDrawing.cs:688-694`), so 0/0 is their canonical frame.
+    for kind in [373u16, 374, 375, 461, 709] {
+        world.frame_important[kind as usize] = true;
+    }
     // The water plants (`Main.cs:7366-7378`): the lily pad 518, the cattail
     // 519, the seaweed 549 and the sea oats 529 are frame-important, so the
     // framer keeps the frame rows their growth arms write (`GrowCatTail`

@@ -2367,7 +2367,13 @@ impl App {
                             0
                         },
                     };
-                    let reuse_world = !crate::env::no_cache() && *world_key == Some(key);
+                    // B10 — `Main.gameMenu` returns from `Main.Draw` before the
+                    // world pass (`Main.cs:62117-62131`): never reuse the world
+                    // range on a front screen, or the previous world frame would
+                    // sit under the menu.
+                    let reuse_world = !is_front
+                        && !crate::env::no_cache()
+                        && *world_key == Some(key);
                     if reuse_world {
                         renderer.begin_frame_keep_world();
                         tile_stats.draw_ms = 0.0;
@@ -2375,6 +2381,11 @@ impl App {
                         tile_stats.world_reused = true;
                     } else {
                         renderer.begin_frame();
+                        // B10: a front screen forces the fresh range; the
+                        // stats must not claim the previous frame's reuse.
+                        if is_front {
+                            tile_stats.world_reused = false;
+                        }
                     }
                     // The parallax sky follows the camera continuously; it lives in the
                     // always-rebuilt back range so the world range can stay cached.
@@ -2535,6 +2546,8 @@ impl App {
                         // `FocusHelper.AllowSkyMovement` = IsSelectedApplication
                         // && !gamePaused (`FocusHelper.cs:11-25`).
                         self.window_focused && !self.game_paused,
+                        // B09: `Main.gameMenu` — the front-end background layout.
+                        is_front,
                     );
                     // `Main.cs:62217`: `ScreenDarkness.DrawBack` sits right after
                     // `Overlays.Scene.Draw(Background)`.
@@ -2545,6 +2558,12 @@ impl App {
                     // the `DrawRemainingDepth` slot is deleted. The PartySky
                     // balloons ride draw_sky's depth boundaries
                     // (research/114 §1e).
+                    // B10 — `Main.cs:62117-62131`: `if (Main.gameMenu) {
+                    // PreDrawMenu; DrawMenu; PostDrawMenu; return; }` — the
+                    // world scene (tiles + entity/effect passes) never draws on
+                    // a front screen. The sky, parallax and menu backdrop above
+                    // stay; the front layout's own background comes from B09.
+                    if !is_front {
                     draw_phase("world");
                     // S1-G-13 consumers: the gated path renders the world
                     // through the layer family at the present site (the
@@ -3472,13 +3491,19 @@ impl App {
                             screen,
                         );
                     }
+                    } else {
+                        // B10: no world pass — drop the cached water mask
+                        // rects so the WaterDistortion filter's water pass is
+                        // the identity (the front screen draws no water).
+                        scratch.water_rects.clear();
+                    }
 
                     // `DrawInterface_7_TownNPCHouseBanners` (`Main.cs:46214-46222`,
                     // `DrawNPCHousesInWorld` `:40711-40832`): the world housing
                     // banners draw while `EquipPage == 1` (the housing tab). The
                     // hover boxes park on the App for the right-click kick-out
                     // (`Main.cs:40824-40829`, W4-g21 batch 4 host 53).
-                    if self.equip_page == 1 && !self.hide_ui {
+                    if self.equip_page == 1 && !self.hide_ui && !is_front {
                         self.house_banners = crate::house_banners::draw_house_banners(
                             renderer,
                             lookups,
@@ -3502,7 +3527,12 @@ impl App {
                     // by its per-boss bar (`BigProgressBarSystem.cs:180-227`).
                     // Every boss with a `BossHeadTextures` row reaches a bar,
                     // not just the two the old stand-in listed.
-                    let boss_bar = player.as_ref().and_then(|p| {
+                    // B10: on a front screen `set_selected(None)` clears the
+                    // parked selection (no world scene is drawn).
+                    let boss_bar = if is_front {
+                        None
+                    } else {
+                        player.as_ref().and_then(|p| {
                         // `Main.screenPosition` = the camera centre minus half
                         // the view (`camera` is the port's view centre).
                         let half = [
@@ -3535,7 +3565,8 @@ impl App {
                             [screen.x, screen.y],
                             &env,
                         )
-                    });
+                    })
+                    };
                     // The `ui::draw_hud` seam only carries `(hp, max_hp)`; the
                     // head index / shield pair ride the parked selection.
                     ui::bars::set_selected(boss_bar);

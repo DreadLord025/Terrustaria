@@ -262,8 +262,6 @@ pub(crate) fn draw_wires(
     screen: Vec2,
     view: &WireView,
 ) {
-    let half = screen * 0.5 / zoom;
-    let min = camera - half;
     // `Main.cs:58246-58249` — `TileDrawing.GetScreenDrawArea(useOffscreenRange:
     // false, …)` (`TileDrawing.cs:6549-6573`): the `(int)` truncation, `-1` on
     // the first index and `+2` X / `+5` Y on the last (the extra rows are where
@@ -271,7 +269,14 @@ pub(crate) fn draw_wires(
     // clamps. The walk itself is half-open (`i < lastTileY`, `j < lastTileX`).
     let area = crate::render::tile_pass::get_screen_draw_area(
         false,
-        [min.x, min.y],
+        // B01: the shared view-top-left helper (the pre-fix `min` here was
+        // already the top-left; route it through the one helper so every
+        // `GetScreenDrawArea` caller anchors identically).
+        crate::render::tile_pass::screen_draw_origin(
+            [camera.x, camera.y],
+            zoom,
+            [screen.x, screen.y],
+        ),
         [screen.x / zoom, screen.y / zoom],
         0,
         world.width,

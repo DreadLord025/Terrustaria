@@ -1367,6 +1367,17 @@ fn draw_hallow_holy_pair(
     }
 }
 
+/// `Main.bgTopY` for the sky/sun/moon/fog plane (`Main.cs:62040-62044`):
+/// `(-screenPosition.Y) / (worldSurface*16 - 600) * 200`, forced to 0 in the
+/// front end (`Main.gameMenu || netMode == 2`). B09.
+fn sky_plane_top_y(view_top: f32, world_surface: f64, game_menu: bool) -> i32 {
+    if game_menu {
+        0
+    } else {
+        tr_core::sky::sky_bg_top_y(view_top, world_surface)
+    }
+}
+
 pub(crate) fn draw_sky(
     r: &mut SpriteRenderer,
     camera: Vec2,
@@ -1497,6 +1508,10 @@ pub(crate) fn draw_sky(
     // `FocusHelper.AllowSkyMovement` (`FocusHelper.cs:11-25`): the cloud-bank
     // drift only advances while the window is selected and the game unpaused.
     allow_sky_movement: bool,
+    // B09: `Main.gameMenu` (`Main.cs:62041-62044`, `:59303`, `:59349`): the
+    // front-end layout (scAdj 0, the 180/0 pushBGTopHack pair, the fixed
+    // forest/mountain tops) and `bgTopY = 0` for the sky plane.
+    game_menu: bool,
 ) {
     // `Background_0` is the game's own 48x1400 sky sheet: deep blue at the top,
     // pale near the horizon. `Main.cs:62036-62079` draws the WHOLE sheet at
@@ -1515,7 +1530,7 @@ pub(crate) fn draw_sky(
     // space (`DrawSurfaceBG` uses `screenPosition` directly).
     let world_surface_px = (world.world_surface as f32 * TILE_PX).max(1.0);
     let view_top = camera.y - screen.y * 0.5 / zoom;
-    let bg_top_y = tr_core::sky::sky_bg_top_y(view_top, world.world_surface) as f32;
+    let bg_top_y = sky_plane_top_y(view_top, world.world_surface, game_menu) as f32;
     // `Main.cs:62045-62051`: the gradient + horizon run only while the view is
     // at/above the surface (`screenPosition.Y < worldSurface*16 + 16`) and not
     // on the fullscreen map.
@@ -1719,7 +1734,7 @@ pub(crate) fn draw_sky(
     // Sunglasses Sun2 + Extra_280 overlay, the Smiley/Pumpkin/Snow moons),
     // the byte-exact colour chain and the `DrawSun` flare quads.
     if !map_fullscreen && view_top / TILE_PX < world.world_surface as f32 + 2.0 {
-        let bg_top_y = tr_core::sky::sky_bg_top_y(view_top, world.world_surface);
+        let bg_top_y = sky_plane_top_y(view_top, world.world_surface, game_menu);
         let remix = world.seeds.contains(tr_core::seeds::SeedFlags::REMIX);
         let drunk = world.seeds.contains(tr_core::seeds::SeedFlags::DRUNK);
         if is_day && !remix {
@@ -1984,6 +1999,7 @@ pub(crate) fn draw_sky(
         wind_speed_current,
         day_rate,
         allow_sky_movement,
+        game_menu,
     );
 
     // `Main.cs:59626` `DrawRemainingDepth`: the shallowest entities (below the
@@ -2046,15 +2062,20 @@ pub(crate) fn draw_sky(
 /// threads (the flush stays at the caller's `DrawRemainingDepth` site).
 /// `Main.DrawSurfaceBG`'s `pushBGTopHack` head (`Main.cs:59302-59321`,
 /// `:59346`, `:59353`, `:59525`): returns `(mountain_hack, front_hack)`.
-/// `gameMenu` (head 0, `num8 = -num7 = 180`) has no in-game caller, so
-/// `num8` stays 0 and the front loop is exactly `num - 180`.
+/// B09: in the front end `num = 0` (`:59303-59306`) and
+/// `num8 = -num7 = 180` (`:59349-59353`), so the head hack is
+/// `180 + (seed override)` and the front loop is `num` (the `-180` cancels).
 fn surface_background_top_hack(
+    game_menu: bool,
     drunk: bool,
     only_shimmer: bool,
     vampire: bool,
     not_the_bees: bool,
 ) -> (f32, f32) {
     let mut num = 30.0f32;
+    if game_menu {
+        num = 0.0;
+    }
     if drunk {
         if only_shimmer {
             num = -240.0;
@@ -2064,7 +2085,10 @@ fn surface_background_top_hack(
             num = -180.0;
         }
     }
-    (num, num - 180.0)
+    // `:59353`: `pushBGTopHack = num8 + num`; `num8 = 180` in the menu.
+    let head = num + if game_menu { 180.0 } else { 0.0 };
+    // `:59525`: the front loop adds `num7 = -180`.
+    (head, head - 180.0)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2131,6 +2155,8 @@ pub(crate) fn draw_surface_bg(
     day_rate: i32,
     // `FocusHelper.AllowSkyMovement`.
     allow_sky_movement: bool,
+    // B09: `Main.gameMenu` — the front-end surface-bg layout.
+    game_menu: bool,
 ) {
     let world_surface_px = (world.world_surface as f32 * TILE_PX).max(1.0);
     let view_top = camera.y - screen.y * 0.5 / zoom;
@@ -2150,7 +2176,12 @@ pub(crate) fn draw_surface_bg(
     let far_ocean = bg_alpha_far[3];
     // `Main.cs:59327`: `num3 = (0 - (screenPosition.Y - 300)) / (worldSurface * 16)`.
     let magic = (300.0 - view_top) / world_surface_px;
-    let sc_adj = bg_scale_adjust(world, view_top, screen.y);
+    // `Main.ComputeScAdj` is forced to 0 in the front end (`Main.cs:63976-63979`).
+    let sc_adj = if game_menu {
+        0.0
+    } else {
+        bg_scale_adjust(world, view_top, screen.y)
+    };
     // `Main.DrawSurfaceBG`'s `pushBGTopHack` (`Main.cs:59302-59321`,
     // `:59346`, `:59353`, `:59525`): start 30, then the drunk-family seed
     // overrides (`onlyShimmerOceanWorldsGeneration` / `vampireSeed` /
@@ -2173,7 +2204,7 @@ pub(crate) fn draw_surface_bg(
         .micro_seeds
         .contains(tr_core::seeds::MicroSeedFlags::VAMPIRISM);
     let (mountain_hack, front_hack) =
-        surface_background_top_hack(drunk, only_shimmer, vampire, not_the_bees);
+        surface_background_top_hack(game_menu, drunk, only_shimmer, vampire, not_the_bees);
     // `Main.ShouldDrawSurfaceBackground` (`Main.cs:59630-59642`): false on a
     // remix world in-game and while the fullscreen map is open.
     let should_draw_surface = !remix && !map_fullscreen;
@@ -2428,6 +2459,14 @@ pub(crate) fn draw_surface_bg(
         );
     }
     draw_lantern_band(r, 1.0 / 0.15, &mut lantern_last);
+    // `DrawSurfaceBG_BackMountainsStep1`'s `bgTopY` (`Main.cs:59808`, the
+    // front-end override `:59819-59822` = `100 + pushBGTopHack`). B09. Shared
+    // by the far hills and the closer-cloud `bgTopY` leftover (`:59663`).
+    let step1_top = if game_menu {
+        100.0 + mountain_hack
+    } else {
+        magic * 1300.0 + 1090.0 + sc_adj + mountain_hack
+    };
     if mountains_block {
         // W4-g70: the four forest far hills (`Main.cs:59827-59846`), in the
         // C#'s order 0, 10, 11, 12 — each at its own `bgAlphaFarBackLayer`
@@ -2447,7 +2486,7 @@ pub(crate) fn draw_surface_bg(
                         &far,
                         2.0,
                         0.15,
-                        magic * 1300.0 + 1090.0 + sc_adj + mountain_hack
+                        step1_top
                             + layer_y_offset(forest_hills[n][0]),
                         false,
                         tint,
@@ -2469,7 +2508,7 @@ pub(crate) fn draw_surface_bg(
                     &far,
                     2.0,
                     0.15,
-                    magic * 1300.0 + 1090.0 + sc_adj + mountain_hack,
+                    step1_top,
                     false,
                     tint,
                     far_desert,
@@ -2488,7 +2527,7 @@ pub(crate) fn draw_surface_bg(
                     &far,
                     2.0,
                     0.15,
-                    magic * 1300.0 + 1090.0 + sc_adj + mountain_hack
+                    step1_top
                         + layer_y_offset(24),
                     false,
                     tint,
@@ -2506,7 +2545,7 @@ pub(crate) fn draw_surface_bg(
                     &far,
                     2.0,
                     0.15,
-                    magic * 1300.0 + 1090.0 + sc_adj + mountain_hack
+                    step1_top
                         + layer_y_offset(world.snow_mountains()[0]),
                     false,
                     tint,
@@ -2527,7 +2566,7 @@ pub(crate) fn draw_surface_bg(
                     &far,
                     2.0,
                     0.15,
-                    magic * 1300.0 + 1090.0 + sc_adj + mountain_hack
+                    step1_top
                         + layer_y_offset(24),
                     false,
                     tint,
@@ -2545,7 +2584,7 @@ pub(crate) fn draw_surface_bg(
                     &far,
                     2.0,
                     0.15,
-                    magic * 1300.0 + 1090.0 + sc_adj + mountain_hack
+                    step1_top
                         + layer_y_offset(246),
                     false,
                     tint,
@@ -2584,7 +2623,7 @@ pub(crate) fn draw_surface_bg(
         // `bgTopY` as Step1 (`Main.cs:59808`) or the plain head (`:59328`)
         // leaves it; the pass adds its own `-50 + 200`.
         let closer_bg_top = if background_enabled {
-            magic * 1300.0 + 1090.0 + sc_adj + mountain_hack
+            step1_top
         } else {
             magic * 1200.0 + 1190.0 + sc_adj
         };
@@ -2638,7 +2677,13 @@ pub(crate) fn draw_surface_bg(
     // 2-4 (10/11/12) — the C# walks 0..6 first and the three extra forest
     // slots last (`Main.cs:59895-59962`).
     let near_hill_set1 = forest_hills[0][1] > -1;
-    let (step2_scale, step2_parallax, step2_top) = if near_hill_set1 {
+    let (step2_scale, step2_parallax, step2_top) = if game_menu && background_enabled {
+        // `Main.cs:59883-59887`: Step2 overwrites `bgTopY` with
+        // `230 + pushBGTopHack` in the front end; the scale/parallax keep the
+        // Step1 / `treeMntBGSet1` gate leftovers. B09.
+        let (scale, parallax) = if near_hill_set1 { (2.3, 0.20) } else { (2.0, 0.15) };
+        (scale, parallax, 230.0 + mountain_hack)
+    } else if near_hill_set1 {
         // `Main.cs:59496-59515`: the gate installs these shared values before
         // the `BackgroundEnabled` check (`:59516`), so it wins over Step1.
         (2.3, 0.20, magic * 1400.0 + 1260.0 + sc_adj + mountain_hack)
@@ -2884,7 +2929,7 @@ pub(crate) fn draw_surface_bg(
         // `251 + counter/10 % 4` frame (`:61373`).
         let forest_ids = world.forest_bg(0).1;
         let frame_173 = sky.forest_173_frames[(forest_173_frame_id(counter) - 251) as usize];
-        let forest = forest_layers(forest_ids, sky.forest_sets[0], hack, frame_173);
+        let forest = forest_layers(forest_ids, sky.forest_sets[0], hack, frame_173, game_menu);
         draw_front_trees(
             r,
             camera,
@@ -3283,7 +3328,7 @@ pub(crate) fn draw_surface_bg(
         // `DrawChangeOverlay(1..3)`. Same chain as set 1.
         for n in 1..4 {
             let ids = world.forest_bg(n).1;
-            let rows = forest_layers(ids, sky.forest_sets[n], hack, frame_173);
+            let rows = forest_layers(ids, sky.forest_sets[n], hack, frame_173, game_menu);
             let alpha = bg_alpha_front[forest_far_slot(n)];
             draw_front_trees(
                 r,
@@ -3375,7 +3420,7 @@ pub(crate) fn draw_surface_bg(
             // class `push_screen` expects (B2).
             let height = (screen.y + 210.0 * zoom).max(fog.h * zoom);
             // `:59614`: the fog re-derives the same `bgTopY` as the head.
-            let fog_top = tr_core::sky::sky_bg_top_y(view_top, world.world_surface) as f32;
+            let fog_top = sky_plane_top_y(view_top, world.world_surface, game_menu) as f32;
             let sky_bytes = [
                 (tint[0] * 255.0) as i32 as u8,
                 (tint[1] * 255.0) as i32 as u8,
@@ -4293,29 +4338,35 @@ mod j5_sky_fix_tests {
     fn push_bg_top_hack_follows_the_seed_overrides() {
         // Normal world: 30 / -150 (the old hardcoded HACK pair).
         assert_eq!(
-            surface_background_top_hack(false, false, false, false),
+            surface_background_top_hack(false, false, false, false, false),
             (30.0, -150.0)
         );
         // Drunk + onlyShimmerOceanWorldsGeneration: -240 / -420.
         assert_eq!(
-            surface_background_top_hack(true, true, false, false),
+            surface_background_top_hack(false, true, true, false, false),
             (-240.0, -420.0)
         );
         // Drunk + vampireSeed: -100 / -280.
         assert_eq!(
-            surface_background_top_hack(true, false, true, false),
+            surface_background_top_hack(false, true, false, true, false),
             (-100.0, -280.0)
         );
         // Drunk, plain: -180 / -360.
         assert_eq!(
-            surface_background_top_hack(true, false, false, false),
+            surface_background_top_hack(false, true, false, false, false),
             (-180.0, -360.0)
         );
         // Drunk + notTheBeesWorld: the `else if (!notTheBeesWorld)` arm is
         // false, so the 30 head survives.
         assert_eq!(
-            surface_background_top_hack(true, false, false, true),
+            surface_background_top_hack(false, true, false, false, true),
             (30.0, -150.0)
+        );
+        // B09 — the front-end arm (`Main.cs:59303-59353`, `:59525`): head
+        // 180 + num(=0) and the front loop's pushBGTopHack = 0.
+        assert_eq!(
+            surface_background_top_hack(true, false, false, false, false),
+            (180.0, 0.0)
         );
     }
 

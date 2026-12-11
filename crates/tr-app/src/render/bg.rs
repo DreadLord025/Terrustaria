@@ -1936,6 +1936,9 @@ pub(crate) fn forest_layers(
     texs: [Option<BgTex>; 3],
     hack: f32,
     frame_173: Option<BgTex>,
+    // B09: `Main.gameMenu` (the front-end layout, `Main.cs:61323-61326`,
+    // `:61412-61416`, `:61482-61486`).
+    game_menu: bool,
 ) -> [FrontLayer; 3] {
     // The C#'s per-row write order is NOT the other biomes' (`front_layers`):
     // row 0 runs `SetBackgroundOffsets` at `:61302`, multiplies by 2 at
@@ -2020,6 +2023,11 @@ pub(crate) fn forest_layers(
         }
         _ => {}
     }
+    // B09 — `if (Main.gameMenu) bgTopY = 320 + pushBGTopHack`
+    // (`Main.cs:61323-61326`): between the id rewrite and the id nudges.
+    if game_menu {
+        rows[0].top = 320.0 + hack;
+    }
     rows[0].top += match ids[0] {
         50 => -50.0,
         53 => -100.0,
@@ -2040,6 +2048,11 @@ pub(crate) fn forest_layers(
             rows[1].top = 1650.0 + hack;
         }
         _ => {}
+    }
+    // B09 — `Main.cs:61412-61416`: top 400 + hack and `bgStartX -= 80`.
+    if game_menu {
+        rows[1].top = 400.0 + hack;
+        rows[1].x_shift = -80.0;
     }
     rows[1].top += match ids[1] {
         51 => -50.0,
@@ -2067,6 +2080,11 @@ pub(crate) fn forest_layers(
             rows[2].top = 2550.0 + hack;
         }
         _ => {}
+    }
+    // B09 — `Main.cs:61482-61486`: top 480 + hack and `bgStartX -= 120`.
+    if game_menu {
+        rows[2].top = 480.0 + hack;
+        rows[2].x_shift = -120.0;
     }
     rows[2].top += match ids[2] {
         52 => -50.0,
@@ -3361,7 +3379,7 @@ mod w4_g70_forest_layer_tests {
     /// survives (`Main.cs:61302-61307`).
     #[test]
     fn style_zero_keeps_the_row_bases() {
-        let rows = forest_layers([9, 10, 11], [tex(); 3], HACK, None);
+        let rows = forest_layers([9, 10, 11], [tex(); 3], HACK, None, false);
         assert!((rows[0].scale - 2.5).abs() < 1e-6);
         assert_eq!(rows[0].parallax, 0.40);
         assert_eq!((rows[0].k, rows[0].top), (1800.0, 1350.0));
@@ -3381,7 +3399,7 @@ mod w4_g70_forest_layer_tests {
     /// mirror (`Main.cs:61327-61330`, `:61417-61420`, `:61440`, `:61487-61490`).
     #[test]
     fn style_one_nudges_fifty_and_mirrors_row_one() {
-        let rows = forest_layers([50, 51, 52], [tex(); 3], HACK, None);
+        let rows = forest_layers([50, 51, 52], [tex(); 3], HACK, None, false);
         assert_eq!(rows[0].top, 1300.0);
         assert_eq!(rows[1].top, 1550.0);
         assert!(rows[1].flip);
@@ -3395,7 +3413,7 @@ mod w4_g70_forest_layer_tests {
     /// `:61457-61462`, `:61495-61498`).
     #[test]
     fn style_91_rewrites_row_zero_and_drops_row_two() {
-        let rows = forest_layers([91, -1, 92], [tex(), None, tex()], HACK, None);
+        let rows = forest_layers([91, -1, 92], [tex(), None, tex()], HACK, None, false);
         assert_eq!(rows[0].parallax, 0.27);
         assert!((rows[0].scale - 2.4).abs() < 1e-6);
         assert_eq!((rows[0].k, rows[0].top), (1600.0, 1450.0));
@@ -3414,7 +3432,7 @@ mod w4_g70_forest_layer_tests {
     #[test]
     fn style_173_swaps_the_drawn_sheet_to_the_frame() {
         let frame = Some(BgTex { uv: [0.5, 0.5, 1.0, 1.0], w: 100.0, h: 100.0 });
-        let rows = forest_layers([173, -1, -1], [tex(), None, None], HACK, frame);
+        let rows = forest_layers([173, -1, -1], [tex(), None, None], HACK, frame, false);
         assert_eq!(rows[0].parallax, 0.25);
         assert!((rows[0].scale - 2.6).abs() < 1e-6);
         assert_eq!((rows[0].k, rows[0].top), (1600.0, 1450.0));
@@ -3434,7 +3452,7 @@ mod w4_g70_forest_layer_tests {
     /// `:60542-60547`).
     #[test]
     fn style_282_rides_its_offsets_table_entry() {
-        let rows = forest_layers([282, -1, -1], [tex(), None, None], HACK, None);
+        let rows = forest_layers([282, -1, -1], [tex(), None, None], HACK, None, false);
         assert_eq!(rows[0].scale, 2.6);
         assert_eq!(rows[0].parallax, 0.25);
         assert_eq!((rows[0].k, rows[0].top), (1800.0, 1190.0));
@@ -3446,7 +3464,7 @@ mod w4_g70_forest_layer_tests {
     /// scale 2.01 likewise (`Main.cs:61389-61391`, `:61453-61455`).
     #[test]
     fn style_11_rewrites_all_three_rows() {
-        let rows = forest_layers([330, 329, 328], [tex(); 3], HACK, None);
+        let rows = forest_layers([330, 329, 328], [tex(); 3], HACK, None, false);
         assert_eq!(rows[0].parallax, 0.25);
         assert_eq!((rows[0].k, rows[0].top), (1750.0, 1150.0));
         assert_eq!(rows[1].scale, 2.29);
@@ -3462,7 +3480,7 @@ mod w4_g70_forest_layer_tests {
     /// `GetBackgroundRect` frame step (`Main.cs:61249-61253`).
     #[test]
     fn style_13_nudges_and_animates_row_two() {
-        let rows = forest_layers([343, 342, 341], [tex(); 3], HACK, None);
+        let rows = forest_layers([343, 342, 341], [tex(); 3], HACK, None, false);
         assert_eq!(rows[0].parallax, 0.20);
         assert_eq!((rows[0].k, rows[0].top), (1650.0, 1100.0));
         assert_eq!(rows[1].parallax, 0.25);
