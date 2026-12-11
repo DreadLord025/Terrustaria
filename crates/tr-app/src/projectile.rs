@@ -3878,18 +3878,18 @@ impl Projectile {
             if self.alpha < 170 && self.alpha + 5 >= 170 {
                 if nettle {
                     for _ in 0..8 {
-                        dust_new_dust_draws(rng, self.w as i32, self.h as i32);
+                        Self::dust_new_dust_draws(rng, self.w as i32, self.h as i32);
                     }
                 } else if matches!(self.kind, CRYSTAL_VILE_HEAD | CRYSTAL_VILE_SHAFT) {
                     for _ in 0..8 {
                         let _ = rng.next_range(68, 71); // `:23799`
-                        dust_new_dust_draws(rng, self.w as i32, self.h as i32);
+                        Self::dust_new_dust_draws(rng, self.w as i32, self.h as i32);
                     }
                 } else {
                     for _ in 0..3 {
-                        dust_new_dust_draws(rng, self.w as i32, self.h as i32);
+                        Self::dust_new_dust_draws(rng, self.w as i32, self.h as i32);
                     }
-                    dust_new_dust_draws(rng, self.w as i32, self.h as i32);
+                    Self::dust_new_dust_draws(rng, self.w as i32, self.h as i32);
                 }
             }
             // `:23813-23824` — the fade-out: the Nettle Burst +3, the crystal
@@ -6197,12 +6197,12 @@ impl Projectile {
                 if rng.next_range(0, 2) == 0 {
                     let _ = (rng.next_float(), rng.next_float()); // `:34659` RotatedByRandom
                     let _ = rng.next_range(0, 2); // `:34660` SelectRandom(86, 90)
-                    dust_new_dust_draws(rng, 0, 0); // `:34660` Dust.NewDust internals
+                    Self::dust_new_dust_draws(rng, 0, 0); // `:34660` Dust.NewDust internals
                     let _ = rng.next_range(10, 21); // `:34662`
                     let _ = rng.next_float(); // `:34664` scale
                 } else {
                     let _ = (rng.next_float(), rng.next_float()); // `:34670` RotatedByRandom
-                    dust_new_dust_draws(rng, 0, 0); // `:34671` Dust.NewDust internals
+                    Self::dust_new_dust_draws(rng, 0, 0); // `:34671` Dust.NewDust internals
                     let _ = rng.next_float(); // `:34675` scale
                 }
             }
@@ -6232,16 +6232,16 @@ impl Projectile {
             // = 20; the else draws one dust with its rotation (2) and scale = 9.
             if rng.next_range(0, 2) == 0 {
                 let _ = (rng.next_float(), rng.next_float()); // `:34704` RotatedByRandom
-                dust_new_dust_draws(rng, 0, 0); // `:34705` Dust.NewDust internals
+                Self::dust_new_dust_draws(rng, 0, 0); // `:34705` Dust.NewDust internals
                 let _ = rng.next_range(10, 21); // `:34707`
                 let _ = rng.next_float(); // `:34709` scale
                 let _ = (rng.next_float(), rng.next_float()); // `:34712` RotatedByRandom
-                dust_new_dust_draws(rng, 0, 0); // `:34713` Dust.NewDust internals
+                Self::dust_new_dust_draws(rng, 0, 0); // `:34713` Dust.NewDust internals
                 let _ = rng.next_range(10, 21); // `:34715`
                 let _ = rng.next_float(); // `:34717` scale
             } else {
                 let _ = (rng.next_float(), rng.next_float()); // `:34724` RotatedByRandom
-                dust_new_dust_draws(rng, 0, 0); // `:34725` Dust.NewDust internals
+                Self::dust_new_dust_draws(rng, 0, 0); // `:34725` Dust.NewDust internals
                 let _ = rng.next_float(); // `:34729` scale
             }
             // `:34720-34723` вЂ” the subshot window: `ai[0] % 30 == 0` and under

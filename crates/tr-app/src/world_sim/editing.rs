@@ -14041,13 +14041,13 @@ fn resolve_melee_strike(
                 if held.kind == 5096 {
                     let mut stacks = 0;
                     if let Some(p) = app.player.as_ref() {
-                        if p.buffs.has_buff(26) {
+                        if p.buffs.find_buff_index(26).is_some() {
                             stacks = 1;
                         }
-                        if p.buffs.has_buff(206) {
+                        if p.buffs.find_buff_index(206).is_some() {
                             stacks = 2;
                         }
-                        if p.buffs.has_buff(207) {
+                        if p.buffs.find_buff_index(207).is_some() {
                             stacks = 3;
                         }
                     }
@@ -32340,7 +32340,8 @@ mod wall_placement_tests {
 /// the 707 normal arm.
 #[cfg(test)]
 mod w4_d15_monk_staff_use_tests {
-    use super::super::*;
+    use super::*;
+    use super::tests::{hold, shooter_rig};
 
     /// The 3836 (Monk Staff T2, shoot 699): the use fires ONE 699 whose
     /// ai0 rides the `NextFloat() * speed * 0.75 * direction` roll

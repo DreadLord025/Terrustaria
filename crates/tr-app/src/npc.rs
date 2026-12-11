@@ -9788,7 +9788,8 @@ impl Npc {
         let cooldown = 80.0f32;
         let half = cooldown / 2.0;
         // `:59197-59201` — confusion drops the aim/stop cycle.
-        if self.confused {
+        // `this.confused` is the BuffID.Confused (31) latch.
+        if self.buffs.find_buff_index(31).is_some() {
             self.ai[1] = 0.0;
             self.ai[2] = 0.0;
         }

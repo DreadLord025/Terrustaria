@@ -5442,8 +5442,9 @@ pub(crate) fn check_invasion_progress_display(app: &mut App) {
     };
     // `Main.cs:47608-47616`: the SCREEN rect vs the NPC's 10000×10000 box,
     // and `!(player.position.Y > worldSurface*16)` for the positive groups.
-    let sw = app.screen[0] as f32 / app.zoom;
-    let sh = app.screen[1] as f32 / app.zoom;
+    let (screen_w, screen_h) = app.screen_size();
+    let sw = screen_w / app.zoom;
+    let sh = screen_h / app.zoom;
     let left = app.camera.x - sw * 0.5;
     let top = app.camera.y - sh * 0.5;
     let above_surface = (player.y as f64) <= app.world.world_surface * 16.0;
