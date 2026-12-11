@@ -2238,13 +2238,31 @@ fn step_seed_finish(
     // tail of the ONE FinalCleanup pass (`WorldGen.cs:22141-22483`), so it
     // continues the shared `fc_rng` (`Main.rand`) after the seed `Finish*`
     // tails above — never a fresh per-cell `UnifiedRandom`.
+    liquid_merge_sweep(
+        world,
+        &mut fc_rng,
+        opts.flags.contains(crate::seeds::SeedFlags::REMIX),
+    );
+}
+
+/// `WorldGen.cs:22473-22483`: the final whole-world `Liquid.LiquidCheck`
+/// merge sweep. Shared by `step_seed_finish` (the C# slot, after
+/// `ShimmerCleanUp`) and the `cleanup::tests` ordering witness.
+pub(crate) fn liquid_merge_sweep(world: &mut World, fc_rng: &mut super::Rng, generating: bool) {
     let mut sys = crate::liquid::LiquidSystem::new(world);
-    sys.set_generating(opts.flags.contains(crate::seeds::SeedFlags::REMIX));
+    sys.set_generating(generating);
     for y in 0..world.height {
         for x in 0..world.width {
             let t = world.tile(x, y).copied().unwrap_or_default();
             if t.liquid > 0 {
-                sys.liquid_check(world, x, y, cleanup::liquid_code(t.liquid_kind()), true, &mut fc_rng.0);
+                sys.liquid_check(
+                    world,
+                    x,
+                    y,
+                    cleanup::liquid_code(t.liquid_kind()),
+                    true,
+                    &mut fc_rng.0,
+                );
             }
         }
     }

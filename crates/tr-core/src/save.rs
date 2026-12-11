@@ -2604,7 +2604,11 @@ mod tests {
         assert_eq!(back.slime_rain_kills, 41);
         assert_eq!(back.dd2_wave, 3);
         assert_eq!(back.dd2_spawn_hold, 90);
-        assert_eq!(back.tower_shield_nebula, 4_000);
+        // The loader re-arms every ACTIVE pillar to `ShieldStrengthTowerMax`
+        // (`WorldFile.cs:2237-2249`; the port's `wld/sections/flags.rs:632`
+        // mirror), so the file's 4000 is clamped to the 50 the halved
+        // (Moon-Lord-downed) maximum reads.
+        assert_eq!(back.tower_shield_nebula, 50);
         assert_eq!(back.lunar_shield_power_normal, 100);
         assert_eq!(back.invasion_x, 1234.5);
         assert_eq!(back.slime_rain_time, 9876.25);

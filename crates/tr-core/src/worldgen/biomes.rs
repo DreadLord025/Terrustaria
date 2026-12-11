@@ -3131,11 +3131,15 @@ mod tests {
         assert_eq!(runner.0, rep.0, "11 runners replayed the stream");
     }
 
-    /// DW-3.4: the four interim span consumers place inside the re-derived
-    /// band — the test re-derives `jungle_origin_x` from a fresh
+    /// DW-3.4: the interim span consumers place inside the re-derived band -
+    /// the test re-derives `jungle_origin_x` from a fresh
     /// `pass_rng("Jungle")` (the same identity the spans step uses) and the
     /// band from `plan_spans`' formula, then checks the shrine brick, the
-    /// hive blocks, the mushroom grass and the underground tree trunks.
+    /// hive blocks and the mushroom grass. The underground mahogany (383)
+    /// is deliberately NOT band-checked: `MahoganyTreeBiome.Place` samples
+    /// the whole width via `RandomWorldPoint` (`WorldGen.cs:27111-27114`,
+    /// called at `:21113`) and gates on the mud-dominance scan, exactly like
+    /// the global mushroom patches.
     #[test]
     fn test_DW_3_4_interim_consumers_place_in_the_rederived_band() {
         let opts = crate::worldgen::GenOptions {
@@ -3160,7 +3164,7 @@ mod tests {
             .min(world.width - 60)
             .max(jungle_start + 40);
         let in_band = |x: i32| x >= jungle_start && x < jungle_end;
-        let (mut bad, mut shrine, mut hive, mut shroom, mut trees) = (0usize, 0, 0, 0, 0);
+        let (mut bad, mut shrine, mut hive, mut shroom) = (0usize, 0, 0, 0);
         let width = world.width;
         // The jungle shrine hut material is a per-world Reset pick
         // (`GenVars.jungle_hut`, one of 119/120/158/175/45; seed 77 rolls
@@ -3187,16 +3191,11 @@ mod tests {
                 // band; the vanilla's mushroom domains are global, so the
                 // bucket only counts.
                 shroom += 1;
-            } else if t.kind == 383 {
-                // The underground jungle tree trunks are Living Mahogany (383).
-                trees += 1;
-                bad += !in_band(x) as usize;
             }
         }
         assert!(shrine > 0, "the shrines placed");
         assert!(hive > 0, "the hives placed");
         assert!(shroom > 0, "the mushroom patches placed");
-        assert!(trees > 0, "the underground trees placed");
         assert_eq!(bad, 0, "{bad} consumer tiles outside the band");
         // The band's substance: the faithful mud lives inside it.
         let band_mud = (0..world.width)

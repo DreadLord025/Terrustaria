@@ -283,29 +283,12 @@ pub(crate) fn plant_living_trees_ctx(
             // BEFORE `GrowLivingTree` and rejects the site when an active cell
             // is spider-wall/jungle-mud (41/43/44/481/482/483) or — unless
             // `extraLivingTrees` — a cloud-family tile (189/196/460/717/718/
-            // 719).
-            let mut site_ok = true;
-            'site: for k in (x - 50)..(x + 50) {
-                for l in (y - 50)..(y + 50) {
-                    if let Some(t) = world.tile(k, l) {
-                        if !t.active() {
-                            continue;
-                        }
-                        if matches!(t.kind, 41 | 43 | 44 | 481 | 482 | 483) {
-                            site_ok = false;
-                            break 'site;
-                        }
-                        if !extra_living && matches!(t.kind, 189 | 196 | 460 | 717 | 718 | 719) {
-                            site_ok = false;
-                            break 'site;
-                        }
-                    }
-                }
-            }
-            if !site_ok {
+            // 719). The predicate is shared with the witness below.
+            if !living_tree_site_ok(world, x, y, extra_living) {
                 continue;
             }
             // `WorldGen.cs:15597-15608`: the Mount Caves X veto.
+            let mut site_ok = true;
             if !extra_living {
                 for &cave_x in m_cave_x.iter().take(num_m_caves.max(0) as usize) {
                     if x > cave_x - 50 && x < cave_x + 50 {
@@ -383,6 +366,30 @@ fn nearby_living(world: &World, x: i32, y: i32, radius: i32) -> bool {
         }
     }
     false
+}
+
+/// The anchor site's 50×50 scan (`WorldGen.cs:15566-15596`): an active
+/// spider-wall/jungle-mud cell (41/43/44/481/482/483) always rejects the
+/// site; the cloud family (189/196/460/717/718/719) rejects it only when
+/// `extraLivingTrees` is off. Runs BEFORE `GrowLivingTree` — the separate
+/// clearance scan (`:28076-28101`) rejects any active cell unconditionally.
+fn living_tree_site_ok(world: &World, x: i32, y: i32, extra_living: bool) -> bool {
+    for k in (x - 50)..(x + 50) {
+        for l in (y - 50)..(y + 50) {
+            if let Some(t) = world.tile(k, l) {
+                if !t.active() {
+                    continue;
+                }
+                if matches!(t.kind, 41 | 43 | 44 | 481 | 482 | 483) {
+                    return false;
+                }
+                if !extra_living && matches!(t.kind, 189 | 196 | 460 | 717 | 718 | 719) {
+                    return false;
+                }
+            }
+        }
+    }
+    true
 }
 
 /// `WorldGen.cs:28025-28069`: the trunk width. Two `Next(2, 3)` draws (always
@@ -2170,12 +2177,10 @@ mod tests {
     fn the_cloud_family_no_longer_blocks_an_extra_trees_site() {
         // `WorldGen.cs:15577-15592`: the anchor site scan's
         // `case 189/196/460/717/718/719` arm stops rejecting when
-        // `extraLivingTrees` is on. The port folds the site gate into
-        // `grow_living_tree`'s clearance scan, so a cloud strip at the left
-        // edge of the scan window (rows above the anchor) rejects the classic
-        // site while the flagged one grows. The strip sits 48 columns left of
-        // the anchor, outside the trunk's own reach, so it cannot abort the
-        // body for any other reason.
+        // `extraLivingTrees` is on. The scan runs BEFORE `GrowLivingTree`
+        // (`:28076-28101`), whose clearance sweep rejects any active cell
+        // unconditionally; this witness pins both halves. The strip sits 48
+        // columns left of the anchor, inside the site's 50-wide scan window.
         let mut classic = grassland(4200, 1200);
         let mut extra = grassland(4200, 1200);
         extra.micro_seeds |= crate::seeds::MicroSeedFlags::EXTRA_LIVING_TREES;
@@ -2188,13 +2193,25 @@ mod tests {
             extra.tiles[j].flags |= crate::tile::FLAG_ACTIVE;
         }
         let (x, anchor_y) = (1200, 199);
+        // `WorldGen.cs:15577-15592`: the SITE scan exempts the cloud family
+        // under `extraLivingTrees`; a classic site is rejected.
         assert!(
-            !grow_living_tree(&mut classic, &mut Rng(1), x, anchor_y, false, None),
-            "the classic world must reject the cloud-blocked site"
+            !living_tree_site_ok(&classic, x, anchor_y, false),
+            "the classic site must be rejected by the cloud strip"
         );
         assert!(
-            grow_living_tree(&mut extra, &mut Rng(1), x, anchor_y, false, None),
-            "the extraLivingTrees world must accept it"
+            living_tree_site_ok(&extra, x, anchor_y, true),
+            "the extraLivingTrees site must accept the cloud strip"
+        );
+        // The separate `GrowLivingTree` clearance scan (`:28076-28101`) still
+        // rejects any active cell for BOTH worlds - the exemption is site-only.
+        assert!(
+            !grow_living_tree(&mut classic, &mut Rng(1), x, anchor_y, false, None),
+            "the classic grow must still reject the cloud-blocked clearance"
+        );
+        assert!(
+            !grow_living_tree(&mut extra, &mut Rng(1), x, anchor_y, false, None),
+            "the extra grow clearance is not exempt (the site scan is)"
         );
     }
 

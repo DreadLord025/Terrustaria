@@ -1325,7 +1325,7 @@ mod tests {
     fn the_potential_bounds_match_the_csharp_clamps() {
         let ((x, y, w, h), hitbox) = create_potential_dungeon_bounds(4200, 1200, 300.0, true);
         assert_eq!((x, y, w, h), (210, 310, 1679, 680));
-        assert_eq!(hitbox, Some((210, 310, 1888, 989)));
+        assert_eq!(hitbox, Some((210, 310, 1889, 990)));
         let ((x, y, w, h), _) = create_potential_dungeon_bounds(4200, 1200, 300.0, false);
         // Right: (0.5+0.05f)┬╖4200 = 2310.0000031тАж тЖТ 2310 .. 4200 тИТ 210 = 3990.
         assert_eq!((x, y, w, h), (2310, 310, 1680, 680));

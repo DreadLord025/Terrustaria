@@ -1562,10 +1562,14 @@ mod tests {
         let bytes = w.into_inner();
         assert_eq!(bytes.len(), 1 + 2 + 2);
         let back = TileEntity::read_net(&mut Reader::new(&bytes)).expect("decode");
+        // The network send carries no check byte (`TELogicSensor.cs:380-387`),
+        // so the decode keeps the ctor state: the port's internal `None`
+        // sentinel (255; the internal 0..=6 index is Day..Liquid, mapped from
+        // the C# save byte 1..=7 by `sensor_check_from_wire`).
         assert_eq!(
             back.data,
             TeData::Logic {
-                check: 0,
+                check: crate::tile_entities::SENSOR_NONE,
                 on: false,
                 counted: 0
             }

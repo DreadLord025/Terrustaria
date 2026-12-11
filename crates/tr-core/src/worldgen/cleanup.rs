@@ -1715,6 +1715,11 @@ mod tests {
     /// there at the lava cell's own check and produce the same merge, but
     /// the y-order matters across rows: the fixture pins the sweep result
     /// against a manual y-outer/x-inner liquid_check replay.
+    ///
+    /// The sweep now runs at the tail of the C# FinalCleanup pass, inside
+    /// `pipeline::step_seed_finish` (after `ShimmerCleanUp`,
+    /// `WorldGen.cs:22472-22483`, report c0903 / B6), so the witness drives
+    /// the extracted `pipeline::liquid_merge_sweep` body.
     #[test]
     fn r6_the_merge_sweep_matches_the_y_outer_replay() {
         let build = || {
@@ -1734,9 +1739,8 @@ mod tests {
             w
         };
         let mut swept = build();
-        let mut gv = gv_with_layers(120.0, 280.0);
-        let mut streams = Streams::new(42);
-        final_cleanup(&mut swept, &mut gv, &mut streams, &opts());
+        let mut rng = crate::worldgen::pipeline::Streams::new(42).pass_rng();
+        crate::worldgen::pipeline::liquid_merge_sweep(&mut swept, &mut rng, false);
         // The manual replay over the same fixture (the sweep's own body).
         let mut replay = build();
         let mut sys = LiquidSystem::new(&replay);
