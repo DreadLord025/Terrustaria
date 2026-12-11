@@ -8632,11 +8632,10 @@ pub struct Slot {
     /// `Main.player[id].ateArtisanBread` — the server's copy, fed by
     /// `4 PlayerInfo`'s bitsByte34 bit 6 (`MessageBuffer.cs:355`, W4-g90).
     pub ate_artisan_bread: bool,
-    /// The five shimmer unlocks — the server's copies, fed by bitsByte34
-    /// bits 0/2/3/4/5 (`MessageBuffer.cs:349-354`, W4-g90 lane 7):
-    /// `(crystal, arcane, pearl, gummy, ambrosia)` — bit 1 (the Aegis
-    /// Fruit) is W4-g89's lane.
-    pub shimmer_unlocks: [bool; 5],
+    /// The seven `bitsByte34` unlock bits — the server's copies, fed by
+    /// `MessageBuffer.cs:349-355` (W4-g90 lane 7): bits 0..=6 in wire order
+    /// `(crystal, fruit, arcane, pearl, gummy, ambrosia, artisan bread)`.
+    pub shimmer_unlocks: [bool; 7],
 }
 
 type Slots = Arc<Mutex<HashMap<u32, Slot>>>;
@@ -8723,7 +8722,7 @@ impl Server {
                         broadcast: false,
                         section_check_time: Vec::new(),
                         ate_artisan_bread: false,
-                        shimmer_unlocks: [false; 5],
+                        shimmer_unlocks: [false; 7],
                     },
                 );
                 let Ok(mut reader) = stream.try_clone() else {
@@ -8918,28 +8917,42 @@ impl Server {
     }
 
     /// The server's `Main.player[id].usedAegisCrystal` etc. writes
-    /// (`MessageBuffer.cs:349-354`, W4-g90 lane 7) — bitsByte34 bits
-    /// 0/2/3/4/5, in the `(crystal, arcane, pearl, gummy, ambrosia)` order.
+    /// (`MessageBuffer.cs:349-355`, W4-g90 lane 7) — all seven bitsByte34
+    /// bits in wire order. The five-bit accessor below keeps the old shape
+    /// for its callers.
     pub fn set_slot_shimmer_unlocks(&self, id: u32, flags3: BitsByte) {
         if let Ok(mut s) = self.slots.lock() {
             if let Some(c) = s.get_mut(&id) {
                 c.shimmer_unlocks = [
                     flags3.get(0),
+                    flags3.get(1),
                     flags3.get(2),
                     flags3.get(3),
                     flags3.get(4),
                     flags3.get(5),
+                    flags3.get(6),
                 ];
             }
         }
     }
 
-    /// The server's copy of the peer's shimmer unlocks.
+    /// The server's copy of the five shimmer unlocks
+    /// `(crystal, arcane, pearl, gummy, ambrosia)`.
     pub fn slot_shimmer_unlocks(&self, id: u32) -> [bool; 5] {
         self.slots
             .lock()
             .ok()
-            .and_then(|s| s.get(&id).map(|c| c.shimmer_unlocks))
+            .and_then(|s| {
+                s.get(&id).map(|c| {
+                    [
+                        c.shimmer_unlocks[0],
+                        c.shimmer_unlocks[2],
+                        c.shimmer_unlocks[3],
+                        c.shimmer_unlocks[4],
+                        c.shimmer_unlocks[5],
+                    ]
+                })
+            })
             .unwrap_or([false; 5])
     }
 
