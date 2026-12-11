@@ -2480,12 +2480,17 @@ impl NpcKind {
                 | NpcKind::TombCrawlerHead
                 | NpcKind::TombCrawlerBody
                 | NpcKind::TombCrawlerTail
-                // W4-f18 batch 3 — the TruffleWormDigger 375 IS an AI_006
-                // kind (`NPC.cs:51730-51734`'s 6/0.15 tunables, the
-                // `:51598` 1000-px dig list) — a lone burrower with no
-                // chain (type 375 sits outside the `:51301` spawn lists,
-                // so `is_worm_head` stays false; the StardustWormHead
-                // precedent). Its dig aim is INVERTED (`:51861-51865`).
+                // `NPC.cs:51301` (the AI_006 spawn list) and `:51436` (the
+                // follower switch) carry the Digger chain (95-97) and the
+                // Seeker chain (98-100); the earlier comment claiming they
+                // are unported was stale — the chase/wiring landed with
+                // W4-d35, this predicate did not.
+                | NpcKind::DiggerHead
+                | NpcKind::DiggerBody
+                | NpcKind::DiggerTail
+                | NpcKind::SeekerHead
+                | NpcKind::SeekerBody
+                | NpcKind::SeekerTail
         )
     }
 
@@ -2987,13 +2992,17 @@ impl NpcKind {
                 no_gravity: false,
                 no_tile_collide: false,
             },
+            // `NPC.cs:32763-32765` — aiStyle 57 writes
+            // `noGravity = noTileCollide = true` every tick; SetDefaults
+            // leaves both false, so the kind row carries the AI state (the
+            // step's raw integration is the same no-collide movement).
             NpcKind::MourningWood => PumpkinDefaults {
                 vanilla_type: 325,
                 ai_style: 57,
                 scale: 1.0,
                 alpha: 0,
-                no_gravity: false,
-                no_tile_collide: false,
+                no_gravity: true,
+                no_tile_collide: true,
             },
             NpcKind::Splinterling => PumpkinDefaults {
                 vanilla_type: 326,
@@ -7092,7 +7101,11 @@ impl NpcKind {
             // scale factor is 1 at the 1f default scale).
             NpcKind::CochinealBeetle | NpcKind::CyanBeetle | NpcKind::LacBeetle | NpcKind::ZombieMushroom => 1.5,
             NpcKind::SeaSnail => 0.5,
-            NpcKind::JungleCreeper | NpcKind::BloodCrawler | NpcKind::AnomuraFungus => 2.0,
+            // `NPC.cs:57606-57608` — the BloodCrawler (239) sits in the
+            // `num83` group (base 1.5f), NOT the cap-2 group; only the
+            // jungle creeper (236) + the anomura fungus ride cap 2.
+            NpcKind::JungleCreeper | NpcKind::AnomuraFungus => 2.0,
+            NpcKind::BloodCrawler => 1.5,
             NpcKind::MushiLadybug => 3.0,
             NpcKind::IceGolem | NpcKind::Eyezor => 1.0,
             // 255 is NOT in the `num83` list (`:57606`) — the `num107`
@@ -7128,9 +7141,11 @@ impl NpcKind {
             // The Vampire (159, W4-d23) — the 159/349 spin arm's 6f cap
             // (`NPC.cs:57409-57438`, the `npc_ai3_speeds` ladder's own
             // arm); the row is the cap pin the walker family reads.
-            // W4-g8 lane 1 batch 2 — the Nymph 196 + the WallCreeper 164
-            // ride the cap-2 group (`NPC.cs:57554-57578`, ±2f, accel 0.07).
-            NpcKind::Nymph | NpcKind::WallCreeper => 2.0,
+            // W4-g8 lane 1 batch 2 — the Nymph 196 rides the cap-2 group
+            // (`NPC.cs:57554-57578`, ±2f, accel 0.07); the WallCreeper 164
+            // sits in the `num83` group instead (base 1.5f, `:57606-57608`).
+            NpcKind::Nymph => 2.0,
+            NpcKind::WallCreeper => 1.5,
             // W4-g8 machine round 3 — the Vampire 159 rides the cap-6
             // spin arm (`NPC.cs:57403-57440`, ±6f, accel 0.07, the 0.95
             // turn brake — `npc_ai3_speeds.rs`'s 159 row).
