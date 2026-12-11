@@ -225,11 +225,14 @@ impl NewWorldDraft {
     /// otherwise the C# stores `Utils.TrimUserString(..., 40)`. The keyboard
     /// callers store the returned text through this, so the draft itself (and
     /// a later keyboard reopen) carries the C#-trimmed value (K5-11 review).
-    pub fn set_seed_text(&mut self, seed: &str) {
+    /// Returns the copied-seed branch's answer so the caller can play the
+    /// enables' one `MenuAccept` (`WorldFileData.cs:269-273`).
+    pub fn set_seed_text(&mut self, seed: &str) -> bool {
         if self.try_applying_copied_seed(seed.trim()) {
-            return;
+            return true;
         }
         self.seed = truncate_user_string(seed.trim(), MAX_USER_SEED_TEXT_LENGTH);
+        false
     }
 
     /// `WorldFileData.TryApplyingCopiedSeed` (`WorldFileData.cs:219-274`): the

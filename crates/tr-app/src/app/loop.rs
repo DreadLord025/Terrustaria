@@ -2967,7 +2967,9 @@ mod tests {
         assert!(app.map.as_ref().is_some_and(|m| m.open), "M opens the map");
         assert!(!app.inventory_open, "the open arm closes the inventory");
         assert_eq!(app.talk_npc, None, "SetTalkNPC(-1)");
-        assert!(app.npc_chat_text.is_empty(), "the dialog text clears");
+        // `:29110` only zeroes `Main.npcChatCornerItem`; the C# does NOT
+        // touch `Main.npcChatText` here, so the dialog text stays.
+        assert_eq!(app.npc_chat_text, "hello", "the dialog text stays");
         let m = app.map.as_ref().unwrap();
         assert_eq!(m.scale, crate::map::MAP_FULLSCREEN_SCALE_DEFAULT, "2.5");
         // `mapEnabled` off: the key does nothing (`:29105`).
@@ -2987,19 +2989,28 @@ mod tests {
         if let Some(m) = app.map.as_mut() {
             m.set_open(false);
         }
+        // The cycle rides `releaseMapStyle` (`Player.cs:24949-24965`), not a
+        // key edge: hold the bound key for the tick, then release it.
+        let press = |app: &mut App, key: KeyCode| {
+            app.keys.insert(key);
+            app.update_map_style_keys();
+            app.keys.remove(&key);
+            app.update_map_style_keys();
+        };
         app.map_style = 1;
-        app.world_key(KeyCode::Tab);
+        app.release_map_style = true;
+        press(&mut app, KeyCode::Tab);
         assert_eq!(app.map_style, 2);
-        app.world_key(KeyCode::Tab);
+        press(&mut app, KeyCode::Tab);
         assert_eq!(app.map_style, 0, "the >2 wrap (`Player.cs:24955-24958`)");
-        app.world_key(KeyCode::Tab);
+        press(&mut app, KeyCode::Tab);
         assert_eq!(app.map_style, 1);
         // A rebind moves the row (`Main.cs:4619`'s single-key profile).
         app.settings.map_binds[crate::input_map::MapAction::Style.index()] = "G".into();
         app.apply_settings();
-        app.world_key(KeyCode::Tab);
+        press(&mut app, KeyCode::Tab);
         assert_eq!(app.map_style, 1, "Tab is free after the rebind");
-        app.world_key(KeyCode::KeyG);
+        press(&mut app, KeyCode::KeyG);
         assert_eq!(app.map_style, 2);
     }
 
@@ -3152,14 +3163,21 @@ mod tests {
     #[test]
     fn w4_e10_the_map_style_key_cycles_with_the_tick() {
         let mut app = flow_app(None, vec![], vec![]);
+        let press = |app: &mut App, key: KeyCode| {
+            app.keys.insert(key);
+            app.update_map_style_keys();
+            app.keys.remove(&key);
+            app.update_map_style_keys();
+        };
         app.map_style = 1;
+        app.release_map_style = true;
         let before = app.audio.played_count();
-        app.world_key(KeyCode::Tab); // 1 -> 2
+        press(&mut app, KeyCode::Tab); // 1 -> 2
         assert_eq!(app.map_style, 2);
         assert_eq!(app.audio.played_count(), before + 1, "the 12 tick");
-        app.world_key(KeyCode::Tab); // 2 -> 0 (the wrap)
+        press(&mut app, KeyCode::Tab); // 2 -> 0 (the wrap)
         assert_eq!(app.map_style, 0);
-        app.world_key(KeyCode::Tab); // 0 -> 1
+        press(&mut app, KeyCode::Tab); // 0 -> 1
         assert_eq!(app.map_style, 1);
         assert_eq!(app.audio.played_count(), before + 3);
         // The fullscreen map parks the style row.
@@ -3167,7 +3185,7 @@ mod tests {
         if let Some(m) = app.map.as_mut() {
             m.set_open(true);
         }
-        app.world_key(KeyCode::Tab);
+        press(&mut app, KeyCode::Tab);
         assert_eq!(app.map_style, 1, "the fullscreen branch keeps the style");
         assert_eq!(app.audio.played_count(), before + 3, "no tick under the map");
     }
@@ -3882,15 +3900,18 @@ mod display_surface_tests {
             surface_size_for(false, (d.width, d.height), PhysicalSize::new(1600, 900)),
             PhysicalSize::new(1600, 900)
         );
-        // Windowed also clamps to 800x600..4096 and masks both axes even
-        // (`Main.cs:66344-66345`, `:66370-66373`).
+        // Windowed also clamps to 800x600..4096, scales an over-cap size down
+        // PROPORTIONALLY (width first, then height, `Main.cs:66311-66315`)
+        // and masks both axes even (`:66370-66373`).
         assert_eq!(
             surface_size_for(false, (d.width, d.height), PhysicalSize::new(801, 601)),
             PhysicalSize::new(800, 600)
         );
+        // 5000x3000 hits the width cap: height = 3000 / 5000 * 4096 = 2457,
+        // then the even mask (2456).
         assert_eq!(
             surface_size_for(false, (d.width, d.height), PhysicalSize::new(5000, 3000)),
-            PhysicalSize::new(4096, 3000)
+            PhysicalSize::new(4096, 2456)
         );
         // A zero pending size is floored, like the C# locals.
         d.width = 0;

@@ -6615,12 +6615,12 @@ mod w4_e7_global_flicker_tests {
 mod w4_e18_fullmap_draw_head_tests {
     use crate::app::flow::front_flow_tests::flow_app;
 
-    /// W4-e18 final sweep (written, not run - code-only): the fullscreen
-    /// map's draw head (`Main.cs:62150-62153`) closes a dialog/inventory
-    /// opened while the map is up — `talkNPC >= 0 || (playerInventory &&
-    /// !CaptureManager.Active)` → `ToggleInv`'s talk/inventory arms
-    /// (`Player.cs:5005-5016`/`:5033-5056`), leaving the map open. The
-    /// capture-active arm keeps the inventory.
+    /// W4-e18 final sweep: the fullscreen map's draw head
+    /// (`Main.cs:62150-62153`) calls `ToggleInv` when a dialog/inventory is up
+    /// — and `ToggleInv`'s map arm (`Player.cs:4974-4976`) closes the MAP
+    /// itself, leaving the dialog/inventory state alone. The capture-active
+    /// arm gates the inventory term off (`!CaptureManager.Active`), so with
+    /// no dialog the whole block is a no-op.
     #[test]
     fn w4_e18_the_fullmap_draw_head_closes_the_dialog_and_inventory() {
         let mut app = flow_app(None, vec![], vec![]);
@@ -6632,22 +6632,32 @@ mod w4_e18_fullmap_draw_head_tests {
         app.npc_chat_text = "hi".into();
         app.inventory_open = true;
         app.close_dialog_behind_fullmap();
-        assert!(app.map.as_ref().unwrap().open, "the map stays open");
-        assert_eq!(app.talk_npc, None, "SetTalkNPC(-1)");
-        assert!(app.npc_chat_text.is_empty(), "the text clears");
-        assert!(!app.inventory_open, "the inventory closes");
+        assert!(
+            !app.map.as_ref().unwrap().open,
+            "ToggleInv closes the map (`Player.cs:4974-4976`)"
+        );
+        assert_eq!(app.talk_npc, Some(0), "the dialog state is untouched");
+        assert_eq!(app.npc_chat_text, "hi", "the text stays");
+        assert!(app.inventory_open, "the inventory stays");
         // Capture active: the inventory arm is gated off (`!Active`), and
         // with no dialog the whole block is a no-op.
+        app.map.as_mut().unwrap().set_open(true);
+        app.talk_npc = None;
         app.inventory_open = true;
         app.capture.interface.active = true;
         app.close_dialog_behind_fullmap();
+        assert!(
+            app.map.as_ref().unwrap().open,
+            "the capture gate keeps the map open"
+        );
         assert!(app.inventory_open, "the capture gate keeps the inventory");
-        // The map shut: nothing closes.
+        // The map shut: nothing happens.
         app.capture.interface.active = false;
         app.map.as_mut().unwrap().set_open(false);
         app.talk_npc = Some(0);
         app.close_dialog_behind_fullmap();
         assert_eq!(app.talk_npc, Some(0), "the map-shut head is a no-op");
+        assert!(!app.map.as_ref().unwrap().open);
         assert!(app.inventory_open);
     }
 }

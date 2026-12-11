@@ -433,16 +433,18 @@ mod tests {
         assert_eq!(p.mana_max, 40, "the new cap covers it anyway");
     }
 
-    /// `:45282-45285`: ManaEffect(20) queues the HealMana text — the
-    /// one-shot the world_sim/player.rs drain spawns.
+    /// `:45282-45285`: ManaEffect(20) spawns the HealMana text INLINE on the
+    /// use tick (the C# `ManaEffect` calls `CombatText.NewText` itself,
+    /// `:4533`), and only once.
     #[test]
     fn w4_g88_mana_effect_queues_the_heal_mana_text() {
         let mut app = mana_rig(1, 20);
         press(&mut app);
         mana_crystal_item_check(&mut app, true);
-        let p = app.player.as_mut().unwrap();
-        assert_eq!(p.take_mana_effect(), Some(20), "ManaEffect(20) (:45284)");
-        assert_eq!(p.take_mana_effect(), None, "the text is a one-shot");
+        let active: Vec<_> = app.combat_texts.iter().filter(|t| t.active).collect();
+        assert_eq!(active.len(), 1, "the text is a one-shot");
+        assert_eq!(active[0].text, "20", "ManaEffect(20) (:45284)");
+        assert_eq!(active[0].color, crate::combat_text::HEAL_MANA);
     }
 
     /// `:45286` → HandleSpecialEvent(1): STAR_POWER completes on the first

@@ -13662,9 +13662,13 @@ mod tests {
         let f45 = C2s::TeamChange(t).encode();
         assert_eq!(f45[2], 45);
         assert_eq!(&f45[3..], &f[3..]);
-        // The host relay rides 45 (`MessageBuffer.cs:2342`), never 157:
-        // the client decoder must not accept the UI id.
-        assert!(S2c::decode(157, &mut NetReader::new(&body)).is_none());
+        // `MessageBuffer.cs:2325-2333` handles `case 45: case 157:` together,
+        // so a client also decodes the UI id as the same `TeamChange` body
+        // (a C# host broadcasts its own UI change as 157, `Main.cs:42764-42766`).
+        match S2c::decode(157, &mut NetReader::new(&body)).expect("the shared case") {
+            S2c::TeamChange(d) => assert_eq!(d, t),
+            other => panic!("expected 45/157, got {:?}", other.msg_id()),
+        }
     }
     #[test]
     fn s1_i_1_d94_wired_cannon_shot_round_trips() {
@@ -13815,7 +13819,9 @@ mod tests {
         .encode();
         assert_eq!(f[2], 5);
         assert_eq!(&f[3..], &body);
-        // A negative stack clamps to 0 on read (`NetMessage.cs:210-213`).
+        // The C# assigns the raw `(short)stack` (`MessageBuffer.cs:424`);
+        // only the WRITER floors it (`NetMessage.cs:210-213`), so a hostile
+        // negative body reads back negative.
         let mut neg = vec![4];
         neg.extend_from_slice(&12i16.to_le_bytes());
         neg.extend_from_slice(&(-5i16).to_le_bytes());
@@ -13823,7 +13829,7 @@ mod tests {
         neg.extend_from_slice(&757i16.to_le_bytes());
         neg.push(0);
         match C2s::decode(5, &mut NetReader::new(&neg)).expect("decode") {
-            C2s::Inventory { item: d, .. } => assert_eq!(d.stack, 0),
+            C2s::Inventory { item: d, .. } => assert_eq!(d.stack, -5),
             other => panic!("expected 5, got {:?}", other.msg_id()),
         }
     }

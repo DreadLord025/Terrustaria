@@ -4960,40 +4960,45 @@ impl App {
                 if let Some(draft) = draft {
                     // K5-11: the C# state write trims + caps at 40 before any
                     // special-text/micro-seed handling (`:819-828`).
-                    draft.set_seed_text(&name);
-                    // `GetOptionFromSeedText` (`:829`) + `SelectOption` for
-                    // EVERY seed text (A10-2) — see
-                    // [`NewWorldDraft::resolve_seed_option_from_text`].
-                    if draft.resolve_seed_option_from_text() {
-                        self.audio.play("Chat"); // `SoundEngine.PlaySound(24)` (`:834`)
-                    } else {
-                        // The else arm of `OnFinishedSettingSeed`
-                        // (`UIWorldCreation.cs:836-841`): `TryApplyingCopiedSeed`
-                        // returned false, so the whole trimmed text is tested
-                        // with `CheckInputForSecretSeed` alone. The `|` walk
-                        // lives inside `TryParseSecretSeed`, which only runs
-                        // AFTER the three dot-separated ints of the copied-seed
-                        // form (`WorldFileData.cs:219-274`) — that form is not
-                        // this branch, so a pipe-joined text plays no cue and
-                        // enables nothing here.
-                        if tr_core::seeds::check_input_for_secret_seed(&draft.seed).is_some() {
+                    let copied = draft.set_seed_text(&name);
+                    if copied {
+                        // `TryApplyingCopiedSeed` (`WorldFileData.cs:219-274`)
+                        // enabled the parsed micro seeds itself; the tail loop
+                        // passes `playSound: true` for the FIRST enable and
+                        // false after (`:269-273`), so exactly one
+                        // `MenuAccept` plays when the list is non-empty, and
+                        // the classic `GetOptionFromSeedText`/`CheckInput`
+                        // arms are skipped (`UIWorldCreation.cs:820-824`).
+                        if !draft.secret_texts.is_empty() {
                             self.audio
                                 .play_tracked_global(crate::audio::menu_accept_style());
                         }
-                    }
-                    // `CheckInputForSecretSeed` (`:836-842`): a new micro
-                    // seed joins the entered list, `EnableSecretSeedOptions`
-                    // re-enables the parked texts, then `ClearSeedText`
-                    // (`:887`) blanks the box. The cue already landed above
-                    // (once per submit).
-                    if tr_core::seeds::check_input_for_secret_seed(&draft.seed).is_some()
-                        && !draft.secret_texts.contains(&draft.seed)
-                    {
-                        let text = draft.seed.clone();
-                        draft.secret_texts.push(text);
-                        draft.enable_secret_seed_options(true);
-                        draft.seed.clear();
-                        draft.is_special_seed_text = false;
+                    } else {
+                        // `GetOptionFromSeedText` (`:829`) + `SelectOption` for
+                        // EVERY non-copied seed text (A10-2) — see
+                        // [`NewWorldDraft::resolve_seed_option_from_text`].
+                        if draft.resolve_seed_option_from_text() {
+                            self.audio.play("Chat"); // `SoundEngine.PlaySound(24)` (`:834`)
+                        } else if tr_core::seeds::check_input_for_secret_seed(&draft.seed).is_some()
+                        {
+                            // `CheckInputForSecretSeed` (`:836-842`): a lone
+                            // secret text (no copy prefix) enables it and plays
+                            // the tracked cue once.
+                            self.audio
+                                .play_tracked_global(crate::audio::menu_accept_style());
+                        }
+                        // A new micro seed joins the entered list,
+                        // `EnableSecretSeedOptions` re-enables the parked
+                        // texts, then `ClearSeedText` (`:887`) blanks the box.
+                        if tr_core::seeds::check_input_for_secret_seed(&draft.seed).is_some()
+                            && !draft.secret_texts.contains(&draft.seed)
+                        {
+                            let text = draft.seed.clone();
+                            draft.secret_texts.push(text);
+                            draft.enable_secret_seed_options(true);
+                            draft.seed.clear();
+                            draft.is_special_seed_text = false;
+                        }
                     }
                 }
                 self.enter_front(back);
@@ -9705,6 +9710,9 @@ mod s1_e_18_tests {
             let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
             let mut player = crate::player::Player::spawn(&app.world);
             player.max_hp = 400;
+            // The band reads the EFFECTIVE cap (`Main.cs:40113-40128`'s
+            // `statLifeMax2`), not the base `max_hp`.
+            player.stat_life_max2 = 400;
             player.hp = hp;
             app.player = Some(player);
             app.npcs.push(crate::npc::Npc::new(

@@ -1398,7 +1398,7 @@ mod tests {
         assert_eq!(c.heart, [567.0, 269.0, 22.0, 22.0]);
         assert_eq!(c.life_text, [594.0, 270.0]);
         assert_eq!(c.mana_icon, [664.0, 269.0, 22.0, 24.0]);
-        assert_eq!(c.mana_text, [693.0, 270.0]);
+        assert_eq!(c.mana_text, [691.0, 270.0]); // the 22-px Mana sheet
         assert_eq!(c.difficulty_panel, [767.0, 267.0, 140.0, 27.0]);
         assert_eq!(c.playtime_panel, [912.0, 267.0, 195.0, 27.0]); // inner right 1107 - 912
     }

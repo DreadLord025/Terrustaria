@@ -7211,7 +7211,9 @@ mod tests {
         e.drunk = true;
         e.remix_world = true;
         m.decide_ladder(e, &mut rng);
-        assert!(matches!(m.new_music, 1 | 18), "remixWorld = normal ladder");
+        // `Main.cs:12926-12929`: on the normal ladder a remix surface day
+        // picks Otherworld Day (42), not the 1/18 overworld alternates.
+        assert_eq!(m.new_music, 42, "remixWorld = the normal ladder's 42");
         let mut e = env(true);
         e.drunk = true;
         e.get_good = true;
@@ -9429,13 +9431,22 @@ mod tests {
         e.menu_flags = SeedFlags::from(SeedFlags::TENTH_ANNIVERSARY);
         m.decide_new_music(e);
         assert_eq!(m.new_music, 89, "the credits outrank the anniversary");
-        // The plain title jumps its fade (musicNoCrossFade[51], `:12217`).
+        // The title's no-cross-fade jump arms ONLY after a real 50→51
+        // handoff (`Main.cs:12215-12218` sets `musicNoCrossFade[51]` when
+        // `lastMusicPlayed == 50`).
         let mut m = system();
         let mut e = env(false);
         e.menu = true;
         m.decide_new_music(e);
         assert_eq!(m.new_music, 51);
-        assert_eq!(m.music_fade[51], 1.0, "no cross-fade on the title");
+        assert_eq!(m.music_fade[51], 0.0, "the title ramps from silence");
+        let mut m = system();
+        let mut e = env(false);
+        e.menu = true;
+        m.music_fade[50] = 1.0; // the intro track held fade 1
+        m.decide_new_music(e);
+        assert_eq!(m.new_music, 51);
+        assert_eq!(m.music_fade[51], 1.0, "the 50→51 handoff jumps");
         // The other picks do NOT jump (only 51 is in the no-fade set).
         let mut m = system();
         let mut e = env(false);
@@ -11246,13 +11257,22 @@ mod tests {
         e.menu_flags = SeedFlags::from(SeedFlags::TENTH_ANNIVERSARY);
         m.decide_new_music(e);
         assert_eq!(m.new_music, 89, "the credits outrank the anniversary");
-        // The plain title jumps its fade (musicNoCrossFade[51], `:12217`).
+        // The title's no-cross-fade jump arms ONLY after a real 50→51
+        // handoff (`Main.cs:12215-12218` sets `musicNoCrossFade[51]` when
+        // `lastMusicPlayed == 50`).
         let mut m = system();
         let mut e = env(false);
         e.menu = true;
         m.decide_new_music(e);
         assert_eq!(m.new_music, 51);
-        assert_eq!(m.music_fade[51], 1.0, "no cross-fade on the title");
+        assert_eq!(m.music_fade[51], 0.0, "the title ramps from silence");
+        let mut m = system();
+        let mut e = env(false);
+        e.menu = true;
+        m.music_fade[50] = 1.0; // the intro track held fade 1
+        m.decide_new_music(e);
+        assert_eq!(m.new_music, 51);
+        assert_eq!(m.music_fade[51], 1.0, "the 50→51 handoff jumps");
         // The other picks do NOT jump (only 51 is in the no-fade set).
         let mut m = system();
         let mut e = env(false);

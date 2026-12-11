@@ -2237,9 +2237,10 @@ mod tests {
         let (pos, done) = pan_target_step([99.5, 0.0], [100.0, 0.0], false);
         assert_eq!(pos, [100.0, 0.0]);
         assert!(done);
-        // Far: lerp by 0.15.
+        // Far: lerp by 0.15 (f32, like `Vector2.Lerp` — 15 lands one ULP off).
         let (pos, done) = pan_target_step([0.0, 0.0], [100.0, 0.0], false);
-        assert_eq!(pos, [15.0, 0.0]);
+        assert!((pos[0] - 15.0).abs() < 1e-4, "{pos:?}");
+        assert_eq!(pos[1], 0.0);
         assert!(!done);
         // dist*0.15 < 1 -> amount = 1/dist (a 1-tile step).
         let (pos, done) = pan_target_step([0.0, 0.0], [5.0, 0.0], false);
@@ -2777,9 +2778,13 @@ mod tests {
     /// counter at the same cadence.
     #[test]
     fn w4_e18_the_map_delay_skips_the_first_two_exports() {
-        let world = ground_world();
+        let mut world = ground_world();
+        // Keep the player above the global surface (so the cell is sun-lit)
+        // and above the reveal's 40-tile world inset.
+        world.world_surface = 80.0;
         let mut p = Player::spawn(&world);
         p.x = 100.0 * TILE_PX;
+        p.y = 50.0 * TILE_PX;
         let px = (p.x / TILE_PX) as i32;
         let py = (p.y / TILE_PX) as i32;
         let light = LightMap::compute(
@@ -3403,9 +3408,11 @@ mod tests {
         // Main.cs:55295-55296 + 55591-55607: the minimap caps at maxTilesX-10 / maxTilesY-19.
         let w = map_world();
         let q = map_minimap_quad([4190.0, 1180.0], 1.05, 1.0, Vec2::new(1600.0, 900.0), &w);
-        let win = 240.0 / 1.05;
-        let a = 4190.0 - win / 2.0;
-        let b = 1180.0 - win / 2.0;
+        // The source rect truncates both edges (`MapRenderer.DrawMap:437`):
+        // a = (int)(4190 - 240/1.05/2) = 4075, b = (int)(1180 - .../2) = 1065.
+        let a = 4075.0;
+        let b = 1065.0;
+
         let eps = 1e-3;
         for (got, want) in q.dest.iter().zip([
             1308.0,
@@ -3431,14 +3438,16 @@ mod tests {
         let w = map_world();
         let q = map_minimap_quad([500.0, 300.0], 1.05, 1.0, Vec2::new(1600.0, 900.0), &w);
         let eps = 1e-3;
-        for (got, want) in q.dest.iter().zip([1308.0, 90.0, 240.0, 240.0]) {
+        // The source rectangle truncates to whole tiles (`DrawMap:437`):
+        // 385..614 (229 tiles) x 185..414, so the drawn panel is 229 * 1.05.
+        for (got, want) in q.dest.iter().zip([1308.0, 90.0, 229.0 * 1.05, 229.0 * 1.05]) {
             assert_close(*got, want, eps);
         }
         for (got, want) in q.uv.iter().zip([
-            385.7143 / 4200.0,
-            185.7143 / 1200.0,
-            614.2857 / 4200.0,
-            414.2857 / 1200.0,
+            385.0 / 4200.0,
+            185.0 / 1200.0,
+            614.0 / 4200.0,
+            414.0 / 1200.0,
         ]) {
             assert_close(*got, want, eps);
         }
@@ -3483,10 +3492,10 @@ mod tests {
             let anchor = crate::ui::minimap::minimap_anchor(map_scale);
             assert_close(q.dest[0], screen.x - anchor.0 as f32, eps);
             assert_close(q.dest[1], anchor.1 as f32, eps);
-            // The tile size and the shown window follow the transform: a 240 px
-            // raw panel covers `240 * map_scale` screen px.
-            assert_close(q.dest[2], 240.0 * map_scale, eps);
-            assert_close(q.dest[3], 240.0 * map_scale, eps);
+            // The tile size and the shown window follow the transform: the
+            // truncated 229-tile window covers `229 * 1.05 * map_scale` px.
+            assert_close(q.dest[2], 229.0 * 1.05 * map_scale, eps);
+            assert_close(q.dest[3], 229.0 * 1.05 * map_scale, eps);
             // The zoom axis is untouched: the same tiles are in view either way,
             // so the UV rect does not move with `MapScale`.
             assert_close(q.uv[0], raw.uv[0], eps);
@@ -3496,7 +3505,7 @@ mod tests {
         }
         // The clamp bounds (`Main.cs:4494`): the 0.5 floor halves the panel.
         let half = map_minimap_quad([500.0, 300.0], 1.05, 0.5, screen, &w);
-        assert_close(half.dest[2], 120.0, eps);
+        assert_close(half.dest[2], 229.0 * 1.05 * 0.5, eps);
         // The zoom axis clamps at 0.2..3 on its own (`Main.cs:55515-55522`)
         // and is never scaled by `MapScale`: the shown tile window (the UV rect)
         // is identical at either scale, and only the drawn size follows the

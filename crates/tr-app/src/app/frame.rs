@@ -1173,6 +1173,11 @@ mod tests {
         app.front = Some(FrontScreen::CharSelect);
         let frozen = app.world.time;
         for _ in 0..3 {
+            // The menu clock rides `Main.UpdateMenu`'s 60 Hz accumulator
+            // (`Main.cs:17168`), so each frame needs a real 1/60 step; the
+            // back-to-back calls would otherwise deliver ~0 dt.
+            app.last_frame = std::time::Instant::now()
+                - std::time::Duration::from_secs_f64(1.0 / 60.0);
             app.frame();
         }
         let delta = app.world.time - frozen;

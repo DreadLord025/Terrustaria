@@ -4963,8 +4963,8 @@ mod tests {
         };
         assert_eq!(
             &hm[..9],
-            &[4666, 4664, 4665, 4605, 1988, 3636, 3641, 4091, 5123],
-            "the hardmode stock (S1-A-11 P2 re-pin)"
+            &[4666, 4664, 4665, 4605, 1988, 3636, 3641, 4091, 5487],
+            "the hardmode stock (the `!dontStarveWorld` rarity-3 gate, Chest.cs:823-838)"
         );
         // The bundle structure survives the re-pin: the 4666 head carries its
         // 4664/4665 tails and the 3637 staff family's 3636/3641 pair rides
@@ -5184,13 +5184,16 @@ mod tests {
     /// raw pricing (`Player.cs:35361-35365`'s early return).
     #[test]
     fn the_tavernkeep_shop_gates_the_sentry_tiers() {
-        // Pre-hardmode: the four head rows + the tier-1 sentry quartet.
+        // Pre-hardmode: the four head rows at slots 0..3 and the tier-1 sentry
+        // quartet at slots 10..14 (the C# `num = 10` jump; the gaps are air).
         let base = resolve_stock_entries(21, &ShopFlags::default(), &[]);
-        assert_eq!(
-            base.iter().map(|e| e.item).collect::<Vec<_>>(),
-            vec![353, 3828, 3816, 3813, 3818, 3824, 3832, 3829],
-            "the tier-1 stock"
-        );
+        let base_items: Vec<u16> = base.iter().map(|e| e.item).collect();
+        assert_eq!(base_items.len(), 40, "the fixed 10x4 slot grid");
+        assert_eq!(&base_items[..4], &[353, 3828, 3816, 3813]);
+        assert_eq!(&base_items[10..14], &[3818, 3824, 3832, 3829]);
+        for slot in [4usize, 5, 6, 7, 8, 9, 14, 20, 30, 39] {
+            assert_eq!(base_items[slot], 0, "the unwritten slot {slot} is air");
+        }
         // The mug's ladder (`:2970-2981`): 25 silver base, 1 gold at
         // hardmode+mech-any, 4 gold at hardmode+Golem (the Golem tier
         // wins even when both flags hold).
@@ -5211,13 +5214,21 @@ mod tests {
             assert!(mi.contains(&id), "the mech-tier row {id}");
         }
         assert!(!mi.contains(&3820) && !mi.contains(&3871), "no Golem tier");
-        assert_eq!(m.len(), 8 + 4 + 12, "the mech-tier row count");
+        assert_eq!(
+            mi.iter().filter(|id| **id != 0).count(),
+            8 + 4 + 12,
+            "the mech-tier row count"
+        );
         let gi: Vec<u16> = g.iter().map(|e| e.item).collect();
         for id in [3820, 3826, 3834, 3831, 3871, 3882] {
             assert!(gi.contains(&id), "the Golem-tier row {id}");
         }
         assert!(!gi.contains(&3819), "the Golem tier alone skips the mech rows");
-        assert_eq!(g.len(), 8 + 4 + 12, "the Golem-tier row count");
+        assert_eq!(
+            gi.iter().filter(|id| **id != 0).count(),
+            8 + 4 + 12,
+            "the Golem-tier row count"
+        );
         // The medal rows price RAW: the 5-medal sentry stays 5 under the
         // discount + a 0.75 mood (`CustomCurrencySystem.cs:265-270`).
         let sentry = base.iter().find(|e| e.item == 3818).unwrap();
@@ -6551,10 +6562,13 @@ mod w4_d122_tavernkeep_tests {
     #[test]
     fn the_tavernkeep_classic_stock_is_the_heads_plus_tier1() {
         let base = resolve_stock_entries(21, &ShopFlags::default(), &[]);
+        let items: Vec<u16> = base.iter().map(|e| e.item).collect();
+        assert_eq!(items.len(), 40, "the fixed 10x4 slot grid");
+        assert_eq!(&items[..4], &[353, 3828, 3816, 3813]);
         assert_eq!(
-            base.iter().map(|e| e.item).collect::<Vec<_>>(),
-            vec![353, 3828, 3816, 3813, 3818, 3824, 3832, 3829],
-            "the tier-1 stock (`:2967-3004`)"
+            &items[10..14],
+            &[3818, 3824, 3832, 3829],
+            "the tier-1 sentry quartet at `num = 10` (`:2989-3004`)"
         );
         // The Ale/mug/Paddle are plain-currency rows; the mug's base price
         // is 25 silver (`Item.buyPrice(0, 0, 25)`, `:2980`).
@@ -6565,7 +6579,7 @@ mod w4_d122_tavernkeep_tests {
         assert_eq!(base[3].shop_special_currency, 0);
         assert_eq!(base[3].shop_custom_price, Some(50));
         // The tier-1 sentries: 5 medals each, currency 0.
-        for e in &base[4..] {
+        for e in &base[10..14] {
             assert_eq!(e.shop_special_currency, 0);
             assert_eq!(e.shop_custom_price, Some(5));
         }
@@ -6577,49 +6591,62 @@ mod w4_d122_tavernkeep_tests {
     /// ALONE (no hardmode) opens nothing. Written, not run (code-only).
     #[test]
     fn the_tavernkeep_tiers_gate_on_hardmode_conjuncts() {
-        // mechAny without hardmode: still the classic 8 rows.
+        // mechAny without hardmode: still the classic 8 live rows.
         let mech_only = ShopFlags { downed_mech_any: true, ..Default::default() };
-        assert_eq!(resolve_stock(21, &mech_only, &[]).len(), 8);
-        // hardmode + mechAny: +4 tier-2 sentries +12 armor = 24 rows.
+        assert_eq!(
+            resolve_stock(21, &mech_only, &[]).iter().filter(|v| **v != 0).count(),
+            8
+        );
+        // hardmode + mechAny: +4 tier-2 sentries (slots 20..24) +12 armor
+        // (the 4/14/24/34 blocks) = 24 live rows.
         let t2 = ShopFlags { hard_mode: true, downed_mech_any: true, ..Default::default() };
         let s2 = resolve_stock_entries(21, &t2, &[]);
-        assert_eq!(s2.len(), 24);
+        assert_eq!(s2.iter().filter(|e| e.item != 0).count(), 24);
         assert_eq!(
-            s2[8..12].iter().map(|e| e.item).collect::<Vec<_>>(),
+            s2[20..24].iter().map(|e| e.item).collect::<Vec<_>>(),
             vec![3819, 3825, 3833, 3830],
             "the tier-2 sentry quartet (`:3008-3022`)"
         );
-        for e in &s2[12..] {
-            assert_eq!(e.shop_custom_price, Some(15), "the tier-2 armor price");
+        let t2_armor = [4usize, 5, 6, 14, 15, 16, 24, 25, 26, 34, 35, 36];
+        for i in t2_armor {
+            assert_eq!(s2[i].shop_custom_price, Some(15), "slot {i} armor price");
         }
         assert_eq!(
-            s2[12..].iter().map(|e| e.item).collect::<Vec<_>>(),
+            t2_armor.iter().map(|i| s2[*i].item).collect::<Vec<_>>(),
             vec![3800, 3801, 3802, 3797, 3798, 3799, 3803, 3804, 3805, 3806, 3807, 3808],
             "the armor write order (`:3046-3095`)"
         );
         // hardmode + Golem (no mech): the tier-3 rows open WITHOUT tier 2.
         let t3only = ShopFlags { hard_mode: true, downed_golem: true, ..Default::default() };
         let s3 = resolve_stock_entries(21, &t3only, &[]);
-        assert_eq!(s3.len(), 8 + 4 + 12, "tier 1 + tier-3 sentries + tier-3 armor");
         assert_eq!(
-            s3[8..12].iter().map(|e| e.item).collect::<Vec<_>>(),
+            s3.iter().filter(|e| e.item != 0).count(),
+            8 + 4 + 12,
+            "tier 1 + tier-3 sentries + tier-3 armor"
+        );
+        assert_eq!(
+            s3[30..34].iter().map(|e| e.item).collect::<Vec<_>>(),
             vec![3820, 3826, 3834, 3831]
         );
-        for e in &s3[8..12] {
+        for e in &s3[30..34] {
             assert_eq!(e.shop_custom_price, Some(60));
         }
-        for e in &s3[12..] {
-            assert_eq!(e.shop_custom_price, Some(50));
+        let t3_armor = [7usize, 8, 9, 17, 18, 19, 27, 28, 29, 37, 38, 39];
+        for i in t3_armor {
+            assert_eq!(s3[i].shop_custom_price, Some(50), "slot {i} armor price");
         }
         assert_eq!(
-            s3[12..].iter().map(|e| e.item).collect::<Vec<_>>(),
+            t3_armor.iter().map(|i| s3[*i].item).collect::<Vec<_>>(),
             (3871u16..=3882).collect::<Vec<_>>()
         );
         // Golem WITHOUT hardmode opens nothing (`:2966`'s conjunct).
         let golem_only = ShopFlags { downed_golem: true, ..Default::default() };
-        assert_eq!(resolve_stock(21, &golem_only, &[]).len(), 8);
-        // Both tiers: 8 + 4 + 4 + 12 + 12 = 40 rows, tier-2 BEFORE tier-3
-        // sentries, the armor blocks after (the C# write order).
+        assert_eq!(
+            resolve_stock(21, &golem_only, &[]).iter().filter(|v| **v != 0).count(),
+            8
+        );
+        // Both tiers: 8 + 4 + 4 + 12 + 12 = 40 live rows; the sentries keep
+        // their 20/30 jumps and the armor its 4/7/14/17/24/27/34/37 blocks.
         let both = ShopFlags {
             hard_mode: true,
             downed_mech_any: true,
@@ -6627,11 +6654,11 @@ mod w4_d122_tavernkeep_tests {
             ..Default::default()
         };
         let sb = resolve_stock_entries(21, &both, &[]);
-        assert_eq!(sb.len(), 40);
-        assert_eq!(sb[8].item, 3819, "tier-2 sentries first");
-        assert_eq!(sb[12].item, 3820, "then tier-3 sentries");
-        assert_eq!(sb[16].item, 3800, "then the tier-2 armor");
-        assert_eq!(sb[28].item, 3871, "then the tier-3 armor");
+        assert_eq!(sb.iter().filter(|e| e.item != 0).count(), 40);
+        assert_eq!(sb[20].item, 3819, "tier-2 sentries at `num = 20`");
+        assert_eq!(sb[30].item, 3820, "tier-3 sentries at `num = 30`");
+        assert_eq!(sb[4].item, 3800, "the tier-2 armor block");
+        assert_eq!(sb[7].item, 3871, "the tier-3 armor block");
     }
 
     /// The mug's price ladder (`:2970-2981`): 4 gold at num7, 1 gold at
@@ -6659,7 +6686,7 @@ mod w4_d122_tavernkeep_tests {
     fn the_medal_rows_price_raw_under_mood_and_discount() {
         let t2 = ShopFlags { hard_mode: true, downed_mech_any: true, ..Default::default() };
         let entries = resolve_stock_entries(21, &t2, &[]);
-        let sentry = &entries[8]; // the 15-medal tier-2 Flameburst
+        let sentry = &entries[20]; // the 15-medal tier-2 Flameburst (`num = 20`)
         assert_eq!(sentry.shop_special_currency, 0);
         assert_eq!(buy_price_row(sentry, false, 1.0), 15);
         assert_eq!(buy_price_row(sentry, true, 0.75), 15, "no discount/mood");

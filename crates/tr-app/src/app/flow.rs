@@ -6847,8 +6847,12 @@ pub(crate) mod front_flow_tests {
         app.mouse_pos = centre(ui::char_select::card_layout(l.list, 1).favorite);
         app.handle_front_click();
 
-        assert!(app.players[0].is_favorite, "the click flips the card");
-        assert_eq!(app.players[0].name, "Belsin", "`UpdateOrder` sorts it first");
+        // `UpdateOrder` sorts by the constructor-fixed `_orderInList`
+        // (`UICharacterListItem.cs:279-292`), so the row keeps its fixture
+        // order — Belsin stays card 1 and the star flips there.
+        assert!(app.players[1].is_favorite, "the click flips the card");
+        assert_eq!(app.players[1].name, "Belsin", "the row does not re-sort");
+        assert_eq!(app.players[0].name, "Aaron", "the previous row stays first");
         assert!(
             crate::player_file::favorite_marker_path(&path).exists(),
             "the click wrote `<stem>.trfav` beside the .plr"
@@ -6862,9 +6866,9 @@ pub(crate) mod front_flow_tests {
 
         // The second click takes it off: the marker goes, the re-list agrees.
         let l = layout(&app);
-        app.mouse_pos = centre(ui::char_select::card_layout(l.list, 0).favorite);
+        app.mouse_pos = centre(ui::char_select::card_layout(l.list, 1).favorite);
         app.handle_front_click();
-        assert!(!app.players[0].is_favorite);
+        assert!(!app.players[1].is_favorite);
         assert!(!crate::player_file::favorite_marker_path(&path).exists());
         assert!(!ui::save_list::list_players(Some(&dir), None, 0)[0].is_favorite);
 
@@ -7250,12 +7254,14 @@ pub(crate) mod front_flow_tests {
             l.seed_plate[1] + l.seed_plate[3] * 0.5,
         );
         app.handle_front_click();
-        // Two micro seeds joined: ONE MenuAccept (the first Enable only —
-        // `TryApplyingCopiedSeed` flips playSound false after the first).
-        // The silent test cue lets the tracked path run headless (the pool
-        // add follows the cue gate; no output device is needed).
+        // A genuine copied-seed string: `size.gameMode.evil.sum.text`, with
+        // the two leading micro seeds parsed by `TryParseSecretSeed`
+        // (`WorldFileData.cs:219-274`). ONE MenuAccept (the first Enable only
+        // — the tail loop flips playSound false after the first). The silent
+        // test cue lets the tracked path run headless (the pool add follows
+        // the cue gate; no output device is needed).
         app.audio.insert_test_cue("menu_accept");
-        for c in "pumpkinseason|arachnophobia|12345".chars() {
+        for c in "1.1.1.0.pumpkinseason|arachnophobia|12345".chars() {
             app.keyboard_character(c);
         }
         app.keyboard_submit();
@@ -7268,10 +7274,15 @@ pub(crate) mod front_flow_tests {
         let Some(FrontScreen::WorldCreation(draft)) = app.front.as_ref() else {
             panic!("the creator returns");
         };
-        assert_eq!(draft.seed, "pumpkinseason|arachnophobia|12345");
-        // The resolve the arm reads: two micro seeds, one Enable-with-sound.
-        let (micro, _, _) = tr_core::seeds::resolve_seed_text(&draft.seed);
-        assert_eq!(micro.count(), 2, "both micro seeds resolve");
+        assert_eq!(draft.seed, "12345", "the processed base seed");
+        assert_eq!(
+            draft.secret_texts.len(),
+            2,
+            "both parsed micro seeds enabled"
+        );
+        // The state change re-arms the 200 ms click lockout (`UserInterface.
+        // cs:203-204`), so the next open waits it out.
+        frames(&mut app, 13);
         // A plain seed submit: the arm's gate is false — no tracked call.
         let count_before = app.audio.tracked_count_for(&style);
         app.mouse_pos = Vec2::new(
@@ -7328,8 +7339,12 @@ pub(crate) mod front_flow_tests {
             0,
             "the classic arm plays no MenuAccept"
         );
-        // A joined micro-seed text: ONE MenuAccept, NO Chat (the arms are
-        // exclusive — the TryApplyingCopiedSeed success never reaches :834).
+        // A pipe-joined text without the copied-seed prefix is NOT a micro
+        // seed: `TryApplyingCopiedSeed` needs the three dot values first
+        // (`WorldFileData.cs:219-274`) and the fallback's
+        // `CheckInputForSecretSeed` normalises the whole string, so no cue
+        // fires and nothing enables. The submit 10 is the only play.
+        frames(&mut app, 13);
         app.mouse_pos = seed_plate;
         app.handle_front_click();
         let before = app.audio.played_count();
@@ -7340,14 +7355,15 @@ pub(crate) mod front_flow_tests {
         assert_eq!(
             app.audio.played_count(),
             before + 1,
-            "the submit 10 only — no Chat on the micro arm"
+            "the submit 10 only — no Chat on the pipe text"
         );
-        assert_eq!(app.audio.tracked_count_for(&style), 1, "one MenuAccept");
+        assert_eq!(app.audio.tracked_count_for(&style), 0, "no MenuAccept");
         // A10-2: a bare numeric ALIAS is a classic option text too — the C#
         // `GetOptionFromSeedText` matches `WorldSeedOption_Drunk`'s
         // `SpecialSeedValues` (`5162020`), so the submit plays the Chat cue
         // and enables Drunk. Red-before: the retired `!numeric` gate sent
         // this down the plain arm (+1, no Chat).
+        frames(&mut app, 13);
         app.mouse_pos = seed_plate;
         app.handle_front_click();
         let before = app.audio.played_count();
@@ -7360,9 +7376,10 @@ pub(crate) mod front_flow_tests {
             before + 2,
             "the submit 10 + the drunk alias's Chat 24"
         );
-        assert_eq!(app.audio.tracked_count_for(&style), 1, "no MenuAccept");
+        assert_eq!(app.audio.tracked_count_for(&style), 0, "no MenuAccept");
         // A plain numeric text (not an alias): the submit 10 only, neither
         // arm fires.
+        frames(&mut app, 13);
         app.mouse_pos = seed_plate;
         app.handle_front_click();
         let before = app.audio.played_count();
@@ -7371,10 +7388,11 @@ pub(crate) mod front_flow_tests {
         }
         app.keyboard_submit();
         assert_eq!(app.audio.played_count(), before + 1, "the submit 10 only");
-        assert_eq!(app.audio.tracked_count_for(&style), 1, "no new MenuAccept");
+        assert_eq!(app.audio.tracked_count_for(&style), 0, "no new MenuAccept");
         // The SINGLE (unjoined) micro-seed text (`:836-841`): the plain
-        // "pumpkinseason" submit plays ONE tracked MenuAccept — the
-        // CheckInputForSecretSeed arm the batch-1 joined-form gate missed.
+        // "pumpkinseason" submit enables it through
+        // `CheckInputForSecretSeed` and plays ONE tracked MenuAccept.
+        frames(&mut app, 13);
         app.mouse_pos = seed_plate;
         app.handle_front_click();
         let before = app.audio.played_count();
@@ -7385,7 +7403,7 @@ pub(crate) mod front_flow_tests {
         assert_eq!(app.audio.played_count(), before + 1, "the submit 10 only");
         assert_eq!(
             app.audio.tracked_count_for(&style),
-            2,
+            1,
             "the single micro seed's Enable plays MenuAccept (:841)"
         );
     }
@@ -9028,9 +9046,12 @@ pub(crate) mod front_flow_tests {
         );
     }
 
-    /// The world-creation screen's seed text feeds the menu ladder — the
-    /// vanilla's `WorldGen.*WorldGen` statics (`Main.cs:12463-12494`) are the
-    /// front-end's view of the pending seed.
+    /// The creation screens do NOT feed the menu ladder: `WorldGen.Reset`
+    /// writes the seed statics when GENERATION starts (`WorldGen.cs:11115-
+    /// 11138`), so the menu arm sees the previous/default values and plays
+    /// the plain title (`Main.cs:12465-12497`). The seed theme starts on
+    /// `UIWorldLoad`, where the running job holds the resolved flags (see
+    /// `App::update_menu_music`).
     #[test]
     fn the_creation_screens_seed_drives_the_menu_track() {
         let draft = ui::world_creation::NewWorldDraft::new(1, 0);
@@ -9043,12 +9064,18 @@ pub(crate) mod front_flow_tests {
             d.seed = "5162020".into(); // the drunk world's seed text
         }
         app.update_menu_music();
-        assert_eq!(app.music.cur_music, 60, "the drunk title track");
+        assert_eq!(
+            app.music.cur_music, 51,
+            "the plain title until generation writes the statics"
+        );
         if let Some(FrontScreen::WorldCreation(d)) = &mut app.front {
             d.seed = "celebrationmk10".into(); // the anniversary seed text
         }
         app.update_menu_music();
-        assert_eq!(app.music.cur_music, 11, "the anniversary title track");
+        assert_eq!(
+            app.music.cur_music, 51,
+            "the creation draft is not the WorldGen static"
+        );
     }
 
     #[test]
@@ -9171,7 +9198,10 @@ pub(crate) mod front_flow_tests {
                 "FrontScreen::ResourcePackSelection(_) =>",
                 "FlowClick::PackSelectionBack",
             ),
-            ("FrontScreen::WorkshopHub(_) =>", "FlowClick::WorkshopHubBack"),
+            (
+                "FrontScreen::WorkshopHub(state) =>",
+                "FlowClick::WorkshopHubBack",
+            ),
             (
                 "FrontScreen::WorkshopPublishPacks(_)",
                 "FlowClick::WorkshopListBack",
@@ -9180,11 +9210,15 @@ pub(crate) mod front_flow_tests {
                 "FrontScreen::WorkshopPublishInfo { .. } =>",
                 "FlowClick::WorkshopPublishInfoBack",
             ),
+            // `UIReportsPage` has no `IHaveBackButtonCommand` (`:16`) but its
+            // Draw installs `BackButtonCommand = 1` (`:234`), so `FancyExit`
+            // case 1 (`UILinksInitializer.cs:2219-2224`) plays 11 and returns
+            // to the main menu (F2).
+            ("FrontScreen::Reports(_) =>", "FlowClick::FrontBackToMain"),
         ] {
             assert!(key.contains(screen), "missing the Back arm for {screen}");
             assert!(key.contains(click), "missing {click} in the {screen} arm");
         }
-        assert!(!key.contains("FrontScreen::Reports"), "Reports has no Back");
     }
 
     /// F4 — the printable-text append lives ONLY in `front_keyboard_input`

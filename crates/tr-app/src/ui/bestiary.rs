@@ -6231,7 +6231,13 @@ fn stat_row(
             assert!(entry_sheet(&lk, entry).is_some(), "net {net_id} sheet");
             let (_sheet_i, frame_h, w, h, tint) = portrait_data(entry, &lk);
             assert_eq!((w, h), (bw, bh), "net {net_id} box");
-            assert_eq!(frame_h, 448.0 / count, "net {net_id} the {count}-row frame");
+            // `SetFrameSize`'s integer division (`NPC.cs:66661-66669`):
+            // 448 / 5 = 89, not 89.6.
+            assert_eq!(
+                frame_h,
+                (448.0f32 / count as f32).floor(),
+                "net {net_id} the {count}-row frame"
+            );
             assert!(tint.iter().all(|c| c.is_finite()), "net {net_id} tint");
         }
         assert_eq!(

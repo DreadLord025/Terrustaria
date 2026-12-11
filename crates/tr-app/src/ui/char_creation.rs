@@ -4993,8 +4993,11 @@ mod tests {
         let list_mid = Vec2::new(l.hair_list[0] + 20.0, l.hair_list[1] + 20.0);
         assert!(hair_wheel(&mut w, &l, list_mid, -1));
         assert_eq!(w.hair_scroll, 120.0);
-        assert!(hair_wheel(&mut w, &l, Vec2::new(bar[0] + 5.0, bar[1] + 20.0), -1));
-        assert_eq!(w.hair_scroll, 240.0);
+        // The attached `UIScrollbar` is a sibling with no `ScrollWheel`
+        // override (`UICharacterCreation.cs:273`/`:282`), so a notch over the
+        // bar scrolls nothing.
+        assert!(!hair_wheel(&mut w, &l, Vec2::new(bar[0] + 5.0, bar[1] + 20.0), -1));
+        assert_eq!(w.hair_scroll, 120.0);
         assert!(!hair_wheel(&mut w, &l, Vec2::new(0.0, 0.0), -1));
         // Clamp at the bottom (`UIScrollbar.cs:34-38`).
         assert!(hair_wheel(&mut w, &l, list_mid, -1000));

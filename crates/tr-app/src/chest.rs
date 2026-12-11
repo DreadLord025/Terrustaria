@@ -5380,8 +5380,12 @@ mod tests {
         // The re-click closes (sound 11, the shared block).
         assert!(try_open_dresser_at_cursor(&mut app, click(10, 18)));
         assert_eq!(app.player.as_ref().unwrap().chest, -1, "the re-click closes");
-        // The BOTTOM row (frameY 18) is the clothes window — falls through.
-        assert!(!try_open_dresser_at_cursor(&mut app, click(11, 19)));
+        // The BOTTOM row (frameY 18) is the clothes window: `flag2 = true`
+        // (`:32866`) consumes the click and the branch closes the storage
+        // window (`:32927-32937`); the clothes window itself is unported.
+        assert!(try_open_dresser_at_cursor(&mut app, click(11, 19)));
+        assert!(!app.inventory_open, "the bottom row closes the inventory");
+        assert_eq!(app.player.as_ref().unwrap().chest, -1);
     }
 
     // ---- W4-g61 wiring — the key-summon (NPC.BigMimicSummonCheck) ----

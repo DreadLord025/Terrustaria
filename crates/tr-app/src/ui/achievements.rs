@@ -1466,8 +1466,10 @@ mod tests {
         assert!(pos > 0.0 && pos <= max_scroll(137, &list));
         // Off the bar entirely: not the scrollbar's press.
         assert_eq!(scrollbar_press(&p, 137, 0.0, Vec2::new(bar[0] - 5.0, bar[1])), None);
-        // A single-row list has no scrollable bar.
-        assert_eq!(scrollbar_press(&p, 1, 0.0, mid), None);
+        // No `CanScroll` gate in the source: a single-row list's handle fills
+        // the track and the press still latches `_isDragging`
+        // (`UIScrollbar.cs:126-143`); the clamp keeps the view at 0.
+        assert_eq!(scrollbar_press(&p, 1, 0.0, mid), Some((0.0, Some(4.0))));
         // The drag frame follows the pointer with the latched offset.
         let dragged = scrollbar_drag(&p, 137, 4.0, handle[1] + 4.0 + 120.0);
         assert!(dragged > 0.0);

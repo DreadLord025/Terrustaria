@@ -15839,15 +15839,17 @@ mod message_family_tests {
             client_app.net_npcs[&0].extra_value, 750,
             "the client assigned the relayed TOTAL"
         );
-        // The moneyPing dust burst fired on the client: 750 reaches the
-        // `>= 100` rung, so `moneyPing` picks 245 (`NPC.cs:90064-90067`); 244
-        // is only the below-100 default.
+        // `moneyPing` runs BEFORE `extraValue` is assigned (`MessageBuffer.
+        // cs:3452-3453`), and the client's `extraValue` starts at 0 — the
+        // `23` NPC sync does not carry it (the C# field has no wire slot).
+        // The first ping therefore keys the lowest rung: 244
+        // (`NPC.cs:90064-90067`).
         assert!(
             client_app
                 .dust
                 .slots()
                 .iter()
-                .any(|d| d.active && d.dust_type == 245),
+                .any(|d| d.active && d.dust_type == 244),
             "the moneyPing burst spawned"
         );
     }
@@ -18492,7 +18494,10 @@ mod g48_apply_tests {
         second.net = NetRole::Client(net::Client::connect(&addr).unwrap());
         second.join_target = Some((addr, String::new()));
         drive_to(&mut host_app, &mut second, net::client_state::IN_WORLD);
-        // The first client respawns at (30, 3) with a live respawn timer.
+        // The first client spawns at (30, 3) with a live respawn timer.
+        // `SpawningIntoWorld` (1) is the only context whose `Spawn` keeps the
+        // `dead` latch; a `ReviveFromDeath` (2) clears it (`Player.cs:37594-
+        // 37616`).
         if let NetRole::Client(client) = &client_app.net {
             client.send(&C2s::PlayerSpawn(net::PlayerSpawn {
                 player_id: client_app.local_id as u8,
@@ -18502,7 +18507,7 @@ mod g48_apply_tests {
                 deaths_pve: 2,
                 deaths_pvp: 1,
                 team: 3,
-                spawn_context: 2, // ReviveFromDeath
+                spawn_context: 1, // SpawningIntoWorld
             }));
         }
         let mut landed = false;
