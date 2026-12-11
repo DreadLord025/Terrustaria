@@ -11631,14 +11631,9 @@ impl Player {
             // W4-c46 — the frog boots (`:14426-14431` Frog Flipper 3994,
             // `:14432-14438` Frog Gear 3995): the auto-jump / +1.6 / +10
             // safe-fall row plus `accFlipper` (3995 also +2 spiked boots).
-            3994 | 3995 => {
-                self.auto_jump = true;
-                self.jump_speed_boost += 1.6;
-                self.extra_fall += 10;
-                if kind == 3995 {
-                    self.spiked_boots += 2;
-                }
-            }
+            // (The dedup union `3994 | 3995` arm that used to sit here was
+            // unreachable — the exact `3994`/`3995` arms above match first —
+            // so it was deleted as behaviour-neutral.)
             // The Spectre Boots (`:15219-15223` - tier 2).
             405 => {
                 self.acc_run_speed = 6.0;
@@ -32260,8 +32255,12 @@ mod tests {
         p.vy = 3.0;
         p.update_frames(&w);
         assert_eq!(p.leg_frame, 1);
-        // The always-animated wings (22/28) still force row 0.
-        p.wings_logic = 22;
+        // The always-animated wings (22/28) still force row 0. The C# reads
+        // the VISUAL wings (`Player.cs:36633`: `this.wings == 22`), filled by
+        // `PlayerFrame` from the equipped wing (`:36788`), so the fixture
+        // equips wing item 1866 (`wing_slot` 22) rather than setting the
+        // gameplay `wingsLogic`.
+        p.equipped[3] = 1866;
         p.update_frames(&w);
         assert_eq!(p.leg_frame, 0);
     }
@@ -32384,13 +32383,19 @@ mod tests {
 
     #[test]
     fn the_airborne_body_rows_follow_the_wings() {
-        // `Player.cs:36559-36600`: the airborne rows per wing state.
+        // `Player.cs:36564-36589`: the airborne rows per wing state. The C#
+        // reads the VISUAL wings (`:36564-36566`: `this.wings`), filled by
+        // `PlayerFrame` from the equipped wing (`:36788`), so the fixture
+        // equips the wing item for each state (748 -> slot 4, 1866 -> slot 22)
+        // instead of setting the gameplay `wingsLogic`.
         let (_, mut p) = settled();
         p.vy = 2.0;
         p.wings_logic = 0;
+        p.equipped[3] = 0;
         p.update_frames(&World::new("t".into(), 8, 8));
         assert_eq!(p.body_frame, 5, "no wings: the plain fall row");
         p.wings_logic = 4;
+        p.equipped[3] = 748;
         p.control_jump = true;
         p.update_frames(&World::new("t".into(), 8, 8));
         assert_eq!(p.body_frame, 6, "rising under thrust: row 6");
@@ -32398,6 +32403,7 @@ mod tests {
         p.update_frames(&World::new("t".into(), 8, 8));
         assert_eq!(p.body_frame, 6, "rising: row 6");
         p.wings_logic = 22;
+        p.equipped[3] = 1866;
         p.update_frames(&World::new("t".into(), 8, 8));
         assert_eq!(p.body_frame, 0, "the always-animated set rests in the air");
     }

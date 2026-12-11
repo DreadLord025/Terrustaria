@@ -955,8 +955,8 @@ fn pick_world(app: &App) -> tr_core::tool::PickWorld {
 /// (`:53828-53844`) + `GetPickaxeDamage` (`:53902-54045`): one pick hit on
 /// the cell. The damage accumulates in the `HitTile` book; at `>= 100` the
 /// tile breaks (`WorldGen.KillTile` → the port's `break_tile`), otherwise
-/// the fail tick plays (`KillTile(fail: true)` — the port's per-tick
-/// sound/dust is the recorded deviation, the damage still accumulates).
+/// the fail tick plays (`KillTile(fail: true)` — the per-tick cue runs; the
+/// fail dust is the recorded pick deviation, the damage still accumulates).
 /// Returns whether the tile broke.
 ///
 /// The `DoesPickTargetTransformOnKill` arm (`:53840-53843`, `:54047-54054`)
@@ -1059,8 +1059,8 @@ fn pick_tile_hit(app: &mut App, tx: i32, ty: i32, pick_power: i32) -> bool {
         return true;
     }
     // `:53815` - the fail tick (`KillTile(fail: true)`): W4-c14 plays the
-    // entry's `KillTile_PlaySounds(fail: true)` cue (the dust stays the
-    // recorded visual skip); the damage stays in the book. `:53822-53825`
+    // entry's `KillTile_PlaySounds(fail: true)` cue; the pick fail dust is
+    // the recorded visual skip. The damage stays in the book. `:53822-53825`
     // - a non-zero damage prunes the book.
     play_kill_fail_cue(app, tx, ty);
     if damage != 0 {
@@ -1588,8 +1588,9 @@ fn orb_hammer_fail_dust(app: &mut App, tx: i32, ty: i32, kind: u16) {
 /// (`:45675-45679`). At `>= 100` the cell breaks (`KillTile` — the altar's
 /// case-26 arm runs `SmashAltar` + BEGONE_EVIL through `break_tile`'s
 /// cascade, the M5-HARDFORCE-ores seam); otherwise the fail tick
-/// (`KillTile(fail: true)` — the per-tick sound/dust is the recorded i29
-/// deviation, the damage stays in the book). `ApplyItemTime(sItem)`
+/// (`KillTile(fail: true)` — the per-tick fail cue AND dust run (the
+/// `play_kill_fail_cue` cue + the generic fail-dust branch below), the
+/// damage stays in the book). `ApplyItemTime(sItem)`
 /// (`:45702`) re-arms `itemTime = useTime` (NO pickSpeed scale — the shared
 /// `sItem.pick > 0` tail in `mining_tick` handles the dual-power tools).
 fn hammer_tile_hit(
@@ -1782,27 +1783,32 @@ fn hammer_tile_hit(
     if total < 100 {
         if matches!(kind, 31 | 696) {
             orb_hammer_fail_dust(app, tx, ty, kind);
-        } else if let Some(t) = app.world.tile(tx, ty).filter(|t| t.active()).copied() {
-            // `KillTile_MakeTileDust`'s fail amount (`:63699-63703`):
-            // `KillTile_GetTileDustAmount(fail: true, tile)` — the default
-            // arm is 3, e.g. the demon altar 26 (no dust-switch case), so
-            // a sub-100 altar hit puffs 3 dusts exactly like vanilla.
-            let ctx = app.spawn_ctx();
-            let mut gen_rng = app.world.frame_rng.clone();
-            let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
-            crate::world_dust_tile::tile_break_burst(
-                rng,
-                &mut gen_rng,
-                app.disco,
-                &mut app.dust,
-                &ctx,
-                &app.world,
-                tx,
-                ty,
-                &t,
-                true,
-            );
-            app.world.frame_rng = gen_rng;
+        } else if edit::can_kill_tile(&app.world, tx, ty, chest_holds_items(app)) {
+            // `CheckTileBreakability` 2-return (`WorldGen.cs:63542-63545`)
+            // precedes the dust loop — a refused cell puffs nothing (the
+            // sibling `orb_hammer_fail_dust` carries the same guard).
+            if let Some(t) = app.world.tile(tx, ty).filter(|t| t.active()).copied() {
+                // `KillTile_MakeTileDust`'s fail amount (`:63699-63703`):
+                // `KillTile_GetTileDustAmount(fail: true, tile)` — the default
+                // arm is 3, e.g. the demon altar 26 (no dust-switch case), so
+                // a sub-100 altar hit puffs 3 dusts exactly like vanilla.
+                let ctx = app.spawn_ctx();
+                let mut gen_rng = app.world.frame_rng.clone();
+                let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+                crate::world_dust_tile::tile_break_burst(
+                    rng,
+                    &mut gen_rng,
+                    app.disco,
+                    &mut app.dust,
+                    &ctx,
+                    &app.world,
+                    tx,
+                    ty,
+                    &t,
+                    true,
+                );
+                app.world.frame_rng = gen_rng;
+            }
         }
     }
     // `:45698-45701` — a non-zero damage prunes the book AFTER both
@@ -2184,7 +2190,7 @@ fn axe_tile_hit(app: &mut App, tx: i32, ty: i32, kind: u16, axe_power: i32, held
         return true;
     }
     // `:45756-45763` - the fail tick (`KillTile(fail: true)`): W4-c14 plays
-    // the entry's fail cue (the dust stays the recorded visual skip); the
+    // the entry's fail cue; the axe fail dust is the recorded visual skip. The
     // damage stays in the book. `:45764-45767` - a non-zero damage prunes
     // the book.
     play_kill_fail_cue(app, tx, ty);
@@ -4694,6 +4700,11 @@ fn fire_non_ammo_shot(
     let raw = if held.kind == 1227 {
         let gwd = (fx_dmg as f32 * p.weapon_damage_multiplier(class) + 5e-6) as i32;
         ((gwd as f64) * 0.7) as i32 as f32
+    } else if fx_dmg <= 0 {
+        // `Player.cs:53424-53427`: `GetWeaponDamage`'s `damage <= 0` early
+        // return passes the raw (negative) damage through — the Beach Ball's
+        // -1 must not become the `+5E-06f` epsilon's 0.
+        fx_dmg as f32
     } else {
         fx_dmg as f32 * p.weapon_damage_multiplier(class) + 5e-6
     };
@@ -7021,6 +7032,62 @@ fn try_petting(
     let _ = p.pet_animal(&app.world, &app.npcs, info, None);
     true
 }
+/// `Player.CanHit(Entity)` (`Player.cs:42533-42540`): the permissive compound
+/// the melee strike gate runs (`ProcessHitAgainstNPC`, `:44287`) -- the box
+/// `Collision.CanHit` OR the three flank sight lines. Not the box-only
+/// `Collision.CanHit` the port used before (c1311). `gravDir` is 1 in the
+/// port (standing convention), so the `gravDir * -height / 3` terms fold.
+#[allow(clippy::too_many_arguments)]
+fn player_can_hit(
+    world: &World,
+    px: f32,
+    py: f32,
+    width: f32,
+    height: f32,
+    facing: i32,
+    n: &Npc,
+) -> bool {
+    let (nw, nh) = n.size();
+    if crate::projectile::can_hit(world, px, py, width, height, n.x, n.y, nw, nh) {
+        return true;
+    }
+    let (pcx, pcy) = (px + width * 0.5, py + height * 0.5);
+    let target = crate::projectile::npc_center(n);
+    let flank_x = pcx + ((facing * width as i32) / 2) as f32;
+    let upper_y = pcy - height / 3.0;
+    crate::projectile::can_hit_line(
+        world,
+        flank_x,
+        upper_y,
+        0.0,
+        0.0,
+        target.x,
+        target.y + (-(nh as i32) / 3) as f32,
+        0.0,
+        0.0,
+    ) || crate::projectile::can_hit_line(
+        world,
+        flank_x,
+        upper_y,
+        0.0,
+        0.0,
+        target.x,
+        target.y,
+        0.0,
+        0.0,
+    ) || crate::projectile::can_hit_line(
+        world,
+        flank_x,
+        pcy,
+        0.0,
+        0.0,
+        target.x,
+        target.y + (nh as i32 / 3) as f32,
+        0.0,
+        0.0,
+    )
+}
+
 /// W4-a1 phase 1 — the useStyle-1 swing-rect hit seam. Wires the landed
 /// `melee_swing::melee_hitbox` (`Player.cs:45099-45190`) into the old
 /// cursor-point melee arm: the press starts the use (`start_use_timers`),
@@ -7169,7 +7236,8 @@ fn melee_swing_tick(
     );
     let (pcx, _) = p.center();
     let melee_pen = p.get_armor_penetration(true);
-    let (ppx, ppy, ppw, pph) = (p.x, p.y, crate::player::WIDTH, p.height);
+    let (ppx, ppy, ppw, pph, pfacing) =
+        (p.x, p.y, crate::player::WIDTH, p.height, p.facing);
     let (kill_guide, kill_clothier) = p.doll_flags();
     let hits_town_npc = matches!(held.kind, 5129 | 3351);
     let held_fx = crate::prefix::prefixed_stats(held.kind, held.prefix);
@@ -7208,9 +7276,10 @@ fn melee_swing_tick(
         }
         // `ProcessHitAgainstNPC` (`:44287`): `!nPC.noTileCollide &&
         // !this.CanHit(nPC)` refuses the hit — melee no longer reaches
-        // through solid tiles.
+        // through solid tiles. `Player.CanHit` is the compound (box OR the
+        // flank sight lines), not box-only.
         if !n.kind.no_tile_collide()
-            && !crate::projectile::can_hit(&app.world, ppx, ppy, ppw, pph, n.x, n.y, nw, nh)
+            && !player_can_hit(&app.world, ppx, ppy, ppw, pph, pfacing, n)
         {
             continue;
         }
@@ -9033,8 +9102,9 @@ fn bulb_summon_plantera(app: &mut App, bx: i32, by: i32) {
 /// `:45758`). The `CheckTileBreakability` refusal (`:63542-63545`'s `num ==
 /// 2`) returns BEFORE the sound - the port's `can_kill_tile` stands in for
 /// it (the `break_tile` refusal convention). The cue table is the landed
-/// S1-E-21c `kill_tile_sound` with `fail: true` (no shatter tail); the
-/// pinned `kill_cue` map plays it (the D3 pin - no gameplay draws).
+/// S1-E-21c `kill_tile_sound` with `fail: true` (no shatter tail); the cue
+/// plays through `play_kill_cue`, which keeps the C# picker's `Main.rand`
+/// draws (the pinned map is fallback-only) on the `UpdatePlayers` stream.
 pub(crate) fn play_kill_fail_cue(app: &mut App, tx: i32, ty: i32) {
     if !edit::can_kill_tile(&app.world, tx, ty, chest_holds_items(app)) {
         return;
@@ -9065,8 +9135,9 @@ pub(crate) fn play_kill_fail_cue(app: &mut App, tx: i32, ty: i32) {
     // `Main.rand` draw seeds the `genRand` `FastRandom` stand-in, then the
     // loot ladder (`shake_loot::shake_tree_loot`, the `UpdatePlayers` stream)
     // and the leaf FX (`tree_grow_fx`, the same stream). The C# dust loop
-    // (`:63699-63703`) precedes this; the port's fail dust is the recorded
-    // visual skip, so only the RNG-bearing compose lands here.
+    // (`:63699-63703`) precedes this; the caller owns the fail dust (the
+    // hammer's generic branch runs it — the pick/axe skip is the recorded
+    // deviation), so only the RNG-bearing compose lands here.
     let Some(site) = tr_core::tree::shake_tree_resolve(&mut app.world, tx, ty) else {
         return;
     };
@@ -14801,7 +14872,8 @@ fn thrust_stab_tick(
     let (rx, ry, rw, rh) = hitbox;
     let (pcx, _) = p.center();
     let melee_pen = p.get_armor_penetration(true);
-    let (ppx, ppy, ppw, pph) = (p.x, p.y, crate::player::WIDTH, p.height);
+    let (ppx, ppy, ppw, pph, pfacing) =
+        (p.x, p.y, crate::player::WIDTH, p.height, p.facing);
     let (kill_guide, kill_clothier) = p.doll_flags();
     let hits_town_npc = matches!(held.kind, 5129 | 3351);
     let held_fx = crate::prefix::prefixed_stats(held.kind, held.prefix);
@@ -14850,9 +14922,10 @@ fn thrust_stab_tick(
             continue;
         }
         // `ProcessHitAgainstNPC` (`:44287`): `!nPC.noTileCollide &&
-        // !this.CanHit(nPC)` refuses the hit.
+        // !this.CanHit(nPC)` refuses the hit. `Player.CanHit` is the
+        // compound (box OR the flank sight lines), not box-only.
         if !n.kind.no_tile_collide()
-            && !crate::projectile::can_hit(&app.world, ppx, ppy, ppw, pph, n.x, n.y, nw, nh)
+            && !player_can_hit(&app.world, ppx, ppy, ppw, pph, pfacing, n)
         {
             continue;
         }
@@ -27201,6 +27274,7 @@ mod loot_summon_tests {
         let mut app = flow_app(None, vec![], vec![]);
         let mut player = crate::player::Player::spawn(&app.world);
         player.max_hp = 200;
+        player.life_max_base = 200; // `statLifeMax` (`Main.cs:64427`)
         player.hp = player.max_hp;
         app.player = Some(player);
         app.inventory[app.selected] = ItemSlot {
@@ -27361,6 +27435,7 @@ mod loot_summon_tests {
         player.x = 64.0;
         player.y = 64.0;
         player.max_hp = 200;
+        player.life_max_base = 200; // `statLifeMax` (`Main.cs:64427`)
         app.player = Some(player);
         app.inventory[app.selected] = ItemSlot {
             kind: 602,
@@ -32133,7 +32208,8 @@ mod wall_placement_tests {
     /// fail arm (`WorldGen.cs:60385` precedes the fail return `:60395`),
     /// the wall AND the damage book stay. The Dig cue's two draws
     /// (`Next(3)` variation + `Next(-10, 11)` pitch) ride `UpdatePlayers`,
-    /// attenuation gate first — one fail tick, exactly two draws.
+    /// attenuation gate first, then the C# three-dust burst
+    /// (`WorldGen.cs:60387-60394`, c1310/c0474) draws on the same stream.
     #[test]
     fn w4_c15_the_sub_100_hammer_tick_plays_the_fail_cue_on_update_players() {
         let mut w = empty_world();
@@ -32141,23 +32217,42 @@ mod wall_placement_tests {
         let mut app = wall_app(w, 10, 10);
         hold_wall(&mut app, 3505, 1); // Copper Hammer (hammer 35 → 52)
         let held = app.inventory[app.selected];
+        let frame_start = app.world.frame_rng.clone();
         wall_hammer_tick(&mut app, 10, 10, held, (168.0, 168.0));
         // The wall stays, the 52 damage stays in the WALL book.
         assert_eq!(app.world.tile(10, 10).unwrap().wall, 4, "the fail tick keeps the wall");
         let slot = app.hit_tile.hit_object(10, 10, tr_core::hit_tile::WALL);
         assert_eq!(app.hit_tile.data[slot].damage, 52, "the damage stays in the book");
-        // Exactly the Dig cue's two draws on UpdatePlayers, nothing else.
+        // Exactly the Dig cue's two draws + the three-dust burst on
+        // UpdatePlayers, nothing else. Mirror both on the pre-call stream.
         let mut witness = tr_core::UnifiedRandom::new(0);
         let _ = witness.next_range(0, 3);
         let _ = witness.next_range(-10, 11);
+        let mut frame_gen = frame_start;
+        let mut dust = tr_core::particles::DustPool::new();
+        let ctx = app.spawn_ctx();
+        for _ in 0..3 {
+            let _ = tr_core::worldgen_dust_wall::kill_wall_make_wall_dust(
+                10,
+                10,
+                4,
+                (app.disco[0], app.disco[1], app.disco[2]),
+                &mut witness,
+                &mut frame_gen,
+                &mut dust,
+                &ctx,
+                &app.world,
+            );
+        }
         assert_eq!(
             *app.rngs.stream(crate::app::RngKey::UpdatePlayers),
             witness,
-            "one fail tick draws the variation + the pitch, once"
+            "one fail tick draws the variation + the pitch, then the three dusts"
         );
         assert!(app.items.is_empty(), "the fail arm drops nothing");
         // The muted gate: another fail tick (the book reset keeps it
-        // sub-100) is draw-free.
+        // sub-100) skips the cue's two draws but still runs the three-dust
+        // burst, so mirror just the dust on the advanced stream state.
         app.hit_tile.clear(slot);
         let l = crate::sound::Listener {
             camera_center: (app.camera.x, app.camera.y),
@@ -32169,11 +32264,31 @@ mod wall_placement_tests {
             server: false,
         };
         app.audio.set_listener(l);
+        let mut muted_witness = app
+            .rngs
+            .stream(crate::app::RngKey::UpdatePlayers)
+            .clone();
+        let mut muted_gen = app.world.frame_rng.clone();
+        let mut muted_dust = tr_core::particles::DustPool::new();
+        let muted_ctx = app.spawn_ctx();
+        for _ in 0..3 {
+            let _ = tr_core::worldgen_dust_wall::kill_wall_make_wall_dust(
+                10,
+                10,
+                4,
+                (app.disco[0], app.disco[1], app.disco[2]),
+                &mut muted_witness,
+                &mut muted_gen,
+                &mut muted_dust,
+                &muted_ctx,
+                &app.world,
+            );
+        }
         wall_hammer_tick(&mut app, 10, 10, held, (168.0, 168.0));
         assert_eq!(
             *app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-            witness,
-            "the muted fail tick draws nothing"
+            muted_witness,
+            "the muted fail tick skips the cue draws, not the dust"
         );
         // The cleared slot sank to the order tail — the new tick prepared a
         // fresh buffer slot; the book still accumulates the 52.
