@@ -1813,9 +1813,11 @@ mod tests {
     // the `SEED42_512` note — the A6-8/A6-7 order moves every full-size
     // world, the dungeon furniture/painting writes and the c-liquids settle
     // move this one too. Re-measured (a == b): 1697155197 -> 2542833179.
-    // wave7 re-pin (2026-12-10): same grass/anniversary/skyblock causes as
-    // `SEED42_512` above; re-measured on the merged tree.
-    const DEFAULT_WORLD: u32 = 2413487549;
+    // wave8 re-pin (2026-12-11): the spider/gem/moss large-pile `Place3x2`
+    // rewrite (c0244, `tr-core/worldgen/spider_gem_moss.rs`) changes the
+    // generated tiles on a full-size world. Re-measured on the merged wave8
+    // tree; `SEED42_512` above is untouched (the 512 world has no such pile).
+    const DEFAULT_WORLD: u32 = 369603656;
     // W4-d107 (2026-11-20, code-only): the special-seed branches land in
     // `caves.rs` (the drunk ore tier re-rolls + evil split + sky-band gate +
     // remix band table, `WorldGen.cs:13189-13602`; the SurfaceCaves noSurface
