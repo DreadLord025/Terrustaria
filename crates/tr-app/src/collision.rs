@@ -3054,9 +3054,11 @@ mod tests {
         assert!(is_world_point_solid(&w, 200.0, 168.0, false));
         put(&mut w, 13, 10, 380);
         assert!(!is_world_point_solid(&w, 216.0, 168.0, true));
-        // The leaf-block 192: the LIVE tileSolid read (WorldGen.cs:15715).
+        // The leaf-block 192: the LIVE tileSolid read. The runtime table is
+        // TRUE — `Piles` overwrites the SmoothWorld clear (`WorldGen.cs:19447`;
+        // `Main.cs:10258`), matching the generated `TILE_SOLID` row.
         put(&mut w, 14, 10, 192);
-        assert!(!is_world_point_solid(&w, 232.0, 168.0, true), "192 went non-solid");
+        assert!(is_world_point_solid(&w, 232.0, 168.0, true), "192 is solid at runtime");
         // The fluff-1 bounds: column 0 / row 0 refuse even when solid.
         put(&mut w, 0, 5, 1);
         assert!(!is_world_point_solid(&w, 8.0, 88.0, true));
@@ -3269,18 +3271,21 @@ mod tests {
     /// column, read from the four rows around the query.
     #[test]
     fn the_water_line_reads_the_column_surface() {
+        // `get_water_line` refuses anything within 10 cells of a world border
+        // (`WorldGen.InWorld(X, Y, 10)`, `Collision.cs:1501`), so keep the column
+        // in row 10..53 (the fixture is 64 tall).
         let mut w = world();
-        put_water(&mut w, 10, 5, 255, tr_core::tile::LiquidKind::Water);
-        // The surface of a full tile: the row's bottom (96) less the
+        put_water(&mut w, 10, 15, 255, tr_core::tile::LiquidKind::Water);
+        // The surface of a full tile: the row's bottom (256) less the
         // liquid's shortfall (255 / 16 = 15).
-        assert_eq!(get_water_line(&w, 10, 5), Some(81.0));
-        assert_eq!(get_water_line(&w, 10, 6), Some(81.0), "one row below");
-        assert_eq!(get_water_line(&w, 10, 4), Some(81.0), "one row above");
-        assert_eq!(get_water_line(&w, 10, 3), None, "clear of the water");
+        assert_eq!(get_water_line(&w, 10, 15), Some(241.0));
+        assert_eq!(get_water_line(&w, 10, 16), Some(241.0), "one row below");
+        assert_eq!(get_water_line(&w, 10, 14), Some(241.0), "one row above");
+        assert_eq!(get_water_line(&w, 10, 13), None, "clear of the water");
         // Half full: the shortfall is 128 / 16 = 8.
         let mut w = world();
-        put_water(&mut w, 10, 5, 128, tr_core::tile::LiquidKind::Water);
-        assert_eq!(get_water_line(&w, 10, 5), Some(88.0));
+        put_water(&mut w, 10, 15, 128, tr_core::tile::LiquidKind::Water);
+        assert_eq!(get_water_line(&w, 10, 15), Some(248.0));
     }
 
     /// `Collision.GetWaterLineIterate` (`:1551-1570`): the walk up to the

@@ -8230,23 +8230,24 @@ mod tests {
         let kill = kill_tile_rng(&mut w, 10, 20, false).unwrap();
         assert_eq!(kill.kind, 1, "the floor block is the hit cell");
         assert_all_gone(&w, &[(10, 19), (10, 18)]);
-        assert_eq!(
-            kill.object_drops,
-            vec![ObjectDrop {
-                style: 0, tile_kind: 78,
-                x: 10,
-                y: 19,
-                item: None,
-            }]
+        // `CheckOnTable1x1` has no `Item.NewItem` (`WorldGen.cs:43503-43546`), so
+        // the pot records no check-level drop; its own `KillTile_DropItems`
+        // (78 -> 222) rides the nested cell kill. `CheckAlch` likewise drops the
+        // herb once through the killed cell (`WorldGen.cs:65674-65698`), not a
+        // separate `HerbEvent` (c0461/c0462).
+        assert!(kill.object_drops.is_empty(), "no pot ObjectDrop");
+        assert!(kill.herb_events.is_empty(), "no duplicate herb event");
+        assert!(
+            kill.cell_kills
+                .iter()
+                .any(|c| c.kind == 78 && c.x == 10 && c.y == 19),
+            "the pot's own cell drop rides the nested kill"
         );
-        assert_eq!(
-            kill.herb_events,
-            vec![HerbEvent {
-                kind: 83,
-                style: 0,
-                x: 10,
-                y: 18
-            }]
+        assert!(
+            kill.cell_kills
+                .iter()
+                .any(|c| c.kind == 83 && c.x == 10 && c.y == 18),
+            "the herb's own cell drop rides the nested kill"
         );
     }
 
@@ -8971,14 +8972,15 @@ mod tests {
         let kill = trigger_at(&mut w, 10, 20);
         assert_eq!(kill.kind, 1, "the floor block is the hit cell");
         assert_all_gone(&w, &[(10, 19)]);
-        assert_eq!(
-            kill.object_drops,
-            vec![ObjectDrop {
-                style: 0, tile_kind: 78,
-                x: 10,
-                y: 19,
-                item: None,
-            }]
+        // `CheckOnTable1x1` has no `Item.NewItem` (`WorldGen.cs:43503-43546`);
+        // the pot's 78 -> 222 drop rides its own nested `KillTile_DropItems`
+        // (`WorldGen.cs:64711-64713`) as a cell kill, not an ObjectDrop (c0461).
+        assert!(kill.object_drops.is_empty(), "no check-level pot drop");
+        assert!(
+            kill.cell_kills
+                .iter()
+                .any(|c| c.kind == 78 && c.x == 10 && c.y == 19),
+            "the pot's own cell drop rides the nested kill"
         );
     }
 
@@ -9148,22 +9150,24 @@ mod tests {
                 (11, 17),
             ],
         );
+        // The table's guarded check-level drop (`Check3x2` :49432-49435) is the
+        // only ObjectDrop; the pot records no check-level drop
+        // (`WorldGen.cs:43503-43546`) and its 78 -> 222 drop rides the nested
+        // cell kill (c0461).
         assert_eq!(
             kill.object_drops,
-            vec![
-                ObjectDrop {
-                    style: 0, tile_kind: 78,
-                    x: 11,
-                    y: 17,
-                    item: None,
-                },
-                ObjectDrop {
-                    style: 0, tile_kind: 14,
-                    x: 10,
-                    y: 18,
-                    item: None,
-                },
-            ]
+            vec![ObjectDrop {
+                style: 0, tile_kind: 14,
+                x: 10,
+                y: 18,
+                item: None,
+            }]
+        );
+        assert!(
+            kill.cell_kills
+                .iter()
+                .any(|c| c.kind == 78 && c.x == 11 && c.y == 17),
+            "the pot's own cell drop rides the nested kill"
         );
     }
 
@@ -9185,26 +9189,24 @@ mod tests {
         let kill = kill_tile_rng(&mut w, 11, 20, false).unwrap();
         assert_eq!(kill.kind, 18);
         assert_all_gone(&w, &[(10, 20), (11, 20), (10, 19)]);
-        // Same C# order as above: the pot's unguarded `CheckOnTable1x1` row
-        // records inside the bench's loop; the bench's guarded record is
-        // pushed after the kills (`Check2x1` :47108-47116 then the drop
-        // :47128-47131, A4-F1).
+        // The bench's guarded check-level drop is pushed after the kills
+        // (`Check2x1` :47108-47116 then the drop :47128-47131, A4-F1). The pot
+        // records no check-level drop (`WorldGen.cs:43503-43546`); its own
+        // `KillTile_DropItems` rides the nested cell kill (c0461).
         assert_eq!(
             kill.object_drops,
-            vec![
-                ObjectDrop {
-                    style: 0, tile_kind: 78,
-                    x: 10,
-                    y: 19,
-                    item: None,
-                },
-                ObjectDrop {
-                    style: 0, tile_kind: 18,
-                    x: 10,
-                    y: 20,
-                    item: None,
-                },
-            ]
+            vec![ObjectDrop {
+                style: 0, tile_kind: 18,
+                x: 10,
+                y: 20,
+                item: None,
+            }]
+        );
+        assert!(
+            kill.cell_kills
+                .iter()
+                .any(|c| c.kind == 78 && c.x == 10 && c.y == 19),
+            "the pot's own cell drop rides the nested kill"
         );
     }
 
@@ -9222,14 +9224,15 @@ mod tests {
         set_object_cell(&mut w, 10, 19, 83, 2 * 18, 0);
         let kill = kill_tile_rng(&mut w, 10, 20, false).unwrap();
         assert_all_gone(&w, &[(10, 19)]);
-        assert_eq!(
-            kill.herb_events,
-            vec![HerbEvent {
-                kind: 83,
-                style: 2,
-                x: 10,
-                y: 19
-            }]
+        // `CheckAlch`'s kill drops the herb once through the killed cell's
+        // `KillTile_DropItems` (`WorldGen.cs:65674-65698`); the app resolves it
+        // from the `CellKillEvent` (c0462), so no separate `HerbEvent` is set.
+        assert!(kill.herb_events.is_empty(), "no duplicate herb event");
+        assert!(
+            kill.cell_kills
+                .iter()
+                .any(|c| c.kind == 83 && c.x == 10 && c.y == 19),
+            "the herb drop rides the cell-kill record"
         );
         assert!(kill.object_drops.is_empty(), "no per-cell record");
     }
@@ -9246,15 +9249,16 @@ mod tests {
         set_object_cell(&mut w, 10, 19, 84, 0, 0);
         let kill = kill_tile_rng(&mut w, 10, 20, true).unwrap();
         assert_all_gone(&w, &[(10, 19)]);
-        assert_eq!(
-            kill.herb_events,
-            vec![HerbEvent {
-                kind: 84,
-                style: 0,
-                x: 10,
-                y: 19
-            }],
-            "the noItem hit flag does not gate the herb event"
+        // The herb's drop is the nested cell's `KillTile_DropItems` record
+        // (`WorldGen.cs:65674-65698`), not a `CheckAlch`-level event; the nested
+        // kill runs with `noItem: false` (`WorldGen.cs:46090`), so the hit
+        // cell's `noItem` never suppresses it (c0462).
+        assert!(kill.herb_events.is_empty(), "no duplicate herb event");
+        assert!(
+            kill.cell_kills
+                .iter()
+                .any(|c| c.kind == 84 && c.x == 10 && c.y == 19),
+            "the noItem hit flag does not gate the herb cell drop"
         );
     }
 

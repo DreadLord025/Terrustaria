@@ -2590,10 +2590,16 @@ mod tests {
             w
         };
         let mut sys = LiquidSystem::new(&w);
-        assert!(!sys.check_solid(&w, 10, 10), "stock 379 is not solid");
-        sys.bubble_solid = true;
-        assert!(sys.check_solid(&w, 10, 10), "Liquid.Update's tileSolid[379]=true");
+        // The stock `Main.tileSolid[379]` is TRUE (`Main.cs:9468`); the runtime
+        // entity half clears it (`Main.cs:17753`) and `Liquid.Update` re-arms it
+        // (`Liquid.cs:445-451`). `LiquidSystem::new` starts from the stock table
+        // (c0582 F2/F5).
+        assert!(sys.check_solid(&w, 10, 10), "stock 379 is solid");
         sys.bubble_solid = false;
+        assert!(
+            !sys.check_solid(&w, 10, 10),
+            "the runtime entity half clears tileSolid[379]"
+        );
 
         assert!(sys.check_solid(&w, 11, 11), "546 is solid by default");
         sys.ignore_solids = true;
@@ -3928,9 +3934,15 @@ mod liquid_settle {
         assert!(!w.tiles[w.index(10, 13)].active(), "the herb died");
         let kills = sys.drain_edit_kills();
         assert_eq!(kills.len(), 1, "one CheckAlch kill record");
+        // `CheckAlch` drops the herb once through the killed cell's
+        // `KillTile_DropItems` (`WorldGen.cs:65674-65698`), so the drop rides the
+        // `CellKillEvent`, not a separate `HerbEvent` (c0462 B2).
         assert!(
-            kills[0].herb_events.iter().any(|h| h.kind == 82 && h.x == 10 && h.y == 13),
-            "the herb drop roll rides the record"
+            kills[0]
+                .cell_kills
+                .iter()
+                .any(|c| c.kind == 82 && c.x == 10 && c.y == 13),
+            "the herb drop roll rides the cell-kill record"
         );
     }
 
@@ -6189,7 +6201,10 @@ mod cworld_p1_liquid_tests {
         let mut rng = crate::UnifiedRandom::new(0);
         sys.settle_loaded_world(&mut w, &mut rng);
         assert!(!sys.generating_world, "load drops generatingWorld");
-        assert!(!sys.remix_world_gen, "load drops the remix gen flag");
+        // `WorldFile.LoadWorld` never resets `WorldGen.remixWorldGen`
+        // (`WorldFile.cs:733-764`; its only assignment is `WorldGen.cs:11121`),
+        // so the seed flag survives the load (c0582 B5).
+        assert!(sys.remix_world_gen, "load keeps the remix gen flag");
         assert!(sys.gen_shimmer_position.is_none(), "no gen shimmer position");
         assert!(sys.gen_dungeon.is_none(), "no gen dungeon context");
         assert_eq!(sys.gen_water_line, sys.height, "the load pins waterLine");

@@ -929,7 +929,8 @@ mod tests {
         // Close enough that the Fly state survives the tick (the 300 px trigger
         // would flip it to Retract before the scan).
         let pc = player(40.0 * 16.0, 61.0 * 16.0 - 240.0);
-        let t = ai_hook(&mut h, &w, pc, false, false, None, &[]);
+        // The tile-attach body is the local owner's (`Projectile.cs:52708`).
+        let t = ai_hook(&mut h, &w, pc, false, true, None, &[]);
         assert!(t.attached.is_some(), "latched");
         assert_eq!(h.ai[0], 2.0, "attached state");
         assert_eq!(
@@ -957,7 +958,8 @@ mod tests {
         assert!(t.attached.is_none(), "stone is not a track");
         // Now the track tile at the same spot.
         put(&mut w, 40, 62, tr_core::smart_cursor::TRACK_TILE);
-        let t = ai_hook(&mut h, &w, pc, false, false, None, &[]);
+        // The tile-attach body is the local owner's (`Projectile.cs:52708`).
+        let t = ai_hook(&mut h, &w, pc, false, true, None, &[]);
         assert!(t.attached.is_some(), "the track latches");
     }
 
@@ -976,8 +978,9 @@ mod tests {
         );
         let mut squirrel = hook(SQUIRREL_HOOK, 40.0 * 16.0, 62.0 * 16.0);
         squirrel.vel = Vec2::new(0.0, 1.0);
+        // The tile-attach body is the local owner's (`Projectile.cs:52708`).
         assert!(
-            ai_hook(&mut squirrel, &w, pc, false, false, None, &[]).attached.is_some(),
+            ai_hook(&mut squirrel, &w, pc, false, true, None, &[]).attached.is_some(),
             "the Squirrel Hook latches it"
         );
     }
@@ -992,7 +995,9 @@ mod tests {
         let mut h = hook(HOOK, 40.0 * 16.0, 62.0 * 16.0);
         h.vel = Vec2::new(0.0, 1.0);
         let pc = player(40.0 * 16.0, 80.0 * 16.0);
-        assert!(ai_hook(&mut h, &w, pc, false, false, None, &[]).attached.is_some());
+        // The initial latch is the local owner's (`Projectile.cs:52708`); the
+        // attached re-validation below is not owner-gated (`:52852`).
+        assert!(ai_hook(&mut h, &w, pc, false, true, None, &[]).attached.is_some());
         // Break the tile.
         let i = w.index(40, 62);
         w.tiles[i].flags &= !tr_core::tile::FLAG_ACTIVE;
@@ -1644,7 +1649,8 @@ mod i39_census_tests {
         // tile at (40,62): the distance flips ai[0]→1, but the scan still latches.
         let mut h = hook(HOOK, 40.0 * 16.0, 62.0 * 16.0);
         let pc = Vec2::new(40.0 * 16.0, 62.0 * 16.0 - 301.0);
-        let t = ai_hook(&mut h, &w, pc, false, false, None, &[]);
+        // The tile-attach body is the local owner's (`Projectile.cs:52708`).
+        let t = ai_hook(&mut h, &w, pc, false, true, None, &[]);
         assert!(t.attached.is_some(), "the flip tick still scans and latches");
         assert_eq!(h.ai[0], 2.0);
     }
@@ -1698,7 +1704,8 @@ mod i39_census_tests {
         put(&mut w, 40, 62, 1);
         let mut h = hook(HOOK, 40.0 * 16.0, 62.0 * 16.0);
         let pc = Vec2::new(40.0 * 16.0, 62.0 * 16.0 - 100.0);
-        let t = ai_hook(&mut h, &w, pc, false, false, None, &[]);
+        // The tile-attach body is the local owner's (`Projectile.cs:52708`).
+        let t = ai_hook(&mut h, &w, pc, false, true, None, &[]);
         assert!(t.attached.is_some());
         let (id, _style, x, y, _pitch, _vol) = h.wants_sound.expect("the dig cue");
         assert_eq!(id, 0, "the int overload PlaySound(0)");
@@ -1722,7 +1729,8 @@ mod i39_census_tests {
         // the exclusive loop stop at 198 and miss the edge tile.
         let mut h = hook(HOOK, 199.0 * 16.0 + 8.0, 62.0 * 16.0 + 8.0);
         let pc = Vec2::new(199.0 * 16.0 + 8.0, 62.0 * 16.0 + 8.0 - 100.0);
-        let t = ai_hook(&mut h, &w, pc, false, false, None, &[]);
+        // The tile-attach body is the local owner's (`Projectile.cs:52708`).
+        let t = ai_hook(&mut h, &w, pc, false, true, None, &[]);
         assert!(t.attached.is_some(), "the edge column latches");
         assert_eq!(h.ai[0], 2.0);
     }
