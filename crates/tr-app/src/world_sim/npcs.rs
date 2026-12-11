@@ -10147,7 +10147,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                         let ctx = crate::npc_ai_style75::Style75Ctx {
                             difficulty: style75_difficulty,
                             expert: style75_expert,
-                            just_hit: npcs[i].hurt_cd > 0.0,
+                            just_hit: npcs[i].just_hit,
                             ticker: 0,
                         };
                         let out = crate::npc_ai_style75::style75_step(
