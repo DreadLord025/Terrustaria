@@ -517,7 +517,9 @@ pub fn draw_screen(
         bg: uistate::TEXT_PANEL_BG,
         border: uistate::TEXT_PANEL_BORDER,
     };
-    let w = text::hud_text_width(r, lookups, &label, style.text_scale);
+    // `UITextPanel`'s large `_textSize.X` is the Death-font measure at scale 1
+    // (`UITextPanel.cs:126-131`); `draw_text_panel` applies the 0.65 itself.
+    let w = text::large_text_width(r, lookups, &label);
     uistate::draw_text_panel(r, lookups, apply, &style, &label, w, in_rect(mouse, apply));
 }
 

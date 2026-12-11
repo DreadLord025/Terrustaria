@@ -5022,8 +5022,9 @@ pub(crate) fn draw_ghost(
 /// `UICharacter`'s animation row (0 static, `ui::char_creation::
 /// animated_frame_row(time)` animated, `:85-95`). `pos` is
 /// `GetPlayerPosition`'s hitbox anchor (`UICharacter.cs:122-130` — the port's
-/// `preview_anchor`); the 40x56 art box rides the hitbox at the same
-/// `(-10, -10)` offset the world draw uses, scaled. The preview faces right —
+/// `preview_anchor`); the 40x56 art box rides the hitbox through the C#
+/// `DrawPlayer_ScaleDrawData` pair (`pos + (10 - 20s, 18 - 28s)`, equal to the
+/// world's `(-10, -10)` at s = 1). The preview faces right —
 /// `PreparePreview_Main`'s `direction = 1` (`UICharacterCreation.cs:616`).
 ///
 /// The port decodes only the base body sheets (no per-variant sets), so every
@@ -5088,7 +5089,12 @@ pub(crate) fn draw_player_preview(
         1.0,
     ];
 
-    let body_pos = [pos[0] - 10.0 * scale, pos[1] - 10.0 * scale];
+    // `DrawPlayer_ScaleDrawData` (`PlayerDrawLayers.cs:4121-4133`) scales the
+    // torso draw pair (position `pos + (10, 18)`, `bodyVect` origin `(20, 28)`,
+    // `PlayerDrawSet.cs:1751-1753`) around the UI character scale, giving the
+    // top-left `pos + (10 - 20s, 18 - 28s)` — the s = 1 card preview is
+    // unchanged.
+    let body_pos = [pos[0] + 10.0 - 20.0 * scale, pos[1] + 18.0 - 28.0 * scale];
     let size = [40.0 * scale, 56.0 * scale];
     let body = frame_row;
     // `PlayerDrawSet.CreateCompositeData` forces `usesCompositeTorso = true`
@@ -5103,14 +5109,16 @@ pub(crate) fn draw_player_preview(
     // torso and both arm stacks move; legs and head do not.
     let shift = headgear_composite_shift(body) * scale;
     let torso_pos = [body_pos[0], body_pos[1] + shift];
-    // `GetCompositeOffset_BackArm` = (6, 2) and `_FrontArm` = (-5, 0)
-    // (`PlayerDrawLayers.cs:4082-4090`), un-flipped (the preview faces right,
-    // `PreparePreview_Main`'s `direction = 1`, `UICharacterCreation.cs:616`).
+    // `GetCompositeOffset_BackArm` = (6, 2) and `_FrontArm` = (-5, 0) are added
+    // to BOTH the position and the origin (`PlayerDrawLayers.cs:1225-1230`,
+    // `:1270-1275`), so at rotation 0 the arm stacks sit on the torso anchor
+    // plus `offset * (1 - s)`. The preview faces right, so the X mirror is 1
+    // (`PreparePreview_Main`'s `direction = 1`, `UICharacterCreation.cs:616`).
     let back_pos = [
-        torso_pos[0] + 6.0 * scale,
-        torso_pos[1] + 2.0 * scale,
+        torso_pos[0] + 6.0 * (1.0 - scale),
+        torso_pos[1] + 2.0 * (1.0 - scale),
     ];
-    let front_pos = [torso_pos[0] - 5.0 * scale, torso_pos[1]];
+    let front_pos = [torso_pos[0] - 5.0 * (1.0 - scale), torso_pos[1]];
     let mut quads = 0;
     // K4-4 — `DrawPlayer_01_BackHair` (`PlayerDrawLayers.cs:191-209`): a
     // `backHairDraw` style (Player.cs:16913-16918) draws its full 54-px strip

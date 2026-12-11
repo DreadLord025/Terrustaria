@@ -720,6 +720,12 @@ impl App {
                     } else {
                         ui_scale
                     });
+                    // B12/B13/B15: the front end rasterizes the `ui` range at
+                    // the logical `ui_screen` (`set_screen_override` below) and
+                    // the viewport stretches it to the backbuffer, so the clip
+                    // rects need that same factor — `ui_scale` is pinned to 1.0
+                    // on that path.
+                    renderer.set_clip_scale(if is_front { ui_scale } else { 1.0 });
                     let minimap_scaled = !is_front
                         && settings.map_enabled
                         && map.as_ref().is_some_and(|m| !m.open && m.map_ready)
@@ -6914,6 +6920,14 @@ mod fix15_order_tests {
         assert!(
             draw_src.contains(set_map_scale.as_str()),
             "the minimap/overlay tile ranges follow the HUD scale"
+        );
+        // B12/B13/B15: the front end's logical clip rects must ride the same
+        // stretch its `set_screen_override` target applies, or the scissor
+        // cuts the wrong pixels (the hair grid / seed grids / card slices).
+        let set_clip_scale = ["renderer.", "set_clip_scale("].concat();
+        assert!(
+            draw_src.contains(set_clip_scale.as_str()),
+            "the front-end clip must follow the raster stretch"
         );
         let applied = ["self.settings.", "applied_ui_scale(screen.x, screen.y)"].concat();
         assert!(

@@ -292,6 +292,13 @@ pub struct SpriteRenderer {
     /// `Main.UIScale` applied to the UI range; 1.0 = identity (front screens
     /// use `screen_override` instead).
     ui_scale: f32,
+    /// B12/B13/B15: the extra factor the front end's raster target adds on top
+    /// of `ui_scale`. The front screens draw the `ui` range at
+    /// `set_screen_override(ui_screen)` (logical size) and the viewport
+    /// stretches it back to the backbuffer, so a logical clip rect must be
+    /// multiplied by that stretch factor too — `ui_scale` stays 1.0 there
+    /// (`app/frame/draw.rs`). 1.0 = identity everywhere else.
+    clip_scale: f32,
     /// The minimap `map`/`map_back` ranges ride `ui_scale` too (its frame is
     /// UI); the fullscreen map does not.
     map_uses_ui_scale: bool,
@@ -792,6 +799,7 @@ impl SpriteRenderer {
             bind_ui_scaled,
             bind_map_scaled: None,
             ui_scale: 1.0,
+            clip_scale: 1.0,
             map_uses_ui_scale: false,
             dye_table,
             screen_override: None,
@@ -1880,6 +1888,12 @@ impl SpriteRenderer {
         self.ui_scale = if scale > 0.0 { scale } else { 1.0 };
     }
 
+    /// B12/B13/B15: the front end's extra raster stretch for the logical clip
+    /// rects (see [`clip_scale`](Self::clip_scale)); `1.0` is the identity.
+    pub fn set_clip_scale(&mut self, scale: f32) {
+        self.clip_scale = if scale > 0.0 { scale } else { 1.0 };
+    }
+
     /// K10-6: the minimap tile ranges (`map`/`map_back`) follow the same
     /// `UIScale` transform as its UI frame.
     pub fn set_map_ui_scale(&mut self, scaled: bool) {
@@ -1907,8 +1921,20 @@ impl SpriteRenderer {
     /// rect, so it is multiplied by the same scale before the fragment
     /// scissor test (`GetClippingRectangle`'s `Vector2.Transform(...,
     /// Main.UIScaleMatrix)`).
+    ///
+    /// B12/B13/B15: the front end stretches its logical target through a
+    /// viewport override (`set_screen_override`) instead of `ui_scale`, so
+    /// [`clip_scale`](Self::clip_scale) carries that factor and multiplies in
+    /// here as well — the scissor must cut the stretched pixels, not the
+    /// logical ones.
     pub fn push_clip(&mut self, rect: ClipRect) {
-        let s = self.ui_scale;
+        // The unclipped sentinel is `f32::MIN/2 .. +f32::MAX` (`clip.rs`); a
+        // scale would overflow it, and it must stay the identity push.
+        if rect == crate::clip::NO_CLIP {
+            self.clip.push(rect);
+            return;
+        }
+        let s = self.ui_scale * self.clip_scale;
         let scaled = if (s - 1.0).abs() > 1e-6 {
             [rect[0] * s, rect[1] * s, rect[2] * s, rect[3] * s]
         } else {
