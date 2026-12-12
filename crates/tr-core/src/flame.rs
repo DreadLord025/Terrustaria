@@ -82,13 +82,35 @@ pub fn frame_seed_for(tile_frame_seed: u64, tile_x: i32, tile_y: i32) -> u64 {
 /// is 12 advances per second. The port has no deterministic frame counter, so
 /// the pass derives the seed from `Main.animTime`-equivalent seconds instead —
 /// same LCG, same cadence, and the flame jitter stays a pure function of time.
+///
+/// The `steps`-th iterate is evaluated by square-and-multiply on the affine map
+/// `x -> 25214903917 * x + 11 (mod 2^48)` instead of replaying the loop: the
+/// composition is exact modulo 2^48, so the value is bit-identical to
+/// [`random_next_seed`] iterated `steps` times, but the cost is `O(log steps)`
+/// and no longer grows with the session's uptime.
 pub fn tile_frame_seed_at(anim_time: f32) -> u64 {
+    const MASK: u128 = 0xFFFF_FFFF_FFFF;
     let steps = (anim_time.max(0.0) * 12.0) as u64;
-    let mut seed = TILE_FRAME_SEED_INIT;
-    for _ in 0..steps {
-        seed = random_next_seed(seed);
+    // `acc` is the identity map, `base` is `f^(2^i)`; `acc = base ∘ acc` on a
+    // set bit, `base = base ∘ base` each round. `f(x) = 25214903917*x + 11`,
+    // so `(m, b)` means `x -> m*x + b` and composes as
+    // `(m2, b2) ∘ (m1, b1) = (m2*m1, m2*b1 + b2)`. All products stay under
+    // 2^96, which `u128` holds exactly.
+    let (mut acc_m, mut acc_b) = (1u128, 0u128);
+    let (mut base_m, mut base_b) = (25214903917u128, 11u128);
+    let mut n = steps;
+    while n != 0 {
+        if n & 1 == 1 {
+            acc_m = (base_m * acc_m) & MASK;
+            acc_b = (base_m * acc_b + base_b) & MASK;
+        }
+        let sq_m = (base_m * base_m) & MASK;
+        let sq_b = (base_m * base_b + base_b) & MASK;
+        base_m = sq_m;
+        base_b = sq_b;
+        n >>= 1;
     }
-    seed
+    ((acc_m * TILE_FRAME_SEED_INIT as u128 + acc_b) & MASK) as u64
 }
 
 /// The `Main`-state snapshot the flame and glow passes consume
@@ -1316,6 +1338,22 @@ mod tests {
         assert_eq!(tile_frame_seed_at(0.08), TILE_FRAME_SEED_INIT);
         // Negative clocks clamp to the initial seed.
         assert_eq!(tile_frame_seed_at(-5.0), TILE_FRAME_SEED_INIT);
+    }
+
+    #[test]
+    fn tile_frame_seed_jump_ahead_matches_the_lcg_loop() {
+        // The O(log steps) affine jump must reproduce the straight
+        // `random_next_seed` chain bit for bit. `anim_time` is nudged just past
+        // the 12 Hz boundary so the `as u64` truncation lands on `n` exactly.
+        let mut expected = TILE_FRAME_SEED_INIT;
+        for n in 0..=200u64 {
+            assert_eq!(
+                tile_frame_seed_at(n as f32 / 12.0 + 1.0e-4),
+                expected,
+                "steps {n}"
+            );
+            expected = random_next_seed(expected);
+        }
     }
 
     fn env() -> FlameEnv {
