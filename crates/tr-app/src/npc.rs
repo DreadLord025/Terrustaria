@@ -8995,7 +8995,7 @@ impl Npc {
             // Deerclops. F3: the machine was on the kind axis and lacked
             // the home/retreat/state-6..8 movement; it claims the style now
             // (the kind arm stays for the direct-call tests).
-            123 => self.update_deerclops(world, player, rng),
+            123 => self.update_deerclops(world, player, rng, dust, dust_ctx),
             125 => self.axis_style125(world, player, rng, dust, dust_ctx, gore),
             126 => self.axis_style126(world, player, rng, dust, dust_ctx, gore),
             127 => self.axis_style127(world, player, rng, dust, dust_ctx, gore),
@@ -9903,13 +9903,18 @@ impl Npc {
     }
 
     /// `NPC.knockBackResist` — `StrikeNPC_Inner`'s soft-cap chain input
-    /// (blue `NPC.cs:8595` 0.8; demon eye 0.8, Wandering Eye 0.8,
-    /// zombie 0.5, King Slime 0; the slime variants multiply the blue
-    /// base per `SetDefaultsFromNetId`: green x1.2, pinky x1.4, baby
-    /// x0.95, purple x0.9, black/red/yellow x1).
+    /// (`SetDefaults`'s default 1f at `NPC.cs:8533`; the type-1 blue-slime
+    /// block `:8572-8585` sets no row, so the base stays 1; `:8595` is the
+    /// Demon Eye's 0.8 row, not the slime's. The other rows: Wandering Eye
+    /// 0.8, zombie 0.5, King Slime 0; the slime variants multiply the base
+    /// per `SetDefaultsFromNetId`: green x1.2, pinky x1.4, baby x0.95,
+    /// purple x0.9, black/red/yellow x1).
     pub fn knock_back_resist(&self) -> f32 {
         // The style-39 machine's live write wins (S1-D-4 W-10).
         if let Some(kb) = self.kb_resist_override {
+            return kb;
+        }
+        if let Some(kb) = self.difficulty_kb {
             return kb;
         }
         if self.kind == NpcKind::Slime {
@@ -9926,7 +9931,7 @@ impl Npc {
                 SlimeVariant::Jungle => 1.0,
                 SlimeVariant::Slimeling => 1.2,
             };
-            return 0.8 * mult;
+            return mult;
         }
         match self.kind {
             NpcKind::DemonEye => 0.8,
@@ -15528,7 +15533,7 @@ impl Npc {
             }
             NpcKind::Golem => unreachable!("aiStyle 45 rides the style axis (W4-g9)"),
             NpcKind::GolemHeadFree => unreachable!("aiStyle 48 rides the style axis (W4-g9)"),
-            NpcKind::Deerclops => self.update_deerclops(world, player, rng),
+            NpcKind::Deerclops => self.update_deerclops(world, player, rng, dust, dust_ctx),
             NpcKind::Skeleton => {
                 unreachable!("aiStyle 3's plain walkers ride the style axis (W4-d22)")
             }
@@ -32127,7 +32132,14 @@ impl Npc {
         }
     }
 
-    fn update_deerclops(&mut self, world: &World, player: &mut Player, rng: &mut UnifiedRandom) {
+    fn update_deerclops(
+        &mut self,
+        world: &World,
+        player: &mut Player,
+        rng: &mut UnifiedRandom,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+    ) {
         let (w, h) = self.size();
         let (pcx, pcy) = player.center();
         let cx = self.x + w * 0.5;
@@ -32140,10 +32152,30 @@ impl Npc {
         self.swim_phase = ((self.swim_phase + if far { 1.0 } else { -1.0 }) as f32)
             .clamp(0.0, 30.0);
         self.dont_take_damage = self.swim_phase >= 30.0;
-        // `:44030-44038` — the shield dust draws ONE `NextFloat` per tick
-        // while the ramp is > 0 (the dust itself rides the dust lanes).
-        if self.swim_phase > 0.0 {
-            let _ = rng.next_float();
+        // `:44030-44038` — the shield dust: one `NextFloat` and then that
+        // many `NewDustDirect` (109) spawns while the ramp is > 0. Each dust
+        // is a `noGravity` chunk (`:44037`).
+        let num2 = (self.swim_phase / 30.0).clamp(0.0, 1.0);
+        if num2 > 0.0 {
+            let mut num3 = rng.next_float() * num2 * 3.0;
+            while num3 > 0.0 {
+                num3 -= 1.0;
+                let idx = dust.new_dust_direct(
+                    rng,
+                    dust_ctx,
+                    world,
+                    Vec2::new(self.x, self.y),
+                    w as i32,
+                    h as i32,
+                    109,
+                    0.0,
+                    -3.0,
+                    0,
+                    tr_core::particles::Color::default(),
+                    1.4,
+                );
+                dust.slot_mut(idx).no_gravity = true;
+            }
         }
         // `:44040-44056` — the home latch + the 86400-tick clock.
         if self.home.is_none() {
@@ -33694,7 +33726,7 @@ impl Npc {
         // BossNoCheese (1). The 636 ALSO skips the pass entirely in the
         // materialize (ai[0] 0) / transform (ai[0] 10) states.
         let cs = self.kind.cs_id() as i32;
-        let special = match cs {
+        let mut special = match cs {
             396 | 397 | 398 | 400 | 401 => crate::id_tables::IMMUNITY_BOSS_NO_CHEESE,
             636 => {
                 if self.ai[0] == 0.0 || self.ai[0] == 10.0 {
@@ -33704,6 +33736,28 @@ impl Npc {
             }
             _ => crate::id_tables::IMMUNITY_GENERAL,
         };
+        // `Player.cs:31354-31357` / `NPC.GetMeleeCollisionData`
+        // (`:94952-95007`): the attacker's melee rect (the per-type body
+        // strips) + its damage multiplier, and the 576/577
+        // `specialHitSetter = 2` override. `None` is the emptied 400 rect -
+        // the C# `Intersects` against `default` never fires.
+        let (w, h) = self.size();
+        let Some((npc_rect, damage_multiplier, special_override)) =
+            crate::npc_ai_other::melee_rect(
+                self,
+                (
+                    player.x,
+                    player.y,
+                    crate::player::WIDTH,
+                    crate::player::HEIGHT,
+                ),
+            )
+        else {
+            return;
+        };
+        if let Some(overridden) = special_override {
+            special = overridden;
+        }
         // `:31392-31396` — `flag4`: the pre-hit immunity gate. General
         // reads `!immune`; a real array counter reads its own window.
         let flag4 = if special >= 0 {
@@ -33711,11 +33765,10 @@ impl Npc {
         } else {
             !player.immune
         };
-        let (w, h) = self.size();
-        if self.x < player.x + crate::player::WIDTH
-            && self.x + w > player.x
-            && self.y < player.y + crate::player::HEIGHT
-            && self.y + h > player.y
+        if player.x < npc_rect.0 + npc_rect.2
+            && player.x + crate::player::WIDTH > npc_rect.0
+            && player.y < npc_rect.1 + npc_rect.3
+            && player.y + crate::player::HEIGHT > npc_rect.1
         {
             let (cx, _) = self.center();
             // `Player.Update_NPCCollision`'s EoC shield hit
@@ -33724,10 +33777,24 @@ impl Npc {
             // (`dashDelay = 30`), bounces the player back, and grants the
             // 4-tick collision immunity. The vanilla hitbox is expanded by 8
             // and offset by half the velocity (the plain overlap stands in);
-            // the crit roll (4% base) waits for the combat rng pass.
+            // the crit roll is the vanilla `Main.rand.Next(100) < meleeCrit`
+            // (`:21085`), the strike folds defense at the call site.
             if player.dash == 2 && player.eoc_dash > 0 {
-                let dmg = (30.0 * player.melee_damage) as i32;
-                self.hurt(dmg, cx, 9.0, false, player.buffs.expert_mode);
+                let crit = (rng.next_max(100) as i32) < player.melee_crit;
+                let raw = (30.0 * player.melee_damage) as i32
+                    + tr_core::damage::check_armor_penetration(
+                        player.get_armor_penetration(false),
+                        0.0,
+                        self.defense(),
+                        self.buffs.has_buff(69),
+                        self.buffs.has_buff(36),
+                        self.buffs.has_buff(203),
+                    );
+                let dmg = tr_core::damage::strike_npc_damage(raw, self.defense(), crit);
+                let kb = 9.0
+                    * (if player.kb_glove { 2.0 } else { 1.0 })
+                    * (if player.kb_buff { 1.5 } else { 1.0 });
+                self.hurt(dmg, cx, kb, crit, player.buffs.expert_mode);
                 player.eoc_dash = 10;
                 player.dash_delay = 30;
                 let dir = if player.vx != 0.0 {
@@ -33772,7 +33839,6 @@ impl Npc {
                     | NpcKind::Princess
                     | NpcKind::DyeTrader
                     | NpcKind::PartyGirl
-                    | NpcKind::EyeOfCthulhu
                     | NpcKind::BoundGoblin
                     | NpcKind::GoblinTinkerer
                     // W4-d34: the Old Man is friendly — never contact-damages.
@@ -33783,9 +33849,11 @@ impl Npc {
                     | NpcKind::Pirate
             ) {
                 let base_dmg = if self.kind == NpcKind::Slime {
-                    self.slime.stats().damage
+                    self.difficulty_damage
+                        .unwrap_or_else(|| self.slime.stats().damage)
                 } else {
                     self.damage_override
+                        .or(self.difficulty_damage)
                         .unwrap_or_else(|| self.kind.contact_damage())
                 };
                 // Player.cs:31387 — `Main.DamageVar((float)npc.damage * damageMultiplier, 0f - luck)`.
@@ -33793,7 +33861,11 @@ impl Npc {
                 // The `Main.rand` draws ride the caller's `UnifiedRandom` stream
                 // (the `DropRng` impl, `unified_random.rs`).
                 let dmg = if base_dmg > 0 {
-                        tr_core::damage::damage_var(rng, base_dmg as f32, -player.luck_state.luck)
+                        tr_core::damage::damage_var(
+                            rng,
+                            base_dmg as f32 * damage_multiplier,
+                            -player.luck_state.luck,
+                        )
                 } else {
                     0
                 };
@@ -46004,18 +46076,20 @@ mod tests {
         let mut d = Npc::new(NpcKind::Deerclops, 100.0 * 16.0, 100.0 * 16.0, 1, 0.0);
         d.hp = d.max_hp;
         let mut rng = UnifiedRandom::new(3);
+        let ctx = crate::npc::permissive_dust_ctx(&w);
+        let mut dust = tr_core::particles::DustPool::new();
         // The damage gate (`NPC.cs:44024-44026`): `localAI[3]` rises when
         // the target is FAR (`Distance >= 450`) and falls when near; the
         // shield is `localAI[3] >= 30`. The fresh spawn starts at 0.
         assert!(!d.dont_take_damage, "the fresh spawn is open");
         for _ in 0..31 {
-            d.update_deerclops(&w, &mut player, &mut rng);
+            d.update_deerclops(&w, &mut player, &mut rng, &mut dust, &ctx);
         }
         assert!(!d.dont_take_damage, "the close-range ramp stays open");
         // The far player (>450 px) raises the ramp to the 30-tick shield.
         player.x += 600.0;
         for _ in 0..31 {
-            d.update_deerclops(&w, &mut player, &mut rng);
+            d.update_deerclops(&w, &mut player, &mut rng, &mut dust, &ctx);
         }
         assert!(d.dont_take_damage, "the 450px ramp shields");
         player.x -= 600.0;
@@ -46032,10 +46106,10 @@ mod tests {
         d.vx = 0.0;
         d.vy = 0.0;
         d.on_ground = true;
-        d.update_deerclops(&w, &mut player, &mut rng);
+        d.update_deerclops(&w, &mut player, &mut rng, &mut dust, &ctx);
         assert_eq!(d.ai[0], 5.0, "the hand burst state");
         for _ in 0..60 {
-            d.update_deerclops(&w, &mut player, &mut rng);
+            d.update_deerclops(&w, &mut player, &mut rng, &mut dust, &ctx);
         }
         assert_eq!(d.ai[0], 0.0, "the burst ends back to the walk");
         let hands = d.wants_hostile_shot_ai.len();
@@ -46054,7 +46128,7 @@ mod tests {
         d.ai[0] = 1.0;
         d.ai[1] = 0.0;
         for _ in 0..40 {
-            d.update_deerclops(&w, &mut player, &mut rng);
+            d.update_deerclops(&w, &mut player, &mut rng, &mut dust, &ctx);
         }
         let spikes: Vec<_> = d
             .wants_hostile_shot_ai
@@ -46081,6 +46155,69 @@ mod tests {
         d.hp = d.max_hp / 2;
         let slow = 3.5 + 1.0 * (1.0 - d.hp as f32 / d.max_hp as f32);
         assert!((slow - 4.0).abs() < 0.01, "the half-body speed");
+    }
+
+    /// npc_32132 - the Deerclops' shield dust census (`NPC.cs:44030-44038`):
+    /// one `Main.rand.NextFloat` while the ramp is > 0, then
+    /// `ceil(NextFloat * localAI[3]/30 * 3)` type-109 `Dust.NewDustDirect`
+    /// spawns, each a no-gravity chunk. Twin-pool witness: the same seed
+    /// stepped through a mirror pool must land identical records, so both the
+    /// draw count and the order are pinned.
+    #[test]
+    fn the_deerclops_shield_dust_census() {
+        let w = ground_air();
+        let mut player = crate::player::Player::spawn(&w);
+        player.x = 100.0 * 16.0;
+        player.y = 110.0 * 16.0;
+        player.max_hp = 200;
+        player.hp = player.max_hp;
+        let mut d = Npc::new(NpcKind::Deerclops, 100.0 * 16.0, 100.0 * 16.0, 1, 0.0);
+        d.hp = d.max_hp;
+        // The far player (>450 px) holds the ramp at the 30 cap: num2 = 1.
+        player.x += 600.0;
+        d.swim_phase = 30.0;
+        let ctx = crate::npc::permissive_dust_ctx(&w);
+        let mut rng = UnifiedRandom::new(4242);
+        let mut dust = tr_core::particles::DustPool::new();
+        let before = d.clone();
+        d.update_deerclops(&w, &mut player, &mut rng, &mut dust, &ctx);
+        assert_eq!(d.swim_phase, 30.0, "the far ramp caps at 30");
+        // The witness: the one NextFloat, then the spawn loop, verbatim.
+        let mut witness = UnifiedRandom::new(4242);
+        let f = witness.next_float();
+        let mut probe = f * 1.0 * 3.0;
+        let mut expected = 0usize;
+        while probe > 0.0 {
+            probe -= 1.0;
+            expected += 1;
+        }
+        assert!(expected > 0, "the seed spawns at least one dust ({f})");
+        let mut mirror = tr_core::particles::DustPool::new();
+        let (w0, h0) = before.size();
+        for _ in 0..expected {
+            let idx = mirror.new_dust_direct(
+                &mut witness,
+                &ctx,
+                &w,
+                Vec2::new(before.x, before.y),
+                w0 as i32,
+                h0 as i32,
+                109,
+                0.0,
+                -3.0,
+                0,
+                tr_core::particles::Color::default(),
+                1.4,
+            );
+            mirror.slot_mut(idx).no_gravity = true;
+        }
+        assert_eq!(rng, witness, "the shield dust draw census");
+        for i in 0..expected {
+            assert_eq!(dust.slot_mut(i), mirror.slot_mut(i), "the dust slot {i}");
+            assert!(dust.slot_mut(i).no_gravity, "the dust is no-gravity");
+            assert_eq!(dust.slot_mut(i).dust_type, 109, "the ice dust type");
+        }
+        assert!(!dust.slot_mut(expected).active, "no extra spawns");
     }
 
     #[test]
@@ -48757,11 +48894,13 @@ mod s1_d_4b_5b_tests {
         let mut d = Npc::new(NpcKind::Deerclops, 20.0 * 16.0, 29.0 * 16.0, 1, 0.0);
         d.hp = d.max_hp;
         let mut rng = UnifiedRandom::new(12345);
+        let ctx = crate::npc::permissive_dust_ctx(&w);
+        let mut dust = tr_core::particles::DustPool::new();
         // The state 1 (the forward spikes): 36 ticks to the first volley.
         d.ai[0] = 1.0;
         d.ai[1] = 0.0;
         for _ in 0..36 {
-            d.update_deerclops(&w, &mut player, &mut rng);
+            d.update_deerclops(&w, &mut player, &mut rng, &mut dust, &ctx);
         }
         let spikes: Vec<_> = d
             .wants_hostile_shot_ai
@@ -48788,7 +48927,7 @@ mod s1_d_4b_5b_tests {
         // tick: the volleys land on the 36th, the 40th, ...).
         let before = d.wants_hostile_shot_ai.len();
         for _ in 0..3 {
-            d.update_deerclops(&w, &mut player, &mut rng);
+            d.update_deerclops(&w, &mut player, &mut rng, &mut dust, &ctx);
         }
         assert_eq!(
             d.wants_hostile_shot_ai.len(),
@@ -48796,7 +48935,7 @@ mod s1_d_4b_5b_tests {
             "the cadence waits four ticks"
         );
         // The fourth tick opens the second volley.
-        d.update_deerclops(&w, &mut player, &mut rng);
+        d.update_deerclops(&w, &mut player, &mut rng, &mut dust, &ctx);
         assert_eq!(
             d.wants_hostile_shot_ai.len() - before,
             4,
@@ -48843,11 +48982,13 @@ mod s1_d_4b_5d_tests {
         let mut d = Npc::new(NpcKind::Deerclops, 20.0 * 16.0, 29.0 * 16.0, 1, 0.0);
         d.hp = d.max_hp;
         let mut rng = UnifiedRandom::new(12345);
+        let ctx = crate::npc::permissive_dust_ctx(&w);
+        let mut dust = tr_core::particles::DustPool::new();
         // The state 2 (the rubble): 32 ticks to the first rock.
         d.ai[0] = 2.0;
         d.ai[1] = 0.0;
         for _ in 0..32 {
-            d.update_deerclops(&w, &mut player, &mut rng);
+            d.update_deerclops(&w, &mut player, &mut rng, &mut dust, &ctx);
         }
         let rocks: Vec<_> = d
             .wants_hostile_shot_ai
@@ -48864,7 +49005,7 @@ mod s1_d_4b_5d_tests {
         );
         assert_eq!(rocks[0].damage, 18, "the rock's damage");
         // The next tick makes the second rock (the cadence is one per tick).
-        d.update_deerclops(&w, &mut player, &mut rng);
+        d.update_deerclops(&w, &mut player, &mut rng, &mut dust, &ctx);
         let rocks: Vec<_> = d
             .wants_hostile_shot_ai
             .iter()
@@ -48886,17 +49027,19 @@ mod s1_d_4b_5d_tests {
         let mut d = Npc::new(NpcKind::Deerclops, 30.0 * 16.0, 29.0 * 16.0, 1, 0.0);
         d.hp = d.max_hp;
         let mut rng = UnifiedRandom::new(12345);
+        let ctx = crate::npc::permissive_dust_ctx(&w);
+        let mut dust = tr_core::particles::DustPool::new();
         // The state 3 (the chill aura): the buff lands on the 28th tick.
         d.ai[0] = 3.0;
         d.ai[1] = 0.0;
         for _ in 0..27 {
-            d.update_deerclops(&w, &mut player, &mut rng);
+            d.update_deerclops(&w, &mut player, &mut rng, &mut dust, &ctx);
         }
         assert!(
             player.buffs.find_buff_index(32).is_none(),
             "the aura waits for its 28th tick"
         );
-        d.update_deerclops(&w, &mut player, &mut rng);
+        d.update_deerclops(&w, &mut player, &mut rng, &mut dust, &ctx);
         assert!(
             player.buffs.find_buff_index(32).is_some(),
             "the Slow buff lands on the 28th tick"
