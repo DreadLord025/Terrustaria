@@ -18,13 +18,14 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gen_recipes  # noqa: E402
 
-# The executed Add* sites of `Recipe.SetupRecipes` (1.4.5.8) — 3 294 rows:
-# 2 895 authored rows plus the 21 `Recipe.AddStandardFurnitureSetRecipes(...)`
+# The executed Add* sites of `Recipe.SetupRecipes` (1.4.5.8) — 3 292 rows:
+# 2 893 authored rows plus the 21 `Recipe.AddStandardFurnitureSetRecipes(...)`
 # calls x 19 pieces = 399 furniture-set rows (G2-1; Pine calls the helper
-# twice). The count was 2 895 until the generator started expanding the
-# parametric helper; it was 2 480 until S1-L-11d (the tail branch dropped the
-# 414 rows between the last expansion mark and the reverse tail).
-GOLDEN_AUTHORED = 3294
+# twice). The 2 895 base counted two phantom `<`-loop rows (FireworkFountain
+# 2738, a second ScorpionCage); the count was 2 480 until S1-L-11d (the tail
+# branch dropped the 414 rows between the last expansion mark and the reverse
+# tail).
+GOLDEN_AUTHORED = 3292
 GOLDEN_REVERSE = 311
 
 
@@ -89,8 +90,8 @@ def main():
     check(call_sites == 21, f"AddStandardFurnitureSetRecipes calls {call_sites} != 21")
     check(per_set == 19, f"per-set recipe count {per_set} != 19")
     check(
-        len(rows) == 2895 + call_sites * per_set,
-        f"authored rows {len(rows)} != 2895 + {call_sites}x{per_set}",
+        len(rows) == 2893 + call_sites * per_set,
+        f"authored rows {len(rows)} != 2893 + {call_sites}x{per_set}",
     )
 
     by_create = {}

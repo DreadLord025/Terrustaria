@@ -612,6 +612,17 @@ HELPER_RE = re.compile(
 TAIL_RE = re.compile(r"Recipe\.CreateReverseWallRecipes\(\);")
 
 
+def inline_local_literals(body):
+    """Inline a helper body's own top-level literal locals (`int num = 3955;`)
+    so a spliced body never mutates the shared row `env` (`parse_all`)."""
+    locals_ = re.findall(r"^\s*int (\w+) = (-?\d+);\s*$", body, re.M)
+    for name, _ in locals_:
+        body = re.sub(rf"^\s*int {re.escape(name)} = -?\d+;\s*$", "", body, flags=re.M)
+    for name, value in locals_:
+        body = re.sub(rf"\b{re.escape(name)}\b", value, body)
+    return body
+
+
 def splice_helper(name, argtext, ctx, origin):
     """`Recipe.AddX(args);` with the helper's body spliced in and the call's
     arguments bound to the parameters (`Recipe.cs:16545-16607`). The helper
@@ -635,6 +646,7 @@ def splice_helper(name, argtext, ctx, origin):
             env[pname] = dflt
     for pname, v in env.items():
         body = re.sub(rf"\b{re.escape(pname)}\b", str(v), body)
+    body = inline_local_literals(body)
     body = resolve_ternaries(body)
     body = resolve_if_blocks(body)
     return expand_body(body, ctx, name)
@@ -696,9 +708,11 @@ def expand_body(body, ctx, origin):
     while i < len(body):
         tail = TAIL_RE.search(body, i)
         f = FOR_RE.search(body, i)
+        inclusive = True
         flt = FOR_LT_RE.search(body, i)
         if flt and (not f or flt.start() < f.start()):
             f = flt
+            inclusive = False
         fa = FOR_ARR_RE.search(body, i)
         st = STATUE_RE.search(body, i)
         hp = HELPER_RE.search(body, i)
@@ -718,7 +732,8 @@ def expand_body(body, ctx, origin):
                 i = f.end()
                 continue
             inner = body[f.end() + 1 : close]
-            for v in range(lo, hi + 1):
+            end = hi + 1 if inclusive else hi
+            for v in range(lo, end):
                 out.append(f"int {var} = {v};\n{inner}\n")
             i = close + 1
         elif kind == "forarr":
