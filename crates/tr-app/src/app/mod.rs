@@ -6007,6 +6007,20 @@ impl App {
         // `FixAgainstExploits`' home re-validation consults them.
         if sections.from_wld {
             npcs = crate::npc::from_wld(&sections.data.npcs);
+            // `LoadNPCs` (`WorldFile.cs:2943-2953`): pre-251 saves carry no
+            // persisted `unlocked*Spawn` flags, so the loader derives them from
+            // the town list it just materialised (`NPC.AnyNPCs(id)`).
+            if sections.version < 251 {
+                let has = |id: i32| npcs.iter().any(|n| n.kind.net_id() == id);
+                world.unlocked_merchant_spawn = has(17);
+                world.unlocked_demolitionist_spawn = has(38);
+                world.unlocked_party_girl = has(208);
+                world.unlocked_dye_trader_spawn = has(207);
+                world.unlocked_truffle_spawn = has(160);
+                world.unlocked_arms_dealer_spawn = has(19);
+                world.unlocked_nurse_spawn = has(18);
+                world.unlocked_princess = has(663);
+            }
             // `LoadWorld_LastMinuteFixes` → `FixAgainstExploits:1861`: the
             // home re-validation runs after every section is read (the town
             // rooms among them), not during `LoadNPCs`.
