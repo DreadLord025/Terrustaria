@@ -23,12 +23,15 @@
 //! bullet or dart flies exactly straight, as in vanilla. 81 keeps the
 //! counter and takes its own 20-tick / 0.07 gravity arm (`:56888-56895`).
 //!
-//! RNG: NONE of the ported state paths draws `Main.rand` — every rand in
+//! RNG: none of the ported STATE paths draws `Main.rand` — every rand in
 //! these kinds' C# blocks feeds dust/sound only (the skull's `:56079-56087`
-//! dust burst, the flaming wood's `:55175-55189` dust, the scrambler's
-//! light `:54173`), which the port skips pool-wide. The module takes no
-//! rng parameter at all, so the `UpdateProjectiles` stream
-//! (`Main.cs:17775-17777`) is untouched BY CONSTRUCTION for every kind.
+//! burst + `:56678-56685` trail, the flaming wood's `:55175-55189` dust,
+//! the scrambler's light `:54173`). The two dust arcs that are re-armed
+//! (270 and 325) DO draw, and after AI001a-125 they draw from the caller's
+//! `UpdateProjectiles` stream (`Main.cs:17775-17777`) at their C# statement
+//! positions through [`ai001_slice_a_dust`]; every other kind's tick
+//! consumes no rng at all. [`ai001_slice_a`] is the test-only scratch entry
+//! (its own throwaway stream + pool), never the live sim path.
 //!
 //! Movement is the port's documented tile-model stand-in (the same
 //! destination-box probe `ai_style1_flight` uses, `HandleMovement`'s
@@ -122,6 +125,15 @@ enum Rot {
 /// order, then the shared counter/gravity/rotation/clamp tail, then the
 /// movement stand-in. `owner` is the owner player's center (the pool's
 /// `Main.player[owner]` channel) — only the skull's homing reads it.
+///
+/// AI001a-125 — TEST-ONLY scratch entry. The live sim (`ProjectilePool::
+/// update_dust`) calls [`ai001_slice_a_dust`] with the real
+/// `UpdateProjectiles` stream + live dust pool; this wrapper keeps the
+/// witness tests' one-call shape with its own throwaway stream/pool. It
+/// must never be the dispatch target: the private `UnifiedRandom::new(0)`
+/// silently swallowed the 270/325 dust draws instead of advancing the
+/// shared stream.
+#[cfg(test)]
 pub(crate) fn ai001_slice_a(
     p: &mut Projectile,
     world: &World,
@@ -549,7 +561,9 @@ fn finish(
 // =====================================================================
 // Witness tests — WRITTEN, NOT RUN (code-only mode: no cargo/rustc).
 // Every expected value below is hand-derived from the cited C# lines;
-// the RNG-order argument is by construction (the module takes no rng).
+// the state assertions run through the test-only scratch entry
+// [`ai001_slice_a`] (no shared-stream draws), the live dust streaming is
+// pinned by the wrapper-free arms' own witnesses in `projectile_trail_dust`.
 // =====================================================================
 #[cfg(test)]
 mod tests {

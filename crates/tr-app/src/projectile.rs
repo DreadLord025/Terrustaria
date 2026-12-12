@@ -38143,10 +38143,20 @@ impl ProjectilePool {
                                 )
                             }
                             kind if crate::projectile_ai001_a::handles(kind) => {
-                                crate::projectile_ai001_a::ai001_slice_a(
+                                // AI001a-125 — the dust-threading entry, not
+                                // the scratch wrapper: the 270 Skull's burst/
+                                // trail and the 325 Flaming Wood's window
+                                // draw `Main.rand` at their C# positions, so
+                                // they must consume THIS `UpdateProjectiles`
+                                // stream (the scratch wrapper rolled a
+                                // throwaway `UnifiedRandom::new(0)`).
+                                crate::projectile_ai001_a::ai001_slice_a_dust(
                                     &mut self.slots[i],
                                     world,
                                     owner,
+                                    rng,
+                                    dust,
+                                    dust_ctx,
                                     &npcs[..],
                                     &self.local_immunity[i * 256..(i + 1) * 256],
                                 )
