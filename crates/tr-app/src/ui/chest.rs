@@ -610,7 +610,7 @@ fn font_height(lookups: &assets::Lookups) -> f32 {
 /// `ChestUI.cs:230` (`MeasureString`) without a renderer — the hit tests read
 /// the font directly so event-time routing (phase 5) needs no draw pass; the
 /// bitmap-font fallback estimates the built-in advance.
-fn button_text_width(lookups: &assets::Lookups, label: &str) -> f32 {
+pub(crate) fn button_text_width(lookups: &assets::Lookups, label: &str) -> f32 {
     match lookups.ui_font.as_ref() {
         Some(f) => text::font_width(f, label, 1.0),
         // `ChestUI.cs:230`: the same measure feeds the rect and the draw; the
