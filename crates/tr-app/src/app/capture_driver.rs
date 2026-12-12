@@ -77,8 +77,14 @@ impl App {
             mouse_y: self.mouse_pos.y,
             mouse_left: self.mine_down,
             mouse_right: self.place_down,
-            // `Main.mouseLeftRelease` — the press-edge flag the loop sets.
-            mouse_left_release: self.ui_left_press,
+            // `Main.mouseLeftRelease` (`CaptureInterface.cs:984`): the C# sets
+            // it to `!Main.mouseLeft` at the draw tail (`Main.cs:51905-51912`,
+            // `:62172-62179`), so it is LAST frame's button-up — feed the frame
+            // head's snapshot. Not `mine_released` (`Player.releaseUseItem`,
+            // forced true on held auto-reuse frames, `editing.rs:2753-2754`)
+            // and not `ui_left_press` (the click cluster consumes it before
+            // this pass, `clicks.rs`).
+            mouse_left_release: self.capture_left_release,
             mouse_world_x,
             mouse_world_y,
             toggle_camera_mode: self.keys.contains(&winit::keyboard::KeyCode::F6),

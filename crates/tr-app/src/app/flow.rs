@@ -6504,6 +6504,7 @@ pub(crate) mod front_flow_tests {
             ui_left_press: false,
             ui_right_press: false,
             map_left_press: false,
+            capture_left_release: false,
             ui_right_release: false,
             control_throw: false,
             drop_right_edge: false,

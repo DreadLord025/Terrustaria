@@ -1038,6 +1038,15 @@ pub(crate) struct App {
     /// (`TeleportPylonsMapLayer.cs:83`/`:90` — `Main.mouseLeft &&
     /// Main.mouseLeftRelease`), which runs after the cluster.
     pub(crate) map_left_press: bool,
+    /// `Main.mouseLeftRelease` as the capture interface reads it
+    /// (`CaptureInterface.cs:984`). The C# sets it to `!Main.mouseLeft` at the
+    /// draw tail (`Main.cs:51905-51912`, `:62172-62179`), so it holds LAST
+    /// frame's button-up; the frame head snapshots `!mine_prev_down` here
+    /// before `update_world_frame` overwrites it
+    /// (`world_sim/editing.rs:2706`). `mine_released` is not a substitute (it
+    /// models `Player.releaseUseItem` and is forced true on held auto-reuse
+    /// frames).
+    pub(crate) capture_left_release: bool,
     /// `Main.mouseRightRelease` (`Main.cs:67166`'s analog — the right
     /// button's release edge, consumed per frame).
     pub(crate) ui_right_release: bool,
@@ -7076,6 +7085,7 @@ impl App {
             ui_left_press: false,
             ui_right_press: false,
             map_left_press: false,
+            capture_left_release: false,
             ui_right_release: false,
             control_throw: false,
             drop_right_edge: false,
