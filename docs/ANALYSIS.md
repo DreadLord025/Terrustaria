@@ -224,8 +224,9 @@ multiplayer-client path, never a single-player or menu one (research/42, finding
   pass; a non-40 `maxItems` chest is not threaded into the click hit-test.
 - **NPCs**: a `SavesAndLoads` tower record (422/507/493/517) is parsed, its bytes
   consumed and the entity discarded (no ported kind is a tower); the `version < 251`
-  recompute of the eight `unlocked*Spawn` flags is not ported (live spawning state); a
-  homeless record's stale home coordinates are not carried into live state.
+  recompute of the eight `unlocked*Spawn` flags is ported by the app loader once the
+  town list is materialised (`WorldFile.cs:2943-2953`); a homeless record's stale home
+  coordinates are not carried into live state.
 - **Tile entities**: the dummy's and the logic sensor's payloads are carried from the
   file even though nothing reads their runtime halves; the display doll's payload is
   carried too since S1-L-7a (`TEDisplayDoll.WriteExtraData` `TEDisplayDoll.cs:157-213`
