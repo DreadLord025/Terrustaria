@@ -218,9 +218,10 @@ impl App {
     /// the port writes its native `.trwld` (`save::save`, whose v7-v11 side
     /// records carry the chests/banners/bestiary/NPCs/ore-tiers), a retail
     /// `.wld` writes every section the port carries (`wld::save`), and nothing
-    /// else is written for either (a `.wld`'s player state and explored map
-    /// have no port format yet — the `.trplayer`/`.map` sidecars stay the
-    /// `.trwld` path's; recorded in `docs/ANALYSIS.md`).
+    /// else is written for either (a `.wld`'s player state has no port format
+    /// yet — the `.trplayer` sidecar stays the `.trwld` path's; the explored
+    /// `.map` is written for both formats, `Player.cs:54701`; recorded in
+    /// `docs/ANALYSIS.md`).
     ///
     /// Every exit route funnels through here — the autosave tick
     /// (`frame.rs`, `Main.cs:19751-19765`'s 600 s), `F9`, the window's close
@@ -529,9 +530,6 @@ impl App {
                     log::warn!("vault favorites save failed: {e}");
                 }
             }
-            // `Player.InternalSaveMap` (`Player.cs:55046`): the explored map is
-            // written alongside the player/world save.
-            self.save_map();
         } else {
             let sections = self.wld_sections();
             match tr_core::wld::save(&self.world_path, &self.world, &sections) {
@@ -543,6 +541,10 @@ impl App {
                 Err(e) => log::warn!("save failed: {e:#}"),
             }
         }
+        // `Player.InternalSaveMap` (`Player.cs:54701`): `InternalSavePlayer`
+        // calls it unconditionally, before the `.plr` write and independent of
+        // the world format, so the explored map is written for both branches.
+        self.save_map();
     }
 
     /// The `.wld` save halves of every section, from the live state — the
@@ -611,16 +613,8 @@ impl App {
         // port's writer is the created-character one); only the
         // research/powers fields are refreshed from the live state.
         let read = crate::player_file::read_player_file(&path);
-        if let Err(e) = &read {
-            // The C# serialises the already-loaded `Player` and never re-reads
-            // the file (`Player.cs:54717-54748`), so a re-read failure is not a
-            // vanilla path. `write_player_file` keeps the old bytes as `.bak`,
-            // but a silent `Default` fallback would still replace a
-            // corrupt-but-present character; surface the failure.
-            log::warn!("could not re-read {} before saving: {e}", path.display());
-        }
-        let mut file = read
-            .map(|f| crate::player_file::PlayerFileWrite {
+        let mut file = match read {
+            Ok(f) => crate::player_file::PlayerFileWrite {
                 // W4-f44 SEAL: the whole read `.plr` rides the re-save so the
                 // full codec's fields (banks, buffs, spawn points, temp slots,
                 // refunds, dialogues, the six used-upgrade flags, the
@@ -698,8 +692,25 @@ impl App {
                 super_cart: f.super_cart,
                 refunds: f.refunds,
                 dialogues: f.dialogues,
-            })
-            .unwrap_or_default();
+            },
+            // A genuine first save: the path does not exist yet, so the
+            // created-character default is the correct base.
+            Err(crate::player_file::PlayerFileError::Io(e))
+                if e.kind() == std::io::ErrorKind::NotFound =>
+            {
+                crate::player_file::PlayerFileWrite::default()
+            }
+            // The C# serialises the already-loaded `Player` and never re-reads
+            // the file (`Player.cs:54717-54748`), so a re-read failure is not a
+            // vanilla path. `write_player_file` keeps the old bytes as `.bak`,
+            // but a silent `Default` fallback would still replace a
+            // corrupt-but-present character; leave the file and its `.bak`
+            // untouched for the next load's `.bak` promotion.
+            Err(e) => {
+                log::error!("could not re-read {} before saving: {e}", path.display());
+                return;
+            }
+        };
         file.name = name;
         file.difficulty = self
             .session_draft
@@ -825,6 +836,18 @@ impl App {
                     fav4[i].3,
                 )
             });
+            // `Player.Serialize`'s tail (`Player.cs:54789-54790`: the death
+            // counters, `:54894` the angler quests, `:54899-54901` the builder
+            // accessibility array, `:54910` the golfer score): the live values
+            // ride the re-save — the read file's creation-time halves are
+            // stale after a session. Overriding `builder_acc_status` also
+            // fixes the `:54778` `using_biome_torches` byte, which the writer
+            // derives from `[11]` (`player_file.rs:2348`).
+            file.angler_quests_finished = p.angler_quests_finished;
+            file.golfer_score = p.golfer_score;
+            file.deaths_pve = p.deaths_pve as i32;
+            file.deaths_pvp = p.deaths_pvp as i32;
+            file.builder_acc_status = p.builder_acc_status;
         }
         if let Err(e) = crate::player_file::write_player_file(&path, &file) {
             log::warn!("player save failed: {e}");
