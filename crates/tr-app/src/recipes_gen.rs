@@ -15173,7 +15173,7 @@ Recipe {
 // 2084: Sofa x1
 Recipe {
     create: (2397, 1),
-    required: &[Requirement::item(9, 3955), Requirement::item(225, 2)],
+    required: &[Requirement::item(9, 5), Requirement::item(225, 2)],
     stations: &[106],
     ..BASE
 },
@@ -15635,7 +15635,7 @@ Recipe {
 // 2150: DynastySofa x1
 Recipe {
     create: (3919, 1),
-    required: &[Requirement::item(2260, 3955), Requirement::item(225, 2)],
+    required: &[Requirement::item(2260, 5), Requirement::item(225, 2)],
     stations: &[106],
     ..BASE
 },
@@ -15858,7 +15858,7 @@ Recipe {
 // 2182: LivingWoodSofa x1
 Recipe {
     create: (2636, 1),
-    required: &[Requirement::item(9, 3955), Requirement::item(225, 2)],
+    required: &[Requirement::item(9, 5), Requirement::item(225, 2)],
     stations: &[304],
     ..BASE
 },
@@ -15991,7 +15991,7 @@ Recipe {
 // 2201: GlassSofa x1
 Recipe {
     create: (2414, 1),
-    required: &[Requirement::item(170, 3955), Requirement::item(225, 2)],
+    required: &[Requirement::item(170, 5), Requirement::item(225, 2)],
     stations: &[302],
     ..BASE
 },
@@ -16145,7 +16145,7 @@ Recipe {
 // 2223: HoneySofa x1
 Recipe {
     create: (2411, 1),
-    required: &[Requirement::item(1125, 3955), Requirement::item(225, 2)],
+    required: &[Requirement::item(1125, 5), Requirement::item(225, 2)],
     stations: &[308],
     ..BASE
 },
@@ -16301,7 +16301,7 @@ Recipe {
 // 2245: SkywareSofa x1
 Recipe {
     create: (2410, 1),
-    required: &[Requirement::item(824, 3955), Requirement::item(225, 2)],
+    required: &[Requirement::item(824, 5), Requirement::item(225, 2)],
     stations: &[305],
     ..BASE
 },
@@ -16479,7 +16479,7 @@ Recipe {
 // 2270: LihzahrdSofa x1
 Recipe {
     create: (2416, 1),
-    required: &[Requirement::item(1101, 3955), Requirement::item(225, 2)],
+    required: &[Requirement::item(1101, 5), Requirement::item(225, 2)],
     stations: &[303],
     ..BASE
 },
@@ -16507,7 +16507,7 @@ Recipe {
 // 2274: FrozenSofa x1
 Recipe {
     create: (2635, 1),
-    required: &[Requirement::item(664, 3955), Requirement::item(225, 2)],
+    required: &[Requirement::item(664, 5), Requirement::item(225, 2)],
     stations: &[306],
     ..BASE
 },
@@ -16745,7 +16745,7 @@ Recipe {
 // 2308: SteampunkSofa x1
 Recipe {
     create: (2412, 1),
-    required: &[Requirement::item(1344, 3955), Requirement::item(225, 2)],
+    required: &[Requirement::item(1344, 5), Requirement::item(225, 2)],
     stations: &[307],
     ..BASE
 },
@@ -16914,7 +16914,7 @@ Recipe {
 // 2332: CactusSofa x1
 Recipe {
     create: (2408, 1),
-    required: &[Requirement::item(276, 3955), Requirement::item(225, 2)],
+    required: &[Requirement::item(276, 5), Requirement::item(225, 2)],
     stations: &[106],
     ..BASE
 },
@@ -17088,7 +17088,7 @@ Recipe {
 // 2357: PumpkinSofa x1
 Recipe {
     create: (2415, 1),
-    required: &[Requirement::item(1725, 3955), Requirement::item(225, 2)],
+    required: &[Requirement::item(1725, 5), Requirement::item(225, 2)],
     stations: &[106],
     ..BASE
 },
@@ -17234,7 +17234,7 @@ Recipe {
 // 2378: SpookySofa x1
 Recipe {
     create: (2409, 1),
-    required: &[Requirement::item(1729, 3955), Requirement::item(225, 2)],
+    required: &[Requirement::item(1729, 5), Requirement::item(225, 2)],
     stations: &[106],
     ..BASE
 },
@@ -17390,7 +17390,7 @@ Recipe {
 // 2400: FleshSofa x1
 Recipe {
     create: (2634, 1),
-    required: &[Requirement::item(763, 3955), Requirement::item(225, 2)],
+    required: &[Requirement::item(763, 5), Requirement::item(225, 2)],
     stations: &[301],
     ..BASE
 },
@@ -17592,7 +17592,7 @@ Recipe {
 // 2428: BoneSofa x1
 Recipe {
     create: (2407, 1),
-    required: &[Requirement::item(154, 3955), Requirement::item(225, 2)],
+    required: &[Requirement::item(154, 5), Requirement::item(225, 2)],
     stations: &[300],
     ..BASE
 },
@@ -18896,14 +18896,7 @@ Recipe {
     stations: &[283],
     ..BASE
 },
-// 2616: FireworkFountain x1
-Recipe {
-    create: (2738, 1),
-    required: &[Requirement::item(3, 50)],
-    stations: &[283],
-    ..BASE
-},
-// 2617: FishStatue x1
+// 2616: FishStatue x1
 Recipe {
     create: (444, 1),
     required: &[Requirement::item(3, 50), Requirement::item(261, 5)],
@@ -18911,7 +18904,7 @@ Recipe {
     need_graveyard: true,
     ..BASE
 },
-// 2618: WormStatue x1
+// 2617: WormStatue x1
 Recipe {
     create: (3653, 1),
     required: &[Requirement::item(3, 50), Requirement::item(2002, 5)],
@@ -18919,7 +18912,7 @@ Recipe {
     need_graveyard: true,
     ..BASE
 },
-// 2619: SquirrelStatue x1
+// 2618: SquirrelStatue x1
 Recipe {
     create: (3651, 1),
     required: &[Requirement::item(3, 50), Requirement::group(2018, RecipeGroups::SQUIRRELS, 5)],
@@ -18927,7 +18920,7 @@ Recipe {
     need_graveyard: true,
     ..BASE
 },
-// 2620: ButterflyStatue x1
+// 2619: ButterflyStatue x1
 Recipe {
     create: (3652, 1),
     required: &[Requirement::item(3, 50), Requirement::group(1998, RecipeGroups::BUTTERFLIES, 5)],
@@ -18935,7 +18928,7 @@ Recipe {
     need_graveyard: true,
     ..BASE
 },
-// 2621: FireflyStatue x1
+// 2620: FireflyStatue x1
 Recipe {
     create: (3654, 1),
     required: &[Requirement::item(3, 50), Requirement::group(1992, RecipeGroups::FIREFLIES, 5)],
@@ -18943,7 +18936,7 @@ Recipe {
     need_graveyard: true,
     ..BASE
 },
-// 2622: ScorpionStatue x1
+// 2621: ScorpionStatue x1
 Recipe {
     create: (3655, 1),
     required: &[Requirement::item(3, 50), Requirement::group(2157, RecipeGroups::SCORPIONS, 5)],
@@ -18951,7 +18944,7 @@ Recipe {
     need_graveyard: true,
     ..BASE
 },
-// 2623: SnailStatue x1
+// 2622: SnailStatue x1
 Recipe {
     create: (3656, 1),
     required: &[Requirement::item(3, 50), Requirement::group(2006, RecipeGroups::SNAILS, 5)],
@@ -18959,7 +18952,7 @@ Recipe {
     need_graveyard: true,
     ..BASE
 },
-// 2624: MouseStatue x1
+// 2623: MouseStatue x1
 Recipe {
     create: (3658, 1),
     required: &[Requirement::item(3, 50), Requirement::item(2003, 5)],
@@ -18967,7 +18960,7 @@ Recipe {
     need_graveyard: true,
     ..BASE
 },
-// 2625: DuckStatue x1
+// 2624: DuckStatue x1
 Recipe {
     create: (3659, 1),
     required: &[Requirement::item(3, 50), Requirement::group(2123, RecipeGroups::DUCKS, 5)],
@@ -18975,7 +18968,7 @@ Recipe {
     need_graveyard: true,
     ..BASE
 },
-// 2626: PenguinStatue x1
+// 2625: PenguinStatue x1
 Recipe {
     create: (3660, 1),
     required: &[Requirement::item(3, 50), Requirement::item(2205, 5)],
@@ -18983,7 +18976,7 @@ Recipe {
     need_graveyard: true,
     ..BASE
 },
-// 2627: FrogStatue x1
+// 2626: FrogStatue x1
 Recipe {
     create: (3661, 1),
     required: &[Requirement::item(3, 50), Requirement::item(2121, 5)],
@@ -18991,7 +18984,7 @@ Recipe {
     need_graveyard: true,
     ..BASE
 },
-// 2628: BuggyStatue x1
+// 2627: BuggyStatue x1
 Recipe {
     create: (3662, 1),
     required: &[Requirement::item(3, 50), Requirement::group(3194, RecipeGroups::BUGS, 5)],
@@ -18999,7 +18992,7 @@ Recipe {
     need_graveyard: true,
     ..BASE
 },
-// 2629: BunnyStatue x1
+// 2628: BunnyStatue x1
 Recipe {
     create: (445, 1),
     required: &[Requirement::item(3, 50), Requirement::item(2019, 5)],
@@ -19007,7 +19000,7 @@ Recipe {
     need_graveyard: true,
     ..BASE
 },
-// 2630: BirdStatue x1
+// 2629: BirdStatue x1
 Recipe {
     create: (464, 1),
     required: &[Requirement::item(3, 50), Requirement::group(2015, RecipeGroups::BIRDS, 5)],
@@ -19015,7 +19008,7 @@ Recipe {
     need_graveyard: true,
     ..BASE
 },
-// 2631: GrasshopperStatue x1
+// 2630: GrasshopperStatue x1
 Recipe {
     create: (3657, 1),
     required: &[Requirement::item(3, 50), Requirement::item(2740, 5)],
@@ -19023,7 +19016,7 @@ Recipe {
     need_graveyard: true,
     ..BASE
 },
-// 2632: DragonflyStatue x1
+// 2631: DragonflyStatue x1
 Recipe {
     create: (4342, 1),
     required: &[Requirement::item(3, 50), Requirement::group(4334, RecipeGroups::DRAGONFLIES, 5)],
@@ -19031,7 +19024,7 @@ Recipe {
     need_graveyard: true,
     ..BASE
 },
-// 2633: SeagullStatue x1
+// 2632: SeagullStatue x1
 Recipe {
     create: (4360, 1),
     required: &[Requirement::item(3, 50), Requirement::item(4359, 5)],
@@ -19039,7 +19032,7 @@ Recipe {
     need_graveyard: true,
     ..BASE
 },
-// 2634: OwlStatue x1
+// 2633: OwlStatue x1
 Recipe {
     create: (4397, 1),
     required: &[Requirement::item(3, 50), Requirement::item(4395, 5)],
@@ -19047,7 +19040,7 @@ Recipe {
     need_graveyard: true,
     ..BASE
 },
-// 2635: TurtleStatue x1
+// 2634: TurtleStatue x1
 Recipe {
     create: (4466, 1),
     required: &[Requirement::item(3, 50), Requirement::group(4464, RecipeGroups::TURTLES, 5)],
@@ -19055,7 +19048,7 @@ Recipe {
     need_graveyard: true,
     ..BASE
 },
-// 2636: MacawStatue x1
+// 2635: MacawStatue x1
 Recipe {
     create: (5317, 1),
     required: &[Requirement::item(3, 50), Requirement::group(5212, RecipeGroups::MACAWS, 5)],
@@ -19063,7 +19056,7 @@ Recipe {
     need_graveyard: true,
     ..BASE
 },
-// 2637: ToucanStatue x1
+// 2636: ToucanStatue x1
 Recipe {
     create: (5318, 1),
     required: &[Requirement::item(3, 50), Requirement::item(5311, 5)],
@@ -19071,7 +19064,7 @@ Recipe {
     need_graveyard: true,
     ..BASE
 },
-// 2638: CockatielStatue x1
+// 2637: CockatielStatue x1
 Recipe {
     create: (5319, 1),
     required: &[Requirement::item(3, 50), Requirement::group(5312, RecipeGroups::COCKATIELS, 5)],
@@ -19079,231 +19072,231 @@ Recipe {
     need_graveyard: true,
     ..BASE
 },
-// 2639: CopperBar x1
+// 2638: CopperBar x1
 Recipe {
     create: (20, 1),
     required: &[Requirement::item(12, 3)],
     stations: &[17],
     ..BASE
 },
-// 2640: CopperPickaxe x1
+// 2639: CopperPickaxe x1
 Recipe {
     create: (3509, 1),
     required: &[Requirement::item(20, 8), Requirement::group(9, RecipeGroups::WOOD, 4)],
     stations: &[16],
     ..BASE
 },
-// 2641: CopperAxe x1
+// 2640: CopperAxe x1
 Recipe {
     create: (3506, 1),
     required: &[Requirement::item(20, 6), Requirement::group(9, RecipeGroups::WOOD, 3)],
     stations: &[16],
     ..BASE
 },
-// 2642: CopperHammer x1
+// 2641: CopperHammer x1
 Recipe {
     create: (3505, 1),
     required: &[Requirement::item(20, 8), Requirement::group(9, RecipeGroups::WOOD, 3)],
     stations: &[16],
     ..BASE
 },
-// 2643: CopperBroadsword x1
+// 2642: CopperBroadsword x1
 Recipe {
     create: (3508, 1),
     required: &[Requirement::item(20, 6)],
     stations: &[16],
     ..BASE
 },
-// 2644: CopperShortsword x1
+// 2643: CopperShortsword x1
 Recipe {
     create: (3507, 1),
     required: &[Requirement::item(20, 5)],
     stations: &[16],
     ..BASE
 },
-// 2645: CopperBow x1
+// 2644: CopperBow x1
 Recipe {
     create: (3504, 1),
     required: &[Requirement::item(20, 7)],
     stations: &[16],
     ..BASE
 },
-// 2646: AmethystStaff x1
+// 2645: AmethystStaff x1
 Recipe {
     create: (739, 1),
     required: &[Requirement::item(20, 7), Requirement::item(181, 8)],
     stations: &[16],
     ..BASE
 },
-// 2647: CopperHelmet x1
+// 2646: CopperHelmet x1
 Recipe {
     create: (89, 1),
     required: &[Requirement::item(20, 12)],
     stations: &[16],
     ..BASE
 },
-// 2648: CopperChainmail x1
+// 2647: CopperChainmail x1
 Recipe {
     create: (80, 1),
     required: &[Requirement::item(20, 20)],
     stations: &[16],
     ..BASE
 },
-// 2649: CopperGreaves x1
+// 2648: CopperGreaves x1
 Recipe {
     create: (76, 1),
     required: &[Requirement::item(20, 16)],
     stations: &[16],
     ..BASE
 },
-// 2650: CopperWatch x1
+// 2649: CopperWatch x1
 Recipe {
     create: (15, 1),
     required: &[Requirement::item(20, 10), Requirement::item(85, 1)],
     stations: &[18],
     ..BASE
 },
-// 2651: CopperChandelier x1
+// 2650: CopperChandelier x1
 Recipe {
     create: (106, 1),
     required: &[Requirement::item(20, 4), Requirement::item(8, 4), Requirement::item(85, 1)],
     stations: &[16],
     ..BASE
 },
-// 2652: TinBar x1
+// 2651: TinBar x1
 Recipe {
     create: (703, 1),
     required: &[Requirement::item(699, 3)],
     stations: &[17],
     ..BASE
 },
-// 2653: TinPickaxe x1
+// 2652: TinPickaxe x1
 Recipe {
     create: (3503, 1),
     required: &[Requirement::item(703, 8), Requirement::group(9, RecipeGroups::WOOD, 4)],
     stations: &[16],
     ..BASE
 },
-// 2654: TinAxe x1
+// 2653: TinAxe x1
 Recipe {
     create: (3500, 1),
     required: &[Requirement::item(703, 6), Requirement::group(9, RecipeGroups::WOOD, 3)],
     stations: &[16],
     ..BASE
 },
-// 2655: TinHammer x1
+// 2654: TinHammer x1
 Recipe {
     create: (3499, 1),
     required: &[Requirement::item(703, 8), Requirement::group(9, RecipeGroups::WOOD, 3)],
     stations: &[16],
     ..BASE
 },
-// 2656: TinBroadsword x1
+// 2655: TinBroadsword x1
 Recipe {
     create: (3502, 1),
     required: &[Requirement::item(703, 6)],
     stations: &[16],
     ..BASE
 },
-// 2657: TinShortsword x1
+// 2656: TinShortsword x1
 Recipe {
     create: (3501, 1),
     required: &[Requirement::item(703, 5)],
     stations: &[16],
     ..BASE
 },
-// 2658: TinBow x1
+// 2657: TinBow x1
 Recipe {
     create: (3498, 1),
     required: &[Requirement::item(703, 7)],
     stations: &[16],
     ..BASE
 },
-// 2659: TopazStaff x1
+// 2658: TopazStaff x1
 Recipe {
     create: (740, 1),
     required: &[Requirement::item(703, 7), Requirement::item(180, 8)],
     stations: &[16],
     ..BASE
 },
-// 2660: TinHelmet x1
+// 2659: TinHelmet x1
 Recipe {
     create: (687, 1),
     required: &[Requirement::item(703, 12)],
     stations: &[16],
     ..BASE
 },
-// 2661: TinChainmail x1
+// 2660: TinChainmail x1
 Recipe {
     create: (688, 1),
     required: &[Requirement::item(703, 20)],
     stations: &[16],
     ..BASE
 },
-// 2662: TinGreaves x1
+// 2661: TinGreaves x1
 Recipe {
     create: (689, 1),
     required: &[Requirement::item(703, 16)],
     stations: &[16],
     ..BASE
 },
-// 2663: TinWatch x1
+// 2662: TinWatch x1
 Recipe {
     create: (707, 1),
     required: &[Requirement::item(703, 10), Requirement::item(85, 1)],
     stations: &[18],
     ..BASE
 },
-// 2664: TinChandelier x1
+// 2663: TinChandelier x1
 Recipe {
     create: (710, 1),
     required: &[Requirement::item(703, 4), Requirement::item(8, 4), Requirement::item(85, 1)],
     stations: &[16],
     ..BASE
 },
-// 2665: IronBar x1
+// 2664: IronBar x1
 Recipe {
     create: (22, 1),
     required: &[Requirement::item(11, 3)],
     stations: &[17],
     ..BASE
 },
-// 2666: IronAnvil x1
+// 2665: IronAnvil x1
 Recipe {
     create: (35, 1),
     required: &[Requirement::item(22, 5)],
     stations: &[18],
     ..BASE
 },
-// 2667: ReinforcedFishingPole x1
+// 2666: ReinforcedFishingPole x1
 Recipe {
     create: (2291, 1),
     required: &[Requirement::group(22, RecipeGroups::IRON_BAR, 8)],
     stations: &[16],
     ..BASE
 },
-// 2668: IronPickaxe x1
+// 2667: IronPickaxe x1
 Recipe {
     create: (1, 1),
     required: &[Requirement::item(22, 10), Requirement::group(9, RecipeGroups::WOOD, 3)],
     stations: &[16],
     ..BASE
 },
-// 2669: IronAxe x1
+// 2668: IronAxe x1
 Recipe {
     create: (10, 1),
     required: &[Requirement::item(22, 8), Requirement::group(9, RecipeGroups::WOOD, 3)],
     stations: &[16],
     ..BASE
 },
-// 2670: IronHammer x1
+// 2669: IronHammer x1
 Recipe {
     create: (7, 1),
     required: &[Requirement::item(22, 8), Requirement::group(9, RecipeGroups::WOOD, 3)],
     stations: &[16],
     ..BASE
 },
-// 2671: GravediggerShovel x1
+// 2670: GravediggerShovel x1
 Recipe {
     create: (4711, 1),
     required: &[Requirement::group(22, RecipeGroups::IRON_BAR, 12), Requirement::group(9, RecipeGroups::WOOD, 3)],
@@ -19311,140 +19304,140 @@ Recipe {
     need_graveyard: true,
     ..BASE
 },
-// 2672: IronBroadsword x1
+// 2671: IronBroadsword x1
 Recipe {
     create: (4, 1),
     required: &[Requirement::item(22, 8)],
     stations: &[16],
     ..BASE
 },
-// 2673: IronShortsword x1
+// 2672: IronShortsword x1
 Recipe {
     create: (6, 1),
     required: &[Requirement::item(22, 6)],
     stations: &[16],
     ..BASE
 },
-// 2674: IronBow x1
+// 2673: IronBow x1
 Recipe {
     create: (99, 1),
     required: &[Requirement::item(22, 7)],
     stations: &[16],
     ..BASE
 },
-// 2675: IronHelmet x1
+// 2674: IronHelmet x1
 Recipe {
     create: (90, 1),
     required: &[Requirement::item(22, 15)],
     stations: &[16],
     ..BASE
 },
-// 2676: IronChainmail x1
+// 2675: IronChainmail x1
 Recipe {
     create: (81, 1),
     required: &[Requirement::item(22, 25)],
     stations: &[16],
     ..BASE
 },
-// 2677: IronGreaves x1
+// 2676: IronGreaves x1
 Recipe {
     create: (77, 1),
     required: &[Requirement::item(22, 20)],
     stations: &[16],
     ..BASE
 },
-// 2678: LeadBar x1
+// 2677: LeadBar x1
 Recipe {
     create: (704, 1),
     required: &[Requirement::item(700, 3)],
     stations: &[17],
     ..BASE
 },
-// 2679: LeadAnvil x1
+// 2678: LeadAnvil x1
 Recipe {
     create: (716, 1),
     required: &[Requirement::item(704, 5)],
     stations: &[18],
     ..BASE
 },
-// 2680: LeadPickaxe x1
+// 2679: LeadPickaxe x1
 Recipe {
     create: (3497, 1),
     required: &[Requirement::item(704, 10), Requirement::group(9, RecipeGroups::WOOD, 3)],
     stations: &[16],
     ..BASE
 },
-// 2681: LeadAxe x1
+// 2680: LeadAxe x1
 Recipe {
     create: (3494, 1),
     required: &[Requirement::item(704, 8), Requirement::group(9, RecipeGroups::WOOD, 3)],
     stations: &[16],
     ..BASE
 },
-// 2682: LeadHammer x1
+// 2681: LeadHammer x1
 Recipe {
     create: (3493, 1),
     required: &[Requirement::item(704, 8), Requirement::group(9, RecipeGroups::WOOD, 3)],
     stations: &[16],
     ..BASE
 },
-// 2683: LeadBroadsword x1
+// 2682: LeadBroadsword x1
 Recipe {
     create: (3496, 1),
     required: &[Requirement::item(704, 8)],
     stations: &[16],
     ..BASE
 },
-// 2684: LeadShortsword x1
+// 2683: LeadShortsword x1
 Recipe {
     create: (3495, 1),
     required: &[Requirement::item(704, 6)],
     stations: &[16],
     ..BASE
 },
-// 2685: LeadBow x1
+// 2684: LeadBow x1
 Recipe {
     create: (3492, 1),
     required: &[Requirement::item(704, 7)],
     stations: &[16],
     ..BASE
 },
-// 2686: LeadHelmet x1
+// 2685: LeadHelmet x1
 Recipe {
     create: (690, 1),
     required: &[Requirement::item(704, 15)],
     stations: &[16],
     ..BASE
 },
-// 2687: LeadChainmail x1
+// 2686: LeadChainmail x1
 Recipe {
     create: (691, 1),
     required: &[Requirement::item(704, 25)],
     stations: &[16],
     ..BASE
 },
-// 2688: LeadGreaves x1
+// 2687: LeadGreaves x1
 Recipe {
     create: (692, 1),
     required: &[Requirement::item(704, 20)],
     stations: &[16],
     ..BASE
 },
-// 2689: EmptyBucket x1
+// 2688: EmptyBucket x1
 Recipe {
     create: (205, 1),
     required: &[Requirement::group(22, RecipeGroups::IRON_BAR, 2)],
     stations: &[16],
     ..BASE
 },
-// 2690: HoneyBucket x1
+// 2689: HoneyBucket x1
 Recipe {
     create: (1128, 1),
     required: &[Requirement::item(1125, 1), Requirement::item(205, 1)],
     stations: &[215],
     ..BASE
 },
-// 2691: BottomlessShimmerBucket x1
+// 2690: BottomlessShimmerBucket x1
 Recipe {
     create: (5364, 1),
     required: &[Requirement::item(3467, 10), Requirement::item(3031, 1)],
@@ -19452,70 +19445,70 @@ Recipe {
     not_decraftable: true,
     ..BASE
 },
-// 2692: UltraAbsorbantSponge x1
+// 2691: UltraAbsorbantSponge x1
 Recipe {
     create: (5304, 1),
     required: &[Requirement::item(3032, 1), Requirement::item(4872, 1), Requirement::item(5303, 1)],
     stations: &[114],
     ..BASE
 },
-// 2693: IronDoor x1
+// 2692: IronDoor x1
 Recipe {
     create: (1140, 1),
     required: &[Requirement::item(22, 4)],
     stations: &[16],
     ..BASE
 },
-// 2694: LeadDoor x1
+// 2693: LeadDoor x1
 Recipe {
     create: (1139, 1),
     required: &[Requirement::item(704, 4)],
     stations: &[16],
     ..BASE
 },
-// 2695: HeavyWorkBench x1
+// 2694: HeavyWorkBench x1
 Recipe {
     create: (2172, 1),
     required: &[Requirement::group(9, RecipeGroups::WOOD, 12), Requirement::group(22, RecipeGroups::IRON_BAR, 8)],
     stations: &[16],
     ..BASE
 },
-// 2696: GlassKiln x1
+// 2695: GlassKiln x1
 Recipe {
     create: (2194, 1),
     required: &[Requirement::group(22, RecipeGroups::IRON_BAR, 18), Requirement::item(8, 8)],
     stations: &[16],
     ..BASE
 },
-// 2697: TrashCan x1
+// 2696: TrashCan x1
 Recipe {
     create: (348, 1),
     required: &[Requirement::group(22, RecipeGroups::IRON_BAR, 8)],
     stations: &[16],
     ..BASE
 },
-// 2698: Bathtub x1
+// 2697: Bathtub x1
 Recipe {
     create: (336, 1),
     required: &[Requirement::group(22, RecipeGroups::IRON_BAR, 14)],
     stations: &[16],
     ..BASE
 },
-// 2699: Toilet x1
+// 2698: Toilet x1
 Recipe {
     create: (358, 1),
     required: &[Requirement::group(22, RecipeGroups::IRON_BAR, 6)],
     stations: &[16],
     ..BASE
 },
-// 2700: ToiletDiamond x1
+// 2699: ToiletDiamond x1
 Recipe {
     create: (4127, 1),
     required: &[Requirement::item(182, 6)],
     stations: &[106],
     ..BASE
 },
-// 2701: TerraToilet x1
+// 2700: TerraToilet x1
 Recipe {
     create: (4731, 1),
     required: &[Requirement::item(358, 1), Requirement::item(1570, 1)],
@@ -19523,329 +19516,329 @@ Recipe {
     not_decraftable: true,
     ..BASE
 },
-// 2702: MetalSink x1
+// 2701: MetalSink x1
 Recipe {
     create: (2841, 1),
     required: &[Requirement::group(22, RecipeGroups::IRON_BAR, 3), Requirement::item(206, 1)],
     stations: &[16],
     ..BASE
 },
-// 2703: CookingPot x1
+// 2702: CookingPot x1
 Recipe {
     create: (345, 1),
     required: &[Requirement::group(22, RecipeGroups::IRON_BAR, 10), Requirement::group(9, RecipeGroups::WOOD, 2)],
     stations: &[16],
     ..BASE
 },
-// 2704: Chain x15
+// 2703: Chain x15
 Recipe {
     create: (85, 15),
     required: &[Requirement::group(22, RecipeGroups::IRON_BAR, 1)],
     stations: &[16],
     ..BASE
 },
-// 2705: ChestLock x1
+// 2704: ChestLock x1
 Recipe {
     create: (5328, 1),
     required: &[Requirement::item(85, 2), Requirement::item(154, 5)],
     stations: &[16],
     ..BASE
 },
-// 2706: Grate x1
+// 2705: Grate x1
 Recipe {
     create: (4422, 1),
     required: &[Requirement::group(22, RecipeGroups::IRON_BAR, 1)],
     stations: &[16],
     ..BASE
 },
-// 2707: SilverBar x1
+// 2706: SilverBar x1
 Recipe {
     create: (21, 1),
     required: &[Requirement::item(14, 4)],
     stations: &[17],
     ..BASE
 },
-// 2708: SilverPickaxe x1
+// 2707: SilverPickaxe x1
 Recipe {
     create: (3515, 1),
     required: &[Requirement::item(21, 10), Requirement::group(9, RecipeGroups::WOOD, 4)],
     stations: &[16],
     ..BASE
 },
-// 2709: SilverAxe x1
+// 2708: SilverAxe x1
 Recipe {
     create: (3512, 1),
     required: &[Requirement::item(21, 8), Requirement::group(9, RecipeGroups::WOOD, 3)],
     stations: &[16],
     ..BASE
 },
-// 2710: SilverHammer x1
+// 2709: SilverHammer x1
 Recipe {
     create: (3511, 1),
     required: &[Requirement::item(21, 8), Requirement::group(9, RecipeGroups::WOOD, 3)],
     stations: &[16],
     ..BASE
 },
-// 2711: SilverBroadsword x1
+// 2710: SilverBroadsword x1
 Recipe {
     create: (3514, 1),
     required: &[Requirement::item(21, 8)],
     stations: &[16],
     ..BASE
 },
-// 2712: SilverShortsword x1
+// 2711: SilverShortsword x1
 Recipe {
     create: (3513, 1),
     required: &[Requirement::item(21, 6)],
     stations: &[16],
     ..BASE
 },
-// 2713: SilverBow x1
+// 2712: SilverBow x1
 Recipe {
     create: (3510, 1),
     required: &[Requirement::item(21, 7)],
     stations: &[16],
     ..BASE
 },
-// 2714: SapphireStaff x1
+// 2713: SapphireStaff x1
 Recipe {
     create: (741, 1),
     required: &[Requirement::item(21, 7), Requirement::item(177, 8)],
     stations: &[16],
     ..BASE
 },
-// 2715: SilverHelmet x1
+// 2714: SilverHelmet x1
 Recipe {
     create: (91, 1),
     required: &[Requirement::item(21, 15)],
     stations: &[16],
     ..BASE
 },
-// 2716: SilverChainmail x1
+// 2715: SilverChainmail x1
 Recipe {
     create: (82, 1),
     required: &[Requirement::item(21, 25)],
     stations: &[16],
     ..BASE
 },
-// 2717: SilverGreaves x1
+// 2716: SilverGreaves x1
 Recipe {
     create: (78, 1),
     required: &[Requirement::item(21, 20)],
     stations: &[16],
     ..BASE
 },
-// 2718: SilverWatch x1
+// 2717: SilverWatch x1
 Recipe {
     create: (16, 1),
     required: &[Requirement::item(21, 10), Requirement::item(85, 1)],
     stations: &[18],
     ..BASE
 },
-// 2719: SilverChandelier x1
+// 2718: SilverChandelier x1
 Recipe {
     create: (107, 1),
     required: &[Requirement::item(21, 4), Requirement::item(8, 4), Requirement::item(85, 1)],
     stations: &[16],
     ..BASE
 },
-// 2720: TungstenBar x1
+// 2719: TungstenBar x1
 Recipe {
     create: (705, 1),
     required: &[Requirement::item(701, 4)],
     stations: &[17],
     ..BASE
 },
-// 2721: TungstenPickaxe x1
+// 2720: TungstenPickaxe x1
 Recipe {
     create: (3491, 1),
     required: &[Requirement::item(705, 10), Requirement::group(9, RecipeGroups::WOOD, 4)],
     stations: &[16],
     ..BASE
 },
-// 2722: TungstenAxe x1
+// 2721: TungstenAxe x1
 Recipe {
     create: (3488, 1),
     required: &[Requirement::item(705, 8), Requirement::group(9, RecipeGroups::WOOD, 3)],
     stations: &[16],
     ..BASE
 },
-// 2723: TungstenHammer x1
+// 2722: TungstenHammer x1
 Recipe {
     create: (3487, 1),
     required: &[Requirement::item(705, 8), Requirement::group(9, RecipeGroups::WOOD, 3)],
     stations: &[16],
     ..BASE
 },
-// 2724: TungstenBroadsword x1
+// 2723: TungstenBroadsword x1
 Recipe {
     create: (3490, 1),
     required: &[Requirement::item(705, 8)],
     stations: &[16],
     ..BASE
 },
-// 2725: TungstenShortsword x1
+// 2724: TungstenShortsword x1
 Recipe {
     create: (3489, 1),
     required: &[Requirement::item(705, 6)],
     stations: &[16],
     ..BASE
 },
-// 2726: TungstenBow x1
+// 2725: TungstenBow x1
 Recipe {
     create: (3486, 1),
     required: &[Requirement::item(705, 7)],
     stations: &[16],
     ..BASE
 },
-// 2727: EmeraldStaff x1
+// 2726: EmeraldStaff x1
 Recipe {
     create: (742, 1),
     required: &[Requirement::item(705, 7), Requirement::item(179, 8)],
     stations: &[16],
     ..BASE
 },
-// 2728: TungstenHelmet x1
+// 2727: TungstenHelmet x1
 Recipe {
     create: (693, 1),
     required: &[Requirement::item(705, 15)],
     stations: &[16],
     ..BASE
 },
-// 2729: TungstenChainmail x1
+// 2728: TungstenChainmail x1
 Recipe {
     create: (694, 1),
     required: &[Requirement::item(705, 25)],
     stations: &[16],
     ..BASE
 },
-// 2730: TungstenGreaves x1
+// 2729: TungstenGreaves x1
 Recipe {
     create: (695, 1),
     required: &[Requirement::item(705, 20)],
     stations: &[16],
     ..BASE
 },
-// 2731: TungstenWatch x1
+// 2730: TungstenWatch x1
 Recipe {
     create: (708, 1),
     required: &[Requirement::item(705, 10), Requirement::item(85, 1)],
     stations: &[18],
     ..BASE
 },
-// 2732: TungstenChandelier x1
+// 2731: TungstenChandelier x1
 Recipe {
     create: (711, 1),
     required: &[Requirement::item(705, 4), Requirement::item(8, 4), Requirement::item(85, 1)],
     stations: &[16],
     ..BASE
 },
-// 2733: GoldBar x1
+// 2732: GoldBar x1
 Recipe {
     create: (19, 1),
     required: &[Requirement::item(13, 4)],
     stations: &[17],
     ..BASE
 },
-// 2734: GoldPickaxe x1
+// 2733: GoldPickaxe x1
 Recipe {
     create: (3521, 1),
     required: &[Requirement::item(19, 10), Requirement::group(9, RecipeGroups::WOOD, 4)],
     stations: &[16],
     ..BASE
 },
-// 2735: GoldAxe x1
+// 2734: GoldAxe x1
 Recipe {
     create: (3518, 1),
     required: &[Requirement::item(19, 8), Requirement::group(9, RecipeGroups::WOOD, 3)],
     stations: &[16],
     ..BASE
 },
-// 2736: GoldHammer x1
+// 2735: GoldHammer x1
 Recipe {
     create: (3517, 1),
     required: &[Requirement::item(19, 8), Requirement::group(9, RecipeGroups::WOOD, 3)],
     stations: &[16],
     ..BASE
 },
-// 2737: GoldBroadsword x1
+// 2736: GoldBroadsword x1
 Recipe {
     create: (3520, 1),
     required: &[Requirement::item(19, 8)],
     stations: &[16],
     ..BASE
 },
-// 2738: GoldShortsword x1
+// 2737: GoldShortsword x1
 Recipe {
     create: (3519, 1),
     required: &[Requirement::item(19, 6)],
     stations: &[16],
     ..BASE
 },
-// 2739: GoldBow x1
+// 2738: GoldBow x1
 Recipe {
     create: (3516, 1),
     required: &[Requirement::item(19, 7)],
     stations: &[16],
     ..BASE
 },
-// 2740: RubyStaff x1
+// 2739: RubyStaff x1
 Recipe {
     create: (743, 1),
     required: &[Requirement::item(19, 7), Requirement::item(178, 8)],
     stations: &[16],
     ..BASE
 },
-// 2741: GoldHelmet x1
+// 2740: GoldHelmet x1
 Recipe {
     create: (92, 1),
     required: &[Requirement::item(19, 20)],
     stations: &[16],
     ..BASE
 },
-// 2742: GoldChainmail x1
+// 2741: GoldChainmail x1
 Recipe {
     create: (83, 1),
     required: &[Requirement::item(19, 30)],
     stations: &[16],
     ..BASE
 },
-// 2743: GoldGreaves x1
+// 2742: GoldGreaves x1
 Recipe {
     create: (79, 1),
     required: &[Requirement::item(19, 25)],
     stations: &[16],
     ..BASE
 },
-// 2744: GoldWatch x1
+// 2743: GoldWatch x1
 Recipe {
     create: (17, 1),
     required: &[Requirement::item(19, 10), Requirement::item(85, 1)],
     stations: &[18],
     ..BASE
 },
-// 2745: GoldCrown x1
+// 2744: GoldCrown x1
 Recipe {
     create: (264, 1),
     required: &[Requirement::item(19, 5), Requirement::item(178, 1)],
     stations: &[16],
     ..BASE
 },
-// 2746: GoldChandelier x1
+// 2745: GoldChandelier x1
 Recipe {
     create: (108, 1),
     required: &[Requirement::item(19, 4), Requirement::item(8, 4), Requirement::item(85, 1)],
     stations: &[16],
     ..BASE
 },
-// 2747: Candle x1
+// 2746: Candle x1
 Recipe {
     create: (105, 1),
     required: &[Requirement::item(19, 1), Requirement::item(8, 1)],
     stations: &[18],
     ..BASE
 },
-// 2748: WaterCandle x1
+// 2747: WaterCandle x1
 Recipe {
     create: (148, 1),
     required: &[Requirement::item(105, 1)],
@@ -19853,14 +19846,14 @@ Recipe {
     need_water: true,
     ..BASE
 },
-// 2749: PeaceCandle x1
+// 2748: PeaceCandle x1
 Recipe {
     create: (3117, 1),
     required: &[Requirement::item(19, 2), Requirement::item(3114, 1)],
     stations: &[18],
     ..BASE
 },
-// 2750: ShadowCandle x1
+// 2749: ShadowCandle x1
 Recipe {
     create: (5322, 1),
     required: &[Requirement::item(57, 3), Requirement::item(8, 1)],
@@ -19869,7 +19862,7 @@ Recipe {
     corruption: true,
     ..BASE
 },
-// 2751: ShadowCandle x1
+// 2750: ShadowCandle x1
 Recipe {
     create: (5322, 1),
     required: &[Requirement::item(1257, 3), Requirement::item(8, 1)],
@@ -19878,119 +19871,119 @@ Recipe {
     crimson: true,
     ..BASE
 },
-// 2752: Candelabra x1
+// 2751: Candelabra x1
 Recipe {
     create: (349, 1),
     required: &[Requirement::item(19, 5), Requirement::item(8, 3)],
     stations: &[18],
     ..BASE
 },
-// 2753: PlatinumBar x1
+// 2752: PlatinumBar x1
 Recipe {
     create: (706, 1),
     required: &[Requirement::item(702, 4)],
     stations: &[17],
     ..BASE
 },
-// 2754: PlatinumPickaxe x1
+// 2753: PlatinumPickaxe x1
 Recipe {
     create: (3485, 1),
     required: &[Requirement::item(706, 10), Requirement::group(9, RecipeGroups::WOOD, 4)],
     stations: &[16],
     ..BASE
 },
-// 2755: PlatinumAxe x1
+// 2754: PlatinumAxe x1
 Recipe {
     create: (3482, 1),
     required: &[Requirement::item(706, 8), Requirement::group(9, RecipeGroups::WOOD, 3)],
     stations: &[16],
     ..BASE
 },
-// 2756: PlatinumHammer x1
+// 2755: PlatinumHammer x1
 Recipe {
     create: (3481, 1),
     required: &[Requirement::item(706, 8), Requirement::group(9, RecipeGroups::WOOD, 3)],
     stations: &[16],
     ..BASE
 },
-// 2757: PlatinumBroadsword x1
+// 2756: PlatinumBroadsword x1
 Recipe {
     create: (3484, 1),
     required: &[Requirement::item(706, 8)],
     stations: &[16],
     ..BASE
 },
-// 2758: PlatinumShortsword x1
+// 2757: PlatinumShortsword x1
 Recipe {
     create: (3483, 1),
     required: &[Requirement::item(706, 6)],
     stations: &[16],
     ..BASE
 },
-// 2759: PlatinumBow x1
+// 2758: PlatinumBow x1
 Recipe {
     create: (3480, 1),
     required: &[Requirement::item(706, 7)],
     stations: &[16],
     ..BASE
 },
-// 2760: DiamondStaff x1
+// 2759: DiamondStaff x1
 Recipe {
     create: (744, 1),
     required: &[Requirement::item(706, 7), Requirement::item(182, 8)],
     stations: &[16],
     ..BASE
 },
-// 2761: PlatinumHelmet x1
+// 2760: PlatinumHelmet x1
 Recipe {
     create: (696, 1),
     required: &[Requirement::item(706, 20)],
     stations: &[16],
     ..BASE
 },
-// 2762: PlatinumChainmail x1
+// 2761: PlatinumChainmail x1
 Recipe {
     create: (697, 1),
     required: &[Requirement::item(706, 30)],
     stations: &[16],
     ..BASE
 },
-// 2763: PlatinumGreaves x1
+// 2762: PlatinumGreaves x1
 Recipe {
     create: (698, 1),
     required: &[Requirement::item(706, 25)],
     stations: &[16],
     ..BASE
 },
-// 2764: PlatinumWatch x1
+// 2763: PlatinumWatch x1
 Recipe {
     create: (709, 1),
     required: &[Requirement::item(706, 10), Requirement::item(85, 1)],
     stations: &[18],
     ..BASE
 },
-// 2765: PlatinumCrown x1
+// 2764: PlatinumCrown x1
 Recipe {
     create: (715, 1),
     required: &[Requirement::item(706, 5), Requirement::item(178, 1)],
     stations: &[16],
     ..BASE
 },
-// 2766: PlatinumChandelier x1
+// 2765: PlatinumChandelier x1
 Recipe {
     create: (712, 1),
     required: &[Requirement::item(706, 4), Requirement::item(8, 4), Requirement::item(85, 1)],
     stations: &[16],
     ..BASE
 },
-// 2767: PlatinumCandle x1
+// 2766: PlatinumCandle x1
 Recipe {
     create: (713, 1),
     required: &[Requirement::item(706, 1), Requirement::item(8, 1)],
     stations: &[18],
     ..BASE
 },
-// 2768: WaterCandle x1
+// 2767: WaterCandle x1
 Recipe {
     create: (148, 1),
     required: &[Requirement::item(713, 1)],
@@ -19999,7 +19992,7 @@ Recipe {
     not_decraftable: true,
     ..BASE
 },
-// 2769: PeaceCandle x1
+// 2768: PeaceCandle x1
 Recipe {
     create: (3117, 1),
     required: &[Requirement::item(706, 2), Requirement::item(3114, 1)],
@@ -20007,21 +20000,21 @@ Recipe {
     not_decraftable: true,
     ..BASE
 },
-// 2770: PlatinumCandelabra x1
+// 2769: PlatinumCandelabra x1
 Recipe {
     create: (714, 1),
     required: &[Requirement::item(706, 5), Requirement::item(8, 3)],
     stations: &[18],
     ..BASE
 },
-// 2771: Throne x1
+// 2770: Throne x1
 Recipe {
     create: (355, 1),
     required: &[Requirement::item(225, 20), Requirement::item(19, 30)],
     stations: &[16],
     ..BASE
 },
-// 2772: Throne x1
+// 2771: Throne x1
 Recipe {
     create: (355, 1),
     required: &[Requirement::item(225, 20), Requirement::item(706, 30)],
@@ -20029,86 +20022,86 @@ Recipe {
     not_decraftable: true,
     ..BASE
 },
-// 2773: CobWhip x1
+// 2772: CobWhip x1
 Recipe {
     create: (5473, 1),
     required: &[Requirement::item(150, 30), Requirement::group(9, RecipeGroups::WOOD, 10)],
     stations: &[86],
     ..BASE
 },
-// 2774: DeadCellsMushroomBoiSummonItem x1
+// 2773: DeadCellsMushroomBoiSummonItem x1
 Recipe {
     create: (5456, 1),
     required: &[Requirement::item(183, 300), Requirement::item(194, 5), Requirement::item(86, 5)],
     stations: &[16],
     ..BASE
 },
-// 2775: DeadCellsMushroomBoiSummonItem x1
+// 2774: DeadCellsMushroomBoiSummonItem x1
 Recipe {
     create: (5456, 1),
     required: &[Requirement::item(183, 300), Requirement::item(194, 5), Requirement::item(1329, 5)],
     stations: &[16],
     ..BASE
 },
-// 2776: PalworldLittleKinshipPeach x1
+// 2775: PalworldLittleKinshipPeach x1
 Recipe {
     create: (6191, 1),
     required: &[Requirement::group(4293, RecipeGroups::FRUIT, 1), Requirement::item(520, 12), Requirement::item(521, 12)],
     stations: &[125],
     ..BASE
 },
-// 2777: PalworldKinshipPeach x1
+// 2776: PalworldKinshipPeach x1
 Recipe {
     create: (6192, 1),
     required: &[Requirement::item(1291, 1), Requirement::item(520, 12), Requirement::item(521, 12)],
     stations: &[125],
     ..BASE
 },
-// 2778: PalworldTrustyDigtoise x1
+// 2777: PalworldTrustyDigtoise x1
 Recipe {
     create: (6174, 1),
     required: &[Requirement::item(5667, 1), Requirement::item(6191, 1)],
     ..BASE
 },
-// 2779: PalworldMountTrustyChillet x1
+// 2778: PalworldMountTrustyChillet x1
 Recipe {
     create: (6150, 1),
     required: &[Requirement::item(5665, 1), Requirement::item(6191, 1)],
     ..BASE
 },
-// 2780: PalworldMountTrustyChilletIgnis x1
+// 2779: PalworldMountTrustyChilletIgnis x1
 Recipe {
     create: (6151, 1),
     required: &[Requirement::item(5666, 1), Requirement::item(6191, 1)],
     ..BASE
 },
-// 2781: PalworldMinionTrustyFoxsparks x1
+// 2780: PalworldMinionTrustyFoxsparks x1
 Recipe {
     create: (6149, 1),
     required: &[Requirement::item(5664, 1), Requirement::item(6192, 1)],
     ..BASE
 },
-// 2782: PalworldMinionTrustyCattiva x1
+// 2781: PalworldMinionTrustyCattiva x1
 Recipe {
     create: (6148, 1),
     required: &[Requirement::item(5663, 1), Requirement::item(6192, 1)],
     ..BASE
 },
-// 2783: OldStyleParkourBook x1
+// 2782: OldStyleParkourBook x1
 Recipe {
     create: (6190, 1),
     required: &[Requirement::item(149, 1), Requirement::item(3467, 10)],
     stations: &[412],
     ..BASE
 },
-// 2784: FlinxFurCoat x1
+// 2783: FlinxFurCoat x1
 Recipe {
     create: (5068, 1),
     required: &[Requirement::item(225, 10), Requirement::item(5070, 8), Requirement::item(19, 8)],
     stations: &[86],
     ..BASE
 },
-// 2785: FlinxFurCoat x1
+// 2784: FlinxFurCoat x1
 Recipe {
     create: (5068, 1),
     required: &[Requirement::item(225, 10), Requirement::item(5070, 8), Requirement::item(706, 8)],
@@ -20116,14 +20109,14 @@ Recipe {
     not_decraftable: true,
     ..BASE
 },
-// 2786: FlinxStaff x1
+// 2785: FlinxStaff x1
 Recipe {
     create: (5069, 1),
     required: &[Requirement::item(5070, 6), Requirement::item(19, 10)],
     stations: &[18],
     ..BASE
 },
-// 2787: FlinxStaff x1
+// 2786: FlinxStaff x1
 Recipe {
     create: (5069, 1),
     required: &[Requirement::item(5070, 6), Requirement::item(706, 10)],
@@ -20131,91 +20124,91 @@ Recipe {
     not_decraftable: true,
     ..BASE
 },
-// 2788: DemoniteBar x1
+// 2787: DemoniteBar x1
 Recipe {
     create: (57, 1),
     required: &[Requirement::item(56, 3)],
     stations: &[17],
     ..BASE
 },
-// 2789: FisherofSouls x1
+// 2788: FisherofSouls x1
 Recipe {
     create: (2293, 1),
     required: &[Requirement::item(57, 8)],
     stations: &[16],
     ..BASE
 },
-// 2790: DemonBow x1
+// 2789: DemonBow x1
 Recipe {
     create: (44, 1),
     required: &[Requirement::item(57, 8)],
     stations: &[16],
     ..BASE
 },
-// 2791: WarAxeoftheNight x1
+// 2790: WarAxeoftheNight x1
 Recipe {
     create: (45, 1),
     required: &[Requirement::item(57, 10)],
     stations: &[16],
     ..BASE
 },
-// 2792: LightsBane x1
+// 2791: LightsBane x1
 Recipe {
     create: (46, 1),
     required: &[Requirement::item(57, 10)],
     stations: &[16],
     ..BASE
 },
-// 2793: ShadowHelmet x1
+// 2792: ShadowHelmet x1
 Recipe {
     create: (102, 1),
     required: &[Requirement::item(57, 15), Requirement::item(86, 10)],
     stations: &[16],
     ..BASE
 },
-// 2794: ShadowScalemail x1
+// 2793: ShadowScalemail x1
 Recipe {
     create: (101, 1),
     required: &[Requirement::item(57, 25), Requirement::item(86, 20)],
     stations: &[16],
     ..BASE
 },
-// 2795: ShadowGreaves x1
+// 2794: ShadowGreaves x1
 Recipe {
     create: (100, 1),
     required: &[Requirement::item(57, 20), Requirement::item(86, 15)],
     stations: &[16],
     ..BASE
 },
-// 2796: NightmarePickaxe x1
+// 2795: NightmarePickaxe x1
 Recipe {
     create: (103, 1),
     required: &[Requirement::item(57, 12), Requirement::item(86, 6)],
     stations: &[16],
     ..BASE
 },
-// 2797: TheBreaker x1
+// 2796: TheBreaker x1
 Recipe {
     create: (104, 1),
     required: &[Requirement::item(57, 10), Requirement::item(86, 5)],
     stations: &[16],
     ..BASE
 },
-// 2798: CorruptYoyo x1
+// 2797: CorruptYoyo x1
 Recipe {
     create: (3279, 1),
     required: &[Requirement::item(57, 10)],
     stations: &[16],
     ..BASE
 },
-// 2799: CorruptWhip x1
+// 2798: CorruptWhip x1
 Recipe {
     create: (5474, 1),
     required: &[Requirement::item(57, 12)],
     stations: &[16],
     ..BASE
 },
-// 2800: Magiluminescence x1
+// 2799: Magiluminescence x1
 Recipe {
     create: (5107, 1),
     required: &[Requirement::item(57, 12), Requirement::item(180, 5)],
@@ -20223,98 +20216,98 @@ Recipe {
     corruption: true,
     ..BASE
 },
-// 2801: CrimtaneBar x1
+// 2800: CrimtaneBar x1
 Recipe {
     create: (1257, 1),
     required: &[Requirement::item(880, 3)],
     stations: &[17],
     ..BASE
 },
-// 2802: Fleshcatcher x1
+// 2801: Fleshcatcher x1
 Recipe {
     create: (2421, 1),
     required: &[Requirement::item(1257, 8)],
     stations: &[16],
     ..BASE
 },
-// 2803: TendonBow x1
+// 2802: TendonBow x1
 Recipe {
     create: (796, 1),
     required: &[Requirement::item(1257, 8)],
     stations: &[16],
     ..BASE
 },
-// 2804: BloodLustCluster x1
+// 2803: BloodLustCluster x1
 Recipe {
     create: (799, 1),
     required: &[Requirement::item(1257, 10)],
     stations: &[16],
     ..BASE
 },
-// 2805: BloodButcherer x1
+// 2804: BloodButcherer x1
 Recipe {
     create: (795, 1),
     required: &[Requirement::item(1257, 10)],
     stations: &[16],
     ..BASE
 },
-// 2806: CrimsonHelmet x1
+// 2805: CrimsonHelmet x1
 Recipe {
     create: (792, 1),
     required: &[Requirement::item(1257, 15), Requirement::item(1329, 10)],
     stations: &[16],
     ..BASE
 },
-// 2807: CrimsonScalemail x1
+// 2806: CrimsonScalemail x1
 Recipe {
     create: (793, 1),
     required: &[Requirement::item(1257, 25), Requirement::item(1329, 20)],
     stations: &[16],
     ..BASE
 },
-// 2808: CrimsonGreaves x1
+// 2807: CrimsonGreaves x1
 Recipe {
     create: (794, 1),
     required: &[Requirement::item(1257, 20), Requirement::item(1329, 15)],
     stations: &[16],
     ..BASE
 },
-// 2809: DeathbringerPickaxe x1
+// 2808: DeathbringerPickaxe x1
 Recipe {
     create: (798, 1),
     required: &[Requirement::item(1257, 12), Requirement::item(1329, 6)],
     stations: &[16],
     ..BASE
 },
-// 2810: FleshGrinder x1
+// 2809: FleshGrinder x1
 Recipe {
     create: (797, 1),
     required: &[Requirement::item(1257, 10), Requirement::item(1329, 5)],
     stations: &[16],
     ..BASE
 },
-// 2811: TheMeatball x1
+// 2810: TheMeatball x1
 Recipe {
     create: (801, 1),
     required: &[Requirement::item(1257, 10), Requirement::item(1329, 5)],
     stations: &[16],
     ..BASE
 },
-// 2812: CrimsonYoyo x1
+// 2811: CrimsonYoyo x1
 Recipe {
     create: (3280, 1),
     required: &[Requirement::item(1257, 10)],
     stations: &[16],
     ..BASE
 },
-// 2813: CrimsonWhip x1
+// 2812: CrimsonWhip x1
 Recipe {
     create: (5475, 1),
     required: &[Requirement::item(1257, 12)],
     stations: &[16],
     ..BASE
 },
-// 2814: Magiluminescence x1
+// 2813: Magiluminescence x1
 Recipe {
     create: (5107, 1),
     required: &[Requirement::item(1257, 12), Requirement::item(180, 5)],
@@ -20322,455 +20315,455 @@ Recipe {
     crimson: true,
     ..BASE
 },
-// 2815: GrapplingHook x1
+// 2814: GrapplingHook x1
 Recipe {
     create: (84, 1),
     required: &[Requirement::item(85, 3), Requirement::item(118, 1)],
     stations: &[16],
     ..BASE
 },
-// 2816: AmethystHook x1
+// 2815: AmethystHook x1
 Recipe {
     create: (1236, 1),
     required: &[Requirement::item(181, 15)],
     stations: &[16],
     ..BASE
 },
-// 2817: TopazHook x1
+// 2816: TopazHook x1
 Recipe {
     create: (1237, 1),
     required: &[Requirement::item(180, 15)],
     stations: &[16],
     ..BASE
 },
-// 2818: SapphireHook x1
+// 2817: SapphireHook x1
 Recipe {
     create: (1238, 1),
     required: &[Requirement::item(177, 15)],
     stations: &[16],
     ..BASE
 },
-// 2819: EmeraldHook x1
+// 2818: EmeraldHook x1
 Recipe {
     create: (1239, 1),
     required: &[Requirement::item(179, 15)],
     stations: &[16],
     ..BASE
 },
-// 2820: RubyHook x1
+// 2819: RubyHook x1
 Recipe {
     create: (1240, 1),
     required: &[Requirement::item(178, 15)],
     stations: &[16],
     ..BASE
 },
-// 2821: DiamondHook x1
+// 2820: DiamondHook x1
 Recipe {
     create: (1241, 1),
     required: &[Requirement::item(182, 15)],
     stations: &[16],
     ..BASE
 },
-// 2822: AmberHook x1
+// 2821: AmberHook x1
 Recipe {
     create: (4257, 1),
     required: &[Requirement::item(999, 15)],
     stations: &[16],
     ..BASE
 },
-// 2823: LargeAmethyst x1
+// 2822: LargeAmethyst x1
 Recipe {
     create: (1522, 1),
     required: &[Requirement::item(181, 15)],
     stations: &[16],
     ..BASE
 },
-// 2824: LargeTopaz x1
+// 2823: LargeTopaz x1
 Recipe {
     create: (1523, 1),
     required: &[Requirement::item(180, 15)],
     stations: &[16],
     ..BASE
 },
-// 2825: LargeSapphire x1
+// 2824: LargeSapphire x1
 Recipe {
     create: (1524, 1),
     required: &[Requirement::item(177, 15)],
     stations: &[16],
     ..BASE
 },
-// 2826: LargeEmerald x1
+// 2825: LargeEmerald x1
 Recipe {
     create: (1525, 1),
     required: &[Requirement::item(179, 15)],
     stations: &[16],
     ..BASE
 },
-// 2827: LargeRuby x1
+// 2826: LargeRuby x1
 Recipe {
     create: (1526, 1),
     required: &[Requirement::item(178, 15)],
     stations: &[16],
     ..BASE
 },
-// 2828: LargeDiamond x1
+// 2827: LargeDiamond x1
 Recipe {
     create: (1527, 1),
     required: &[Requirement::item(182, 15)],
     stations: &[16],
     ..BASE
 },
-// 2829: LargeAmber x1
+// 2828: LargeAmber x1
 Recipe {
     create: (3643, 1),
     required: &[Requirement::item(999, 15)],
     stations: &[16],
     ..BASE
 },
-// 2830: GemLockAmethyst x1
+// 2829: GemLockAmethyst x1
 Recipe {
     create: (3648, 1),
     required: &[Requirement::item(181, 5), Requirement::item(3, 10)],
     stations: &[283],
     ..BASE
 },
-// 2831: GemLockTopaz x1
+// 2830: GemLockTopaz x1
 Recipe {
     create: (3647, 1),
     required: &[Requirement::item(180, 5), Requirement::item(3, 10)],
     stations: &[283],
     ..BASE
 },
-// 2832: GemLockEmerald x1
+// 2831: GemLockEmerald x1
 Recipe {
     create: (3646, 1),
     required: &[Requirement::item(179, 5), Requirement::item(3, 10)],
     stations: &[283],
     ..BASE
 },
-// 2833: GemLockSapphire x1
+// 2832: GemLockSapphire x1
 Recipe {
     create: (3645, 1),
     required: &[Requirement::item(177, 5), Requirement::item(3, 10)],
     stations: &[283],
     ..BASE
 },
-// 2834: GemLockRuby x1
+// 2833: GemLockRuby x1
 Recipe {
     create: (3644, 1),
     required: &[Requirement::item(178, 5), Requirement::item(3, 10)],
     stations: &[283],
     ..BASE
 },
-// 2835: GemLockDiamond x1
+// 2834: GemLockDiamond x1
 Recipe {
     create: (3649, 1),
     required: &[Requirement::item(182, 5), Requirement::item(3, 10)],
     stations: &[283],
     ..BASE
 },
-// 2836: GemLockAmber x1
+// 2835: GemLockAmber x1
 Recipe {
     create: (3650, 1),
     required: &[Requirement::item(999, 5), Requirement::item(3, 10)],
     stations: &[283],
     ..BASE
 },
-// 2837: MeteoriteBar x1
+// 2836: MeteoriteBar x1
 Recipe {
     create: (117, 1),
     required: &[Requirement::item(116, 3)],
     stations: &[17],
     ..BASE
 },
-// 2838: BluePhaseblade x1
+// 2837: BluePhaseblade x1
 Recipe {
     create: (198, 1),
     required: &[Requirement::item(117, 15), Requirement::item(177, 15)],
     stations: &[16],
     ..BASE
 },
-// 2839: RedPhaseblade x1
+// 2838: RedPhaseblade x1
 Recipe {
     create: (199, 1),
     required: &[Requirement::item(117, 15), Requirement::item(178, 15)],
     stations: &[16],
     ..BASE
 },
-// 2840: GreenPhaseblade x1
+// 2839: GreenPhaseblade x1
 Recipe {
     create: (200, 1),
     required: &[Requirement::item(117, 15), Requirement::item(179, 15)],
     stations: &[16],
     ..BASE
 },
-// 2841: PurplePhaseblade x1
+// 2840: PurplePhaseblade x1
 Recipe {
     create: (201, 1),
     required: &[Requirement::item(117, 15), Requirement::item(181, 15)],
     stations: &[16],
     ..BASE
 },
-// 2842: WhitePhaseblade x1
+// 2841: WhitePhaseblade x1
 Recipe {
     create: (202, 1),
     required: &[Requirement::item(117, 15), Requirement::item(182, 15)],
     stations: &[16],
     ..BASE
 },
-// 2843: YellowPhaseblade x1
+// 2842: YellowPhaseblade x1
 Recipe {
     create: (203, 1),
     required: &[Requirement::item(117, 15), Requirement::item(180, 15)],
     stations: &[16],
     ..BASE
 },
-// 2844: OrangePhaseblade x1
+// 2843: OrangePhaseblade x1
 Recipe {
     create: (4258, 1),
     required: &[Requirement::item(117, 15), Requirement::item(999, 15)],
     stations: &[16],
     ..BASE
 },
-// 2845: PinkPhaseblade x1
+// 2844: PinkPhaseblade x1
 Recipe {
     create: (5535, 1),
     required: &[Requirement::item(117, 15), Requirement::item(4414, 1)],
     stations: &[16],
     ..BASE
 },
-// 2846: RainbowPhaseblade x1
+// 2845: RainbowPhaseblade x1
 Recipe {
     create: (5670, 1),
     required: &[Requirement::item(117, 15), Requirement::item(181, 3), Requirement::item(180, 3), Requirement::item(177, 3), Requirement::item(179, 3), Requirement::item(178, 3), Requirement::item(182, 3), Requirement::item(999, 3)],
     stations: &[16],
     ..BASE
 },
-// 2847: BluePhasesaber x1
+// 2846: BluePhasesaber x1
 Recipe {
     create: (3764, 1),
     required: &[Requirement::item(198, 1), Requirement::item(502, 25)],
     stations: &[134],
     ..BASE
 },
-// 2848: RedPhasesaber x1
+// 2847: RedPhasesaber x1
 Recipe {
     create: (3765, 1),
     required: &[Requirement::item(199, 1), Requirement::item(502, 25)],
     stations: &[134],
     ..BASE
 },
-// 2849: GreenPhasesaber x1
+// 2848: GreenPhasesaber x1
 Recipe {
     create: (3766, 1),
     required: &[Requirement::item(200, 1), Requirement::item(502, 25)],
     stations: &[134],
     ..BASE
 },
-// 2850: PurplePhasesaber x1
+// 2849: PurplePhasesaber x1
 Recipe {
     create: (3767, 1),
     required: &[Requirement::item(201, 1), Requirement::item(502, 25)],
     stations: &[134],
     ..BASE
 },
-// 2851: WhitePhasesaber x1
+// 2850: WhitePhasesaber x1
 Recipe {
     create: (3768, 1),
     required: &[Requirement::item(202, 1), Requirement::item(502, 25)],
     stations: &[134],
     ..BASE
 },
-// 2852: YellowPhasesaber x1
+// 2851: YellowPhasesaber x1
 Recipe {
     create: (3769, 1),
     required: &[Requirement::item(203, 1), Requirement::item(502, 25)],
     stations: &[134],
     ..BASE
 },
-// 2853: OrangePhasesaber x1
+// 2852: OrangePhasesaber x1
 Recipe {
     create: (4259, 1),
     required: &[Requirement::item(4258, 1), Requirement::item(502, 25)],
     stations: &[134],
     ..BASE
 },
-// 2854: PinkPhasesaber x1
+// 2853: PinkPhasesaber x1
 Recipe {
     create: (5536, 1),
     required: &[Requirement::item(5535, 1), Requirement::item(502, 25)],
     stations: &[134],
     ..BASE
 },
-// 2855: RainbowPhasesaber x1
+// 2854: RainbowPhasesaber x1
 Recipe {
     create: (5671, 1),
     required: &[Requirement::item(5670, 1), Requirement::item(502, 25)],
     stations: &[134],
     ..BASE
 },
-// 2856: MeteorHamaxe x1
+// 2855: MeteorHamaxe x1
 Recipe {
     create: (204, 1),
     required: &[Requirement::item(117, 20)],
     stations: &[16],
     ..BASE
 },
-// 2857: SpaceGun x1
+// 2856: SpaceGun x1
 Recipe {
     create: (127, 1),
     required: &[Requirement::item(117, 20)],
     stations: &[16],
     ..BASE
 },
-// 2858: StarCannon x1
+// 2857: StarCannon x1
 Recipe {
     create: (197, 1),
     required: &[Requirement::item(98, 1), Requirement::item(117, 20), Requirement::item(75, 5)],
     stations: &[16],
     ..BASE
 },
-// 2859: MeteorWhip x1
+// 2858: MeteorWhip x1
 Recipe {
     create: (5476, 1),
     required: &[Requirement::item(117, 20), Requirement::item(85, 10), Requirement::item(75, 10)],
     stations: &[16],
     ..BASE
 },
-// 2860: MeteorHelmet x1
+// 2859: MeteorHelmet x1
 Recipe {
     create: (123, 1),
     required: &[Requirement::item(117, 10)],
     stations: &[16],
     ..BASE
 },
-// 2861: MeteorSuit x1
+// 2860: MeteorSuit x1
 Recipe {
     create: (124, 1),
     required: &[Requirement::item(117, 20)],
     stations: &[16],
     ..BASE
 },
-// 2862: MeteorLeggings x1
+// 2861: MeteorLeggings x1
 Recipe {
     create: (125, 1),
     required: &[Requirement::item(117, 15)],
     stations: &[16],
     ..BASE
 },
-// 2863: VelociraptorMountItem x1
+// 2862: VelociraptorMountItem x1
 Recipe {
     create: (5510, 1),
     required: &[Requirement::item(3380, 20), Requirement::item(999, 5), Requirement::item(75, 5)],
     stations: &[16],
     ..BASE
 },
-// 2864: FossilPickaxe x1
+// 2863: FossilPickaxe x1
 Recipe {
     create: (4059, 1),
     required: &[Requirement::item(3380, 12), Requirement::group(9, RecipeGroups::WOOD, 4)],
     stations: &[16],
     ..BASE
 },
-// 2865: BoneJavelin x20
+// 2864: BoneJavelin x20
 Recipe {
     create: (3378, 20),
     required: &[Requirement::item(3380, 1)],
     stations: &[16],
     ..BASE
 },
-// 2866: BoneDagger x30
+// 2865: BoneDagger x30
 Recipe {
     create: (3379, 30),
     required: &[Requirement::item(3380, 1)],
     stations: &[16],
     ..BASE
 },
-// 2867: AmberStaff x1
+// 2866: AmberStaff x1
 Recipe {
     create: (3377, 1),
     required: &[Requirement::item(3380, 10), Requirement::item(999, 8)],
     stations: &[16],
     ..BASE
 },
-// 2868: FossilHelm x1
+// 2867: FossilHelm x1
 Recipe {
     create: (3374, 1),
     required: &[Requirement::item(3380, 15)],
     stations: &[16],
     ..BASE
 },
-// 2869: FossilShirt x1
+// 2868: FossilShirt x1
 Recipe {
     create: (3375, 1),
     required: &[Requirement::item(3380, 25)],
     stations: &[16],
     ..BASE
 },
-// 2870: FossilPants x1
+// 2869: FossilPants x1
 Recipe {
     create: (3376, 1),
     required: &[Requirement::item(3380, 20)],
     stations: &[16],
     ..BASE
 },
-// 2871: BoneWhip x1
+// 2870: BoneWhip x1
 Recipe {
     create: (5074, 1),
     required: &[Requirement::item(154, 90), Requirement::item(150, 55)],
     stations: &[18],
     ..BASE
 },
-// 2872: NecroHelmet x1
+// 2871: NecroHelmet x1
 Recipe {
     create: (151, 1),
     required: &[Requirement::item(154, 40), Requirement::item(150, 40)],
     stations: &[18],
     ..BASE
 },
-// 2873: NecroBreastplate x1
+// 2872: NecroBreastplate x1
 Recipe {
     create: (152, 1),
     required: &[Requirement::item(154, 60), Requirement::item(150, 50)],
     stations: &[18],
     ..BASE
 },
-// 2874: NecroGreaves x1
+// 2873: NecroGreaves x1
 Recipe {
     create: (153, 1),
     required: &[Requirement::item(154, 50), Requirement::item(150, 45)],
     stations: &[18],
     ..BASE
 },
-// 2875: BladeofGrass x1
+// 2874: BladeofGrass x1
 Recipe {
     create: (190, 1),
     required: &[Requirement::item(209, 12), Requirement::item(331, 15), Requirement::item(210, 3)],
     stations: &[16],
     ..BASE
 },
-// 2876: ThornChakram x1
+// 2875: ThornChakram x1
 Recipe {
     create: (191, 1),
     required: &[Requirement::item(331, 6), Requirement::item(209, 9)],
     stations: &[16],
     ..BASE
 },
-// 2877: IvyWhip x1
+// 2876: IvyWhip x1
 Recipe {
     create: (185, 1),
     required: &[Requirement::item(331, 12), Requirement::item(210, 3)],
     stations: &[16],
     ..BASE
 },
-// 2878: AcornAxe x1
+// 2877: AcornAxe x1
 Recipe {
     create: (5295, 1),
     required: &[Requirement::item(213, 1), Requirement::item(3506, 1), Requirement::item(331, 12), Requirement::item(210, 3)],
     stations: &[18],
     ..BASE
 },
-// 2879: AcornAxe x1
+// 2878: AcornAxe x1
 Recipe {
     create: (5295, 1),
     required: &[Requirement::item(213, 1), Requirement::item(3500, 1), Requirement::item(331, 12), Requirement::item(210, 3)],
@@ -20778,161 +20771,161 @@ Recipe {
     not_decraftable: true,
     ..BASE
 },
-// 2880: JungleYoyo x1
+// 2879: JungleYoyo x1
 Recipe {
     create: (3281, 1),
     required: &[Requirement::item(620, 8), Requirement::item(209, 12), Requirement::item(210, 1), Requirement::item(331, 9)],
     stations: &[16],
     ..BASE
 },
-// 2881: ThornWhip x1
+// 2880: ThornWhip x1
 Recipe {
     create: (4913, 1),
     required: &[Requirement::item(209, 15), Requirement::item(210, 3), Requirement::item(331, 12)],
     stations: &[16],
     ..BASE
 },
-// 2882: JungleHat x1
+// 2881: JungleHat x1
 Recipe {
     create: (228, 1),
     required: &[Requirement::item(331, 8)],
     stations: &[16],
     ..BASE
 },
-// 2883: JungleShirt x1
+// 2882: JungleShirt x1
 Recipe {
     create: (229, 1),
     required: &[Requirement::item(331, 16), Requirement::item(209, 10)],
     stations: &[16],
     ..BASE
 },
-// 2884: JunglePants x1
+// 2883: JunglePants x1
 Recipe {
     create: (230, 1),
     required: &[Requirement::item(331, 8), Requirement::item(210, 2)],
     stations: &[16],
     ..BASE
 },
-// 2885: HornetStaff x1
+// 2884: HornetStaff x1
 Recipe {
     create: (2364, 1),
     required: &[Requirement::item(2431, 14)],
     stations: &[16],
     ..BASE
 },
-// 2886: BeeHeadgear x1
+// 2885: BeeHeadgear x1
 Recipe {
     create: (2361, 1),
     required: &[Requirement::item(2431, 8)],
     stations: &[16],
     ..BASE
 },
-// 2887: BeeBreastplate x1
+// 2886: BeeBreastplate x1
 Recipe {
     create: (2362, 1),
     required: &[Requirement::item(2431, 12)],
     stations: &[16],
     ..BASE
 },
-// 2888: BeeGreaves x1
+// 2887: BeeGreaves x1
 Recipe {
     create: (2363, 1),
     required: &[Requirement::item(2431, 10)],
     stations: &[16],
     ..BASE
 },
-// 2889: HiveFive x1
+// 2888: HiveFive x1
 Recipe {
     create: (5294, 1),
     required: &[Requirement::item(2431, 14)],
     stations: &[16],
     ..BASE
 },
-// 2890: HellstoneBar x1
+// 2889: HellstoneBar x1
 Recipe {
     create: (175, 1),
     required: &[Requirement::item(174, 3), Requirement::item(173, 1)],
     stations: &[77],
     ..BASE
 },
-// 2891: Flamarang x1
+// 2890: Flamarang x1
 Recipe {
     create: (119, 1),
     required: &[Requirement::item(175, 10), Requirement::item(55, 1)],
     stations: &[16],
     ..BASE
 },
-// 2892: MoltenFury x1
+// 2891: MoltenFury x1
 Recipe {
     create: (120, 1),
     required: &[Requirement::item(175, 15)],
     stations: &[16],
     ..BASE
 },
-// 2893: FieryGreatsword x1
+// 2892: FieryGreatsword x1
 Recipe {
     create: (121, 1),
     required: &[Requirement::item(175, 20)],
     stations: &[16],
     ..BASE
 },
-// 2894: MoltenPickaxe x1
+// 2893: MoltenPickaxe x1
 Recipe {
     create: (122, 1),
     required: &[Requirement::item(175, 20)],
     stations: &[16],
     ..BASE
 },
-// 2895: MoltenHamaxe x1
+// 2894: MoltenHamaxe x1
 Recipe {
     create: (217, 1),
     required: &[Requirement::item(175, 15)],
     stations: &[16],
     ..BASE
 },
-// 2896: PhoenixBlaster x1
+// 2895: PhoenixBlaster x1
 Recipe {
     create: (219, 1),
     required: &[Requirement::item(175, 10), Requirement::item(164, 1)],
     stations: &[16],
     ..BASE
 },
-// 2897: ImpStaff x1
+// 2896: ImpStaff x1
 Recipe {
     create: (2365, 1),
     required: &[Requirement::item(175, 17)],
     stations: &[16],
     ..BASE
 },
-// 2898: MoltenHelmet x1
+// 2897: MoltenHelmet x1
 Recipe {
     create: (231, 1),
     required: &[Requirement::item(175, 10)],
     stations: &[16],
     ..BASE
 },
-// 2899: MoltenBreastplate x1
+// 2898: MoltenBreastplate x1
 Recipe {
     create: (232, 1),
     required: &[Requirement::item(175, 20)],
     stations: &[16],
     ..BASE
 },
-// 2900: MoltenGreaves x1
+// 2899: MoltenGreaves x1
 Recipe {
     create: (233, 1),
     required: &[Requirement::item(175, 15)],
     stations: &[16],
     ..BASE
 },
-// 2901: FireproofBugNet x1
+// 2900: FireproofBugNet x1
 Recipe {
     create: (4821, 1),
     required: &[Requirement::item(175, 15), Requirement::item(1991, 1)],
     stations: &[77],
     ..BASE
 },
-// 2902: Flymeal x1
+// 2901: Flymeal x1
 Recipe {
     create: (5129, 1),
     required: &[Requirement::item(3484, 1), Requirement::item(5132, 5)],
@@ -20940,14 +20933,14 @@ Recipe {
     not_decraftable: true,
     ..BASE
 },
-// 2903: Flymeal x1
+// 2902: Flymeal x1
 Recipe {
     create: (5129, 1),
     required: &[Requirement::item(3520, 1), Requirement::item(5132, 5)],
     need_honey: true,
     ..BASE
 },
-// 2904: NightsEdge x1
+// 2903: NightsEdge x1
 Recipe {
     create: (273, 1),
     required: &[Requirement::item(46, 1), Requirement::item(155, 1), Requirement::item(190, 1), Requirement::item(121, 1)],
@@ -20955,7 +20948,7 @@ Recipe {
     corruption: true,
     ..BASE
 },
-// 2905: NightsEdge x1
+// 2904: NightsEdge x1
 Recipe {
     create: (273, 1),
     required: &[Requirement::item(795, 1), Requirement::item(155, 1), Requirement::item(190, 1), Requirement::item(121, 1)],
@@ -20963,1267 +20956,1267 @@ Recipe {
     crimson: true,
     ..BASE
 },
-// 2906: TrueNightsEdge x1
+// 2905: TrueNightsEdge x1
 Recipe {
     create: (675, 1),
     required: &[Requirement::item(273, 1), Requirement::item(547, 20), Requirement::item(548, 20), Requirement::item(549, 20)],
     stations: &[134],
     ..BASE
 },
-// 2907: TrueExcalibur x1
+// 2906: TrueExcalibur x1
 Recipe {
     create: (674, 1),
     required: &[Requirement::item(368, 1), Requirement::item(1006, 24)],
     stations: &[134],
     ..BASE
 },
-// 2908: TerraBlade x1
+// 2907: TerraBlade x1
 Recipe {
     create: (757, 1),
     required: &[Requirement::item(675, 1), Requirement::item(674, 1), Requirement::item(1570, 1)],
     stations: &[134],
     ..BASE
 },
-// 2909: Zenith x1
+// 2908: Zenith x1
 Recipe {
     create: (4956, 1),
     required: &[Requirement::item(757, 1), Requirement::item(3063, 1), Requirement::item(3065, 1), Requirement::item(2880, 1), Requirement::item(1826, 1), Requirement::item(3018, 1), Requirement::item(65, 1), Requirement::item(1123, 1), Requirement::item(989, 1), Requirement::item(3507, 1)],
     stations: &[134],
     ..BASE
 },
-// 2910: DaoofPow x1
+// 2909: DaoofPow x1
 Recipe {
     create: (389, 1),
     required: &[Requirement::item(527, 1), Requirement::item(528, 1), Requirement::item(521, 7), Requirement::item(520, 7)],
     stations: &[134],
     ..BASE
 },
-// 2911: LightningStrike x1
+// 2910: LightningStrike x1
 Recipe {
     create: (6155, 1),
     required: &[Requirement::item(4062, 1), Requirement::group(391, RecipeGroups::ADAMANTITE_BAR, 24), Requirement::item(521, 20)],
     stations: &[134],
     ..BASE
 },
-// 2912: DeadCellsFlint x1
+// 2911: DeadCellsFlint x1
 Recipe {
     create: (5462, 1),
     required: &[Requirement::group(391, RecipeGroups::ADAMANTITE_BAR, 24), Requirement::item(175, 20)],
     stations: &[133],
     ..BASE
 },
-// 2913: CobaltBar x1
+// 2912: CobaltBar x1
 Recipe {
     create: (381, 1),
     required: &[Requirement::item(364, 3)],
     stations: &[17],
     ..BASE
 },
-// 2914: CobaltHelmet x1
+// 2913: CobaltHelmet x1
 Recipe {
     create: (372, 1),
     required: &[Requirement::item(381, 10)],
     stations: &[16],
     ..BASE
 },
-// 2915: CobaltMask x1
+// 2914: CobaltMask x1
 Recipe {
     create: (373, 1),
     required: &[Requirement::item(381, 10)],
     stations: &[16],
     ..BASE
 },
-// 2916: CobaltHat x1
+// 2915: CobaltHat x1
 Recipe {
     create: (371, 1),
     required: &[Requirement::item(381, 10)],
     stations: &[16],
     ..BASE
 },
-// 2917: CobaltBreastplate x1
+// 2916: CobaltBreastplate x1
 Recipe {
     create: (374, 1),
     required: &[Requirement::item(381, 20)],
     stations: &[16],
     ..BASE
 },
-// 2918: CobaltLeggings x1
+// 2917: CobaltLeggings x1
 Recipe {
     create: (375, 1),
     required: &[Requirement::item(381, 15)],
     stations: &[16],
     ..BASE
 },
-// 2919: CobaltDrill x1
+// 2918: CobaltDrill x1
 Recipe {
     create: (385, 1),
     required: &[Requirement::item(381, 15)],
     stations: &[16],
     ..BASE
 },
-// 2920: CobaltPickaxe x1
+// 2919: CobaltPickaxe x1
 Recipe {
     create: (776, 1),
     required: &[Requirement::item(381, 15)],
     stations: &[16],
     ..BASE
 },
-// 2921: CobaltChainsaw x1
+// 2920: CobaltChainsaw x1
 Recipe {
     create: (383, 1),
     required: &[Requirement::item(381, 10)],
     stations: &[16],
     ..BASE
 },
-// 2922: CobaltWaraxe x1
+// 2921: CobaltWaraxe x1
 Recipe {
     create: (991, 1),
     required: &[Requirement::item(381, 10)],
     stations: &[16],
     ..BASE
 },
-// 2923: CobaltRepeater x1
+// 2922: CobaltRepeater x1
 Recipe {
     create: (435, 1),
     required: &[Requirement::item(381, 10)],
     stations: &[16],
     ..BASE
 },
-// 2924: CobaltSword x1
+// 2923: CobaltSword x1
 Recipe {
     create: (483, 1),
     required: &[Requirement::item(381, 8)],
     stations: &[16],
     ..BASE
 },
-// 2925: CobaltNaginata x1
+// 2924: CobaltNaginata x1
 Recipe {
     create: (537, 1),
     required: &[Requirement::item(381, 10)],
     stations: &[16],
     ..BASE
 },
-// 2926: PalladiumBar x1
+// 2925: PalladiumBar x1
 Recipe {
     create: (1184, 1),
     required: &[Requirement::item(1104, 3)],
     stations: &[17],
     ..BASE
 },
-// 2927: PalladiumMask x1
+// 2926: PalladiumMask x1
 Recipe {
     create: (1205, 1),
     required: &[Requirement::item(1184, 12)],
     stations: &[16],
     ..BASE
 },
-// 2928: PalladiumHelmet x1
+// 2927: PalladiumHelmet x1
 Recipe {
     create: (1206, 1),
     required: &[Requirement::item(1184, 12)],
     stations: &[16],
     ..BASE
 },
-// 2929: PalladiumHeadgear x1
+// 2928: PalladiumHeadgear x1
 Recipe {
     create: (1207, 1),
     required: &[Requirement::item(1184, 12)],
     stations: &[16],
     ..BASE
 },
-// 2930: PalladiumBreastplate x1
+// 2929: PalladiumBreastplate x1
 Recipe {
     create: (1208, 1),
     required: &[Requirement::item(1184, 24)],
     stations: &[16],
     ..BASE
 },
-// 2931: PalladiumLeggings x1
+// 2930: PalladiumLeggings x1
 Recipe {
     create: (1209, 1),
     required: &[Requirement::item(1184, 18)],
     stations: &[16],
     ..BASE
 },
-// 2932: PalladiumDrill x1
+// 2931: PalladiumDrill x1
 Recipe {
     create: (1189, 1),
     required: &[Requirement::item(1184, 18)],
     stations: &[16],
     ..BASE
 },
-// 2933: PalladiumPickaxe x1
+// 2932: PalladiumPickaxe x1
 Recipe {
     create: (1188, 1),
     required: &[Requirement::item(1184, 18)],
     stations: &[16],
     ..BASE
 },
-// 2934: PalladiumChainsaw x1
+// 2933: PalladiumChainsaw x1
 Recipe {
     create: (1190, 1),
     required: &[Requirement::item(1184, 12)],
     stations: &[16],
     ..BASE
 },
-// 2935: PalladiumWaraxe x1
+// 2934: PalladiumWaraxe x1
 Recipe {
     create: (1222, 1),
     required: &[Requirement::item(1184, 12)],
     stations: &[16],
     ..BASE
 },
-// 2936: PalladiumRepeater x1
+// 2935: PalladiumRepeater x1
 Recipe {
     create: (1187, 1),
     required: &[Requirement::item(1184, 12)],
     stations: &[16],
     ..BASE
 },
-// 2937: PalladiumSword x1
+// 2936: PalladiumSword x1
 Recipe {
     create: (1185, 1),
     required: &[Requirement::item(1184, 10)],
     stations: &[16],
     ..BASE
 },
-// 2938: PalladiumPike x1
+// 2937: PalladiumPike x1
 Recipe {
     create: (1186, 1),
     required: &[Requirement::item(1184, 12)],
     stations: &[16],
     ..BASE
 },
-// 2939: MythrilBar x1
+// 2938: MythrilBar x1
 Recipe {
     create: (382, 1),
     required: &[Requirement::item(365, 4)],
     stations: &[17],
     ..BASE
 },
-// 2940: MythrilHelmet x1
+// 2939: MythrilHelmet x1
 Recipe {
     create: (377, 1),
     required: &[Requirement::item(382, 10)],
     stations: &[134],
     ..BASE
 },
-// 2941: MythrilHat x1
+// 2940: MythrilHat x1
 Recipe {
     create: (378, 1),
     required: &[Requirement::item(382, 10)],
     stations: &[134],
     ..BASE
 },
-// 2942: MythrilHood x1
+// 2941: MythrilHood x1
 Recipe {
     create: (376, 1),
     required: &[Requirement::item(382, 10)],
     stations: &[134],
     ..BASE
 },
-// 2943: MythrilChainmail x1
+// 2942: MythrilChainmail x1
 Recipe {
     create: (379, 1),
     required: &[Requirement::item(382, 20)],
     stations: &[134],
     ..BASE
 },
-// 2944: MythrilGreaves x1
+// 2943: MythrilGreaves x1
 Recipe {
     create: (380, 1),
     required: &[Requirement::item(382, 15)],
     stations: &[134],
     ..BASE
 },
-// 2945: MythrilDrill x1
+// 2944: MythrilDrill x1
 Recipe {
     create: (386, 1),
     required: &[Requirement::item(382, 15)],
     stations: &[134],
     ..BASE
 },
-// 2946: MythrilPickaxe x1
+// 2945: MythrilPickaxe x1
 Recipe {
     create: (777, 1),
     required: &[Requirement::item(382, 15)],
     stations: &[134],
     ..BASE
 },
-// 2947: MythrilChainsaw x1
+// 2946: MythrilChainsaw x1
 Recipe {
     create: (384, 1),
     required: &[Requirement::item(382, 10)],
     stations: &[134],
     ..BASE
 },
-// 2948: MythrilWaraxe x1
+// 2947: MythrilWaraxe x1
 Recipe {
     create: (992, 1),
     required: &[Requirement::item(382, 10)],
     stations: &[134],
     ..BASE
 },
-// 2949: MythrilRepeater x1
+// 2948: MythrilRepeater x1
 Recipe {
     create: (436, 1),
     required: &[Requirement::item(382, 10)],
     stations: &[134],
     ..BASE
 },
-// 2950: MythrilSword x1
+// 2949: MythrilSword x1
 Recipe {
     create: (484, 1),
     required: &[Requirement::item(382, 8)],
     stations: &[134],
     ..BASE
 },
-// 2951: MythrilHalberd x1
+// 2950: MythrilHalberd x1
 Recipe {
     create: (390, 1),
     required: &[Requirement::item(382, 10)],
     stations: &[134],
     ..BASE
 },
-// 2952: MythrilAnvil x1
+// 2951: MythrilAnvil x1
 Recipe {
     create: (525, 1),
     required: &[Requirement::item(382, 10)],
     stations: &[16],
     ..BASE
 },
-// 2953: OrichalcumBar x1
+// 2952: OrichalcumBar x1
 Recipe {
     create: (1191, 1),
     required: &[Requirement::item(1105, 4)],
     stations: &[17],
     ..BASE
 },
-// 2954: OrichalcumMask x1
+// 2953: OrichalcumMask x1
 Recipe {
     create: (1210, 1),
     required: &[Requirement::item(1191, 12)],
     stations: &[134],
     ..BASE
 },
-// 2955: OrichalcumHelmet x1
+// 2954: OrichalcumHelmet x1
 Recipe {
     create: (1211, 1),
     required: &[Requirement::item(1191, 12)],
     stations: &[134],
     ..BASE
 },
-// 2956: OrichalcumHeadgear x1
+// 2955: OrichalcumHeadgear x1
 Recipe {
     create: (1212, 1),
     required: &[Requirement::item(1191, 12)],
     stations: &[134],
     ..BASE
 },
-// 2957: OrichalcumBreastplate x1
+// 2956: OrichalcumBreastplate x1
 Recipe {
     create: (1213, 1),
     required: &[Requirement::item(1191, 24)],
     stations: &[134],
     ..BASE
 },
-// 2958: OrichalcumLeggings x1
+// 2957: OrichalcumLeggings x1
 Recipe {
     create: (1214, 1),
     required: &[Requirement::item(1191, 18)],
     stations: &[134],
     ..BASE
 },
-// 2959: OrichalcumDrill x1
+// 2958: OrichalcumDrill x1
 Recipe {
     create: (1196, 1),
     required: &[Requirement::item(1191, 18)],
     stations: &[134],
     ..BASE
 },
-// 2960: OrichalcumPickaxe x1
+// 2959: OrichalcumPickaxe x1
 Recipe {
     create: (1195, 1),
     required: &[Requirement::item(1191, 18)],
     stations: &[134],
     ..BASE
 },
-// 2961: OrichalcumChainsaw x1
+// 2960: OrichalcumChainsaw x1
 Recipe {
     create: (1197, 1),
     required: &[Requirement::item(1191, 12)],
     stations: &[134],
     ..BASE
 },
-// 2962: OrichalcumWaraxe x1
+// 2961: OrichalcumWaraxe x1
 Recipe {
     create: (1223, 1),
     required: &[Requirement::item(1191, 12)],
     stations: &[134],
     ..BASE
 },
-// 2963: OrichalcumRepeater x1
+// 2962: OrichalcumRepeater x1
 Recipe {
     create: (1194, 1),
     required: &[Requirement::item(1191, 12)],
     stations: &[134],
     ..BASE
 },
-// 2964: OrichalcumSword x1
+// 2963: OrichalcumSword x1
 Recipe {
     create: (1192, 1),
     required: &[Requirement::item(1191, 10)],
     stations: &[134],
     ..BASE
 },
-// 2965: OrichalcumHalberd x1
+// 2964: OrichalcumHalberd x1
 Recipe {
     create: (1193, 1),
     required: &[Requirement::item(1191, 12)],
     stations: &[134],
     ..BASE
 },
-// 2966: OrichalcumAnvil x1
+// 2965: OrichalcumAnvil x1
 Recipe {
     create: (1220, 1),
     required: &[Requirement::item(1191, 12)],
     stations: &[16],
     ..BASE
 },
-// 2967: AdamantiteBar x1
+// 2966: AdamantiteBar x1
 Recipe {
     create: (391, 1),
     required: &[Requirement::item(366, 4)],
     stations: &[133],
     ..BASE
 },
-// 2968: AdamantiteHelmet x1
+// 2967: AdamantiteHelmet x1
 Recipe {
     create: (401, 1),
     required: &[Requirement::item(391, 12)],
     stations: &[134],
     ..BASE
 },
-// 2969: AdamantiteMask x1
+// 2968: AdamantiteMask x1
 Recipe {
     create: (402, 1),
     required: &[Requirement::item(391, 12)],
     stations: &[134],
     ..BASE
 },
-// 2970: AdamantiteHeadgear x1
+// 2969: AdamantiteHeadgear x1
 Recipe {
     create: (400, 1),
     required: &[Requirement::item(391, 12)],
     stations: &[134],
     ..BASE
 },
-// 2971: AdamantiteBreastplate x1
+// 2970: AdamantiteBreastplate x1
 Recipe {
     create: (403, 1),
     required: &[Requirement::item(391, 24)],
     stations: &[134],
     ..BASE
 },
-// 2972: AdamantiteLeggings x1
+// 2971: AdamantiteLeggings x1
 Recipe {
     create: (404, 1),
     required: &[Requirement::item(391, 18)],
     stations: &[134],
     ..BASE
 },
-// 2973: AdamantiteDrill x1
+// 2972: AdamantiteDrill x1
 Recipe {
     create: (388, 1),
     required: &[Requirement::item(391, 18)],
     stations: &[134],
     ..BASE
 },
-// 2974: AdamantitePickaxe x1
+// 2973: AdamantitePickaxe x1
 Recipe {
     create: (778, 1),
     required: &[Requirement::item(391, 18)],
     stations: &[134],
     ..BASE
 },
-// 2975: AdamantiteChainsaw x1
+// 2974: AdamantiteChainsaw x1
 Recipe {
     create: (387, 1),
     required: &[Requirement::item(391, 12)],
     stations: &[134],
     ..BASE
 },
-// 2976: AdamantiteWaraxe x1
+// 2975: AdamantiteWaraxe x1
 Recipe {
     create: (993, 1),
     required: &[Requirement::item(391, 12)],
     stations: &[134],
     ..BASE
 },
-// 2977: AdamantiteRepeater x1
+// 2976: AdamantiteRepeater x1
 Recipe {
     create: (481, 1),
     required: &[Requirement::item(391, 12)],
     stations: &[134],
     ..BASE
 },
-// 2978: AdamantiteSword x1
+// 2977: AdamantiteSword x1
 Recipe {
     create: (482, 1),
     required: &[Requirement::item(391, 12)],
     stations: &[134],
     ..BASE
 },
-// 2979: AdamantiteGlaive x1
+// 2978: AdamantiteGlaive x1
 Recipe {
     create: (406, 1),
     required: &[Requirement::item(391, 12)],
     stations: &[134],
     ..BASE
 },
-// 2980: AdamantiteForge x1
+// 2979: AdamantiteForge x1
 Recipe {
     create: (524, 1),
     required: &[Requirement::item(366, 30), Requirement::item(221, 1)],
     stations: &[134],
     ..BASE
 },
-// 2981: TitaniumBar x1
+// 2980: TitaniumBar x1
 Recipe {
     create: (1198, 1),
     required: &[Requirement::item(1106, 4)],
     stations: &[133],
     ..BASE
 },
-// 2982: TitaniumMask x1
+// 2981: TitaniumMask x1
 Recipe {
     create: (1215, 1),
     required: &[Requirement::item(1198, 13)],
     stations: &[134],
     ..BASE
 },
-// 2983: TitaniumHelmet x1
+// 2982: TitaniumHelmet x1
 Recipe {
     create: (1216, 1),
     required: &[Requirement::item(1198, 13)],
     stations: &[134],
     ..BASE
 },
-// 2984: TitaniumHeadgear x1
+// 2983: TitaniumHeadgear x1
 Recipe {
     create: (1217, 1),
     required: &[Requirement::item(1198, 13)],
     stations: &[134],
     ..BASE
 },
-// 2985: TitaniumBreastplate x1
+// 2984: TitaniumBreastplate x1
 Recipe {
     create: (1218, 1),
     required: &[Requirement::item(1198, 26)],
     stations: &[134],
     ..BASE
 },
-// 2986: TitaniumLeggings x1
+// 2985: TitaniumLeggings x1
 Recipe {
     create: (1219, 1),
     required: &[Requirement::item(1198, 20)],
     stations: &[134],
     ..BASE
 },
-// 2987: TitaniumDrill x1
+// 2986: TitaniumDrill x1
 Recipe {
     create: (1203, 1),
     required: &[Requirement::item(1198, 20)],
     stations: &[134],
     ..BASE
 },
-// 2988: TitaniumPickaxe x1
+// 2987: TitaniumPickaxe x1
 Recipe {
     create: (1202, 1),
     required: &[Requirement::item(1198, 20)],
     stations: &[134],
     ..BASE
 },
-// 2989: TitaniumChainsaw x1
+// 2988: TitaniumChainsaw x1
 Recipe {
     create: (1204, 1),
     required: &[Requirement::item(1198, 13)],
     stations: &[134],
     ..BASE
 },
-// 2990: TitaniumWaraxe x1
+// 2989: TitaniumWaraxe x1
 Recipe {
     create: (1224, 1),
     required: &[Requirement::item(1198, 13)],
     stations: &[134],
     ..BASE
 },
-// 2991: TitaniumRepeater x1
+// 2990: TitaniumRepeater x1
 Recipe {
     create: (1201, 1),
     required: &[Requirement::item(1198, 13)],
     stations: &[134],
     ..BASE
 },
-// 2992: TitaniumSword x1
+// 2991: TitaniumSword x1
 Recipe {
     create: (1199, 1),
     required: &[Requirement::item(1198, 13)],
     stations: &[134],
     ..BASE
 },
-// 2993: TitaniumTrident x1
+// 2992: TitaniumTrident x1
 Recipe {
     create: (1200, 1),
     required: &[Requirement::item(1198, 13)],
     stations: &[134],
     ..BASE
 },
-// 2994: TitaniumForge x1
+// 2993: TitaniumForge x1
 Recipe {
     create: (1221, 1),
     required: &[Requirement::item(1106, 30), Requirement::item(221, 1)],
     stations: &[134],
     ..BASE
 },
-// 2995: UpgradedMiningHead x1
+// 2994: UpgradedMiningHead x1
 Recipe {
     create: (5588, 1),
     required: &[Requirement::item(88, 1), Requirement::group(382, RecipeGroups::MYTHRIL_BAR, 10)],
     stations: &[134],
     ..BASE
 },
-// 2996: UpgradedMiningBody x1
+// 2995: UpgradedMiningBody x1
 Recipe {
     create: (5589, 1),
     required: &[Requirement::item(410, 1), Requirement::group(382, RecipeGroups::MYTHRIL_BAR, 10)],
     stations: &[134],
     ..BASE
 },
-// 2997: UpgradedMiningLegs x1
+// 2996: UpgradedMiningLegs x1
 Recipe {
     create: (5590, 1),
     required: &[Requirement::item(411, 1), Requirement::group(382, RecipeGroups::MYTHRIL_BAR, 10)],
     stations: &[134],
     ..BASE
 },
-// 2998: WeldingMask x1
+// 2997: WeldingMask x1
 Recipe {
     create: (5596, 1),
     required: &[Requirement::group(22, RecipeGroups::IRON_BAR, 10), Requirement::group(382, RecipeGroups::MYTHRIL_BAR, 5)],
     stations: &[134],
     ..BASE
 },
-// 2999: UpgradedFishingHead x1
+// 2998: UpgradedFishingHead x1
 Recipe {
     create: (5591, 1),
     required: &[Requirement::item(2367, 1), Requirement::group(382, RecipeGroups::MYTHRIL_BAR, 10)],
     stations: &[134],
     ..BASE
 },
-// 3000: UpgradedFishingBody x1
+// 2999: UpgradedFishingBody x1
 Recipe {
     create: (5592, 1),
     required: &[Requirement::item(2368, 1), Requirement::group(382, RecipeGroups::MYTHRIL_BAR, 10)],
     stations: &[134],
     ..BASE
 },
-// 3001: UpgradedFishingLegs x1
+// 3000: UpgradedFishingLegs x1
 Recipe {
     create: (5593, 1),
     required: &[Requirement::item(2369, 1), Requirement::group(382, RecipeGroups::MYTHRIL_BAR, 10)],
     stations: &[134],
     ..BASE
 },
-// 3002: SpiderStaff x1
+// 3001: SpiderStaff x1
 Recipe {
     create: (2551, 1),
     required: &[Requirement::item(2607, 16)],
     stations: &[134],
     ..BASE
 },
-// 3003: QueenSpiderStaff x1
+// 3002: QueenSpiderStaff x1
 Recipe {
     create: (2366, 1),
     required: &[Requirement::item(2607, 24)],
     stations: &[134],
     ..BASE
 },
-// 3004: SpiderMask x1
+// 3003: SpiderMask x1
 Recipe {
     create: (2370, 1),
     required: &[Requirement::item(2607, 8)],
     stations: &[134],
     ..BASE
 },
-// 3005: SpiderBreastplate x1
+// 3004: SpiderBreastplate x1
 Recipe {
     create: (2371, 1),
     required: &[Requirement::item(2607, 16)],
     stations: &[134],
     ..BASE
 },
-// 3006: SpiderGreaves x1
+// 3005: SpiderGreaves x1
 Recipe {
     create: (2372, 1),
     required: &[Requirement::item(2607, 12)],
     stations: &[134],
     ..BASE
 },
-// 3007: FrostHelmet x1
+// 3006: FrostHelmet x1
 Recipe {
     create: (684, 1),
     required: &[Requirement::group(391, RecipeGroups::ADAMANTITE_BAR, 10), Requirement::item(2161, 1)],
     stations: &[134],
     ..BASE
 },
-// 3008: FrostBreastplate x1
+// 3007: FrostBreastplate x1
 Recipe {
     create: (685, 1),
     required: &[Requirement::group(391, RecipeGroups::ADAMANTITE_BAR, 20), Requirement::item(2161, 1)],
     stations: &[134],
     ..BASE
 },
-// 3009: FrostLeggings x1
+// 3008: FrostLeggings x1
 Recipe {
     create: (686, 1),
     required: &[Requirement::group(391, RecipeGroups::ADAMANTITE_BAR, 16), Requirement::item(2161, 1)],
     stations: &[134],
     ..BASE
 },
-// 3010: CoolWhip x1
+// 3009: CoolWhip x1
 Recipe {
     create: (4911, 1),
     required: &[Requirement::item(520, 8), Requirement::item(521, 8), Requirement::item(2161, 1)],
     stations: &[134],
     ..BASE
 },
-// 3011: OnyxBlaster x1
+// 3010: OnyxBlaster x1
 Recipe {
     create: (3788, 1),
     required: &[Requirement::item(534, 1), Requirement::item(527, 2), Requirement::item(521, 10)],
     stations: &[134],
     ..BASE
 },
-// 3012: SkyFracture x1
+// 3011: SkyFracture x1
 Recipe {
     create: (3787, 1),
     required: &[Requirement::item(113, 1), Requirement::item(528, 2), Requirement::item(520, 16)],
     stations: &[134],
     ..BASE
 },
-// 3013: SpiritFlame x1
+// 3012: SpiritFlame x1
 Recipe {
     create: (3779, 1),
     required: &[Requirement::item(3795, 1), Requirement::item(3783, 2), Requirement::item(521, 12)],
     stations: &[134],
     ..BASE
 },
-// 3014: AncientBattleArmorHat x1
+// 3013: AncientBattleArmorHat x1
 Recipe {
     create: (3776, 1),
     required: &[Requirement::group(391, RecipeGroups::ADAMANTITE_BAR, 10), Requirement::item(3783, 1)],
     stations: &[134],
     ..BASE
 },
-// 3015: AncientBattleArmorShirt x1
+// 3014: AncientBattleArmorShirt x1
 Recipe {
     create: (3777, 1),
     required: &[Requirement::group(391, RecipeGroups::ADAMANTITE_BAR, 20), Requirement::item(3783, 1)],
     stations: &[134],
     ..BASE
 },
-// 3016: AncientBattleArmorPants x1
+// 3015: AncientBattleArmorPants x1
 Recipe {
     create: (3778, 1),
     required: &[Requirement::group(391, RecipeGroups::ADAMANTITE_BAR, 16), Requirement::item(3783, 1)],
     stations: &[134],
     ..BASE
 },
-// 3017: HallowedMask x1
+// 3016: HallowedMask x1
 Recipe {
     create: (559, 1),
     required: &[Requirement::item(1225, 12)],
     stations: &[134],
     ..BASE
 },
-// 3018: HallowedHelmet x1
+// 3017: HallowedHelmet x1
 Recipe {
     create: (553, 1),
     required: &[Requirement::item(1225, 12)],
     stations: &[134],
     ..BASE
 },
-// 3019: HallowedHeadgear x1
+// 3018: HallowedHeadgear x1
 Recipe {
     create: (558, 1),
     required: &[Requirement::item(1225, 12)],
     stations: &[134],
     ..BASE
 },
-// 3020: HallowedHood x1
+// 3019: HallowedHood x1
 Recipe {
     create: (4873, 1),
     required: &[Requirement::item(1225, 12)],
     stations: &[134],
     ..BASE
 },
-// 3021: HallowedCrown x1
+// 3020: HallowedCrown x1
 Recipe {
     create: (5660, 1),
     required: &[Requirement::item(1225, 12)],
     stations: &[134],
     ..BASE
 },
-// 3022: HallowedPlateMail x1
+// 3021: HallowedPlateMail x1
 Recipe {
     create: (551, 1),
     required: &[Requirement::item(1225, 24)],
     stations: &[134],
     ..BASE
 },
-// 3023: HallowedGreaves x1
+// 3022: HallowedGreaves x1
 Recipe {
     create: (552, 1),
     required: &[Requirement::item(1225, 18)],
     stations: &[134],
     ..BASE
 },
-// 3024: AncientHallowedMask x1
+// 3023: AncientHallowedMask x1
 Recipe {
     create: (4896, 1),
     required: &[Requirement::item(1225, 12)],
     stations: &[26],
     ..BASE
 },
-// 3025: AncientHallowedHelmet x1
+// 3024: AncientHallowedHelmet x1
 Recipe {
     create: (4897, 1),
     required: &[Requirement::item(1225, 12)],
     stations: &[26],
     ..BASE
 },
-// 3026: AncientHallowedHeadgear x1
+// 3025: AncientHallowedHeadgear x1
 Recipe {
     create: (4898, 1),
     required: &[Requirement::item(1225, 12)],
     stations: &[26],
     ..BASE
 },
-// 3027: AncientHallowedHood x1
+// 3026: AncientHallowedHood x1
 Recipe {
     create: (4899, 1),
     required: &[Requirement::item(1225, 12)],
     stations: &[26],
     ..BASE
 },
-// 3028: AncientHallowedPlateMail x1
+// 3027: AncientHallowedPlateMail x1
 Recipe {
     create: (4900, 1),
     required: &[Requirement::item(1225, 24)],
     stations: &[26],
     ..BASE
 },
-// 3029: AncientHallowedGreaves x1
+// 3028: AncientHallowedGreaves x1
 Recipe {
     create: (4901, 1),
     required: &[Requirement::item(1225, 18)],
     stations: &[26],
     ..BASE
 },
-// 3030: Drax x1
+// 3029: Drax x1
 Recipe {
     create: (579, 1),
     required: &[Requirement::item(1225, 18), Requirement::item(547, 1), Requirement::item(548, 1), Requirement::item(549, 1)],
     stations: &[134],
     ..BASE
 },
-// 3031: PickaxeAxe x1
+// 3030: PickaxeAxe x1
 Recipe {
     create: (990, 1),
     required: &[Requirement::item(1225, 18), Requirement::item(547, 1), Requirement::item(548, 1), Requirement::item(549, 1)],
     stations: &[134],
     ..BASE
 },
-// 3032: HallowedRepeater x1
+// 3031: HallowedRepeater x1
 Recipe {
     create: (578, 1),
     required: &[Requirement::item(1225, 12)],
     stations: &[134],
     ..BASE
 },
-// 3033: Excalibur x1
+// 3032: Excalibur x1
 Recipe {
     create: (368, 1),
     required: &[Requirement::item(1225, 12)],
     stations: &[134],
     ..BASE
 },
-// 3034: Gungnir x1
+// 3033: Gungnir x1
 Recipe {
     create: (550, 1),
     required: &[Requirement::item(1225, 12)],
     stations: &[134],
     ..BASE
 },
-// 3035: HallowJoustingLance x1
+// 3034: HallowJoustingLance x1
 Recipe {
     create: (4790, 1),
     required: &[Requirement::item(1225, 12)],
     stations: &[134],
     ..BASE
 },
-// 3036: SwordWhip x1
+// 3035: SwordWhip x1
 Recipe {
     create: (4678, 1),
     required: &[Requirement::item(1225, 12)],
     stations: &[134],
     ..BASE
 },
-// 3037: SuperStarCannon x1
+// 3036: SuperStarCannon x1
 Recipe {
     create: (4060, 1),
     required: &[Requirement::item(1225, 12), Requirement::item(197, 1)],
     stations: &[134],
     ..BASE
 },
-// 3038: ChlorophyteBar x1
+// 3037: ChlorophyteBar x1
 Recipe {
     create: (1006, 1),
     required: &[Requirement::item(947, 5)],
     stations: &[133],
     ..BASE
 },
-// 3039: ChlorophyteHelmet x1
+// 3038: ChlorophyteHelmet x1
 Recipe {
     create: (1002, 1),
     required: &[Requirement::item(1006, 12)],
     stations: &[134],
     ..BASE
 },
-// 3040: ChlorophyteMask x1
+// 3039: ChlorophyteMask x1
 Recipe {
     create: (1001, 1),
     required: &[Requirement::item(1006, 12)],
     stations: &[134],
     ..BASE
 },
-// 3041: ChlorophyteHeadgear x1
+// 3040: ChlorophyteHeadgear x1
 Recipe {
     create: (1003, 1),
     required: &[Requirement::item(1006, 12)],
     stations: &[134],
     ..BASE
 },
-// 3042: ChlorophyteVisor x1
+// 3041: ChlorophyteVisor x1
 Recipe {
     create: (5524, 1),
     required: &[Requirement::item(1006, 12)],
     stations: &[134],
     ..BASE
 },
-// 3043: ChlorophytePlateMail x1
+// 3042: ChlorophytePlateMail x1
 Recipe {
     create: (1004, 1),
     required: &[Requirement::item(1006, 24)],
     stations: &[134],
     ..BASE
 },
-// 3044: ChlorophyteGreaves x1
+// 3043: ChlorophyteGreaves x1
 Recipe {
     create: (1005, 1),
     required: &[Requirement::item(1006, 18)],
     stations: &[134],
     ..BASE
 },
-// 3045: ChlorophyteDrill x1
+// 3044: ChlorophyteDrill x1
 Recipe {
     create: (1231, 1),
     required: &[Requirement::item(1006, 18)],
     stations: &[134],
     ..BASE
 },
-// 3046: ChlorophytePickaxe x1
+// 3045: ChlorophytePickaxe x1
 Recipe {
     create: (1230, 1),
     required: &[Requirement::item(1006, 18)],
     stations: &[134],
     ..BASE
 },
-// 3047: ChlorophyteChainsaw x1
+// 3046: ChlorophyteChainsaw x1
 Recipe {
     create: (1232, 1),
     required: &[Requirement::item(1006, 18)],
     stations: &[134],
     ..BASE
 },
-// 3048: ChlorophyteGreataxe x1
+// 3047: ChlorophyteGreataxe x1
 Recipe {
     create: (1233, 1),
     required: &[Requirement::item(1006, 18)],
     stations: &[134],
     ..BASE
 },
-// 3049: ChlorophyteJackhammer x1
+// 3048: ChlorophyteJackhammer x1
 Recipe {
     create: (1262, 1),
     required: &[Requirement::item(1006, 18)],
     stations: &[134],
     ..BASE
 },
-// 3050: ChlorophyteWarhammer x1
+// 3049: ChlorophyteWarhammer x1
 Recipe {
     create: (1234, 1),
     required: &[Requirement::item(1006, 18)],
     stations: &[134],
     ..BASE
 },
-// 3051: ChlorophyteShotbow x1
+// 3050: ChlorophyteShotbow x1
 Recipe {
     create: (1229, 1),
     required: &[Requirement::item(1006, 12)],
     stations: &[134],
     ..BASE
 },
-// 3052: ChlorophyteSaber x1
+// 3051: ChlorophyteSaber x1
 Recipe {
     create: (1227, 1),
     required: &[Requirement::item(1006, 12)],
     stations: &[134],
     ..BASE
 },
-// 3053: ChlorophyteClaymore x1
+// 3052: ChlorophyteClaymore x1
 Recipe {
     create: (1226, 1),
     required: &[Requirement::item(1006, 12)],
     stations: &[134],
     ..BASE
 },
-// 3054: ChlorophytePartisan x1
+// 3053: ChlorophytePartisan x1
 Recipe {
     create: (1228, 1),
     required: &[Requirement::item(1006, 12)],
     stations: &[134],
     ..BASE
 },
-// 3055: VenomStaff x1
+// 3054: VenomStaff x1
 Recipe {
     create: (2188, 1),
     required: &[Requirement::item(1308, 1), Requirement::item(1006, 14)],
     stations: &[134],
     ..BASE
 },
-// 3056: ChlorophyteExtractinator x1
+// 3055: ChlorophyteExtractinator x1
 Recipe {
     create: (5296, 1),
     required: &[Requirement::item(1006, 18), Requirement::item(997, 1)],
     stations: &[134],
     ..BASE
 },
-// 3057: TurtleHelmet x1
+// 3056: TurtleHelmet x1
 Recipe {
     create: (1316, 1),
     required: &[Requirement::item(1006, 12), Requirement::item(1328, 1)],
     stations: &[134],
     ..BASE
 },
-// 3058: TurtleScaleMail x1
+// 3057: TurtleScaleMail x1
 Recipe {
     create: (1317, 1),
     required: &[Requirement::item(1006, 24), Requirement::item(1328, 1)],
     stations: &[134],
     ..BASE
 },
-// 3059: TurtleLeggings x1
+// 3058: TurtleLeggings x1
 Recipe {
     create: (1318, 1),
     required: &[Requirement::item(1006, 18), Requirement::item(1328, 1)],
     stations: &[134],
     ..BASE
 },
-// 3060: BeetleHelmet x1
+// 3059: BeetleHelmet x1
 Recipe {
     create: (2199, 1),
     required: &[Requirement::item(2218, 4), Requirement::item(1316, 1)],
     stations: &[134],
     ..BASE
 },
-// 3061: BeetleScaleMail x1
+// 3060: BeetleScaleMail x1
 Recipe {
     create: (2200, 1),
     required: &[Requirement::item(2218, 8), Requirement::item(1317, 1)],
     stations: &[134],
     ..BASE
 },
-// 3062: BeetleShell x1
+// 3061: BeetleShell x1
 Recipe {
     create: (2201, 1),
     required: &[Requirement::item(2218, 8), Requirement::item(1317, 1)],
     stations: &[134],
     ..BASE
 },
-// 3063: BeetleLeggings x1
+// 3062: BeetleLeggings x1
 Recipe {
     create: (2202, 1),
     required: &[Requirement::item(2218, 6), Requirement::item(1318, 1)],
     stations: &[134],
     ..BASE
 },
-// 3064: ShroomiteBar x1
+// 3063: ShroomiteBar x1
 Recipe {
     create: (1552, 1),
     required: &[Requirement::item(1006, 1), Requirement::item(183, 15)],
     stations: &[247],
     ..BASE
 },
-// 3065: ShroomiteHeadgear x1
+// 3064: ShroomiteHeadgear x1
 Recipe {
     create: (1546, 1),
     required: &[Requirement::item(1552, 12)],
     stations: &[134],
     ..BASE
 },
-// 3066: ShroomiteMask x1
+// 3065: ShroomiteMask x1
 Recipe {
     create: (1547, 1),
     required: &[Requirement::item(1552, 12)],
     stations: &[134],
     ..BASE
 },
-// 3067: ShroomiteHelmet x1
+// 3066: ShroomiteHelmet x1
 Recipe {
     create: (1548, 1),
     required: &[Requirement::item(1552, 12)],
     stations: &[134],
     ..BASE
 },
-// 3068: ShroomiteBreastplate x1
+// 3067: ShroomiteBreastplate x1
 Recipe {
     create: (1549, 1),
     required: &[Requirement::item(1552, 24)],
     stations: &[134],
     ..BASE
 },
-// 3069: ShroomiteLeggings x1
+// 3068: ShroomiteLeggings x1
 Recipe {
     create: (1550, 1),
     required: &[Requirement::item(1552, 18)],
     stations: &[134],
     ..BASE
 },
-// 3070: ShroomiteDiggingClaw x1
+// 3069: ShroomiteDiggingClaw x1
 Recipe {
     create: (2176, 1),
     required: &[Requirement::item(1552, 18)],
     stations: &[134],
     ..BASE
 },
-// 3071: SpectreBar x2
+// 3070: SpectreBar x2
 Recipe {
     create: (3261, 2),
     required: &[Requirement::item(1006, 2), Requirement::item(1508, 1)],
     stations: &[133],
     ..BASE
 },
-// 3072: SpectreMask x1
+// 3071: SpectreMask x1
 Recipe {
     create: (2189, 1),
     required: &[Requirement::item(3261, 12)],
     stations: &[134],
     ..BASE
 },
-// 3073: SpectreHood x1
+// 3072: SpectreHood x1
 Recipe {
     create: (1503, 1),
     required: &[Requirement::item(3261, 12)],
     stations: &[134],
     ..BASE
 },
-// 3074: SpectreRobe x1
+// 3073: SpectreRobe x1
 Recipe {
     create: (1504, 1),
     required: &[Requirement::item(3261, 24)],
     stations: &[134],
     ..BASE
 },
-// 3075: SpectrePants x1
+// 3074: SpectrePants x1
 Recipe {
     create: (1505, 1),
     required: &[Requirement::item(3261, 18)],
     stations: &[134],
     ..BASE
 },
-// 3076: SpectrePickaxe x1
+// 3075: SpectrePickaxe x1
 Recipe {
     create: (1506, 1),
     required: &[Requirement::item(3261, 18)],
     stations: &[134],
     ..BASE
 },
-// 3077: SpectreHamaxe x1
+// 3076: SpectreHamaxe x1
 Recipe {
     create: (1507, 1),
     required: &[Requirement::item(3261, 18)],
     stations: &[134],
     ..BASE
 },
-// 3078: SpectrePaintbrush x1
+// 3077: SpectrePaintbrush x1
 Recipe {
     create: (1543, 1),
     required: &[Requirement::item(3261, 8)],
     stations: &[134],
     ..BASE
 },
-// 3079: SpectrePaintRoller x1
+// 3078: SpectrePaintRoller x1
 Recipe {
     create: (1544, 1),
     required: &[Requirement::item(3261, 8)],
     stations: &[134],
     ..BASE
 },
-// 3080: SpectrePaintScraper x1
+// 3079: SpectrePaintScraper x1
 Recipe {
     create: (1545, 1),
     required: &[Requirement::item(3261, 8)],
     stations: &[134],
     ..BASE
 },
-// 3081: LunarBar x1
+// 3080: LunarBar x1
 Recipe {
     create: (3467, 1),
     required: &[Requirement::item(3460, 4)],
     stations: &[412],
     ..BASE
 },
-// 3082: MoonlordBullet x333
+// 3081: MoonlordBullet x333
 Recipe {
     create: (3567, 333),
     required: &[Requirement::item(3467, 1)],
     stations: &[412],
     ..BASE
 },
-// 3083: MoonlordArrow x333
+// 3082: MoonlordArrow x333
 Recipe {
     create: (3568, 333),
     required: &[Requirement::item(3467, 1)],
     stations: &[412],
     ..BASE
 },
-// 3084: VoidMonolith x1
+// 3083: VoidMonolith x1
 Recipe {
     create: (4318, 1),
     required: &[Requirement::item(3460, 25)],
     stations: &[412],
     ..BASE
 },
-// 3085: LunarHook x1
+// 3084: LunarHook x1
 Recipe {
     create: (3572, 1),
     required: &[Requirement::item(3457, 6), Requirement::item(3458, 6), Requirement::item(3459, 6), Requirement::item(3456, 6)],
     stations: &[412],
     ..BASE
 },
-// 3086: FragmentSolar x1
+// 3085: FragmentSolar x1
 Recipe {
     create: (3458, 1),
     required: &[Requirement::item(3456, 1), Requirement::item(3457, 1), Requirement::item(3459, 1)],
@@ -22231,70 +22224,70 @@ Recipe {
     not_decraftable: true,
     ..BASE
 },
-// 3087: SolarMonolith x1
+// 3086: SolarMonolith x1
 Recipe {
     create: (3539, 1),
     required: &[Requirement::item(3458, 15)],
     stations: &[412],
     ..BASE
 },
-// 3088: SolarFlareHelmet x1
+// 3087: SolarFlareHelmet x1
 Recipe {
     create: (2763, 1),
     required: &[Requirement::item(3458, 10), Requirement::item(3467, 8)],
     stations: &[412],
     ..BASE
 },
-// 3089: SolarFlareBreastplate x1
+// 3088: SolarFlareBreastplate x1
 Recipe {
     create: (2764, 1),
     required: &[Requirement::item(3458, 20), Requirement::item(3467, 16)],
     stations: &[412],
     ..BASE
 },
-// 3090: SolarFlareLeggings x1
+// 3089: SolarFlareLeggings x1
 Recipe {
     create: (2765, 1),
     required: &[Requirement::item(3458, 15), Requirement::item(3467, 12)],
     stations: &[412],
     ..BASE
 },
-// 3091: SolarFlarePickaxe x1
+// 3090: SolarFlarePickaxe x1
 Recipe {
     create: (2786, 1),
     required: &[Requirement::item(3458, 12), Requirement::item(3467, 10)],
     stations: &[412],
     ..BASE
 },
-// 3092: SolarFlareDrill x1
+// 3091: SolarFlareDrill x1
 Recipe {
     create: (2784, 1),
     required: &[Requirement::item(3458, 12), Requirement::item(3467, 10)],
     stations: &[412],
     ..BASE
 },
-// 3093: LunarHamaxeSolar x1
+// 3092: LunarHamaxeSolar x1
 Recipe {
     create: (3522, 1),
     required: &[Requirement::item(3458, 14), Requirement::item(3467, 12)],
     stations: &[412],
     ..BASE
 },
-// 3094: SolarEruption x1
+// 3093: SolarEruption x1
 Recipe {
     create: (3473, 1),
     required: &[Requirement::item(3458, 18)],
     stations: &[412],
     ..BASE
 },
-// 3095: DayBreak x1
+// 3094: DayBreak x1
 Recipe {
     create: (3543, 1),
     required: &[Requirement::item(3458, 18)],
     stations: &[412],
     ..BASE
 },
-// 3096: FragmentVortex x1
+// 3095: FragmentVortex x1
 Recipe {
     create: (3456, 1),
     required: &[Requirement::item(3458, 1), Requirement::item(3457, 1), Requirement::item(3459, 1)],
@@ -22302,70 +22295,70 @@ Recipe {
     not_decraftable: true,
     ..BASE
 },
-// 3097: VortexMonolith x1
+// 3096: VortexMonolith x1
 Recipe {
     create: (3536, 1),
     required: &[Requirement::item(3456, 15)],
     stations: &[412],
     ..BASE
 },
-// 3098: VortexHelmet x1
+// 3097: VortexHelmet x1
 Recipe {
     create: (2757, 1),
     required: &[Requirement::item(3456, 10), Requirement::item(3467, 8)],
     stations: &[412],
     ..BASE
 },
-// 3099: VortexBreastplate x1
+// 3098: VortexBreastplate x1
 Recipe {
     create: (2758, 1),
     required: &[Requirement::item(3456, 20), Requirement::item(3467, 16)],
     stations: &[412],
     ..BASE
 },
-// 3100: VortexLeggings x1
+// 3099: VortexLeggings x1
 Recipe {
     create: (2759, 1),
     required: &[Requirement::item(3456, 15), Requirement::item(3467, 12)],
     stations: &[412],
     ..BASE
 },
-// 3101: VortexPickaxe x1
+// 3100: VortexPickaxe x1
 Recipe {
     create: (2776, 1),
     required: &[Requirement::item(3456, 12), Requirement::item(3467, 10)],
     stations: &[412],
     ..BASE
 },
-// 3102: VortexDrill x1
+// 3101: VortexDrill x1
 Recipe {
     create: (2774, 1),
     required: &[Requirement::item(3456, 12), Requirement::item(3467, 10)],
     stations: &[412],
     ..BASE
 },
-// 3103: LunarHamaxeVortex x1
+// 3102: LunarHamaxeVortex x1
 Recipe {
     create: (3523, 1),
     required: &[Requirement::item(3456, 14), Requirement::item(3467, 12)],
     stations: &[412],
     ..BASE
 },
-// 3104: VortexBeater x1
+// 3103: VortexBeater x1
 Recipe {
     create: (3475, 1),
     required: &[Requirement::item(3456, 18)],
     stations: &[412],
     ..BASE
 },
-// 3105: Phantasm x1
+// 3104: Phantasm x1
 Recipe {
     create: (3540, 1),
     required: &[Requirement::item(3456, 18)],
     stations: &[412],
     ..BASE
 },
-// 3106: FragmentNebula x1
+// 3105: FragmentNebula x1
 Recipe {
     create: (3457, 1),
     required: &[Requirement::item(3458, 1), Requirement::item(3456, 1), Requirement::item(3459, 1)],
@@ -22373,70 +22366,70 @@ Recipe {
     not_decraftable: true,
     ..BASE
 },
-// 3107: NebulaMonolith x1
+// 3106: NebulaMonolith x1
 Recipe {
     create: (3537, 1),
     required: &[Requirement::item(3457, 15)],
     stations: &[412],
     ..BASE
 },
-// 3108: NebulaHelmet x1
+// 3107: NebulaHelmet x1
 Recipe {
     create: (2760, 1),
     required: &[Requirement::item(3457, 10), Requirement::item(3467, 8)],
     stations: &[412],
     ..BASE
 },
-// 3109: NebulaBreastplate x1
+// 3108: NebulaBreastplate x1
 Recipe {
     create: (2761, 1),
     required: &[Requirement::item(3457, 20), Requirement::item(3467, 16)],
     stations: &[412],
     ..BASE
 },
-// 3110: NebulaLeggings x1
+// 3109: NebulaLeggings x1
 Recipe {
     create: (2762, 1),
     required: &[Requirement::item(3457, 15), Requirement::item(3467, 12)],
     stations: &[412],
     ..BASE
 },
-// 3111: NebulaPickaxe x1
+// 3110: NebulaPickaxe x1
 Recipe {
     create: (2781, 1),
     required: &[Requirement::item(3457, 12), Requirement::item(3467, 10)],
     stations: &[412],
     ..BASE
 },
-// 3112: NebulaDrill x1
+// 3111: NebulaDrill x1
 Recipe {
     create: (2779, 1),
     required: &[Requirement::item(3457, 12), Requirement::item(3467, 10)],
     stations: &[412],
     ..BASE
 },
-// 3113: LunarHamaxeNebula x1
+// 3112: LunarHamaxeNebula x1
 Recipe {
     create: (3524, 1),
     required: &[Requirement::item(3457, 14), Requirement::item(3467, 12)],
     stations: &[412],
     ..BASE
 },
-// 3114: NebulaArcanum x1
+// 3113: NebulaArcanum x1
 Recipe {
     create: (3476, 1),
     required: &[Requirement::item(3457, 18)],
     stations: &[412],
     ..BASE
 },
-// 3115: NebulaBlaze x1
+// 3114: NebulaBlaze x1
 Recipe {
     create: (3542, 1),
     required: &[Requirement::item(3457, 18)],
     stations: &[412],
     ..BASE
 },
-// 3116: FragmentStardust x1
+// 3115: FragmentStardust x1
 Recipe {
     create: (3459, 1),
     required: &[Requirement::item(3458, 1), Requirement::item(3456, 1), Requirement::item(3457, 1)],
@@ -22444,196 +22437,196 @@ Recipe {
     not_decraftable: true,
     ..BASE
 },
-// 3117: StardustMonolith x1
+// 3116: StardustMonolith x1
 Recipe {
     create: (3538, 1),
     required: &[Requirement::item(3459, 15)],
     stations: &[412],
     ..BASE
 },
-// 3118: StardustHelmet x1
+// 3117: StardustHelmet x1
 Recipe {
     create: (3381, 1),
     required: &[Requirement::item(3459, 10), Requirement::item(3467, 8)],
     stations: &[412],
     ..BASE
 },
-// 3119: StardustBreastplate x1
+// 3118: StardustBreastplate x1
 Recipe {
     create: (3382, 1),
     required: &[Requirement::item(3459, 20), Requirement::item(3467, 16)],
     stations: &[412],
     ..BASE
 },
-// 3120: StardustLeggings x1
+// 3119: StardustLeggings x1
 Recipe {
     create: (3383, 1),
     required: &[Requirement::item(3459, 15), Requirement::item(3467, 12)],
     stations: &[412],
     ..BASE
 },
-// 3121: StardustPickaxe x1
+// 3120: StardustPickaxe x1
 Recipe {
     create: (3466, 1),
     required: &[Requirement::item(3459, 12), Requirement::item(3467, 10)],
     stations: &[412],
     ..BASE
 },
-// 3122: StardustDrill x1
+// 3121: StardustDrill x1
 Recipe {
     create: (3464, 1),
     required: &[Requirement::item(3459, 12), Requirement::item(3467, 10)],
     stations: &[412],
     ..BASE
 },
-// 3123: LunarHamaxeStardust x1
+// 3122: LunarHamaxeStardust x1
 Recipe {
     create: (3525, 1),
     required: &[Requirement::item(3459, 14), Requirement::item(3467, 12)],
     stations: &[412],
     ..BASE
 },
-// 3124: StardustCellStaff x1
+// 3123: StardustCellStaff x1
 Recipe {
     create: (3474, 1),
     required: &[Requirement::item(3459, 18)],
     stations: &[412],
     ..BASE
 },
-// 3125: StardustDragonStaff x1
+// 3124: StardustDragonStaff x1
 Recipe {
     create: (3531, 1),
     required: &[Requirement::item(3459, 18)],
     stations: &[412],
     ..BASE
 },
-// 3126: ConstellationWhip x1
+// 3125: ConstellationWhip x1
 Recipe {
     create: (5479, 1),
     required: &[Requirement::item(3459, 18)],
     stations: &[412],
     ..BASE
 },
-// 3127: Megashark x1
+// 3126: Megashark x1
 Recipe {
     create: (533, 1),
     required: &[Requirement::item(98, 1), Requirement::item(324, 1), Requirement::item(319, 5), Requirement::item(548, 20)],
     stations: &[134],
     ..BASE
 },
-// 3128: LightDisc x1
+// 3127: LightDisc x1
 Recipe {
     create: (561, 1),
     required: &[Requirement::item(1225, 12), Requirement::item(520, 15), Requirement::item(548, 15)],
     stations: &[134],
     ..BASE
 },
-// 3129: Flamethrower x1
+// 3128: Flamethrower x1
 Recipe {
     create: (506, 1),
     required: &[Requirement::group(22, RecipeGroups::IRON_BAR, 20), Requirement::item(324, 1), Requirement::item(547, 20)],
     stations: &[134],
     ..BASE
 },
-// 3130: OpticStaff x1
+// 3129: OpticStaff x1
 Recipe {
     create: (2535, 1),
     required: &[Requirement::item(236, 1), Requirement::item(38, 2), Requirement::item(1225, 12), Requirement::item(549, 20)],
     stations: &[134],
     ..BASE
 },
-// 3131: MagicalHarp x1
+// 3130: MagicalHarp x1
 Recipe {
     create: (494, 1),
     required: &[Requirement::item(508, 1), Requirement::item(502, 20), Requirement::item(521, 8), Requirement::item(549, 15)],
     stations: &[134],
     ..BASE
 },
-// 3132: FairyBell x1
+// 3131: FairyBell x1
 Recipe {
     create: (425, 1),
     required: &[Requirement::item(507, 1), Requirement::item(501, 25), Requirement::item(520, 8), Requirement::item(549, 10)],
     stations: &[134],
     ..BASE
 },
-// 3133: Minecart x1
+// 3132: Minecart x1
 Recipe {
     create: (2343, 1),
     required: &[Requirement::group(22, RecipeGroups::IRON_BAR, 15), Requirement::group(9, RecipeGroups::WOOD, 10)],
     stations: &[16],
     ..BASE
 },
-// 3134: FartMinecart x1
+// 3133: FartMinecart x1
 Recipe {
     create: (5125, 1),
     required: &[Requirement::item(2343, 1), Requirement::item(215, 1)],
     stations: &[16],
     ..BASE
 },
-// 3135: TerraFartMinecart x1
+// 3134: TerraFartMinecart x1
 Recipe {
     create: (5288, 1),
     required: &[Requirement::item(5125, 1), Requirement::item(4731, 1)],
     stations: &[16],
     ..BASE
 },
-// 3136: BeetleMinecart x1
+// 3135: BeetleMinecart x1
 Recipe {
     create: (4468, 1),
     required: &[Requirement::item(2343, 1), Requirement::item(2218, 8)],
     stations: &[16],
     ..BASE
 },
-// 3137: AmethystMinecart x1
+// 3136: AmethystMinecart x1
 Recipe {
     create: (4451, 1),
     required: &[Requirement::item(2343, 1), Requirement::item(1522, 1)],
     stations: &[16],
     ..BASE
 },
-// 3138: TopazMinecart x1
+// 3137: TopazMinecart x1
 Recipe {
     create: (4452, 1),
     required: &[Requirement::item(2343, 1), Requirement::item(1523, 1)],
     stations: &[16],
     ..BASE
 },
-// 3139: SapphireMinecart x1
+// 3138: SapphireMinecart x1
 Recipe {
     create: (4453, 1),
     required: &[Requirement::item(2343, 1), Requirement::item(1524, 1)],
     stations: &[16],
     ..BASE
 },
-// 3140: EmeraldMinecart x1
+// 3139: EmeraldMinecart x1
 Recipe {
     create: (4454, 1),
     required: &[Requirement::item(2343, 1), Requirement::item(1525, 1)],
     stations: &[16],
     ..BASE
 },
-// 3141: RubyMinecart x1
+// 3140: RubyMinecart x1
 Recipe {
     create: (4455, 1),
     required: &[Requirement::item(2343, 1), Requirement::item(1526, 1)],
     stations: &[16],
     ..BASE
 },
-// 3142: DiamondMinecart x1
+// 3141: DiamondMinecart x1
 Recipe {
     create: (4456, 1),
     required: &[Requirement::item(2343, 1), Requirement::item(1527, 1)],
     stations: &[16],
     ..BASE
 },
-// 3143: AmberMinecart x1
+// 3142: AmberMinecart x1
 Recipe {
     create: (4467, 1),
     required: &[Requirement::item(2343, 1), Requirement::item(3643, 1)],
     stations: &[16],
     ..BASE
 },
-// 3144: CoffinMinecart x1
+// 3143: CoffinMinecart x1
 Recipe {
     create: (4745, 1),
     required: &[Requirement::group(22, RecipeGroups::IRON_BAR, 5), Requirement::group(9, RecipeGroups::WOOD, 10), Requirement::item(68, 10)],
@@ -22642,7 +22635,7 @@ Recipe {
     corruption: true,
     ..BASE
 },
-// 3145: CoffinMinecart x1
+// 3144: CoffinMinecart x1
 Recipe {
     create: (4745, 1),
     required: &[Requirement::group(22, RecipeGroups::IRON_BAR, 5), Requirement::group(9, RecipeGroups::WOOD, 10), Requirement::item(1330, 10)],
@@ -22651,1411 +22644,1405 @@ Recipe {
     crimson: true,
     ..BASE
 },
-// 3146: MinecartPowerup x1
+// 3145: MinecartPowerup x1
 Recipe {
     create: (5289, 1),
     required: &[Requirement::item(3354, 1), Requirement::item(3355, 1), Requirement::item(3356, 1)],
     stations: &[134],
     ..BASE
 },
-// 3147: DrillContainmentUnit x1
+// 3146: DrillContainmentUnit x1
 Recipe {
     create: (2768, 1),
     required: &[Requirement::item(3467, 40), Requirement::item(1006, 40), Requirement::item(1552, 40), Requirement::item(3261, 40), Requirement::item(175, 40), Requirement::item(117, 40)],
     stations: &[134],
     ..BASE
 },
-// 3148: ResplendentDessert x1
+// 3147: ResplendentDessert x1
 Recipe {
     create: (5131, 1),
     required: &[Requirement::item(4797, 1), Requirement::item(4960, 1)],
     ..BASE
 },
-// 3149: PufferfishPet x1
+// 3148: PufferfishPet x1
 Recipe {
     create: (5513, 1),
     required: &[Requirement::item(5511, 5), Requirement::item(2316, 10)],
     ..BASE
 },
-// 3150: RainbowRod x1
+// 3149: RainbowRod x1
 Recipe {
     create: (495, 1),
     required: &[Requirement::item(502, 10), Requirement::item(526, 2), Requirement::item(501, 10), Requirement::item(520, 8), Requirement::item(549, 15)],
     stations: &[134],
     ..BASE
 },
-// 3151: AngelWings x1
+// 3150: AngelWings x1
 Recipe {
     create: (493, 1),
     required: &[Requirement::item(320, 10), Requirement::item(575, 20), Requirement::item(520, 15)],
     stations: &[134],
     ..BASE
 },
-// 3152: DemonWings x1
+// 3151: DemonWings x1
 Recipe {
     create: (492, 1),
     required: &[Requirement::item(320, 10), Requirement::item(575, 20), Requirement::item(521, 15)],
     stations: &[134],
     ..BASE
 },
-// 3153: FairyWings x1
+// 3152: FairyWings x1
 Recipe {
     create: (761, 1),
     required: &[Requirement::item(575, 20), Requirement::item(501, 99)],
     stations: &[134],
     ..BASE
 },
-// 3154: HarpyWings x1
+// 3153: HarpyWings x1
 Recipe {
     create: (785, 1),
     required: &[Requirement::item(575, 20), Requirement::item(1516, 1)],
     stations: &[134],
     ..BASE
 },
-// 3155: ButterflyWings x1
+// 3154: ButterflyWings x1
 Recipe {
     create: (749, 1),
     required: &[Requirement::item(575, 20), Requirement::item(1611, 1)],
     stations: &[134],
     ..BASE
 },
-// 3156: BoneWings x1
+// 3155: BoneWings x1
 Recipe {
     create: (786, 1),
     required: &[Requirement::item(575, 20), Requirement::item(1517, 1)],
     stations: &[134],
     ..BASE
 },
-// 3157: FlameWings x1
+// 3156: FlameWings x1
 Recipe {
     create: (821, 1),
     required: &[Requirement::item(575, 20), Requirement::item(1518, 1)],
     stations: &[134],
     ..BASE
 },
-// 3158: FrozenWings x1
+// 3157: FrozenWings x1
 Recipe {
     create: (822, 1),
     required: &[Requirement::item(575, 20), Requirement::item(1519, 1)],
     stations: &[134],
     ..BASE
 },
-// 3159: BatWings x1
+// 3158: BatWings x1
 Recipe {
     create: (1165, 1),
     required: &[Requirement::item(575, 20), Requirement::item(1520, 1)],
     stations: &[134],
     ..BASE
 },
-// 3160: BeeWings x1
+// 3159: BeeWings x1
 Recipe {
     create: (1515, 1),
     required: &[Requirement::item(575, 20), Requirement::item(1521, 1)],
     stations: &[134],
     ..BASE
 },
-// 3161: TatteredFairyWings x1
+// 3160: TatteredFairyWings x1
 Recipe {
     create: (1797, 1),
     required: &[Requirement::item(575, 20), Requirement::item(1811, 1)],
     stations: &[134],
     ..BASE
 },
-// 3162: SpookyWings x1
+// 3161: SpookyWings x1
 Recipe {
     create: (1830, 1),
     required: &[Requirement::item(575, 20), Requirement::item(1831, 1)],
     stations: &[134],
     ..BASE
 },
-// 3163: GhostWings x1
+// 3162: GhostWings x1
 Recipe {
     create: (823, 1),
     required: &[Requirement::item(575, 20), Requirement::item(3261, 10)],
     stations: &[134],
     ..BASE
 },
-// 3164: BeetleWings x1
+// 3163: BeetleWings x1
 Recipe {
     create: (2280, 1),
     required: &[Requirement::item(575, 20), Requirement::item(2218, 8)],
     stations: &[134],
     ..BASE
 },
-// 3165: Hoverboard x1
+// 3164: Hoverboard x1
 Recipe {
     create: (1866, 1),
     required: &[Requirement::item(575, 20), Requirement::item(1552, 18)],
     stations: &[134],
     ..BASE
 },
-// 3166: WingsSolar x1
+// 3165: WingsSolar x1
 Recipe {
     create: (3468, 1),
     required: &[Requirement::item(3458, 14), Requirement::item(3467, 10)],
     stations: &[412],
     ..BASE
 },
-// 3167: WingsVortex x1
+// 3166: WingsVortex x1
 Recipe {
     create: (3469, 1),
     required: &[Requirement::item(3456, 14), Requirement::item(3467, 10)],
     stations: &[412],
     ..BASE
 },
-// 3168: WingsNebula x1
+// 3167: WingsNebula x1
 Recipe {
     create: (3470, 1),
     required: &[Requirement::item(3457, 14), Requirement::item(3467, 10)],
     stations: &[412],
     ..BASE
 },
-// 3169: WingsStardust x1
+// 3168: WingsStardust x1
 Recipe {
     create: (3471, 1),
     required: &[Requirement::item(3459, 14), Requirement::item(3467, 10)],
     stations: &[412],
     ..BASE
 },
-// 3170: ChippysWings x1
+// 3169: ChippysWings x1
 Recipe {
     create: (5627, 1),
     required: &[Requirement::item(5737, 1), Requirement::item(575, 20), Requirement::item(1225, 12)],
     stations: &[134],
     ..BASE
 },
-// 3171: FishBowl x1
+// 3170: FishBowl x1
 Recipe {
     create: (250, 1),
     required: &[Requirement::item(261, 1), Requirement::item(126, 1)],
     ..BASE
 },
-// 3172: PupfishBowl x1
+// 3171: PupfishBowl x1
 Recipe {
     create: (4398, 1),
     required: &[Requirement::item(4373, 1), Requirement::item(126, 1)],
     ..BASE
 },
-// 3173: BlueJellyfishJar x1
+// 3172: BlueJellyfishJar x1
 Recipe {
     create: (2439, 1),
     required: &[Requirement::item(2436, 1), Requirement::item(126, 1)],
     ..BASE
 },
-// 3174: GreenJellyfishJar x1
+// 3173: GreenJellyfishJar x1
 Recipe {
     create: (2440, 1),
     required: &[Requirement::item(2437, 1), Requirement::item(126, 1)],
     ..BASE
 },
-// 3175: PinkJellyfishJar x1
+// 3174: PinkJellyfishJar x1
 Recipe {
     create: (2441, 1),
     required: &[Requirement::item(2438, 1), Requirement::item(126, 1)],
     ..BASE
 },
-// 3176: MonarchButterflyJar x1
+// 3175: MonarchButterflyJar x1
 Recipe {
     create: (2178, 1),
     required: &[Requirement::item(1994, 1), Requirement::item(31, 1)],
     ..BASE
 },
-// 3177: PurpleEmperorButterflyJar x1
+// 3176: PurpleEmperorButterflyJar x1
 Recipe {
     create: (2179, 1),
     required: &[Requirement::item(1995, 1), Requirement::item(31, 1)],
     ..BASE
 },
-// 3178: RedAdmiralButterflyJar x1
+// 3177: RedAdmiralButterflyJar x1
 Recipe {
     create: (2180, 1),
     required: &[Requirement::item(1996, 1), Requirement::item(31, 1)],
     ..BASE
 },
-// 3179: UlyssesButterflyJar x1
+// 3178: UlyssesButterflyJar x1
 Recipe {
     create: (2181, 1),
     required: &[Requirement::item(1997, 1), Requirement::item(31, 1)],
     ..BASE
 },
-// 3180: SulphurButterflyJar x1
+// 3179: SulphurButterflyJar x1
 Recipe {
     create: (2182, 1),
     required: &[Requirement::item(1998, 1), Requirement::item(31, 1)],
     ..BASE
 },
-// 3181: TreeNymphButterflyJar x1
+// 3180: TreeNymphButterflyJar x1
 Recipe {
     create: (2183, 1),
     required: &[Requirement::item(1999, 1), Requirement::item(31, 1)],
     ..BASE
 },
-// 3182: ZebraSwallowtailButterflyJar x1
+// 3181: ZebraSwallowtailButterflyJar x1
 Recipe {
     create: (2184, 1),
     required: &[Requirement::item(2000, 1), Requirement::item(31, 1)],
     ..BASE
 },
-// 3183: JuliaButterflyJar x1
+// 3182: JuliaButterflyJar x1
 Recipe {
     create: (2185, 1),
     required: &[Requirement::item(2001, 1), Requirement::item(31, 1)],
     ..BASE
 },
-// 3184: ScorpionCage x1
-Recipe {
-    create: (2186, 1),
-    required: &[Requirement::item(2002, 1), Requirement::item(31, 1)],
-    ..BASE
-},
-// 3185: BlackDragonflyJar x1
+// 3183: BlackDragonflyJar x1
 Recipe {
     create: (4327, 1),
     required: &[Requirement::item(4334, 1), Requirement::item(31, 1)],
     ..BASE
 },
-// 3186: BlueDragonflyJar x1
+// 3184: BlueDragonflyJar x1
 Recipe {
     create: (4328, 1),
     required: &[Requirement::item(4335, 1), Requirement::item(31, 1)],
     ..BASE
 },
-// 3187: GreenDragonflyJar x1
+// 3185: GreenDragonflyJar x1
 Recipe {
     create: (4329, 1),
     required: &[Requirement::item(4336, 1), Requirement::item(31, 1)],
     ..BASE
 },
-// 3188: OrangeDragonflyJar x1
+// 3186: OrangeDragonflyJar x1
 Recipe {
     create: (4330, 1),
     required: &[Requirement::item(4337, 1), Requirement::item(31, 1)],
     ..BASE
 },
-// 3189: RedDragonflyJar x1
+// 3187: RedDragonflyJar x1
 Recipe {
     create: (4331, 1),
     required: &[Requirement::item(4338, 1), Requirement::item(31, 1)],
     ..BASE
 },
-// 3190: YellowDragonflyJar x1
+// 3188: YellowDragonflyJar x1
 Recipe {
     create: (4332, 1),
     required: &[Requirement::item(4339, 1), Requirement::item(31, 1)],
     ..BASE
 },
-// 3191: StinkbugCage x1
+// 3189: StinkbugCage x1
 Recipe {
     create: (5133, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(5132, 1)],
     ..BASE
 },
-// 3192: HellButterflyJar x1
+// 3190: HellButterflyJar x1
 Recipe {
     create: (4846, 1),
     required: &[Requirement::item(31, 1), Requirement::item(4845, 1)],
     ..BASE
 },
-// 3193: EmpressButterflyJar x1
+// 3191: EmpressButterflyJar x1
 Recipe {
     create: (4964, 1),
     required: &[Requirement::item(31, 1), Requirement::item(4961, 1)],
     ..BASE
 },
-// 3194: PinkFairyJar x1
+// 3192: PinkFairyJar x1
 Recipe {
     create: (4655, 1),
     required: &[Requirement::item(31, 1), Requirement::item(4068, 1)],
     ..BASE
 },
-// 3195: GreenFairyJar x1
+// 3193: GreenFairyJar x1
 Recipe {
     create: (4656, 1),
     required: &[Requirement::item(31, 1), Requirement::item(4069, 1)],
     ..BASE
 },
-// 3196: BlueFairyJar x1
+// 3194: BlueFairyJar x1
 Recipe {
     create: (4657, 1),
     required: &[Requirement::item(31, 1), Requirement::item(4070, 1)],
     ..BASE
 },
-// 3197: Terrarium x1
+// 3195: Terrarium x1
 Recipe {
     create: (2208, 1),
     required: &[Requirement::item(170, 16)],
     stations: &[17],
     ..BASE
 },
-// 3198: BunnyCage x1
+// 3196: BunnyCage x1
 Recipe {
     create: (2162, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(2019, 1)],
     ..BASE
 },
-// 3199: SquirrelCage x1
+// 3197: SquirrelCage x1
 Recipe {
     create: (2163, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(2018, 1)],
     ..BASE
 },
-// 3200: SquirrelOrangeCage x1
+// 3198: SquirrelOrangeCage x1
 Recipe {
     create: (3565, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(3563, 1)],
     ..BASE
 },
-// 3201: PenguinCage x1
+// 3199: PenguinCage x1
 Recipe {
     create: (2206, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(2205, 1)],
     ..BASE
 },
-// 3202: DuckCage x1
+// 3200: DuckCage x1
 Recipe {
     create: (2165, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(2123, 1)],
     ..BASE
 },
-// 3203: MallardDuckCage x1
+// 3201: MallardDuckCage x1
 Recipe {
     create: (2164, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(2122, 1)],
     ..BASE
 },
-// 3204: BirdCage x1
+// 3202: BirdCage x1
 Recipe {
     create: (2166, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(2015, 1)],
     ..BASE
 },
-// 3205: BlueJayCage x1
+// 3203: BlueJayCage x1
 Recipe {
     create: (2167, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(2016, 1)],
     ..BASE
 },
-// 3206: CardinalCage x1
+// 3204: CardinalCage x1
 Recipe {
     create: (2168, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(2017, 1)],
     ..BASE
 },
-// 3207: ScarletMacawCage x1
+// 3205: ScarletMacawCage x1
 Recipe {
     create: (5213, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(5212, 1)],
     ..BASE
 },
-// 3208: BlueMacawCage x1
+// 3206: BlueMacawCage x1
 Recipe {
     create: (5301, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(5300, 1)],
     ..BASE
 },
-// 3209: ToucanCage x1
+// 3207: ToucanCage x1
 Recipe {
     create: (5314, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(5311, 1)],
     ..BASE
 },
-// 3210: YellowCockatielCage x1
+// 3208: YellowCockatielCage x1
 Recipe {
     create: (5315, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(5312, 1)],
     ..BASE
 },
-// 3211: GrayCockatielCage x1
+// 3209: GrayCockatielCage x1
 Recipe {
     create: (5316, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(5313, 1)],
     ..BASE
 },
-// 3212: FrogCage x1
+// 3210: FrogCage x1
 Recipe {
     create: (2190, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(2121, 1)],
     ..BASE
 },
-// 3213: SnailCage x1
+// 3211: SnailCage x1
 Recipe {
     create: (2174, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(2006, 1)],
     ..BASE
 },
-// 3214: GlowingSnailCage x1
+// 3212: GlowingSnailCage x1
 Recipe {
     create: (2175, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(2007, 1)],
     ..BASE
 },
-// 3215: ScorpionCage x1
+// 3213: ScorpionCage x1
 Recipe {
     create: (2186, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(2157, 1)],
     ..BASE
 },
-// 3216: BlackScorpionCage x1
+// 3214: BlackScorpionCage x1
 Recipe {
     create: (2187, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(2156, 1)],
     ..BASE
 },
-// 3217: MouseCage x1
+// 3215: MouseCage x1
 Recipe {
     create: (2191, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(2003, 1)],
     ..BASE
 },
-// 3218: RatCage x1
+// 3216: RatCage x1
 Recipe {
     create: (4376, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(4375, 1)],
     ..BASE
 },
-// 3219: WormCage x1
+// 3217: WormCage x1
 Recipe {
     create: (2207, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(2002, 1)],
     ..BASE
 },
-// 3220: MaggotCage x1
+// 3218: MaggotCage x1
 Recipe {
     create: (4364, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(4363, 1)],
     ..BASE
 },
-// 3221: GrasshopperCage x1
+// 3219: GrasshopperCage x1
 Recipe {
     create: (2741, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(2740, 1)],
     ..BASE
 },
-// 3222: LadybugCage x1
+// 3220: LadybugCage x1
 Recipe {
     create: (4380, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(4361, 1)],
     ..BASE
 },
-// 3223: TurtleCage x1
+// 3221: TurtleCage x1
 Recipe {
     create: (4461, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(4464, 1)],
     ..BASE
 },
-// 3224: TurtleJungleCage x1
+// 3222: TurtleJungleCage x1
 Recipe {
     create: (4462, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(4465, 1)],
     ..BASE
 },
-// 3225: GrebeCage x1
+// 3223: GrebeCage x1
 Recipe {
     create: (4473, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(4374, 1)],
     ..BASE
 },
-// 3226: SeagullCage x1
+// 3224: SeagullCage x1
 Recipe {
     create: (4474, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(4359, 1)],
     ..BASE
 },
-// 3227: WaterStriderCage x1
+// 3225: WaterStriderCage x1
 Recipe {
     create: (4475, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(4418, 1)],
     ..BASE
 },
-// 3228: SeahorseCage x1
+// 3226: SeahorseCage x1
 Recipe {
     create: (4481, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(4480, 1)],
     ..BASE
 },
-// 3229: PufferfishCage x1
+// 3227: PufferfishCage x1
 Recipe {
     create: (5512, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(5511, 1)],
     ..BASE
 },
-// 3230: OwlCage x1
+// 3228: OwlCage x1
 Recipe {
     create: (4396, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(4395, 1)],
     ..BASE
 },
-// 3231: MagmaSnailCage x1
+// 3229: MagmaSnailCage x1
 Recipe {
     create: (4850, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(4849, 1)],
     ..BASE
 },
-// 3232: TruffleWormCage x1
+// 3230: TruffleWormCage x1
 Recipe {
     create: (4963, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(2673, 1)],
     ..BASE
 },
-// 3233: AmethystBunnyCage x1
+// 3231: AmethystBunnyCage x1
 Recipe {
     create: (4882, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(4838, 1)],
     ..BASE
 },
-// 3234: TopazBunnyCage x1
+// 3232: TopazBunnyCage x1
 Recipe {
     create: (4883, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(4839, 1)],
     ..BASE
 },
-// 3235: SapphireBunnyCage x1
+// 3233: SapphireBunnyCage x1
 Recipe {
     create: (4884, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(4840, 1)],
     ..BASE
 },
-// 3236: EmeraldBunnyCage x1
+// 3234: EmeraldBunnyCage x1
 Recipe {
     create: (4885, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(4841, 1)],
     ..BASE
 },
-// 3237: RubyBunnyCage x1
+// 3235: RubyBunnyCage x1
 Recipe {
     create: (4886, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(4842, 1)],
     ..BASE
 },
-// 3238: DiamondBunnyCage x1
+// 3236: DiamondBunnyCage x1
 Recipe {
     create: (4887, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(4843, 1)],
     ..BASE
 },
-// 3239: AmberBunnyCage x1
+// 3237: AmberBunnyCage x1
 Recipe {
     create: (4888, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(4844, 1)],
     ..BASE
 },
-// 3240: AmethystSquirrelCage x1
+// 3238: AmethystSquirrelCage x1
 Recipe {
     create: (4889, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(4831, 1)],
     ..BASE
 },
-// 3241: TopazSquirrelCage x1
+// 3239: TopazSquirrelCage x1
 Recipe {
     create: (4890, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(4832, 1)],
     ..BASE
 },
-// 3242: SapphireSquirrelCage x1
+// 3240: SapphireSquirrelCage x1
 Recipe {
     create: (4891, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(4833, 1)],
     ..BASE
 },
-// 3243: EmeraldSquirrelCage x1
+// 3241: EmeraldSquirrelCage x1
 Recipe {
     create: (4892, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(4834, 1)],
     ..BASE
 },
-// 3244: RubySquirrelCage x1
+// 3242: RubySquirrelCage x1
 Recipe {
     create: (4893, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(4835, 1)],
     ..BASE
 },
-// 3245: DiamondSquirrelCage x1
+// 3243: DiamondSquirrelCage x1
 Recipe {
     create: (4894, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(4836, 1)],
     ..BASE
 },
-// 3246: AmberSquirrelCage x1
+// 3244: AmberSquirrelCage x1
 Recipe {
     create: (4895, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(4837, 1)],
     ..BASE
 },
-// 3247: GoldSeahorseCage x1
+// 3245: GoldSeahorseCage x1
 Recipe {
     create: (4483, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(4482, 1)],
     ..BASE
 },
-// 3248: GoldWaterStriderCage x1
+// 3246: GoldWaterStriderCage x1
 Recipe {
     create: (4476, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(4419, 1)],
     ..BASE
 },
-// 3249: GoldGoldfishBowl x1
+// 3247: GoldGoldfishBowl x1
 Recipe {
     create: (4275, 1),
     required: &[Requirement::item(4274, 1), Requirement::item(126, 1)],
     ..BASE
 },
-// 3250: GoldButterflyCage x1
+// 3248: GoldButterflyCage x1
 Recipe {
     create: (3072, 1),
     required: &[Requirement::item(2891, 1), Requirement::item(31, 1)],
     ..BASE
 },
-// 3251: GoldDragonflyJar x1
+// 3249: GoldDragonflyJar x1
 Recipe {
     create: (4333, 1),
     required: &[Requirement::item(4340, 1), Requirement::item(31, 1)],
     ..BASE
 },
-// 3252: GoldBirdCage x1
+// 3250: GoldBirdCage x1
 Recipe {
     create: (3070, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(2889, 1)],
     ..BASE
 },
-// 3253: GoldBunnyCage x1
+// 3251: GoldBunnyCage x1
 Recipe {
     create: (3071, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(2890, 1)],
     ..BASE
 },
-// 3254: SquirrelGoldCage x1
+// 3252: SquirrelGoldCage x1
 Recipe {
     create: (3566, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(3564, 1)],
     ..BASE
 },
-// 3255: GoldFrogCage x1
+// 3253: GoldFrogCage x1
 Recipe {
     create: (3073, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(2892, 1)],
     ..BASE
 },
-// 3256: GoldGrasshopperCage x1
+// 3254: GoldGrasshopperCage x1
 Recipe {
     create: (3074, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(2893, 1)],
     ..BASE
 },
-// 3257: GoldMouseCage x1
+// 3255: GoldMouseCage x1
 Recipe {
     create: (3075, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(2894, 1)],
     ..BASE
 },
-// 3258: GoldWormCage x1
+// 3256: GoldWormCage x1
 Recipe {
     create: (3076, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(2895, 1)],
     ..BASE
 },
-// 3259: GoldLadybugCage x1
+// 3257: GoldLadybugCage x1
 Recipe {
     create: (4399, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(4362, 1)],
     ..BASE
 },
-// 3260: CageEnchantedNightcrawler x1
+// 3258: CageEnchantedNightcrawler x1
 Recipe {
     create: (3254, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(3191, 1)],
     ..BASE
 },
-// 3261: CageBuggy x1
+// 3259: CageBuggy x1
 Recipe {
     create: (3255, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(3194, 1)],
     ..BASE
 },
-// 3262: CageGrubby x1
+// 3260: CageGrubby x1
 Recipe {
     create: (3256, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(3192, 1)],
     ..BASE
 },
-// 3263: CageSluggy x1
+// 3261: CageSluggy x1
 Recipe {
     create: (3257, 1),
     required: &[Requirement::item(2208, 1), Requirement::item(3193, 1)],
     ..BASE
 },
-// 3264: DeepRedPaint x1
+// 3262: DeepRedPaint x1
 Recipe {
     create: (1085, 1),
     required: &[Requirement::item(1073, 2)],
     stations: &[228],
     ..BASE
 },
-// 3265: DeepOrangePaint x1
+// 3263: DeepOrangePaint x1
 Recipe {
     create: (1086, 1),
     required: &[Requirement::item(1074, 2)],
     stations: &[228],
     ..BASE
 },
-// 3266: DeepYellowPaint x1
+// 3264: DeepYellowPaint x1
 Recipe {
     create: (1087, 1),
     required: &[Requirement::item(1075, 2)],
     stations: &[228],
     ..BASE
 },
-// 3267: DeepLimePaint x1
+// 3265: DeepLimePaint x1
 Recipe {
     create: (1088, 1),
     required: &[Requirement::item(1076, 2)],
     stations: &[228],
     ..BASE
 },
-// 3268: DeepGreenPaint x1
+// 3266: DeepGreenPaint x1
 Recipe {
     create: (1089, 1),
     required: &[Requirement::item(1077, 2)],
     stations: &[228],
     ..BASE
 },
-// 3269: DeepTealPaint x1
+// 3267: DeepTealPaint x1
 Recipe {
     create: (1090, 1),
     required: &[Requirement::item(1078, 2)],
     stations: &[228],
     ..BASE
 },
-// 3270: DeepCyanPaint x1
+// 3268: DeepCyanPaint x1
 Recipe {
     create: (1091, 1),
     required: &[Requirement::item(1079, 2)],
     stations: &[228],
     ..BASE
 },
-// 3271: DeepSkyBluePaint x1
+// 3269: DeepSkyBluePaint x1
 Recipe {
     create: (1092, 1),
     required: &[Requirement::item(1080, 2)],
     stations: &[228],
     ..BASE
 },
-// 3272: DeepBluePaint x1
+// 3270: DeepBluePaint x1
 Recipe {
     create: (1093, 1),
     required: &[Requirement::item(1081, 2)],
     stations: &[228],
     ..BASE
 },
-// 3273: DeepPurplePaint x1
+// 3271: DeepPurplePaint x1
 Recipe {
     create: (1094, 1),
     required: &[Requirement::item(1082, 2)],
     stations: &[228],
     ..BASE
 },
-// 3274: DeepVioletPaint x1
+// 3272: DeepVioletPaint x1
 Recipe {
     create: (1095, 1),
     required: &[Requirement::item(1083, 2)],
     stations: &[228],
     ..BASE
 },
-// 3275: DeepPinkPaint x1
+// 3273: DeepPinkPaint x1
 Recipe {
     create: (1096, 1),
     required: &[Requirement::item(1084, 2)],
     stations: &[228],
     ..BASE
 },
-// 3276: RedDye x2
+// 3274: RedDye x2
 Recipe {
     create: (1007, 2),
     required: &[Requirement::item(1115, 1)],
     stations: &[228],
     ..BASE
 },
-// 3277: OrangeDye x2
+// 3275: OrangeDye x2
 Recipe {
     create: (1008, 2),
     required: &[Requirement::item(1114, 1)],
     stations: &[228],
     ..BASE
 },
-// 3278: YellowDye x2
+// 3276: YellowDye x2
 Recipe {
     create: (1009, 2),
     required: &[Requirement::item(1110, 1)],
     stations: &[228],
     ..BASE
 },
-// 3279: LimeDye x2
+// 3277: LimeDye x2
 Recipe {
     create: (1010, 2),
     required: &[Requirement::item(1112, 1)],
     stations: &[228],
     ..BASE
 },
-// 3280: GreenDye x2
+// 3278: GreenDye x2
 Recipe {
     create: (1011, 2),
     required: &[Requirement::item(1108, 1)],
     stations: &[228],
     ..BASE
 },
-// 3281: TealDye x2
+// 3279: TealDye x2
 Recipe {
     create: (1012, 2),
     required: &[Requirement::item(1107, 1)],
     stations: &[228],
     ..BASE
 },
-// 3282: CyanDye x2
+// 3280: CyanDye x2
 Recipe {
     create: (1013, 2),
     required: &[Requirement::item(1116, 1)],
     stations: &[228],
     ..BASE
 },
-// 3283: SkyBlueDye x2
+// 3281: SkyBlueDye x2
 Recipe {
     create: (1014, 2),
     required: &[Requirement::item(1109, 1)],
     stations: &[228],
     ..BASE
 },
-// 3284: BlueDye x2
+// 3282: BlueDye x2
 Recipe {
     create: (1015, 2),
     required: &[Requirement::item(1111, 1)],
     stations: &[228],
     ..BASE
 },
-// 3285: PurpleDye x2
+// 3283: PurpleDye x2
 Recipe {
     create: (1016, 2),
     required: &[Requirement::item(1118, 1)],
     stations: &[228],
     ..BASE
 },
-// 3286: VioletDye x2
+// 3284: VioletDye x2
 Recipe {
     create: (1017, 2),
     required: &[Requirement::item(1117, 1)],
     stations: &[228],
     ..BASE
 },
-// 3287: PinkDye x2
+// 3285: PinkDye x2
 Recipe {
     create: (1018, 2),
     required: &[Requirement::item(1113, 1)],
     stations: &[228],
     ..BASE
 },
-// 3288: BlackDye x2
+// 3286: BlackDye x2
 Recipe {
     create: (1050, 2),
     required: &[Requirement::item(1119, 1)],
     stations: &[228],
     ..BASE
 },
-// 3289: FlameDye x1
+// 3287: FlameDye x1
 Recipe {
     create: (1031, 1),
     required: &[Requirement::item(1007, 1), Requirement::item(1008, 1), Requirement::item(1009, 1)],
     stations: &[228],
     ..BASE
 },
-// 3290: GreenFlameDye x1
+// 3288: GreenFlameDye x1
 Recipe {
     create: (1033, 1),
     required: &[Requirement::item(1009, 1), Requirement::item(1010, 1), Requirement::item(1011, 1)],
     stations: &[228],
     ..BASE
 },
-// 3291: BlueFlameDye x1
+// 3289: BlueFlameDye x1
 Recipe {
     create: (1035, 1),
     required: &[Requirement::item(1013, 1), Requirement::item(1014, 1), Requirement::item(1015, 1)],
     stations: &[228],
     ..BASE
 },
-// 3292: IntenseFlameDye x1
+// 3290: IntenseFlameDye x1
 Recipe {
     create: (1063, 1),
     required: &[Requirement::item(1031, 2)],
     stations: &[228],
     ..BASE
 },
-// 3293: IntenseGreenFlameDye x1
+// 3291: IntenseGreenFlameDye x1
 Recipe {
     create: (1064, 1),
     required: &[Requirement::item(1033, 2)],
     stations: &[228],
     ..BASE
 },
-// 3294: IntenseBlueFlameDye x1
+// 3292: IntenseBlueFlameDye x1
 Recipe {
     create: (1065, 1),
     required: &[Requirement::item(1035, 2)],
     stations: &[228],
     ..BASE
 },
-// 3295: FlameAndBlackDye x1
+// 3293: FlameAndBlackDye x1
 Recipe {
     create: (1032, 1),
     required: &[Requirement::item(1031, 1), Requirement::item(1050, 1)],
     stations: &[228],
     ..BASE
 },
-// 3296: GreenFlameAndBlackDye x1
+// 3294: GreenFlameAndBlackDye x1
 Recipe {
     create: (1034, 1),
     required: &[Requirement::item(1033, 1), Requirement::item(1050, 1)],
     stations: &[228],
     ..BASE
 },
-// 3297: BlueFlameAndBlackDye x1
+// 3295: BlueFlameAndBlackDye x1
 Recipe {
     create: (1036, 1),
     required: &[Requirement::item(1035, 1), Requirement::item(1050, 1)],
     stations: &[228],
     ..BASE
 },
-// 3298: FlameAndSilverDye x1
+// 3296: FlameAndSilverDye x1
 Recipe {
     create: (3550, 1),
     required: &[Requirement::item(1031, 1), Requirement::item(1037, 1)],
     stations: &[228],
     ..BASE
 },
-// 3299: GreenFlameAndSilverDye x1
+// 3297: GreenFlameAndSilverDye x1
 Recipe {
     create: (3551, 1),
     required: &[Requirement::item(1033, 1), Requirement::item(1037, 1)],
     stations: &[228],
     ..BASE
 },
-// 3300: BlueFlameAndSilverDye x1
+// 3298: BlueFlameAndSilverDye x1
 Recipe {
     create: (3552, 1),
     required: &[Requirement::item(1035, 1), Requirement::item(1037, 1)],
     stations: &[228],
     ..BASE
 },
-// 3301: YellowGradientDye x1
+// 3299: YellowGradientDye x1
 Recipe {
     create: (1068, 1),
     required: &[Requirement::item(1008, 1), Requirement::item(1009, 1), Requirement::item(1010, 1)],
     stations: &[228],
     ..BASE
 },
-// 3302: CyanGradientDye x1
+// 3300: CyanGradientDye x1
 Recipe {
     create: (1069, 1),
     required: &[Requirement::item(1012, 1), Requirement::item(1013, 1), Requirement::item(1014, 1)],
     stations: &[228],
     ..BASE
 },
-// 3303: VioletGradientDye x1
+// 3301: VioletGradientDye x1
 Recipe {
     create: (1070, 1),
     required: &[Requirement::item(1016, 1), Requirement::item(1017, 1), Requirement::item(1018, 1)],
     stations: &[228],
     ..BASE
 },
-// 3304: RainbowDye x1
+// 3302: RainbowDye x1
 Recipe {
     create: (1066, 1),
     required: &[Requirement::item(1068, 1), Requirement::item(1069, 1), Requirement::item(1070, 1)],
     stations: &[228],
     ..BASE
 },
-// 3305: IntenseRainbowDye x1
+// 3303: IntenseRainbowDye x1
 Recipe {
     create: (1067, 1),
     required: &[Requirement::item(1066, 2)],
     stations: &[228],
     ..BASE
 },
-// 3306: RedandBlackDye x1
+// 3304: RedandBlackDye x1
 Recipe {
     create: (1019, 1),
     required: &[Requirement::item(1007, 1), Requirement::item(1050, 1)],
     stations: &[228],
     ..BASE
 },
-// 3307: OrangeandBlackDye x1
+// 3305: OrangeandBlackDye x1
 Recipe {
     create: (1020, 1),
     required: &[Requirement::item(1008, 1), Requirement::item(1050, 1)],
     stations: &[228],
     ..BASE
 },
-// 3308: YellowandBlackDye x1
+// 3306: YellowandBlackDye x1
 Recipe {
     create: (1021, 1),
     required: &[Requirement::item(1009, 1), Requirement::item(1050, 1)],
     stations: &[228],
     ..BASE
 },
-// 3309: LimeandBlackDye x1
+// 3307: LimeandBlackDye x1
 Recipe {
     create: (1022, 1),
     required: &[Requirement::item(1010, 1), Requirement::item(1050, 1)],
     stations: &[228],
     ..BASE
 },
-// 3310: GreenandBlackDye x1
+// 3308: GreenandBlackDye x1
 Recipe {
     create: (1023, 1),
     required: &[Requirement::item(1011, 1), Requirement::item(1050, 1)],
     stations: &[228],
     ..BASE
 },
-// 3311: TealandBlackDye x1
+// 3309: TealandBlackDye x1
 Recipe {
     create: (1024, 1),
     required: &[Requirement::item(1012, 1), Requirement::item(1050, 1)],
     stations: &[228],
     ..BASE
 },
-// 3312: CyanandBlackDye x1
+// 3310: CyanandBlackDye x1
 Recipe {
     create: (1025, 1),
     required: &[Requirement::item(1013, 1), Requirement::item(1050, 1)],
     stations: &[228],
     ..BASE
 },
-// 3313: SkyBlueandBlackDye x1
+// 3311: SkyBlueandBlackDye x1
 Recipe {
     create: (1026, 1),
     required: &[Requirement::item(1014, 1), Requirement::item(1050, 1)],
     stations: &[228],
     ..BASE
 },
-// 3314: BlueandBlackDye x1
+// 3312: BlueandBlackDye x1
 Recipe {
     create: (1027, 1),
     required: &[Requirement::item(1015, 1), Requirement::item(1050, 1)],
     stations: &[228],
     ..BASE
 },
-// 3315: PurpleandBlackDye x1
+// 3313: PurpleandBlackDye x1
 Recipe {
     create: (1028, 1),
     required: &[Requirement::item(1016, 1), Requirement::item(1050, 1)],
     stations: &[228],
     ..BASE
 },
-// 3316: VioletandBlackDye x1
+// 3314: VioletandBlackDye x1
 Recipe {
     create: (1029, 1),
     required: &[Requirement::item(1017, 1), Requirement::item(1050, 1)],
     stations: &[228],
     ..BASE
 },
-// 3317: PinkandBlackDye x1
+// 3315: PinkandBlackDye x1
 Recipe {
     create: (1030, 1),
     required: &[Requirement::item(1018, 1), Requirement::item(1050, 1)],
     stations: &[228],
     ..BASE
 },
-// 3318: BrownAndBlackDye x1
+// 3316: BrownAndBlackDye x1
 Recipe {
     create: (2875, 1),
     required: &[Requirement::item(2874, 1), Requirement::item(1050, 1)],
     stations: &[228],
     ..BASE
 },
-// 3319: BrightRedDye x1
+// 3317: BrightRedDye x1
 Recipe {
     create: (1038, 1),
     required: &[Requirement::item(1007, 1), Requirement::item(1037, 1)],
     stations: &[228],
     ..BASE
 },
-// 3320: BrightOrangeDye x1
+// 3318: BrightOrangeDye x1
 Recipe {
     create: (1039, 1),
     required: &[Requirement::item(1008, 1), Requirement::item(1037, 1)],
     stations: &[228],
     ..BASE
 },
-// 3321: BrightYellowDye x1
+// 3319: BrightYellowDye x1
 Recipe {
     create: (1040, 1),
     required: &[Requirement::item(1009, 1), Requirement::item(1037, 1)],
     stations: &[228],
     ..BASE
 },
-// 3322: BrightLimeDye x1
+// 3320: BrightLimeDye x1
 Recipe {
     create: (1041, 1),
     required: &[Requirement::item(1010, 1), Requirement::item(1037, 1)],
     stations: &[228],
     ..BASE
 },
-// 3323: BrightGreenDye x1
+// 3321: BrightGreenDye x1
 Recipe {
     create: (1042, 1),
     required: &[Requirement::item(1011, 1), Requirement::item(1037, 1)],
     stations: &[228],
     ..BASE
 },
-// 3324: BrightTealDye x1
+// 3322: BrightTealDye x1
 Recipe {
     create: (1043, 1),
     required: &[Requirement::item(1012, 1), Requirement::item(1037, 1)],
     stations: &[228],
     ..BASE
 },
-// 3325: BrightCyanDye x1
+// 3323: BrightCyanDye x1
 Recipe {
     create: (1044, 1),
     required: &[Requirement::item(1013, 1), Requirement::item(1037, 1)],
     stations: &[228],
     ..BASE
 },
-// 3326: BrightSkyBlueDye x1
+// 3324: BrightSkyBlueDye x1
 Recipe {
     create: (1045, 1),
     required: &[Requirement::item(1014, 1), Requirement::item(1037, 1)],
     stations: &[228],
     ..BASE
 },
-// 3327: BrightBlueDye x1
+// 3325: BrightBlueDye x1
 Recipe {
     create: (1046, 1),
     required: &[Requirement::item(1015, 1), Requirement::item(1037, 1)],
     stations: &[228],
     ..BASE
 },
-// 3328: BrightPurpleDye x1
+// 3326: BrightPurpleDye x1
 Recipe {
     create: (1047, 1),
     required: &[Requirement::item(1016, 1), Requirement::item(1037, 1)],
     stations: &[228],
     ..BASE
 },
-// 3329: BrightVioletDye x1
+// 3327: BrightVioletDye x1
 Recipe {
     create: (1048, 1),
     required: &[Requirement::item(1017, 1), Requirement::item(1037, 1)],
     stations: &[228],
     ..BASE
 },
-// 3330: BrightPinkDye x1
+// 3328: BrightPinkDye x1
 Recipe {
     create: (1049, 1),
     required: &[Requirement::item(1018, 1), Requirement::item(1037, 1)],
     stations: &[228],
     ..BASE
 },
-// 3331: BrightBrownDye x1
+// 3329: BrightBrownDye x1
 Recipe {
     create: (2876, 1),
     required: &[Requirement::item(2874, 1), Requirement::item(1037, 1)],
     stations: &[228],
     ..BASE
 },
-// 3332: RedandSilverDye x1
+// 3330: RedandSilverDye x1
 Recipe {
     create: (1051, 1),
     required: &[Requirement::item(1007, 1), Requirement::item(1037, 1)],
     stations: &[228],
     ..BASE
 },
-// 3333: OrangeandSilverDye x1
+// 3331: OrangeandSilverDye x1
 Recipe {
     create: (1052, 1),
     required: &[Requirement::item(1008, 1), Requirement::item(1037, 1)],
     stations: &[228],
     ..BASE
 },
-// 3334: YellowandSilverDye x1
+// 3332: YellowandSilverDye x1
 Recipe {
     create: (1053, 1),
     required: &[Requirement::item(1009, 1), Requirement::item(1037, 1)],
     stations: &[228],
     ..BASE
 },
-// 3335: LimeandSilverDye x1
+// 3333: LimeandSilverDye x1
 Recipe {
     create: (1054, 1),
     required: &[Requirement::item(1010, 1), Requirement::item(1037, 1)],
     stations: &[228],
     ..BASE
 },
-// 3336: GreenandSilverDye x1
+// 3334: GreenandSilverDye x1
 Recipe {
     create: (1055, 1),
     required: &[Requirement::item(1011, 1), Requirement::item(1037, 1)],
     stations: &[228],
     ..BASE
 },
-// 3337: TealandSilverDye x1
+// 3335: TealandSilverDye x1
 Recipe {
     create: (1056, 1),
     required: &[Requirement::item(1012, 1), Requirement::item(1037, 1)],
     stations: &[228],
     ..BASE
 },
-// 3338: CyanandSilverDye x1
+// 3336: CyanandSilverDye x1
 Recipe {
     create: (1057, 1),
     required: &[Requirement::item(1013, 1), Requirement::item(1037, 1)],
     stations: &[228],
     ..BASE
 },
-// 3339: SkyBlueandSilverDye x1
+// 3337: SkyBlueandSilverDye x1
 Recipe {
     create: (1058, 1),
     required: &[Requirement::item(1014, 1), Requirement::item(1037, 1)],
     stations: &[228],
     ..BASE
 },
-// 3340: BlueandSilverDye x1
+// 3338: BlueandSilverDye x1
 Recipe {
     create: (1059, 1),
     required: &[Requirement::item(1015, 1), Requirement::item(1037, 1)],
     stations: &[228],
     ..BASE
 },
-// 3341: PurpleandSilverDye x1
+// 3339: PurpleandSilverDye x1
 Recipe {
     create: (1060, 1),
     required: &[Requirement::item(1016, 1), Requirement::item(1037, 1)],
     stations: &[228],
     ..BASE
 },
-// 3342: VioletandSilverDye x1
+// 3340: VioletandSilverDye x1
 Recipe {
     create: (1061, 1),
     required: &[Requirement::item(1017, 1), Requirement::item(1037, 1)],
     stations: &[228],
     ..BASE
 },
-// 3343: PinkandSilverDye x1
+// 3341: PinkandSilverDye x1
 Recipe {
     create: (1062, 1),
     required: &[Requirement::item(1018, 1), Requirement::item(1037, 1)],
     stations: &[228],
     ..BASE
 },
-// 3344: BrownAndSilverDye x1
+// 3342: BrownAndSilverDye x1
 Recipe {
     create: (2877, 1),
     required: &[Requirement::item(2874, 1), Requirement::item(1037, 1)],
     stations: &[228],
     ..BASE
 },
-// 3345: SilverAndBlackDye x1
+// 3343: SilverAndBlackDye x1
 Recipe {
     create: (3559, 1),
     required: &[Requirement::item(1037, 1), Requirement::item(1050, 1)],
     stations: &[228],
     ..BASE
 },
-// 3346: BlackAndWhiteDye x1
+// 3344: BlackAndWhiteDye x1
 Recipe {
     create: (3557, 1),
     required: &[Requirement::item(1037, 1), Requirement::item(1050, 1)],
     stations: &[228],
     ..BASE
 },
-// 3347: BrightSilverDye x1
+// 3345: BrightSilverDye x1
 Recipe {
     create: (3558, 1),
     required: &[Requirement::item(1037, 2)],
     stations: &[228],
     ..BASE
 },
-// 3348: PinkGelDye x1
+// 3346: PinkGelDye x1
 Recipe {
     create: (3562, 1),
     required: &[Requirement::item(3561, 1), Requirement::item(3111, 10)],
     stations: &[228],
     ..BASE
 },
-// 3349: ShiftingPearlSandsDye x1
+// 3347: ShiftingPearlSandsDye x1
 Recipe {
     create: (3535, 1),
     required: &[Requirement::item(3533, 1), Requirement::item(502, 20)],
     stations: &[228],
     ..BASE
 },
-// 3350: SolarDye x1
+// 3348: SolarDye x1
 Recipe {
     create: (3526, 1),
     required: &[Requirement::item(126, 1), Requirement::item(3458, 10)],
     stations: &[228],
     ..BASE
 },
-// 3351: VortexDye x1
+// 3349: VortexDye x1
 Recipe {
     create: (3528, 1),
     required: &[Requirement::item(126, 1), Requirement::item(3456, 10)],
     stations: &[228],
     ..BASE
 },
-// 3352: NebulaDye x1
+// 3350: NebulaDye x1
 Recipe {
     create: (3527, 1),
     required: &[Requirement::item(126, 1), Requirement::item(3457, 10)],
     stations: &[228],
     ..BASE
 },
-// 3353: StardustDye x1
+// 3351: StardustDye x1
 Recipe {
     create: (3529, 1),
     required: &[Requirement::item(126, 1), Requirement::item(3459, 10)],
     stations: &[228],
     ..BASE
 },
-// 3354: VoidDye x1
+// 3352: VoidDye x1
 Recipe {
     create: (3530, 1),
     required: &[Requirement::item(126, 1), Requirement::item(3467, 5)],
     stations: &[228],
     ..BASE
 },
-// 3355: MeteorStaff x1
+// 3353: MeteorStaff x1
 Recipe {
     create: (2750, 1),
     required: &[Requirement::item(117, 20), Requirement::item(501, 10), Requirement::item(520, 10)],
     stations: &[134],
     ..BASE
 },
-// 3356: DivingGear x1
+// 3354: DivingGear x1
 Recipe {
     create: (394, 1),
     required: &[Requirement::item(187, 1), Requirement::item(268, 1)],
     stations: &[114],
     ..BASE
 },
-// 3357: JellyfishDivingGear x1
+// 3355: JellyfishDivingGear x1
 Recipe {
     create: (1860, 1),
     required: &[Requirement::item(394, 1), Requirement::item(1303, 1)],
     stations: &[114],
     ..BASE
 },
-// 3358: ArcticDivingGear x1
+// 3356: ArcticDivingGear x1
 Recipe {
     create: (1861, 1),
     required: &[Requirement::item(1860, 1), Requirement::item(950, 1)],
     stations: &[114],
     ..BASE
 },
-// 3359: GPS x1
+// 3357: GPS x1
 Recipe {
     create: (395, 1),
     required: &[Requirement::item(17, 1), Requirement::item(18, 1), Requirement::item(393, 1)],
     stations: &[114],
     ..BASE
 },
-// 3360: GPS x1
+// 3358: GPS x1
 Recipe {
     create: (395, 1),
     required: &[Requirement::item(709, 1), Requirement::item(18, 1), Requirement::item(393, 1)],
@@ -24063,42 +24050,42 @@ Recipe {
     not_decraftable: true,
     ..BASE
 },
-// 3361: FishFinder x1
+// 3359: FishFinder x1
 Recipe {
     create: (3036, 1),
     required: &[Requirement::item(3120, 1), Requirement::item(3037, 1), Requirement::item(3096, 1)],
     stations: &[114],
     ..BASE
 },
-// 3362: GoblinTech x1
+// 3360: GoblinTech x1
 Recipe {
     create: (3121, 1),
     required: &[Requirement::item(3102, 1), Requirement::item(3099, 1), Requirement::item(3119, 1)],
     stations: &[114],
     ..BASE
 },
-// 3363: REK x1
+// 3361: REK x1
 Recipe {
     create: (3122, 1),
     required: &[Requirement::item(3095, 1), Requirement::item(3118, 1), Requirement::item(3084, 1)],
     stations: &[114],
     ..BASE
 },
-// 3364: PDA x1
+// 3362: PDA x1
 Recipe {
     create: (3123, 1),
     required: &[Requirement::item(395, 1), Requirement::item(3036, 1), Requirement::item(3121, 1), Requirement::item(3122, 1)],
     stations: &[114],
     ..BASE
 },
-// 3365: MagicMirror x1
+// 3363: MagicMirror x1
 Recipe {
     create: (50, 1),
     required: &[Requirement::item(170, 10), Requirement::item(19, 8), Requirement::item(182, 3)],
     stations: &[17],
     ..BASE
 },
-// 3366: MagicMirror x1
+// 3364: MagicMirror x1
 Recipe {
     create: (50, 1),
     required: &[Requirement::item(170, 10), Requirement::item(706, 8), Requirement::item(182, 3)],
@@ -24106,14 +24093,14 @@ Recipe {
     not_decraftable: true,
     ..BASE
 },
-// 3367: CellPhone x1
+// 3365: CellPhone x1
 Recipe {
     create: (3124, 1),
     required: &[Requirement::item(3123, 1), Requirement::item(50, 1)],
     stations: &[114],
     ..BASE
 },
-// 3368: CellPhone x1
+// 3366: CellPhone x1
 Recipe {
     create: (3124, 1),
     required: &[Requirement::item(3123, 1), Requirement::item(3199, 1)],
@@ -24121,49 +24108,49 @@ Recipe {
     not_decraftable: true,
     ..BASE
 },
-// 3369: ShellphoneDummy x1
+// 3367: ShellphoneDummy x1
 Recipe {
     create: (5437, 1),
     required: &[Requirement::item(3124, 1), Requirement::item(4263, 1), Requirement::item(4819, 1)],
     stations: &[114],
     ..BASE
 },
-// 3370: MagnetFlower x1
+// 3368: MagnetFlower x1
 Recipe {
     create: (4000, 1),
     required: &[Requirement::item(555, 1), Requirement::item(2219, 1)],
     stations: &[114],
     ..BASE
 },
-// 3371: ManaCloak x1
+// 3369: ManaCloak x1
 Recipe {
     create: (4001, 1),
     required: &[Requirement::item(555, 1), Requirement::item(532, 1)],
     stations: &[114],
     ..BASE
 },
-// 3372: FrogWebbing x1
+// 3370: FrogWebbing x1
 Recipe {
     create: (3996, 1),
     required: &[Requirement::item(2423, 1), Requirement::item(976, 1)],
     stations: &[114],
     ..BASE
 },
-// 3373: FrogFlipper x1
+// 3371: FrogFlipper x1
 Recipe {
     create: (3994, 1),
     required: &[Requirement::item(2423, 1), Requirement::item(187, 1)],
     stations: &[114],
     ..BASE
 },
-// 3374: FrogGear x1
+// 3372: FrogGear x1
 Recipe {
     create: (3995, 1),
     required: &[Requirement::item(3994, 1), Requirement::item(976, 1)],
     stations: &[114],
     ..BASE
 },
-// 3375: FrogGear x1
+// 3373: FrogGear x1
 Recipe {
     create: (3995, 1),
     required: &[Requirement::item(3996, 1), Requirement::item(187, 1)],
@@ -24171,301 +24158,301 @@ Recipe {
     not_decraftable: true,
     ..BASE
 },
-// 3376: FrozenShield x1
+// 3374: FrozenShield x1
 Recipe {
     create: (3997, 1),
     required: &[Requirement::item(938, 1), Requirement::item(1253, 1)],
     stations: &[114],
     ..BASE
 },
-// 3377: HeroShield x1
+// 3375: HeroShield x1
 Recipe {
     create: (3998, 1),
     required: &[Requirement::item(938, 1), Requirement::item(3016, 1)],
     stations: &[114],
     ..BASE
 },
-// 3378: UltrabrightHelmet x1
+// 3376: UltrabrightHelmet x1
 Recipe {
     create: (4008, 1),
     required: &[Requirement::item(88, 1), Requirement::item(3109, 1)],
     stations: &[114],
     ..BASE
 },
-// 3379: BerserkerGlove x1
+// 3377: BerserkerGlove x1
 Recipe {
     create: (3992, 1),
     required: &[Requirement::item(897, 1), Requirement::item(3016, 1)],
     stations: &[114],
     ..BASE
 },
-// 3380: StalkersQuiver x1
+// 3378: StalkersQuiver x1
 Recipe {
     create: (4006, 1),
     required: &[Requirement::item(1321, 1), Requirement::item(3015, 1)],
     stations: &[114],
     ..BASE
 },
-// 3381: ReconScope x1
+// 3379: ReconScope x1
 Recipe {
     create: (4005, 1),
     required: &[Requirement::item(1858, 1), Requirement::item(3015, 1)],
     stations: &[114],
     ..BASE
 },
-// 3382: ArcaneFlower x1
+// 3380: ArcaneFlower x1
 Recipe {
     create: (3991, 1),
     required: &[Requirement::item(555, 1), Requirement::item(3015, 1)],
     stations: &[114],
     ..BASE
 },
-// 3383: ScoutSling x1
+// 3381: ScoutSling x1
 Recipe {
     create: (6175, 1),
     required: &[Requirement::item(6172, 1), Requirement::item(3015, 1)],
     stations: &[114],
     ..BASE
 },
-// 3384: TemplarSling x1
+// 3382: TemplarSling x1
 Recipe {
     create: (6176, 1),
     required: &[Requirement::item(6172, 1), Requirement::item(1248, 1)],
     stations: &[114],
     ..BASE
 },
-// 3385: RoyalGuardHarness x1
+// 3383: RoyalGuardHarness x1
 Recipe {
     create: (6177, 1),
     required: &[Requirement::item(6172, 1), Requirement::item(156, 1)],
     stations: &[114],
     ..BASE
 },
-// 3386: Pyroclast x1
+// 3384: Pyroclast x1
 Recipe {
     create: (6178, 1),
     required: &[Requirement::item(6167, 1), Requirement::item(1322, 1)],
     stations: &[114],
     ..BASE
 },
-// 3387: ArmletOfRuin x1
+// 3385: ArmletOfRuin x1
 Recipe {
     create: (6179, 1),
     required: &[Requirement::item(6167, 1), Requirement::item(6159, 1)],
     stations: &[114],
     ..BASE
 },
-// 3388: SeraphNecklace x1
+// 3386: SeraphNecklace x1
 Recipe {
     create: (6180, 1),
     required: &[Requirement::item(6166, 1), Requirement::item(554, 1)],
     stations: &[114],
     ..BASE
 },
-// 3389: PhoenixQuiver x1
+// 3387: PhoenixQuiver x1
 Recipe {
     create: (6181, 1),
     required: &[Requirement::item(6166, 1), Requirement::item(4002, 1)],
     stations: &[114],
     ..BASE
 },
-// 3390: WickedClaws x1
+// 3388: WickedClaws x1
 Recipe {
     create: (6182, 1),
     required: &[Requirement::item(6159, 1), Requirement::item(211, 1)],
     stations: &[114],
     ..BASE
 },
-// 3391: SilverShield x1
+// 3389: SilverShield x1
 Recipe {
     create: (6183, 1),
     required: &[Requirement::item(6156, 1), Requirement::item(397, 1)],
     stations: &[114],
     ..BASE
 },
-// 3392: SweetBarb x1
+// 3390: SweetBarb x1
 Recipe {
     create: (6184, 1),
     required: &[Requirement::item(6165, 1), Requirement::item(1132, 1)],
     stations: &[114],
     ..BASE
 },
-// 3393: CatalystBand x1
+// 3391: CatalystBand x1
 Recipe {
     create: (6185, 1),
     required: &[Requirement::item(6165, 1), Requirement::item(535, 1)],
     stations: &[114],
     ..BASE
 },
-// 3394: DruidicSerpentCloak x1
+// 3392: DruidicSerpentCloak x1
 Recipe {
     create: (6186, 1),
     required: &[Requirement::item(6157, 1), Requirement::item(532, 1)],
     stations: &[114],
     ..BASE
 },
-// 3395: CrossedHeartNecklace x1
+// 3393: CrossedHeartNecklace x1
 Recipe {
     create: (6187, 1),
     required: &[Requirement::item(1290, 1), Requirement::item(554, 1)],
     stations: &[114],
     ..BASE
 },
-// 3396: RestorationShield x1
+// 3394: RestorationShield x1
 Recipe {
     create: (6188, 1),
     required: &[Requirement::item(982, 1), Requirement::item(156, 1)],
     stations: &[114],
     ..BASE
 },
-// 3397: MysticArtsSash x1
+// 3395: MysticArtsSash x1
 Recipe {
     create: (6189, 1),
     required: &[Requirement::item(982, 1), Requirement::item(963, 1)],
     stations: &[114],
     ..BASE
 },
-// 3398: StingerNecklace x1
+// 3396: StingerNecklace x1
 Recipe {
     create: (4007, 1),
     required: &[Requirement::item(3212, 1), Requirement::item(1132, 1)],
     stations: &[114],
     ..BASE
 },
-// 3399: AmphibianBoots x1
+// 3397: AmphibianBoots x1
 Recipe {
     create: (3990, 1),
     required: &[Requirement::item(3200, 1), Requirement::item(2423, 1)],
     stations: &[114],
     ..BASE
 },
-// 3400: MoltenQuiver x1
+// 3398: MoltenQuiver x1
 Recipe {
     create: (4002, 1),
     required: &[Requirement::item(1321, 1), Requirement::item(1322, 1)],
     stations: &[114],
     ..BASE
 },
-// 3401: FairyBoots x1
+// 3399: FairyBoots x1
 Recipe {
     create: (3993, 1),
     required: &[Requirement::item(405, 1), Requirement::item(3017, 1)],
     stations: &[114],
     ..BASE
 },
-// 3402: ObsidianHorseshoe x1
+// 3400: ObsidianHorseshoe x1
 Recipe {
     create: (396, 1),
     required: &[Requirement::item(158, 1), Requirement::item(193, 1)],
     stations: &[114],
     ..BASE
 },
-// 3403: ObsidianShield x1
+// 3401: ObsidianShield x1
 Recipe {
     create: (397, 1),
     required: &[Requirement::item(156, 1), Requirement::item(193, 1)],
     stations: &[114],
     ..BASE
 },
-// 3404: AnkhShield x1
+// 3402: AnkhShield x1
 Recipe {
     create: (1613, 1),
     required: &[Requirement::item(397, 1), Requirement::item(1612, 1)],
     stations: &[114],
     ..BASE
 },
-// 3405: FartinaJar x1
+// 3403: FartinaJar x1
 Recipe {
     create: (1724, 1),
     required: &[Requirement::item(53, 1), Requirement::item(215, 1)],
     stations: &[114],
     ..BASE
 },
-// 3406: CloudinaBalloon x1
+// 3404: CloudinaBalloon x1
 Recipe {
     create: (399, 1),
     required: &[Requirement::item(53, 1), Requirement::item(159, 1)],
     stations: &[114],
     ..BASE
 },
-// 3407: BlizzardinaBalloon x1
+// 3405: BlizzardinaBalloon x1
 Recipe {
     create: (1163, 1),
     required: &[Requirement::item(987, 1), Requirement::item(159, 1)],
     stations: &[114],
     ..BASE
 },
-// 3408: SandstorminaBalloon x1
+// 3406: SandstorminaBalloon x1
 Recipe {
     create: (983, 1),
     required: &[Requirement::item(857, 1), Requirement::item(159, 1)],
     stations: &[114],
     ..BASE
 },
-// 3409: FartInABalloon x1
+// 3407: FartInABalloon x1
 Recipe {
     create: (1863, 1),
     required: &[Requirement::item(1724, 1), Requirement::item(159, 1)],
     stations: &[114],
     ..BASE
 },
-// 3410: SharkronBalloon x1
+// 3408: SharkronBalloon x1
 Recipe {
     create: (3241, 1),
     required: &[Requirement::item(3201, 1), Requirement::item(3225, 1)],
     stations: &[114],
     ..BASE
 },
-// 3411: BlueHorseshoeBalloon x1
+// 3409: BlueHorseshoeBalloon x1
 Recipe {
     create: (1250, 1),
     required: &[Requirement::item(399, 1), Requirement::item(158, 1)],
     stations: &[114],
     ..BASE
 },
-// 3412: WhiteHorseshoeBalloon x1
+// 3410: WhiteHorseshoeBalloon x1
 Recipe {
     create: (1251, 1),
     required: &[Requirement::item(1163, 1), Requirement::item(158, 1)],
     stations: &[114],
     ..BASE
 },
-// 3413: YellowHorseshoeBalloon x1
+// 3411: YellowHorseshoeBalloon x1
 Recipe {
     create: (1252, 1),
     required: &[Requirement::item(983, 1), Requirement::item(158, 1)],
     stations: &[114],
     ..BASE
 },
-// 3414: BalloonHorseshoeFart x1
+// 3412: BalloonHorseshoeFart x1
 Recipe {
     create: (3250, 1),
     required: &[Requirement::item(1863, 1), Requirement::item(158, 1)],
     stations: &[114],
     ..BASE
 },
-// 3415: BalloonHorseshoeHoney x1
+// 3413: BalloonHorseshoeHoney x1
 Recipe {
     create: (3251, 1),
     required: &[Requirement::item(1249, 1), Requirement::item(158, 1)],
     stations: &[114],
     ..BASE
 },
-// 3416: BalloonHorseshoeSharkron x1
+// 3414: BalloonHorseshoeSharkron x1
 Recipe {
     create: (3252, 1),
     required: &[Requirement::item(3241, 1), Requirement::item(158, 1)],
     stations: &[114],
     ..BASE
 },
-// 3417: BundleofBalloons x1
+// 3415: BundleofBalloons x1
 Recipe {
     create: (1164, 1),
     required: &[Requirement::item(399, 1), Requirement::item(1163, 1), Requirement::item(983, 1)],
     stations: &[114],
     ..BASE
 },
-// 3418: HorseshoeBundle x1
+// 3416: HorseshoeBundle x1
 Recipe {
     create: (5331, 1),
     required: &[Requirement::item(1164, 1), Requirement::item(158, 1)],
@@ -24473,14 +24460,14 @@ Recipe {
     not_decraftable: true,
     ..BASE
 },
-// 3419: HorseshoeBundle x1
+// 3417: HorseshoeBundle x1
 Recipe {
     create: (5331, 1),
     required: &[Requirement::item(399, 1), Requirement::item(1163, 1), Requirement::item(983, 1), Requirement::item(158, 1)],
     stations: &[114],
     ..BASE
 },
-// 3420: HorseshoeBundle x1
+// 3418: HorseshoeBundle x1
 Recipe {
     create: (5331, 1),
     required: &[Requirement::item(1250, 1), Requirement::group(1163, RecipeGroups::BLIZZARD_BALLOONS, 1), Requirement::group(983, RecipeGroups::SANDSTORM_BALLOONS, 1)],
@@ -24488,7 +24475,7 @@ Recipe {
     not_decraftable: true,
     ..BASE
 },
-// 3421: HorseshoeBundle x1
+// 3419: HorseshoeBundle x1
 Recipe {
     create: (5331, 1),
     required: &[Requirement::item(1251, 1), Requirement::group(399, RecipeGroups::CLOUD_BALLOONS, 1), Requirement::group(983, RecipeGroups::SANDSTORM_BALLOONS, 1)],
@@ -24496,7 +24483,7 @@ Recipe {
     not_decraftable: true,
     ..BASE
 },
-// 3422: HorseshoeBundle x1
+// 3420: HorseshoeBundle x1
 Recipe {
     create: (5331, 1),
     required: &[Requirement::item(1252, 1), Requirement::group(399, RecipeGroups::CLOUD_BALLOONS, 1), Requirement::group(1163, RecipeGroups::BLIZZARD_BALLOONS, 1)],
@@ -24504,14 +24491,14 @@ Recipe {
     not_decraftable: true,
     ..BASE
 },
-// 3423: HoneyBalloon x1
+// 3421: HoneyBalloon x1
 Recipe {
     create: (1249, 1),
     required: &[Requirement::item(159, 1), Requirement::item(1132, 1)],
     stations: &[114],
     ..BASE
 },
-// 3424: SandstorminaBottle x1
+// 3422: SandstorminaBottle x1
 Recipe {
     create: (857, 1),
     required: &[Requirement::item(53, 1), Requirement::item(3783, 1)],
@@ -24519,7 +24506,7 @@ Recipe {
     not_decraftable: true,
     ..BASE
 },
-// 3425: BlizzardinaBottle x1
+// 3423: BlizzardinaBottle x1
 Recipe {
     create: (987, 1),
     required: &[Requirement::item(53, 1), Requirement::item(2161, 1)],
@@ -24527,14 +24514,14 @@ Recipe {
     not_decraftable: true,
     ..BASE
 },
-// 3426: SpectreBoots x1
+// 3424: SpectreBoots x1
 Recipe {
     create: (405, 1),
     required: &[Requirement::item(54, 1), Requirement::item(128, 1)],
     stations: &[114],
     ..BASE
 },
-// 3427: SpectreBoots x1
+// 3425: SpectreBoots x1
 Recipe {
     create: (405, 1),
     required: &[Requirement::item(1579, 1), Requirement::item(128, 1)],
@@ -24542,7 +24529,7 @@ Recipe {
     not_decraftable: true,
     ..BASE
 },
-// 3428: SpectreBoots x1
+// 3426: SpectreBoots x1
 Recipe {
     create: (405, 1),
     required: &[Requirement::item(3200, 1), Requirement::item(128, 1)],
@@ -24550,7 +24537,7 @@ Recipe {
     not_decraftable: true,
     ..BASE
 },
-// 3429: SpectreBoots x1
+// 3427: SpectreBoots x1
 Recipe {
     create: (405, 1),
     required: &[Requirement::item(4055, 1), Requirement::item(128, 1)],
@@ -24558,49 +24545,49 @@ Recipe {
     not_decraftable: true,
     ..BASE
 },
-// 3430: LightningBoots x1
+// 3428: LightningBoots x1
 Recipe {
     create: (898, 1),
     required: &[Requirement::item(405, 1), Requirement::item(212, 1), Requirement::item(285, 1)],
     stations: &[114],
     ..BASE
 },
-// 3431: FrostsparkBoots x1
+// 3429: FrostsparkBoots x1
 Recipe {
     create: (1862, 1),
     required: &[Requirement::item(898, 1), Requirement::item(950, 1)],
     stations: &[114],
     ..BASE
 },
-// 3432: TerrasparkBoots x1
+// 3430: TerrasparkBoots x1
 Recipe {
     create: (5000, 1),
     required: &[Requirement::item(1862, 1), Requirement::item(908, 1)],
     stations: &[114],
     ..BASE
 },
-// 3433: ObsidianSkull x1
+// 3431: ObsidianSkull x1
 Recipe {
     create: (193, 1),
     required: &[Requirement::item(173, 20)],
     stations: &[17],
     ..BASE
 },
-// 3434: LavaSkull x1
+// 3432: LavaSkull x1
 Recipe {
     create: (3999, 1),
     required: &[Requirement::item(193, 1), Requirement::item(906, 1)],
     stations: &[114],
     ..BASE
 },
-// 3435: ObsidianSkullRose x1
+// 3433: ObsidianSkullRose x1
 Recipe {
     create: (4004, 1),
     required: &[Requirement::item(193, 1), Requirement::item(1323, 1)],
     stations: &[114],
     ..BASE
 },
-// 3436: MoltenSkullRose x1
+// 3434: MoltenSkullRose x1
 Recipe {
     create: (4003, 1),
     required: &[Requirement::item(4004, 1), Requirement::item(906, 1)],
@@ -24608,14 +24595,14 @@ Recipe {
     not_decraftable: true,
     ..BASE
 },
-// 3437: MoltenSkullRose x1
+// 3435: MoltenSkullRose x1
 Recipe {
     create: (4003, 1),
     required: &[Requirement::item(3999, 1), Requirement::item(1323, 1)],
     stations: &[114],
     ..BASE
 },
-// 3438: MoltenSkullRose x1
+// 3436: MoltenSkullRose x1
 Recipe {
     create: (4003, 1),
     required: &[Requirement::item(3999, 1), Requirement::item(4004, 1)],
@@ -24623,28 +24610,28 @@ Recipe {
     not_decraftable: true,
     ..BASE
 },
-// 3439: MoltenCharm x1
+// 3437: MoltenCharm x1
 Recipe {
     create: (4038, 1),
     required: &[Requirement::item(906, 1), Requirement::item(193, 1)],
     stations: &[114],
     ..BASE
 },
-// 3440: ObsidianWaterWalkingBoots x1
+// 3438: ObsidianWaterWalkingBoots x1
 Recipe {
     create: (907, 1),
     required: &[Requirement::item(863, 1), Requirement::item(193, 1)],
     stations: &[114],
     ..BASE
 },
-// 3441: LavaWaders x1
+// 3439: LavaWaders x1
 Recipe {
     create: (908, 1),
     required: &[Requirement::item(907, 1), Requirement::item(906, 1), Requirement::item(1323, 1)],
     stations: &[114],
     ..BASE
 },
-// 3442: LavaWaders x1
+// 3440: LavaWaders x1
 Recipe {
     create: (908, 1),
     required: &[Requirement::item(4038, 1), Requirement::item(863, 1), Requirement::item(1323, 1)],
@@ -24652,7 +24639,7 @@ Recipe {
     not_decraftable: true,
     ..BASE
 },
-// 3443: LavaWaders x1
+// 3441: LavaWaders x1
 Recipe {
     create: (908, 1),
     required: &[Requirement::item(4038, 1), Requirement::item(907, 1), Requirement::item(1323, 1)],
@@ -24660,7 +24647,7 @@ Recipe {
     not_decraftable: true,
     ..BASE
 },
-// 3444: LavaWaders x1
+// 3442: LavaWaders x1
 Recipe {
     create: (908, 1),
     required: &[Requirement::item(4003, 1), Requirement::item(907, 1)],
@@ -24668,7 +24655,7 @@ Recipe {
     not_decraftable: true,
     ..BASE
 },
-// 3445: LavaWaders x1
+// 3443: LavaWaders x1
 Recipe {
     create: (908, 1),
     required: &[Requirement::item(4003, 1), Requirement::item(863, 1)],
@@ -24676,280 +24663,280 @@ Recipe {
     not_decraftable: true,
     ..BASE
 },
-// 3446: HellfireTreads x1
+// 3444: HellfireTreads x1
 Recipe {
     create: (4874, 1),
     required: &[Requirement::item(4822, 1), Requirement::item(405, 1)],
     stations: &[114],
     ..BASE
 },
-// 3447: ManaFlower x1
+// 3445: ManaFlower x1
 Recipe {
     create: (555, 1),
     required: &[Requirement::item(223, 1), Requirement::item(189, 1)],
     stations: &[114],
     ..BASE
 },
-// 3448: CoinRing x1
+// 3446: CoinRing x1
 Recipe {
     create: (3034, 1),
     required: &[Requirement::item(3033, 1), Requirement::item(855, 1)],
     stations: &[114],
     ..BASE
 },
-// 3449: GreedyRing x1
+// 3447: GreedyRing x1
 Recipe {
     create: (3035, 1),
     required: &[Requirement::item(3034, 1), Requirement::item(854, 1)],
     stations: &[114],
     ..BASE
 },
-// 3450: PowerGlove x1
+// 3448: PowerGlove x1
 Recipe {
     create: (897, 1),
     required: &[Requirement::item(536, 1), Requirement::item(211, 1)],
     stations: &[114],
     ..BASE
 },
-// 3451: MechanicalGlove x1
+// 3449: MechanicalGlove x1
 Recipe {
     create: (936, 1),
     required: &[Requirement::item(897, 1), Requirement::item(935, 1)],
     stations: &[114],
     ..BASE
 },
-// 3452: FireGauntlet x1
+// 3450: FireGauntlet x1
 Recipe {
     create: (1343, 1),
     required: &[Requirement::item(1322, 1), Requirement::item(936, 1)],
     stations: &[114],
     ..BASE
 },
-// 3453: PapyrusScarab x1
+// 3451: PapyrusScarab x1
 Recipe {
     create: (1864, 1),
     required: &[Requirement::item(1845, 1), Requirement::item(1167, 1)],
     stations: &[114],
     ..BASE
 },
-// 3454: ManaRegenerationBand x1
+// 3452: ManaRegenerationBand x1
 Recipe {
     create: (982, 1),
     required: &[Requirement::item(111, 1), Requirement::item(49, 1)],
     stations: &[114],
     ..BASE
 },
-// 3455: MagicCuffs x1
+// 3453: MagicCuffs x1
 Recipe {
     create: (1595, 1),
     required: &[Requirement::item(111, 1), Requirement::item(216, 1)],
     stations: &[114],
     ..BASE
 },
-// 3456: CelestialCuffs x1
+// 3454: CelestialCuffs x1
 Recipe {
     create: (2221, 1),
     required: &[Requirement::item(2219, 1), Requirement::item(1595, 1)],
     stations: &[114],
     ..BASE
 },
-// 3457: CelestialEmblem x1
+// 3455: CelestialEmblem x1
 Recipe {
     create: (2220, 1),
     required: &[Requirement::item(2219, 1), Requirement::item(935, 1)],
     stations: &[114],
     ..BASE
 },
-// 3458: CharmofMyths x1
+// 3456: CharmofMyths x1
 Recipe {
     create: (860, 1),
     required: &[Requirement::item(49, 1), Requirement::item(535, 1)],
     stations: &[114],
     ..BASE
 },
-// 3459: CelestialStone x1
+// 3457: CelestialStone x1
 Recipe {
     create: (1865, 1),
     required: &[Requirement::item(899, 1), Requirement::item(900, 1)],
     stations: &[114],
     ..BASE
 },
-// 3460: MoonShell x1
+// 3458: MoonShell x1
 Recipe {
     create: (861, 1),
     required: &[Requirement::item(485, 1), Requirement::item(497, 1)],
     stations: &[114],
     ..BASE
 },
-// 3461: CelestialShell x1
+// 3459: CelestialShell x1
 Recipe {
     create: (3110, 1),
     required: &[Requirement::item(1865, 1), Requirement::item(861, 1)],
     stations: &[114],
     ..BASE
 },
-// 3462: StarVeil x1
+// 3460: StarVeil x1
 Recipe {
     create: (862, 1),
     required: &[Requirement::item(532, 1), Requirement::item(554, 1)],
     stations: &[114],
     ..BASE
 },
-// 3463: BeeCloak x1
+// 3461: BeeCloak x1
 Recipe {
     create: (1247, 1),
     required: &[Requirement::item(1132, 1), Requirement::item(532, 1)],
     stations: &[114],
     ..BASE
 },
-// 3464: SweetheartNecklace x1
+// 3462: SweetheartNecklace x1
 Recipe {
     create: (1578, 1),
     required: &[Requirement::item(1132, 1), Requirement::item(1290, 1)],
     stations: &[114],
     ..BASE
 },
-// 3465: TigerClimbingGear x1
+// 3463: TigerClimbingGear x1
 Recipe {
     create: (976, 1),
     required: &[Requirement::item(953, 1), Requirement::item(975, 1)],
     stations: &[114],
     ..BASE
 },
-// 3466: MasterNinjaGear x1
+// 3464: MasterNinjaGear x1
 Recipe {
     create: (984, 1),
     required: &[Requirement::item(976, 1), Requirement::item(977, 1), Requirement::item(963, 1)],
     stations: &[114],
     ..BASE
 },
-// 3467: ArchitectGizmoPack x1
+// 3465: ArchitectGizmoPack x1
 Recipe {
     create: (3061, 1),
     required: &[Requirement::item(2214, 1), Requirement::item(2215, 1), Requirement::item(2216, 1), Requirement::item(2217, 1)],
     stations: &[114],
     ..BASE
 },
-// 3468: HandOfCreation x1
+// 3466: HandOfCreation x1
 Recipe {
     create: (5126, 1),
     required: &[Requirement::item(3061, 1), Requirement::item(4056, 1), Requirement::item(5010, 1), Requirement::item(4341, 1)],
     stations: &[114],
     ..BASE
 },
-// 3469: AnglerTackleBag x1
+// 3467: AnglerTackleBag x1
 Recipe {
     create: (3721, 1),
     required: &[Requirement::item(2373, 1), Requirement::item(2375, 1), Requirement::item(2374, 1)],
     stations: &[114],
     ..BASE
 },
-// 3470: LavaproofTackleBag x1
+// 3468: LavaproofTackleBag x1
 Recipe {
     create: (5064, 1),
     required: &[Requirement::item(3721, 1), Requirement::item(4881, 1)],
     stations: &[114],
     ..BASE
 },
-// 3471: FishingBobberGlowingStar x1
+// 3469: FishingBobberGlowingStar x1
 Recipe {
     create: (5140, 1),
     required: &[Requirement::item(5139, 1), Requirement::item(75, 5)],
     stations: &[114],
     ..BASE
 },
-// 3472: FishingBobberGlowingArgon x1
+// 3470: FishingBobberGlowingArgon x1
 Recipe {
     create: (5144, 1),
     required: &[Requirement::item(5140, 1), Requirement::item(4389, 5)],
     stations: &[114],
     ..BASE
 },
-// 3473: FishingBobberGlowingKrypton x1
+// 3471: FishingBobberGlowingKrypton x1
 Recipe {
     create: (5142, 1),
     required: &[Requirement::item(5140, 1), Requirement::item(4377, 5)],
     stations: &[114],
     ..BASE
 },
-// 3474: FishingBobberGlowingLava x1
+// 3472: FishingBobberGlowingLava x1
 Recipe {
     create: (5141, 1),
     required: &[Requirement::item(5140, 1), Requirement::item(4354, 5)],
     stations: &[114],
     ..BASE
 },
-// 3475: FishingBobberGlowingRainbow x1
+// 3473: FishingBobberGlowingRainbow x1
 Recipe {
     create: (5146, 1),
     required: &[Requirement::item(5140, 1), Requirement::item(5128, 5)],
     stations: &[114],
     ..BASE
 },
-// 3476: FishingBobberGlowingViolet x1
+// 3474: FishingBobberGlowingViolet x1
 Recipe {
     create: (5145, 1),
     required: &[Requirement::item(5140, 1), Requirement::item(5127, 5)],
     stations: &[114],
     ..BASE
 },
-// 3477: FishingBobberGlowingXenon x1
+// 3475: FishingBobberGlowingXenon x1
 Recipe {
     create: (5143, 1),
     required: &[Requirement::item(5140, 1), Requirement::item(4378, 5)],
     stations: &[114],
     ..BASE
 },
-// 3478: ArmorBracing x1
+// 3476: ArmorBracing x1
 Recipe {
     create: (901, 1),
     required: &[Requirement::item(886, 1), Requirement::item(892, 1)],
     stations: &[114],
     ..BASE
 },
-// 3479: MedicatedBandage x1
+// 3477: MedicatedBandage x1
 Recipe {
     create: (902, 1),
     required: &[Requirement::item(887, 1), Requirement::item(885, 1)],
     stations: &[114],
     ..BASE
 },
-// 3480: ThePlan x1
+// 3478: ThePlan x1
 Recipe {
     create: (903, 1),
     required: &[Requirement::item(889, 1), Requirement::item(893, 1)],
     stations: &[114],
     ..BASE
 },
-// 3481: CountercurseMantra x1
+// 3479: CountercurseMantra x1
 Recipe {
     create: (904, 1),
     required: &[Requirement::item(890, 1), Requirement::item(891, 1)],
     stations: &[114],
     ..BASE
 },
-// 3482: ReflectiveShades x1
+// 3480: ReflectiveShades x1
 Recipe {
     create: (5354, 1),
     required: &[Requirement::item(888, 1), Requirement::item(3781, 1)],
     stations: &[114],
     ..BASE
 },
-// 3483: AnkhCharm x1
+// 3481: AnkhCharm x1
 Recipe {
     create: (1612, 1),
     required: &[Requirement::item(901, 1), Requirement::item(902, 1), Requirement::item(903, 1), Requirement::item(904, 1), Requirement::item(5354, 1)],
     stations: &[114],
     ..BASE
 },
-// 3484: AvengerEmblem x1
+// 3482: AvengerEmblem x1
 Recipe {
     create: (935, 1),
     required: &[Requirement::item(490, 1), Requirement::item(548, 5), Requirement::item(549, 5), Requirement::item(547, 5)],
     stations: &[114],
     ..BASE
 },
-// 3485: AvengerEmblem x1
+// 3483: AvengerEmblem x1
 Recipe {
     create: (935, 1),
     required: &[Requirement::item(491, 1), Requirement::item(548, 5), Requirement::item(549, 5), Requirement::item(547, 5)],
@@ -24957,7 +24944,7 @@ Recipe {
     not_decraftable: true,
     ..BASE
 },
-// 3486: AvengerEmblem x1
+// 3484: AvengerEmblem x1
 Recipe {
     create: (935, 1),
     required: &[Requirement::item(489, 1), Requirement::item(548, 5), Requirement::item(549, 5), Requirement::item(547, 5)],
@@ -24965,7 +24952,7 @@ Recipe {
     not_decraftable: true,
     ..BASE
 },
-// 3487: AvengerEmblem x1
+// 3485: AvengerEmblem x1
 Recipe {
     create: (935, 1),
     required: &[Requirement::item(2998, 1), Requirement::item(548, 5), Requirement::item(549, 5), Requirement::item(547, 5)],
@@ -24973,123 +24960,123 @@ Recipe {
     not_decraftable: true,
     ..BASE
 },
-// 3488: DestroyerEmblem x1
+// 3486: DestroyerEmblem x1
 Recipe {
     create: (1301, 1),
     required: &[Requirement::item(935, 1), Requirement::item(1248, 1)],
     stations: &[114],
     ..BASE
 },
-// 3489: SniperScope x1
+// 3487: SniperScope x1
 Recipe {
     create: (1858, 1),
     required: &[Requirement::item(1300, 1), Requirement::item(1301, 1)],
     stations: &[114],
     ..BASE
 },
-// 3490: CrystalStorm x1
+// 3488: CrystalStorm x1
 Recipe {
     create: (518, 1),
     required: &[Requirement::item(531, 1), Requirement::item(502, 20), Requirement::item(520, 15)],
     stations: &[101],
     ..BASE
 },
-// 3491: CursedFlames x1
+// 3489: CursedFlames x1
 Recipe {
     create: (519, 1),
     required: &[Requirement::item(531, 1), Requirement::item(522, 20), Requirement::item(521, 15)],
     stations: &[101],
     ..BASE
 },
-// 3492: GoldenShower x1
+// 3490: GoldenShower x1
 Recipe {
     create: (1336, 1),
     required: &[Requirement::item(531, 1), Requirement::item(1332, 20), Requirement::item(521, 15)],
     stations: &[101],
     ..BASE
 },
-// 3493: Goggles x1
+// 3491: Goggles x1
 Recipe {
     create: (37, 1),
     required: &[Requirement::item(38, 2)],
     stations: &[18],
     ..BASE
 },
-// 3494: Sandgun x1
+// 3492: Sandgun x1
 Recipe {
     create: (266, 1),
     required: &[Requirement::item(324, 1), Requirement::item(323, 10), Requirement::item(180, 5)],
     stations: &[17],
     ..BASE
 },
-// 3495: Sunglasses x1
+// 3493: Sunglasses x1
 Recipe {
     create: (237, 1),
     required: &[Requirement::item(236, 2)],
     stations: &[18],
     ..BASE
 },
-// 3496: ManaCrystal x1
+// 3494: ManaCrystal x1
 Recipe {
     create: (109, 1),
     required: &[Requirement::item(75, 5)],
     ..BASE
 },
-// 3497: MulticolorWrench x1
+// 3495: MulticolorWrench x1
 Recipe {
     create: (3625, 1),
     required: &[Requirement::item(509, 1), Requirement::item(851, 1), Requirement::item(850, 1), Requirement::item(3612, 1), Requirement::item(510, 1)],
     stations: &[114],
     ..BASE
 },
-// 3498: WireKite x1
+// 3496: WireKite x1
 Recipe {
     create: (3611, 1),
     required: &[Requirement::item(3625, 1), Requirement::item(3619, 1), Requirement::item(2799, 1), Requirement::item(530, 60)],
     stations: &[114],
     ..BASE
 },
-// 3499: ActuationRod x1
+// 3497: ActuationRod x1
 Recipe {
     create: (3620, 1),
     required: &[Requirement::item(849, 50), Requirement::group(22, RecipeGroups::IRON_BAR, 10), Requirement::item(530, 10)],
     stations: &[16],
     ..BASE
 },
-// 3500: ActiveStoneBlock x1
+// 3498: ActiveStoneBlock x1
 Recipe {
     create: (511, 1),
     required: &[Requirement::item(3, 1), Requirement::item(530, 1)],
     ..BASE
 },
-// 3501: InactiveStoneBlock x1
+// 3499: InactiveStoneBlock x1
 Recipe {
     create: (512, 1),
     required: &[Requirement::item(26, 4), Requirement::item(530, 1)],
     ..BASE
 },
-// 3502: AnnouncementBox x1
+// 3500: AnnouncementBox x1
 Recipe {
     create: (3617, 1),
     required: &[Requirement::item(171, 1), Requirement::group(22, RecipeGroups::IRON_BAR, 4), Requirement::item(530, 4)],
     stations: &[16],
     ..BASE
 },
-// 3503: InletPump x1
+// 3501: InletPump x1
 Recipe {
     create: (581, 1),
     required: &[Requirement::group(22, RecipeGroups::IRON_BAR, 10), Requirement::item(530, 2)],
     stations: &[16],
     ..BASE
 },
-// 3504: OutletPump x1
+// 3502: OutletPump x1
 Recipe {
     create: (582, 1),
     required: &[Requirement::group(22, RecipeGroups::IRON_BAR, 10), Requirement::item(530, 2)],
     stations: &[16],
     ..BASE
 },
-// 3505: Timer1Second x1
+// 3503: Timer1Second x1
 Recipe {
     create: (583, 1),
     required: &[Requirement::item(17, 1), Requirement::item(530, 1)],
@@ -25097,7 +25084,7 @@ Recipe {
     not_decraftable: true,
     ..BASE
 },
-// 3506: Timer1Second x1
+// 3504: Timer1Second x1
 Recipe {
     create: (583, 1),
     required: &[Requirement::item(709, 1), Requirement::item(530, 1)],
@@ -25105,7 +25092,7 @@ Recipe {
     not_decraftable: true,
     ..BASE
 },
-// 3507: Timer3Second x1
+// 3505: Timer3Second x1
 Recipe {
     create: (584, 1),
     required: &[Requirement::item(16, 1), Requirement::item(530, 1)],
@@ -25113,7 +25100,7 @@ Recipe {
     not_decraftable: true,
     ..BASE
 },
-// 3508: Timer3Second x1
+// 3506: Timer3Second x1
 Recipe {
     create: (584, 1),
     required: &[Requirement::item(708, 1), Requirement::item(530, 1)],
@@ -25121,7 +25108,7 @@ Recipe {
     not_decraftable: true,
     ..BASE
 },
-// 3509: Timer5Second x1
+// 3507: Timer5Second x1
 Recipe {
     create: (585, 1),
     required: &[Requirement::item(15, 1), Requirement::item(530, 1)],
@@ -25129,7 +25116,7 @@ Recipe {
     not_decraftable: true,
     ..BASE
 },
-// 3510: Timer5Second x1
+// 3508: Timer5Second x1
 Recipe {
     create: (585, 1),
     required: &[Requirement::item(707, 1), Requirement::item(530, 1)],
@@ -25137,138 +25124,138 @@ Recipe {
     not_decraftable: true,
     ..BASE
 },
-// 3511: WeightedPressurePlateCyan x1
+// 3509: WeightedPressurePlateCyan x1
 Recipe {
     create: (3632, 1),
     required: &[Requirement::group(542, RecipeGroups::PRESSURE_PLATE, 1), Requirement::group(22, RecipeGroups::IRON_BAR, 2), Requirement::item(530, 1)],
     stations: &[114],
     ..BASE
 },
-// 3512: WeightedPressurePlateOrange x1
+// 3510: WeightedPressurePlateOrange x1
 Recipe {
     create: (3630, 1),
     required: &[Requirement::group(542, RecipeGroups::PRESSURE_PLATE, 1), Requirement::group(22, RecipeGroups::IRON_BAR, 2), Requirement::item(530, 1)],
     stations: &[114],
     ..BASE
 },
-// 3513: WeightedPressurePlatePink x1
+// 3511: WeightedPressurePlatePink x1
 Recipe {
     create: (3626, 1),
     required: &[Requirement::group(542, RecipeGroups::PRESSURE_PLATE, 1), Requirement::group(22, RecipeGroups::IRON_BAR, 2), Requirement::item(530, 1)],
     stations: &[114],
     ..BASE
 },
-// 3514: WeightedPressurePlatePurple x1
+// 3512: WeightedPressurePlatePurple x1
 Recipe {
     create: (3631, 1),
     required: &[Requirement::group(542, RecipeGroups::PRESSURE_PLATE, 1), Requirement::group(22, RecipeGroups::IRON_BAR, 2), Requirement::item(530, 1)],
     stations: &[114],
     ..BASE
 },
-// 3515: LogicSensor_Sun x1
+// 3513: LogicSensor_Sun x1
 Recipe {
     create: (3613, 1),
     required: &[Requirement::item(520, 5), Requirement::group(22, RecipeGroups::IRON_BAR, 1), Requirement::item(530, 1)],
     stations: &[134],
     ..BASE
 },
-// 3516: LogicSensor_Moon x1
+// 3514: LogicSensor_Moon x1
 Recipe {
     create: (3614, 1),
     required: &[Requirement::item(521, 5), Requirement::group(22, RecipeGroups::IRON_BAR, 1), Requirement::item(530, 1)],
     stations: &[134],
     ..BASE
 },
-// 3517: LogicSensor_Above x1
+// 3515: LogicSensor_Above x1
 Recipe {
     create: (3615, 1),
     required: &[Requirement::item(549, 1), Requirement::group(22, RecipeGroups::IRON_BAR, 1), Requirement::item(530, 1)],
     stations: &[134],
     ..BASE
 },
-// 3518: LogicSensor_Water x1
+// 3516: LogicSensor_Water x1
 Recipe {
     create: (3726, 1),
     required: &[Requirement::item(1344, 5), Requirement::item(3182, 1), Requirement::item(530, 1)],
     stations: &[134],
     ..BASE
 },
-// 3519: LogicSensor_Lava x1
+// 3517: LogicSensor_Lava x1
 Recipe {
     create: (3727, 1),
     required: &[Requirement::item(1344, 5), Requirement::item(3184, 1), Requirement::item(530, 1)],
     stations: &[134],
     ..BASE
 },
-// 3520: LogicSensor_Honey x1
+// 3518: LogicSensor_Honey x1
 Recipe {
     create: (3728, 1),
     required: &[Requirement::item(1344, 5), Requirement::item(3185, 1), Requirement::item(530, 1)],
     stations: &[134],
     ..BASE
 },
-// 3521: LogicSensor_Liquid x1
+// 3519: LogicSensor_Liquid x1
 Recipe {
     create: (3729, 1),
     required: &[Requirement::item(1344, 5), Requirement::item(3182, 1), Requirement::item(3184, 1), Requirement::item(3185, 1), Requirement::item(530, 1)],
     stations: &[134],
     ..BASE
 },
-// 3522: VenomDartTrap x1
+// 3520: VenomDartTrap x1
 Recipe {
     create: (5135, 1),
     required: &[Requirement::item(539, 1), Requirement::item(2607, 2)],
     stations: &[134],
     ..BASE
 },
-// 3523: Explosives x1
+// 3521: Explosives x1
 Recipe {
     create: (580, 1),
     required: &[Requirement::item(167, 3), Requirement::item(530, 1)],
     ..BASE
 },
-// 3524: TNTBarrel x1
+// 3522: TNTBarrel x1
 Recipe {
     create: (5327, 1),
     required: &[Requirement::item(167, 3), Requirement::item(343, 1)],
     ..BASE
 },
-// 3525: Boulder x1
+// 3523: Boulder x1
 Recipe {
     create: (540, 1),
     required: &[Requirement::item(3, 6)],
     stations: &[283],
     ..BASE
 },
-// 3526: BouncyBoulder x1
+// 3524: BouncyBoulder x1
 Recipe {
     create: (5383, 1),
     required: &[Requirement::item(540, 1), Requirement::item(3111, 5)],
     stations: &[283],
     ..BASE
 },
-// 3527: Poulder x1
+// 3525: Poulder x1
 Recipe {
     create: (5516, 1),
     required: &[Requirement::item(5395, 20)],
     stations: &[283],
     ..BASE
 },
-// 3528: LavaBoulder x1
+// 3526: LavaBoulder x1
 Recipe {
     create: (5520, 1),
     required: &[Requirement::item(540, 1), Requirement::item(4825, 1)],
     stations: &[283],
     ..BASE
 },
-// 3529: SpiderBoulder x1
+// 3527: SpiderBoulder x1
 Recipe {
     create: (5521, 1),
     required: &[Requirement::item(540, 1), Requirement::item(150, 200)],
     stations: &[283],
     ..BASE
 },
-// 3530: Ghoulder x1
+// 3528: Ghoulder x1
 Recipe {
     create: (5522, 1),
     required: &[Requirement::item(540, 1)],
@@ -25276,14 +25263,14 @@ Recipe {
     need_graveyard: true,
     ..BASE
 },
-// 3531: RainbowBoulder x1
+// 3529: RainbowBoulder x1
 Recipe {
     create: (5514, 1),
     required: &[Requirement::item(540, 1), Requirement::item(75, 50)],
     stations: &[125],
     ..BASE
 },
-// 3532: LifeCrystalBoulder x1
+// 3530: LifeCrystalBoulder x1
 Recipe {
     create: (5384, 1),
     required: &[Requirement::item(540, 1), Requirement::item(29, 1)],
@@ -25291,7 +25278,7 @@ Recipe {
     need_graveyard: true,
     ..BASE
 },
-// 3533: RollingCactus x1
+// 3531: RollingCactus x1
 Recipe {
     create: (4390, 1),
     required: &[Requirement::item(276, 6)],
@@ -25299,7 +25286,7 @@ Recipe {
     need_graveyard: true,
     ..BASE
 },
-// 3534: BeeHive x1
+// 3532: BeeHive x1
 Recipe {
     create: (5066, 1),
     required: &[Requirement::item(1124, 5)],
@@ -25307,7 +25294,7 @@ Recipe {
     need_graveyard: true,
     ..BASE
 },
-// 3535: AntlionEggs x1
+// 3533: AntlionEggs x1
 Recipe {
     create: (5067, 1),
     required: &[Requirement::item(3271, 5), Requirement::item(323, 1)],
@@ -25315,7 +25302,7 @@ Recipe {
     need_graveyard: true,
     ..BASE
 },
-// 3536: CobwebReplica x1
+// 3534: CobwebReplica x1
 Recipe {
     create: (5471, 1),
     required: &[Requirement::item(150, 1)],
@@ -25324,7 +25311,7 @@ Recipe {
     not_decraftable: true,
     ..BASE
 },
-// 3537: Cobweb x1
+// 3535: Cobweb x1
 Recipe {
     create: (150, 1),
     required: &[Requirement::item(5471, 1)],
@@ -25333,7 +25320,7 @@ Recipe {
     not_decraftable: true,
     ..BASE
 },
-// 3538: DemonAltarReplica x1
+// 3536: DemonAltarReplica x1
 Recipe {
     create: (5467, 1),
     required: &[Requirement::item(61, 15), Requirement::item(57, 3), Requirement::item(86, 3)],
@@ -25341,7 +25328,7 @@ Recipe {
     need_graveyard: true,
     ..BASE
 },
-// 3539: CrimsonAltarReplica x1
+// 3537: CrimsonAltarReplica x1
 Recipe {
     create: (5468, 1),
     required: &[Requirement::item(836, 15), Requirement::item(1257, 3), Requirement::item(1329, 3)],
@@ -25349,21 +25336,21 @@ Recipe {
     need_graveyard: true,
     ..BASE
 },
-// 3540: ShadowOrbReplica x1
+// 3538: ShadowOrbReplica x1
 Recipe {
     create: (5469, 1),
     required: &[Requirement::item(57, 5), Requirement::item(86, 5)],
     stations: &[26],
     ..BASE
 },
-// 3541: CrimsonHeartReplica x1
+// 3539: CrimsonHeartReplica x1
 Recipe {
     create: (5470, 1),
     required: &[Requirement::item(1257, 5), Requirement::item(1329, 5)],
     stations: &[26],
     ..BASE
 },
-// 3542: RepairedLifeCrystal x1
+// 3540: RepairedLifeCrystal x1
 Recipe {
     create: (5286, 1),
     required: &[Requirement::item(29, 1)],
@@ -25371,7 +25358,7 @@ Recipe {
     need_graveyard: true,
     ..BASE
 },
-// 3543: RepairedManaCrystal x1
+// 3541: RepairedManaCrystal x1
 Recipe {
     create: (5287, 1),
     required: &[Requirement::item(109, 1)],
@@ -25379,28 +25366,28 @@ Recipe {
     need_graveyard: true,
     ..BASE
 },
-// 3544: PlaceableHealingPotion x1
+// 3542: PlaceableHealingPotion x1
 Recipe {
     create: (5320, 1),
     required: &[Requirement::item(28, 1)],
     stations: &[283],
     ..BASE
 },
-// 3545: PlaceableManaPotion x1
+// 3543: PlaceableManaPotion x1
 Recipe {
     create: (5321, 1),
     required: &[Requirement::item(110, 1)],
     stations: &[283],
     ..BASE
 },
-// 3546: EchoMonolith x1
+// 3544: EchoMonolith x1
 Recipe {
     create: (5345, 1),
     required: &[Requirement::item(4392, 20), Requirement::item(530, 6), Requirement::item(129, 10)],
     stations: &[283],
     ..BASE
 },
-// 3547: CrawdadBanner x1
+// 3545: CrawdadBanner x1
 Recipe {
     create: (3393, 1),
     required: &[Requirement::item(3391, 1), Requirement::item(3392, 1)],
@@ -25409,7 +25396,7 @@ Recipe {
     not_decraftable: true,
     ..BASE
 },
-// 3548: SalamanderBanner x1
+// 3546: SalamanderBanner x1
 Recipe {
     create: (3391, 1),
     required: &[Requirement::item(3392, 1), Requirement::item(3393, 1)],
@@ -25418,7 +25405,7 @@ Recipe {
     not_decraftable: true,
     ..BASE
 },
-// 3549: GiantShellyBanner x1
+// 3547: GiantShellyBanner x1
 Recipe {
     create: (3392, 1),
     required: &[Requirement::item(3391, 1), Requirement::item(3393, 1)],
@@ -25427,7 +25414,7 @@ Recipe {
     not_decraftable: true,
     ..BASE
 },
-// 3550: ThinIce x1
+// 3548: ThinIce x1
 Recipe {
     create: (4391, 1),
     required: &[Requirement::item(664, 1)],
@@ -25435,7 +25422,7 @@ Recipe {
     need_graveyard: true,
     ..BASE
 },
-// 3551: PanicNecklace x1
+// 3549: PanicNecklace x1
 Recipe {
     create: (1290, 1),
     required: &[Requirement::item(111, 1), Requirement::item(29, 1)],
@@ -25444,7 +25431,7 @@ Recipe {
     not_decraftable: true,
     ..BASE
 },
-// 3552: BandofStarpower x1
+// 3550: BandofStarpower x1
 Recipe {
     create: (111, 1),
     required: &[Requirement::item(1290, 1), Requirement::item(109, 1)],
@@ -25453,7 +25440,7 @@ Recipe {
     not_decraftable: true,
     ..BASE
 },
-// 3553: FleshCloningVaat x1
+// 3551: FleshCloningVaat x1
 Recipe {
     create: (2193, 1),
     required: &[Requirement::item(4142, 1), Requirement::item(521, 10)],
@@ -25462,7 +25449,7 @@ Recipe {
     not_decraftable: true,
     ..BASE
 },
-// 3554: LesionStation x1
+// 3552: LesionStation x1
 Recipe {
     create: (4142, 1),
     required: &[Requirement::item(2193, 1), Requirement::item(521, 10)],
@@ -25471,7 +25458,7 @@ Recipe {
     not_decraftable: true,
     ..BASE
 },
-// 3555: BoulderStatue x1
+// 3553: BoulderStatue x1
 Recipe {
     create: (4355, 1),
     required: &[Requirement::item(3, 50), Requirement::item(540, 5)],
@@ -25479,7 +25466,7 @@ Recipe {
     need_graveyard: true,
     ..BASE
 },
-// 3556: AmethystStoneBlock x1
+// 3554: AmethystStoneBlock x1
 Recipe {
     create: (4640, 1),
     required: &[Requirement::item(181, 1), Requirement::item(3, 1)],
@@ -25487,7 +25474,7 @@ Recipe {
     need_graveyard: true,
     ..BASE
 },
-// 3557: TopazStoneBlock x1
+// 3555: TopazStoneBlock x1
 Recipe {
     create: (4641, 1),
     required: &[Requirement::item(180, 1), Requirement::item(3, 1)],
@@ -25495,7 +25482,7 @@ Recipe {
     need_graveyard: true,
     ..BASE
 },
-// 3558: SapphireStoneBlock x1
+// 3556: SapphireStoneBlock x1
 Recipe {
     create: (4642, 1),
     required: &[Requirement::item(177, 1), Requirement::item(3, 1)],
@@ -25503,7 +25490,7 @@ Recipe {
     need_graveyard: true,
     ..BASE
 },
-// 3559: EmeraldStoneBlock x1
+// 3557: EmeraldStoneBlock x1
 Recipe {
     create: (4643, 1),
     required: &[Requirement::item(179, 1), Requirement::item(3, 1)],
@@ -25511,7 +25498,7 @@ Recipe {
     need_graveyard: true,
     ..BASE
 },
-// 3560: RubyStoneBlock x1
+// 3558: RubyStoneBlock x1
 Recipe {
     create: (4644, 1),
     required: &[Requirement::item(178, 1), Requirement::item(3, 1)],
@@ -25519,7 +25506,7 @@ Recipe {
     need_graveyard: true,
     ..BASE
 },
-// 3561: DiamondStoneBlock x1
+// 3559: DiamondStoneBlock x1
 Recipe {
     create: (4645, 1),
     required: &[Requirement::item(182, 1), Requirement::item(3, 1)],
@@ -25527,7 +25514,7 @@ Recipe {
     need_graveyard: true,
     ..BASE
 },
-// 3562: AmberStoneBlock x1
+// 3560: AmberStoneBlock x1
 Recipe {
     create: (4646, 1),
     required: &[Requirement::item(999, 1), Requirement::item(3, 1)],
@@ -25535,21 +25522,21 @@ Recipe {
     need_graveyard: true,
     ..BASE
 },
-// 3563: MusicBoxTitle x1
+// 3561: MusicBoxTitle x1
 Recipe {
     create: (565, 1),
     required: &[Requirement::item(562, 1), Requirement::item(563, 1), Requirement::item(564, 1), Requirement::item(566, 1), Requirement::item(567, 1), Requirement::item(568, 1), Requirement::item(569, 1), Requirement::item(570, 1), Requirement::item(571, 1), Requirement::item(572, 1), Requirement::item(573, 1), Requirement::item(574, 1)],
     stations: &[114],
     ..BASE
 },
-// 3564: MusicBoxTitleAlt x1
+// 3562: MusicBoxTitleAlt x1
 Recipe {
     create: (4356, 1),
     required: &[Requirement::item(4078, 1), Requirement::item(4080, 1), Requirement::item(4081, 1), Requirement::item(4082, 1), Requirement::item(4357, 1), Requirement::item(4358, 1), Requirement::item(4421, 1), Requirement::item(4606, 1), Requirement::item(5006, 1), Requirement::item(4979, 1), Requirement::item(4985, 1), Requirement::item(4990, 1)],
     stations: &[114],
     ..BASE
 },
-// 3565: MusicBoxConsoleTitle x1
+// 3563: MusicBoxConsoleTitle x1
 Recipe {
     create: (4992, 1),
     required: &[Requirement::item(1603, 1), Requirement::item(1602, 1), Requirement::item(4079, 1), Requirement::item(4077, 1), Requirement::item(1607, 1), Requirement::item(4991, 1)],
@@ -25557,14 +25544,14 @@ Recipe {
     need_graveyard: true,
     ..BASE
 },
-// 3566: MusicBoxDayRemix x1
+// 3564: MusicBoxDayRemix x1
 Recipe {
     create: (4237, 1),
     required: &[Requirement::item(562, 1), Requirement::item(2860, 25)],
     stations: &[18],
     ..BASE
 },
-// 3567: MusicBoxTorchGod x1
+// 3565: MusicBoxTorchGod x1
 Recipe {
     create: (5638, 1),
     required: &[Requirement::item(576, 1), Requirement::item(5573, 2), Requirement::item(8, 101)],
@@ -25572,14 +25559,14 @@ Recipe {
     need_torch_gods_favor: true,
     ..BASE
 },
-// 3568: SuspiciousLookingEye x1
+// 3566: SuspiciousLookingEye x1
 Recipe {
     create: (43, 1),
     required: &[Requirement::item(38, 6)],
     stations: &[26],
     ..BASE
 },
-// 3569: DeerThing x1
+// 3567: DeerThing x1
 Recipe {
     create: (5120, 1),
     required: &[Requirement::item(5070, 3), Requirement::item(56, 5), Requirement::item(38, 1)],
@@ -25587,7 +25574,7 @@ Recipe {
     corruption: true,
     ..BASE
 },
-// 3570: DeerThing x1
+// 3568: DeerThing x1
 Recipe {
     create: (5120, 1),
     required: &[Requirement::item(5070, 3), Requirement::item(880, 5), Requirement::item(38, 1)],
@@ -25595,7 +25582,7 @@ Recipe {
     crimson: true,
     ..BASE
 },
-// 3571: VoidLens x1
+// 3569: VoidLens x1
 Recipe {
     create: (4131, 1),
     required: &[Requirement::item(154, 30), Requirement::item(331, 15), Requirement::item(86, 30)],
@@ -25603,7 +25590,7 @@ Recipe {
     corruption: true,
     ..BASE
 },
-// 3572: VoidLens x1
+// 3570: VoidLens x1
 Recipe {
     create: (4131, 1),
     required: &[Requirement::item(154, 30), Requirement::item(331, 15), Requirement::item(1329, 30)],
@@ -25611,7 +25598,7 @@ Recipe {
     crimson: true,
     ..BASE
 },
-// 3573: VoidVault x1
+// 3571: VoidVault x1
 Recipe {
     create: (4076, 1),
     required: &[Requirement::item(154, 15), Requirement::item(331, 8), Requirement::item(1329, 15)],
@@ -25619,7 +25606,7 @@ Recipe {
     crimson: true,
     ..BASE
 },
-// 3574: VoidVault x1
+// 3572: VoidVault x1
 Recipe {
     create: (4076, 1),
     required: &[Requirement::item(154, 15), Requirement::item(331, 8), Requirement::item(86, 15)],
@@ -25627,34 +25614,34 @@ Recipe {
     corruption: true,
     ..BASE
 },
-// 3575: WormFood x1
+// 3573: WormFood x1
 Recipe {
     create: (70, 1),
     required: &[Requirement::item(67, 30), Requirement::item(68, 15)],
     stations: &[26],
     ..BASE
 },
-// 3576: BloodySpine x1
+// 3574: BloodySpine x1
 Recipe {
     create: (1331, 1),
     required: &[Requirement::item(2886, 30), Requirement::item(1330, 15)],
     stations: &[26],
     ..BASE
 },
-// 3577: Abeemination x1
+// 3575: Abeemination x1
 Recipe {
     create: (1133, 1),
     required: &[Requirement::item(1125, 5), Requirement::item(209, 1), Requirement::item(1124, 5), Requirement::item(1134, 1)],
     ..BASE
 },
-// 3578: SlimeCrown x1
+// 3576: SlimeCrown x1
 Recipe {
     create: (560, 1),
     required: &[Requirement::item(23, 20), Requirement::item(264, 1)],
     stations: &[26],
     ..BASE
 },
-// 3579: SlimeCrown x1
+// 3577: SlimeCrown x1
 Recipe {
     create: (560, 1),
     required: &[Requirement::item(23, 20), Requirement::item(715, 1)],
@@ -25662,14 +25649,14 @@ Recipe {
     not_decraftable: true,
     ..BASE
 },
-// 3580: MechanicalEye x1
+// 3578: MechanicalEye x1
 Recipe {
     create: (544, 1),
     required: &[Requirement::item(38, 3), Requirement::group(22, RecipeGroups::IRON_BAR, 5), Requirement::item(520, 6)],
     stations: &[134],
     ..BASE
 },
-// 3581: MechanicalWorm x1
+// 3579: MechanicalWorm x1
 Recipe {
     create: (556, 1),
     required: &[Requirement::item(68, 6), Requirement::group(22, RecipeGroups::IRON_BAR, 5), Requirement::item(521, 6)],
@@ -25677,7 +25664,7 @@ Recipe {
     corruption: true,
     ..BASE
 },
-// 3582: MechanicalWorm x1
+// 3580: MechanicalWorm x1
 Recipe {
     create: (556, 1),
     required: &[Requirement::item(1330, 6), Requirement::group(22, RecipeGroups::IRON_BAR, 5), Requirement::item(521, 6)],
@@ -25685,14 +25672,14 @@ Recipe {
     crimson: true,
     ..BASE
 },
-// 3583: MechanicalSkull x1
+// 3581: MechanicalSkull x1
 Recipe {
     create: (557, 1),
     required: &[Requirement::item(154, 30), Requirement::group(22, RecipeGroups::IRON_BAR, 5), Requirement::item(520, 3), Requirement::item(521, 3)],
     stations: &[134],
     ..BASE
 },
-// 3584: MechdusaSummon x1
+// 3582: MechdusaSummon x1
 Recipe {
     create: (5334, 1),
     required: &[Requirement::item(544, 1), Requirement::item(557, 1), Requirement::item(556, 1)],
@@ -25700,132 +25687,132 @@ Recipe {
     need_mechdusa: true,
     ..BASE
 },
-// 3585: PumpkinMoonMedallion x1
+// 3583: PumpkinMoonMedallion x1
 Recipe {
     create: (1844, 1),
     required: &[Requirement::item(1725, 30), Requirement::item(1508, 5), Requirement::item(1225, 10)],
     stations: &[134],
     ..BASE
 },
-// 3586: NaughtyPresent x1
+// 3584: NaughtyPresent x1
 Recipe {
     create: (1958, 1),
     required: &[Requirement::item(225, 20), Requirement::item(1508, 5), Requirement::item(547, 5)],
     stations: &[134],
     ..BASE
 },
-// 3587: SolarTablet x1
+// 3585: SolarTablet x1
 Recipe {
     create: (2767, 1),
     required: &[Requirement::item(2766, 8)],
     stations: &[134],
     ..BASE
 },
-// 3588: CelestialSigil x1
+// 3586: CelestialSigil x1
 Recipe {
     create: (3601, 1),
     required: &[Requirement::item(3458, 12), Requirement::item(3456, 12), Requirement::item(3457, 12), Requirement::item(3459, 12)],
     stations: &[412],
     ..BASE
 },
-// 3589: WilsonBeardShort x1
+// 3587: WilsonBeardShort x1
 Recipe {
     create: (5104, 1),
     required: &[Requirement::item(5105, 1)],
     ..BASE
 },
-// 3590: WilsonBeardShort x1
+// 3588: WilsonBeardShort x1
 Recipe {
     create: (5104, 1),
     required: &[Requirement::item(5106, 1)],
     ..BASE
 },
-// 3591: WilsonBeardLong x1
+// 3589: WilsonBeardLong x1
 Recipe {
     create: (5105, 1),
     required: &[Requirement::item(5106, 1)],
     ..BASE
 },
-// 3592: ScryingOrb x1
+// 3590: ScryingOrb x1
 Recipe {
     create: (5644, 1),
     required: &[Requirement::group(50, RecipeGroups::MAGIC_MIRROR, 1), Requirement::item(38, 2), Requirement::item(2997, 4)],
     stations: &[18],
     ..BASE
 },
-// 3593: HeroicisWings x1
+// 3591: HeroicisWings x1
 Recipe {
     create: (5659, 1),
     required: &[Requirement::item(5661, 1), Requirement::item(575, 20), Requirement::item(1225, 12)],
     stations: &[134],
     ..BASE
 },
-// 3594: HarpyCharm x1
+// 3592: HarpyCharm x1
 Recipe {
     create: (6166, 1),
     required: &[Requirement::item(999, 3), Requirement::item(320, 7), Requirement::group(21, RecipeGroups::SILVER_BAR, 5)],
     stations: &[16],
     ..BASE
 },
-// 3595: ClayPotMinion x1
+// 3593: ClayPotMinion x1
 Recipe {
     create: (6161, 1),
     required: &[Requirement::item(133, 30), Requirement::item(28, 1), Requirement::item(313, 1), Requirement::item(315, 1)],
     stations: &[17],
     ..BASE
 },
-// 3596: ForbiddenMinion x1
+// 3594: ForbiddenMinion x1
 Recipe {
     create: (6164, 1),
     required: &[Requirement::item(527, 1), Requirement::item(528, 1), Requirement::item(3783, 2), Requirement::item(521, 5), Requirement::item(520, 5)],
     stations: &[134],
     ..BASE
 },
-// 3597: TwilightGrasp x1
+// 3595: TwilightGrasp x1
 Recipe {
     create: (6163, 1),
     required: &[Requirement::item(6156, 1), Requirement::item(6159, 1)],
     stations: &[114],
     ..BASE
 },
-// 3598: OuroborosRing x1
+// 3596: OuroborosRing x1
 Recipe {
     create: (6162, 1),
     required: &[Requirement::item(6157, 1), Requirement::item(6158, 1)],
     stations: &[114],
     ..BASE
 },
-// 3599: CopperCoin x100
+// 3597: CopperCoin x100
 Recipe {
     create: (71, 100),
     required: &[Requirement::item(72, 1)],
     ..BASE
 },
-// 3600: SilverCoin x1
+// 3598: SilverCoin x1
 Recipe {
     create: (72, 1),
     required: &[Requirement::item(71, 100)],
     ..BASE
 },
-// 3601: SilverCoin x100
+// 3599: SilverCoin x100
 Recipe {
     create: (72, 100),
     required: &[Requirement::item(73, 1)],
     ..BASE
 },
-// 3602: GoldCoin x1
+// 3600: GoldCoin x1
 Recipe {
     create: (73, 1),
     required: &[Requirement::item(72, 100)],
     ..BASE
 },
-// 3603: GoldCoin x100
+// 3601: GoldCoin x100
 Recipe {
     create: (73, 100),
     required: &[Requirement::item(74, 1)],
     ..BASE
 },
-// 3604: PlatinumCoin x1
+// 3602: PlatinumCoin x1
 Recipe {
     create: (74, 1),
     required: &[Requirement::item(73, 100)],
