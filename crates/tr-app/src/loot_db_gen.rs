@@ -468,12 +468,7 @@ pub fn populate(db: &mut ItemDropDatabase) {
     db.register_to_npc(-4, normalvs_expert(1309, 100, 70));
     db.register_to_npc(1, gel(1, 1, 2));
     db.register_to_npc(-3, gel(1, 1, 2));
-    db.register_to_npc(-4, gel(1, 1, 2));
     db.register_to_npc(-5, gel(1, 1, 2));
-    db.register_to_npc(-6, gel(1, 1, 2));
-    db.register_to_npc(-7, gel(1, 1, 2));
-    db.register_to_npc(-8, gel(1, 1, 2));
-    db.register_to_npc(-9, gel(1, 1, 2));
     db.register_to_npc(-10, gel(1, 1, 2));
     db.register_to_npc(16, gel(1, 1, 2));
     db.register_to_npc(138, gel(1, 1, 2));
@@ -501,12 +496,7 @@ pub fn populate(db: &mut ItemDropDatabase) {
     db.register_to_npc(676, gel(1, 2, 5));
     db.register_to_npc(1, normalvs_expert(1309, 10000, 7000));
     db.register_to_npc(-3, normalvs_expert(1309, 10000, 7000));
-    db.register_to_npc(-4, normalvs_expert(1309, 10000, 7000));
     db.register_to_npc(-5, normalvs_expert(1309, 10000, 7000));
-    db.register_to_npc(-6, normalvs_expert(1309, 10000, 7000));
-    db.register_to_npc(-7, normalvs_expert(1309, 10000, 7000));
-    db.register_to_npc(-8, normalvs_expert(1309, 10000, 7000));
-    db.register_to_npc(-9, normalvs_expert(1309, 10000, 7000));
     db.register_to_npc(-10, normalvs_expert(1309, 10000, 7000));
     db.register_to_npc(16, normalvs_expert(1309, 10000, 7000));
     db.register_to_npc(138, normalvs_expert(1309, 10000, 7000));
@@ -527,6 +517,10 @@ pub fn populate(db: &mut ItemDropDatabase) {
     db.register_to_npc(658, normalvs_expert(1309, 10000, 7000));
     db.register_to_npc(659, normalvs_expert(1309, 10000, 7000));
     db.register_to_npc(660, normalvs_expert(1309, 10000, 7000));
+    db.register_to_npc(-6, normalvs_expert(1309, 10000, 7000));
+    db.register_to_npc(-7, normalvs_expert(1309, 10000, 7000));
+    db.register_to_npc(-8, normalvs_expert(1309, 10000, 7000));
+    db.register_to_npc(-9, normalvs_expert(1309, 10000, 7000));
     db.register_to_npc(676, normalvs_expert(1309, 10000, 7000));
     db.register_to_npc(75, common(501, 1, 1, 3));
     db.register_to_npc(81, gel(1, 2, 4));
