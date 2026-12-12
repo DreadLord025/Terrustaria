@@ -1491,11 +1491,9 @@ pub fn is_desert_biome_sand(kind: u16) -> bool {
 /// The `Sandstorm` event (`Events/Sandstorm.cs`).
 ///
 /// The Severity transitions are pure; the start/severity-intention rolls draw
-/// from this struct's own `FastRandom` stream — vanilla pulls them from the
-/// shared `Main.rand` (`Sandstorm.cs:64,71,83,91,120`). `Main.rand`'s
-/// `UnifiedRandom` is now ported ([`crate::UnifiedRandom`], S1-A-1) but not yet
-/// wired here (consumer migration is S1-A-2+), and an isolated stream keeps the
-/// state machine deterministic.
+/// from the caller's `rng` — vanilla pulls them from the shared `Main.rand`
+/// (`Sandstorm.cs:64,71,83,91,120`), passed in as [`crate::UnifiedRandom`]
+/// (the `UpdateTime` stream, as `Main.rand` is consumed there).
 /// `TR_SANDSTORM` (see [`SceneState::force`]) is the primary determinism lever.
 pub struct Sandstorm {
     /// `Sandstorm.Happening` (`Sandstorm.cs:14`).
@@ -1506,7 +1504,6 @@ pub struct Sandstorm {
     pub severity: f32,
     /// `Sandstorm.IntendedSeverity` (`Sandstorm.cs:20`).
     pub intended_severity: f32,
-    rng: FastRandom,
 }
 
 /// `SANDSTORM_DURATION_MINIMUM` / `_MAXIMUM` (`Sandstorm.cs:10-12`).
@@ -1514,14 +1511,13 @@ const SANDSTORM_DURATION_MIN: i32 = 28800;
 const SANDSTORM_DURATION_MAX: i32 = 86400;
 
 impl Sandstorm {
-    /// A fresh, not-happening storm with its own RNG stream.
-    pub fn new(seed: u64) -> Self {
+    /// A fresh, not-happening storm.
+    pub fn new() -> Self {
         Self {
             happening: false,
             time_left: 0,
             severity: 0.0,
             intended_severity: 0.0,
-            rng: FastRandom::new(seed),
         }
     }
 
@@ -1531,12 +1527,19 @@ impl Sandstorm {
     }
 
     /// `Sandstorm.UpdateTime` (`Sandstorm.cs:32-77`). `day_rate` is
-    /// `Main.dayRate`; `wind_speed_current` is `Main.windSpeedCurrent`;
+    /// `Main.dayRate`; `rng` is the shared `Main.rand` stream the rolls read;
+    /// `wind_speed_current` is `Main.windSpeedCurrent`;
     /// `hard_mode` is `Main.hardMode` — the start-delay denominator
     /// (`:58-59`: `num = 21600 * (hardMode ? 2 : 3)`, W4-c40). The
     /// `Main.netMode != 1` gate (`:34`) is always true for a single-player
     /// session.
-    pub fn update_time(&mut self, day_rate: i32, wind_speed_current: f32, hard_mode: bool) {
+    pub fn update_time(
+        &mut self,
+        day_rate: i32,
+        rng: &mut crate::UnifiedRandom,
+        wind_speed_current: f32,
+        hard_mode: bool,
+    ) {
         if self.happening {
             // `Sandstorm.cs:38-41`:
             if self.time_left > SANDSTORM_DURATION_MAX {
@@ -1553,7 +1556,7 @@ impl Sandstorm {
             }
             // `Sandstorm.cs:51-54`:
             if self.time_left <= 0 {
-                self.stop_sandstorm();
+                self.stop_sandstorm(rng);
             }
         } else {
             // `Sandstorm.cs:58-59`: start-delay denominator —
@@ -1564,38 +1567,36 @@ impl Sandstorm {
             // `Sandstorm.cs:60-69`: one roll per day-rate tick.
             if Self::has_sufficient_wind(wind_speed_current) {
                 for _ in 0..day_rate {
-                    if self.rng.next_range(0, num) == 0 {
-                        self.start_sandstorm();
+                    if rng.next_range(0, num) == 0 {
+                        self.start_sandstorm(rng);
                     }
                 }
             }
         }
         // `Sandstorm.cs:71-74`:
-        if self.rng.next_range(0, 18000) == 0 {
-            self.change_severity_intentions();
+        if rng.next_range(0, 18000) == 0 {
+            self.change_severity_intentions(rng);
         }
         // `Sandstorm.cs:76`:
         self.update_severity();
     }
 
     /// `Sandstorm.StartSandstorm` (`Sandstorm.cs:117-122`).
-    pub fn start_sandstorm(&mut self) {
+    pub fn start_sandstorm(&mut self, rng: &mut crate::UnifiedRandom) {
         self.happening = true;
-        self.time_left = self
-            .rng
-            .next_range(SANDSTORM_DURATION_MIN, SANDSTORM_DURATION_MAX + 1);
-        self.change_severity_intentions();
+        self.time_left = rng.next_range(SANDSTORM_DURATION_MIN, SANDSTORM_DURATION_MAX + 1);
+        self.change_severity_intentions(rng);
     }
 
     /// `Sandstorm.StopSandstorm` (`Sandstorm.cs:124-129`).
-    pub fn stop_sandstorm(&mut self) {
+    pub fn stop_sandstorm(&mut self, rng: &mut crate::UnifiedRandom) {
         self.happening = false;
         self.time_left = 0;
-        self.change_severity_intentions();
+        self.change_severity_intentions(rng);
     }
 
     /// `Sandstorm.WorldClear` (`Sandstorm.cs:27-30`): the per-world reset
-    /// clears ONLY `Happening` — the severity/intent/RNG state survive
+    /// clears ONLY `Happening` — the severity/intent state survives
     /// (the C#'s own scope; `Main.cs:52247`'s WorldClear family). The
     /// port's live reset is `App::new`'s fresh `Sandstorm`; this is the
     /// vanilla entry point for the swap path (W4-c40).
@@ -1605,16 +1606,16 @@ impl Sandstorm {
 
     /// `Sandstorm.ChangeSeverityIntentions` (`Sandstorm.cs:79-97`); the
     /// `NetMessage.SendData(7)` tail (`:93-96`) is multiplayer-only.
-    fn change_severity_intentions(&mut self) {
+    fn change_severity_intentions(&mut self, rng: &mut crate::UnifiedRandom) {
         if self.happening {
             // `Sandstorm.cs:83`: 0.4..1.0 while a storm runs.
-            self.intended_severity = 0.4 + self.rng.next_float();
-        } else if self.rng.next_range(0, 3) == 0 {
+            self.intended_severity = 0.4 + rng.next_float();
+        } else if rng.next_range(0, 3) == 0 {
             // `Sandstorm.cs:85-88`: a third of the time it wants to stay clear.
             self.intended_severity = 0.0;
         } else {
             // `Sandstorm.cs:89-92`: otherwise a low ambient severity.
-            self.intended_severity = self.rng.next_float() * 0.3;
+            self.intended_severity = rng.next_float() * 0.3;
         }
     }
 
@@ -2515,9 +2516,10 @@ pub enum EffectPriority {
 }
 
 /// The M1 filter set — every `Filters.Scene`/`Overlays.Scene` entry the
-/// driver drives. Towers/monoliths/MoonLord/Sepia/CRT/test passes are
-/// M4/test content, Aurora is a `SkyManager` visual
-/// (`ScreenEffectInitializer.cs:65`) — none has an M1 activation reader.
+/// driver drives. The tower/monolith/MoonLord ids (`Tower`/`MiniTower`/
+/// `MoonLord`) are inert board slots with no activation reader yet; Sepia/
+/// CRT/test passes are M4/test content, Aurora is a `SkyManager` visual
+/// (`ScreenEffectInitializer.cs:65`).
 /// HeatDistortion/WaterDistortion (phase 4) are board slots too but never
 /// compete for the tint winner: vanilla stacks every visible filter
 /// (`FilterManager.EndCapture`, `:154-180`) and the distortions chain on top.
@@ -2545,11 +2547,26 @@ pub enum FilterId {
     /// the MoonLordScreenShaderData shake, `EffectPriority.VeryHigh`. The
     /// activation rides the ritual countdown (`Main.cs:64976-64984`, S1-G-6).
     MoonLordShake,
+    /// The four tower filters — `Filters.Scene["Nebula"]`/`["Solar"]`/
+    /// `["Stardust"]`/`["Vortex"]`, `ScreenShaderData("FilterTower")`,
+    /// `EffectPriority.High` (`ScreenEffectInitializer.cs`). ONE inert board
+    /// slot; the tower colour rides the pass parameters, not the id.
+    Tower,
+    /// The four monolith mini-towers — `Filters.Scene["MonolithNebula"]`/
+    /// `["MonolithSolar"]`/`["MonolithStardust"]`/`["MonolithVortex"]`,
+    /// `ScreenShaderData("FilterMiniTower")`, `EffectPriority.Medium`.
+    /// Inert until the monolith path reads it.
+    MiniTower,
+    /// `Filters.Scene["MoonLord"]` — `MoonLordScreenShaderData`,
+    /// `"FilterMoonLord"`, `EffectPriority.VeryHigh`; also covers the
+    /// `MonolithMoonLord` row (`EffectPriority.Medium`, `aimAtPlayer`).
+    MoonLord,
 }
 
 impl FilterId {
-    /// The board set, in `ScreenEffectInitializer.Load` order.
-    pub const ALL: [FilterId; 10] = [
+    /// The board set, in `ScreenEffectInitializer.Load` order (the inert
+    /// tower/monolith/MoonLord ids appended last).
+    pub const ALL: [FilterId; 13] = [
         FilterId::Graveyard,
         FilterId::BloodMoon,
         FilterId::Noir,
@@ -2560,6 +2577,9 @@ impl FilterId {
         FilterId::HeatDistortion,
         FilterId::WaterDistortion,
         FilterId::MoonLordShake,
+        FilterId::Tower,
+        FilterId::MiniTower,
+        FilterId::MoonLord,
     ];
     /// The UV-distortion filters (phase 4): they run as extra chained passes
     /// around the tint winner, in `priority` order (Low heat first, VeryHigh
@@ -2595,6 +2615,9 @@ impl FilterId {
             FilterId::HeatDistortion => "HeatDistortion",
             FilterId::WaterDistortion => "WaterDistortion",
             FilterId::MoonLordShake => "MoonLordShake",
+            FilterId::Tower => "Tower",
+            FilterId::MiniTower => "MiniTower",
+            FilterId::MoonLord => "MoonLord",
         }
     }
 
@@ -2612,6 +2635,13 @@ impl FilterId {
             FilterId::WaterDistortion => EffectPriority::VeryHigh,
             // `:23` — the MoonLordScreenShaderData shake row.
             FilterId::MoonLordShake => EffectPriority::VeryHigh,
+            // The tower rows (`FilterTower`, High) and the monolith
+            // mini-towers (`FilterMiniTower`, Medium).
+            FilterId::Tower => EffectPriority::High,
+            FilterId::MiniTower => EffectPriority::Medium,
+            // `FilterMoonLord`: the `MoonLord` row is VeryHigh, the
+            // `MonolithMoonLord` row Medium.
+            FilterId::MoonLord => EffectPriority::VeryHigh,
         }
     }
 
@@ -2662,7 +2692,7 @@ impl Default for FilterSlot {
 /// filter per frame — vanilla's stacking collapses to the last entry).
 #[derive(Debug)]
 pub struct FilterBoard {
-    slots: [FilterSlot; 10],
+    slots: [FilterSlot; 13],
     seq: u32,
 }
 
@@ -3640,7 +3670,7 @@ mod tests {
     #[test]
     fn test_DW_1_2_severity_approaches_at_0_003() {
         // `Sandstorm.cs:109-110`: +0.003 per tick toward the intention.
-        let mut s = Sandstorm::new(1);
+        let mut s = Sandstorm::new();
         s.severity = 0.0;
         s.intended_severity = 1.0;
         s.update_severity();
@@ -3654,14 +3684,14 @@ mod tests {
     #[test]
     fn test_DW_1_2_severity_snaps_on_overshoot() {
         // `Sandstorm.cs:111-114`: crossing the target snaps to it.
-        let mut s = Sandstorm::new(1);
+        let mut s = Sandstorm::new();
         s.severity = 0.0;
         s.intended_severity = 0.002;
         s.update_severity();
         assert_eq!(s.severity, 0.002);
 
         // Downward as well.
-        let mut s = Sandstorm::new(1);
+        let mut s = Sandstorm::new();
         s.severity = 0.001;
         s.intended_severity = 0.0;
         s.update_severity();
@@ -3671,13 +3701,13 @@ mod tests {
     #[test]
     fn test_DW_1_2_severity_clamped_0_1() {
         // `Sandstorm.cs:110`: MathHelper.Clamp(..., 0, 1).
-        let mut s = Sandstorm::new(1);
+        let mut s = Sandstorm::new();
         s.severity = 0.999;
         s.intended_severity = 2.0;
         s.update_severity();
         assert_eq!(s.severity, 1.0);
 
-        let mut s = Sandstorm::new(1);
+        let mut s = Sandstorm::new();
         s.severity = 0.001;
         s.intended_severity = -1.0;
         s.update_severity();
@@ -3687,13 +3717,13 @@ mod tests {
     #[test]
     fn test_DW_1_2_nan_severity_resets() {
         // `Sandstorm.cs:101-108`.
-        let mut s = Sandstorm::new(1);
+        let mut s = Sandstorm::new();
         s.severity = f32::NAN;
         s.intended_severity = 0.5;
         s.update_severity();
         assert!((s.severity - 0.003).abs() < 1e-6);
 
-        let mut s = Sandstorm::new(1);
+        let mut s = Sandstorm::new();
         s.severity = 0.5;
         s.intended_severity = f32::NAN;
         s.update_severity();
@@ -3705,24 +3735,25 @@ mod tests {
     fn test_DW_1_2_time_left_decay_and_stop() {
         // `Sandstorm.cs:42-46`: `-dayRate`, plus `-15*dayRate` when the wind
         // is too weak (0 < |wind| < 0.6).
-        let mut s = Sandstorm::new(1);
+        let mut rng = crate::UnifiedRandom::new(1);
+        let mut s = Sandstorm::new();
         s.happening = true;
         s.time_left = 100;
-        s.update_time(1, 0.5, false);
+        s.update_time(1, &mut rng, 0.5, false);
         assert_eq!(s.time_left, 84); // 100 - 1 - 15
 
-        let mut s = Sandstorm::new(1);
+        let mut s = Sandstorm::new();
         s.happening = true;
         s.time_left = 100;
-        s.update_time(1, 0.7, false);
+        s.update_time(1, &mut rng, 0.7, false);
         assert_eq!(s.time_left, 99);
 
         // `Sandstorm.cs:47-54`: wind exactly 0 zeroes TimeLeft (`:47-50`) and
         // the `<= 0` check stops the storm.
-        let mut s = Sandstorm::new(1);
+        let mut s = Sandstorm::new();
         s.happening = true;
         s.time_left = 100;
-        s.update_time(1, 0.0, false);
+        s.update_time(1, &mut rng, 0.0, false);
         assert!(!s.happening);
         assert_eq!(s.time_left, 0);
     }
@@ -3731,10 +3762,11 @@ mod tests {
     fn test_DW_1_2_time_left_over_maximum_resets_first() {
         // `Sandstorm.cs:38-41`: a TimeLeft above the maximum is zeroed at
         // entry, so the next tick stops the storm.
-        let mut s = Sandstorm::new(1);
+        let mut rng = crate::UnifiedRandom::new(1);
+        let mut s = Sandstorm::new();
         s.happening = true;
         s.time_left = 86401;
-        s.update_time(1, 0.7, false);
+        s.update_time(1, &mut rng, 0.7, false);
         assert!(!s.happening);
         assert_eq!(s.time_left, 0);
     }
@@ -3742,9 +3774,10 @@ mod tests {
     #[test]
     fn test_DW_1_2_start_sets_duration_range_and_intent() {
         // `Sandstorm.cs:117-122`: duration 28800..=86400, intent 0.4..1.4.
-        for seed in 0..8u64 {
-            let mut s = Sandstorm::new(seed);
-            s.start_sandstorm();
+        for seed in 0..8i32 {
+            let mut rng = crate::UnifiedRandom::new(seed);
+            let mut s = Sandstorm::new();
+            s.start_sandstorm(&mut rng);
             assert!(s.happening);
             assert!((SANDSTORM_DURATION_MIN..=SANDSTORM_DURATION_MAX).contains(&s.time_left));
             assert!((0.4..1.4).contains(&s.intended_severity));
@@ -3764,15 +3797,20 @@ mod tests {
     #[test]
     fn storm_starts_from_the_roll_branch_deterministically() {
         // `Sandstorm.cs:56-69`: with wind, one `Next(64800)` roll per
-        // day-rate tick; a huge day rate starts the storm.
-        let mut s = Sandstorm::new(42);
-        s.update_time(70000, 0.8, false);
+        // day-rate tick, drawn from the shared `UpdateTime` stream. The seed
+        // is searched so the FIRST draw of the day hits `Next(64800) == 0`,
+        // making the start a property of the stream, not of luck.
+        let seed = (0..2_000_000i32)
+            .find(|&s| crate::UnifiedRandom::new(s).next_range(0, 64800) == 0)
+            .expect("a seed whose first Next(64800) draw is 0");
+        let mut s = Sandstorm::new();
+        s.update_time(1, &mut crate::UnifiedRandom::new(seed), 0.8, false);
         assert!(s.happening);
         assert!((SANDSTORM_DURATION_MIN..=SANDSTORM_DURATION_MAX).contains(&s.time_left));
 
         // Same seed -> same outcome.
-        let mut s2 = Sandstorm::new(42);
-        s2.update_time(70000, 0.8, false);
+        let mut s2 = Sandstorm::new();
+        s2.update_time(1, &mut crate::UnifiedRandom::new(seed), 0.8, false);
         assert_eq!(s2.happening, s.happening);
         assert_eq!(s2.time_left, s.time_left);
         assert_eq!(s2.severity.to_bits(), s.severity.to_bits());
@@ -3787,37 +3825,36 @@ mod tests {
     ///
     /// RE-DERIVED (W4-c40 merge): the old witness assumed `day_rate = 70000`
     /// "guarantees" a start — false (≈66 % for `Next(64800)`), and seed 7
-    /// misses. The seed below is searched for the split draw, so the
-    /// assertion is about the denominator, not about luck.
+    /// misses. The seed below is searched for the split draw (the FIRST
+    /// `UpdateTime` draw, `day_rate = 1`), so the assertion is about the
+    /// denominator, not about luck.
     #[test]
     fn w4_c40_the_start_denominator_halves_in_hardmode() {
         // Multiples of 43200 with an odd multiplier hit the hardmode
         // denominator (43200) but leave 43200 as the remainder of 64800.
         let mut witness = None;
-        for seed in 0..2_000_000u64 {
-            let mut classic = FastRandom::new(seed);
-            let classic_miss = classic.next_range(0, 64800) != 0;
-            let mut hard = FastRandom::new(seed);
-            let hard_hit = hard.next_range(0, 43200) == 0;
+        for seed in 0..2_000_000i32 {
+            let classic_miss = crate::UnifiedRandom::new(seed).next_range(0, 64800) != 0;
+            let hard_hit = crate::UnifiedRandom::new(seed).next_range(0, 43200) == 0;
             if classic_miss && hard_hit {
                 witness = Some(seed);
                 break;
             }
         }
         let seed = witness.expect("a seed splitting Next(64800) from Next(43200)");
-        let mut a = Sandstorm::new(seed);
-        a.update_time(1, 0.8, false);
+        let mut a = Sandstorm::new();
+        a.update_time(1, &mut crate::UnifiedRandom::new(seed), 0.8, false);
         assert!(!a.happening, "classic Next(64800) misses at seed {seed}");
-        let mut b = Sandstorm::new(seed);
-        b.update_time(1, 0.8, true);
+        let mut b = Sandstorm::new();
+        b.update_time(1, &mut crate::UnifiedRandom::new(seed), 0.8, true);
         assert!(b.happening, "hardmode Next(43200) hits at seed {seed}");
 
         // Each machine stays internally deterministic per seed.
         for hard in [false, true] {
-            let mut x = Sandstorm::new(7);
-            x.update_time(70000, 0.8, hard);
-            let mut y = Sandstorm::new(7);
-            y.update_time(70000, 0.8, hard);
+            let mut x = Sandstorm::new();
+            x.update_time(70000, &mut crate::UnifiedRandom::new(7), 0.8, hard);
+            let mut y = Sandstorm::new();
+            y.update_time(70000, &mut crate::UnifiedRandom::new(7), 0.8, hard);
             assert_eq!(x.happening, y.happening, "hard={hard} deterministic");
             assert_eq!(x.time_left, y.time_left, "hard={hard} deterministic");
             assert_eq!(x.severity.to_bits(), y.severity.to_bits());
@@ -3832,7 +3869,7 @@ mod tests {
     /// `StopSandstorm`, which zeroes timeLeft and re-rolls the intent).
     #[test]
     fn w4_c40_world_clear_clears_only_happening() {
-        let mut s = Sandstorm::new(5);
+        let mut s = Sandstorm::new();
         s.happening = true;
         s.time_left = 12_345;
         s.severity = 0.7;
@@ -3850,16 +3887,18 @@ mod tests {
     /// byte-identically under both flags (zero extra draws either way).
     #[test]
     fn w4_c40_hardmode_does_not_touch_the_decay_or_intention_slots() {
-        for seed in [1u64, 99, 12345] {
-            let mut classic = Sandstorm::new(seed);
+        for seed in [1i32, 99, 12345] {
+            let mut classic_rng = crate::UnifiedRandom::new(seed);
+            let mut hard_rng = crate::UnifiedRandom::new(seed);
+            let mut classic = Sandstorm::new();
             classic.happening = true;
             classic.time_left = 50_000;
-            let mut hard = Sandstorm::new(seed);
+            let mut hard = Sandstorm::new();
             hard.happening = true;
             hard.time_left = 50_000;
             for _ in 0..30 {
-                classic.update_time(1, 0.7, false);
-                hard.update_time(1, 0.7, true);
+                classic.update_time(1, &mut classic_rng, 0.7, false);
+                hard.update_time(1, &mut hard_rng, 0.7, true);
                 assert_eq!(classic.time_left, hard.time_left);
                 assert_eq!(classic.happening, hard.happening);
                 assert_eq!(classic.severity.to_bits(), hard.severity.to_bits());
@@ -3879,20 +3918,21 @@ mod tests {
     /// the calm bands had no witness. `stop_sandstorm` (`:124-129`) clears
     /// `Happening` and re-rolls the intent, so it is the public entry into
     /// the calm branch. The replay draws the C#'s slot order on a twin
-    /// `FastRandom` (the `random_counter_drift_replays_the_rand_stream`
+    /// `UnifiedRandom` (the `random_counter_drift_replays_the_rand_stream`
     /// convention): ONE `Next(3)` per roll, then a `NextFloat` ONLY on the
     /// ambient arm — the clear arm consumes no float.
     #[test]
     fn w4_c40_the_calm_intent_bands_replay_the_rand_stream() {
-        let mut s = Sandstorm::new(0x5EED);
-        let mut probe = FastRandom::new(0x5EED);
+        let mut s = Sandstorm::new();
+        let mut rng = crate::UnifiedRandom::new(0x5EED);
+        let mut probe = crate::UnifiedRandom::new(0x5EED);
         let mut clear_rolls = 0;
         let mut ambient_rolls = 0;
         for _ in 0..400 {
             // Re-arm a running storm so `stop_sandstorm` re-rolls the intent
             // from the not-happening branch every iteration.
             s.happening = true;
-            s.stop_sandstorm();
+            s.stop_sandstorm(&mut rng);
             assert!(!s.happening, "StopSandstorm clears Happening (:126)");
             assert_eq!(s.time_left, 0, "and zeroes TimeLeft (:127)");
             // The C#'s calm branch: `Next(3)` first, `NextFloat` only on the
@@ -3917,13 +3957,13 @@ mod tests {
         // Both bands fire on a 400-roll run (the 1/3 clear split is not
         // degenerate), and the machine consumed exactly the probe's draws.
         assert!(clear_rolls > 0 && ambient_rolls > 0, "both calm bands fire");
-        assert_eq!(s.rng.next_float().to_bits(), probe.next_float().to_bits());
+        assert_eq!(rng.next_float().to_bits(), probe.next_float().to_bits());
     }
 
     #[test]
     fn show_sandstorm_visuals_gate() {
         // `Sandstorm.cs:131-138`.
-        let mut s = Sandstorm::new(1);
+        let mut s = Sandstorm::new();
         s.happening = true;
         assert!(s.show_sandstorm_visuals(true, true, 49));
         assert!(!s.show_sandstorm_visuals(true, true, 50)); // bgDelay < 50
@@ -4114,7 +4154,7 @@ mod tests {
         let mut state = SceneState::new();
         assert!(state.force("SANDSTORM", 0.75));
         assert_eq!(state.forced_severity, Some(0.75));
-        let mut storm = Sandstorm::new(1);
+        let mut storm = Sandstorm::new();
         storm.force_severity(state.forced_severity.unwrap());
         assert!(storm.happening);
         for _ in 0..50 {
@@ -4123,7 +4163,7 @@ mod tests {
         assert_eq!(storm.severity, 0.75);
 
         // Zero severity pins "no storm".
-        let mut storm = Sandstorm::new(1);
+        let mut storm = Sandstorm::new();
         storm.force_severity(0.0);
         assert!(!storm.happening);
 

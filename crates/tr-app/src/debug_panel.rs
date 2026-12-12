@@ -1270,14 +1270,16 @@ fn world_click(app: &mut App, row: usize) {
         }
         15 => {
             // S1-E-35 — `Sandstorm.StartSandstorm` (`Sandstorm.cs:117-122`) /
-            // `StopSandstorm` (`:124-129`): the duration is the C#
-            // `Next(28800, 86401)` draw on the storm's own stream, never a
-            // hardcoded midpoint; the stop re-rolls the severity intention,
-            // which `UpdateSeverity` then ramps the visible severity toward.
+            // `StopSandstorm` (`:124-129`): the duration/intention rolls are
+            // the shared `Main.rand` (`UpdateTime` stream, `Sandstorm.cs:64,71,
+            // 83,91,120`), never a storm-private stream; the duration is the
+            // C# `Next(28800, 86401)` draw, never a hardcoded midpoint; the
+            // stop re-rolls the severity intention, which `UpdateSeverity`
+            // then ramps the visible severity toward.
             if app.sandstorm.happening {
-                app.sandstorm.stop_sandstorm();
+                app.sandstorm.stop_sandstorm(app.rngs.stream(crate::app::RngKey::UpdateTime));
             } else {
-                app.sandstorm.start_sandstorm();
+                app.sandstorm.start_sandstorm(app.rngs.stream(crate::app::RngKey::UpdateTime));
             }
         }
         16 => {
