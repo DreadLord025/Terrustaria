@@ -145,6 +145,45 @@ pub(crate) struct SceneVisualInputs<'a> {
     pub(crate) sun_scorch_counter: i32,
 }
 
+/// `SceneMetrics.NPCEventZoneRadius` (`SceneMetrics.cs:942`): the radius the
+/// four `CloseEnoughTo*Tower` probes use (`SceneMetrics.cs:276-282`).
+const NPCEVENT_ZONE_RADIUS: f64 = 4000.0;
+
+/// The celestial pillars' `FilterTower` rows (`ScreenEffectInitializer.cs:14-17`),
+/// in the `ManageSpecialBiomeVisuals` call order (`SceneState.cs:81-84`):
+/// (NPC type, `UseColor`, `UseOpacity`). The single [`FilterId::Tower`] slot
+/// renders the last row whose `CloseEnoughTo*Tower` probe hits — vanilla's
+/// same-priority activation tie-break (`FilterManager.cs:70-76`).
+const TOWER_ROWS: [(usize, [f32; 3], f32); 4] = [
+    (493, [0.0, 0.5, 1.0], 0.5),  // Stardust (`:16`)
+    (507, [1.0, 0.0, 0.9], 0.35), // Nebula   (`:14`)
+    (422, [0.0, 0.7, 0.7], 0.5),  // Vortex   (`:17`)
+    (517, [1.0, 0.7, 0.0], 0.3),  // Solar    (`:15`)
+];
+
+/// The active pillar's tint row, or `None` if no pillar is within
+/// [`NPCEVENT_ZONE_RADIUS`]. The last probe in call order wins the single
+/// `FilterId::Tower` slot (vanilla ties by later activation).
+fn active_tower(metrics: &SceneMetrics) -> Option<(usize, [f32; 3], f32)> {
+    TOWER_ROWS.iter().copied().rev().find(|&(npc_type, _, _)| {
+        metrics.within_range_of_npc(npc_type, NPCEVENT_ZONE_RADIUS)
+    })
+}
+
+/// `ActiveMonolithType` → its `FilterMiniTower` `UseColor`/`UseOpacity` row
+/// (`ScreenEffectInitializer.cs:18-21`; the type→row order is `SceneState.cs:87-90`:
+/// 0 Vortex, 1 Nebula, 2 Stardust, 3 Solar). Type 4 is the Moon Lord monolith,
+/// which rides the `FilterMoonLord` pass instead (`:91`), so it is `None` here.
+fn monolith_tint(active_monolith_type: i32) -> Option<([f32; 3], f32)> {
+    match active_monolith_type {
+        0 => Some(([0.0, 0.7, 0.7], 0.5)),  // MonolithVortex
+        1 => Some(([1.0, 0.0, 0.9], 0.35)), // MonolithNebula
+        2 => Some(([0.0, 0.5, 1.0], 0.5)),  // MonolithStardust
+        3 => Some(([1.0, 0.7, 0.0], 0.3)),  // MonolithSolar
+        _ => None,
+    }
+}
+
 /// The `ApplyVisuals` driver: filter board + storm shader state + the last
 /// winner uniform. Lives on `App`; `world_sim::scene_scan::update_scene`
 /// calls [`FilterDriver::apply_visuals`] once per drawn frame, and the post
@@ -334,12 +373,11 @@ impl FilterDriver {
         }
 
         // The `ManageSpecialBiomeVisuals` subset, in the source's call order
-        // (the activation order is the same-priority tie-break). The tower/
-        // monolith/MoonLord rows (`:81-91`), Aurora (`:95`) and
-        // Sepia/CRT/Test2 (`:101,103-104`) have no M1 activation reader.
-        // Noir (`:102`) has a scanned `noir_monolith` metric but no board
-        // manage call either — its pass + parameter block are ported, the
-        // activation reader is the gap (W4-d70 DOC-SWEEP census, research/111).
+        // (the activation order is the same-priority tie-break). Aurora (`:95`)
+        // and Sepia/CRT/Test2 (`:101,103-104`) have no activation reader. Noir
+        // (`:102`) has a scanned `noir_monolith` metric but no board manage
+        // call either — its pass + parameter block are ported, the activation
+        // reader is the gap (W4-d70 DOC-SWEEP census, research/111).
         let (heat_underworld, heat_desert) = heat_zone_flags(
             metrics.tile_center.1,
             inputs.max_tiles_y,
@@ -348,6 +386,35 @@ impl FilterDriver {
             metrics.zone_rain,
             metrics.zone_sandstorm,
         );
+        // `:81-84`: the four Celestial Pillar tints — `Filters.Scene["Nebula"]`/
+        // `["Solar"]`/`["Stardust"]`/`["Vortex"]`, each `FilterTower`, High. The
+        // port keeps ONE `FilterId::Tower` board slot; the active pillar's
+        // `UseColor`/`UseOpacity` row rides `build_params`.
+        let tower_close = [493, 507, 422, 517]
+            .iter()
+            .any(|&t| metrics.within_range_of_npc(t, NPCEVENT_ZONE_RADIUS));
+        self.board
+            .manage(FilterId::Tower, tower_close, inputs.skip_transitions);
+        // `:85`: `ClosestNPCPosition[398] != Vector2.Zero` — the Moon Lord tint.
+        // `:91`'s `MonolithMoonLord` shares the same `FilterMoonLord` pass; the
+        // single `FilterId::MoonLord` slot covers both rows.
+        let moon_lord_seen = metrics
+            .closest_npc_position
+            .get(398)
+            .map_or(false, |&p| p != [0.0, 0.0]);
+        let monolith_moon_lord = !tower_close && metrics.active_monolith_type == 4;
+        self.board.manage(
+            FilterId::MoonLord,
+            moon_lord_seen || monolith_moon_lord,
+            inputs.skip_transitions,
+        );
+        // `:87-90`: the four monolith mini-tower tints (`FilterMiniTower`,
+        // Medium), gated on `ActiveMonolithType` and suppressed while a tower is
+        // close (`flag4`). The `perspectivePlayer.*MonolithShader` term of each
+        // row is not ported (no player monolith-shader state, ANALYSIS).
+        let minitower_on = !tower_close && matches!(metrics.active_monolith_type, 0..=3);
+        self.board
+            .manage(FilterId::MiniTower, minitower_on, inputs.skip_transitions);
         // `:92`: `Main.bloodMoon || BloodMoonMonolith || bloodMoonMonolithShader`.
         self.board.manage(
             FilterId::BloodMoon,
@@ -461,7 +528,7 @@ impl FilterDriver {
         let weather = state.outside_weather_effect_intensity;
         self.winner = self
             .board
-            .winner_by(|id| self.combined_opacity(id, weather, inputs));
+            .winner_by(|id| self.combined_opacity(metrics, id, weather, inputs));
         self.output = self
             .winner
             .map(|id| self.build_params(id, metrics, state, inputs));
@@ -526,9 +593,21 @@ impl FilterDriver {
     /// the board fade times the shader's `UseOpacity` value
     /// (`SceneState.cs:136-188`). A storm reports the stronger of its
     /// foreground/background sides — the side `build_params` would render.
-    fn combined_opacity(&self, id: FilterId, weather: f32, inputs: &SceneVisualInputs<'_>) -> f32 {
+    fn combined_opacity(
+        &self,
+        metrics: &SceneMetrics,
+        id: FilterId,
+        weather: f32,
+        inputs: &SceneVisualInputs<'_>,
+    ) -> f32 {
         let fade = |f: FilterId| self.board.opacity(f);
         match id {
+            // `FilterTower`/`FilterMiniTower`: the board fade × the initializer's
+            // per-row `UseOpacity` (`ScreenEffectInitializer.cs:14-21`).
+            FilterId::Tower => fade(id) * active_tower(metrics).map_or(0.0, |(_, _, o)| o),
+            FilterId::MiniTower => {
+                fade(id) * monolith_tint(metrics.active_monolith_type).map_or(0.0, |(_, o)| o)
+            }
             FilterId::BloodMoon => {
                 let depth = inputs.view_center[1] / 16.0;
                 fade(id)
@@ -688,6 +767,65 @@ impl FilterDriver {
                 }
                 params.target_pos = self.blizzard_fx.texture_pos();
                 params.direction = self.blizzard_fx.direction();
+            }
+            FilterId::Tower => {
+                // `SceneState.cs:81-84`: `Filters.Scene["Nebula"]`/`["Solar"]`/
+                // `["Stardust"]`/`["Vortex"]`, each `ScreenShaderData("FilterTower")`
+                // with its `UseColor`/`UseOpacity` row (`ScreenEffectInitializer.cs:14-17`).
+                // `UseTargetPosition(ClosestNPCPosition[type] - (0,10))` pins the
+                // wash to the pillar. The single slot renders the row of the last
+                // `CloseEnoughTo*Tower` probe that hits (vanilla's same-priority
+                // tie-break, `FilterManager.cs:70-76`).
+                params.pass_index = tr_render::PassId::TOWER.0;
+                if let Some((npc_type, color, use_opacity)) = active_tower(metrics) {
+                    params.color = [color[0], color[1], color[2], 0.0];
+                    params.opacity = self.board.opacity(id) * use_opacity;
+                    let anchor = metrics
+                        .closest_npc_position
+                        .get(npc_type)
+                        .copied()
+                        .unwrap_or(metrics.center);
+                    params.target_pos = [anchor[0], anchor[1] - 10.0];
+                }
+            }
+            FilterId::MiniTower => {
+                // `SceneState.cs:87-90`: `Filters.Scene["MonolithVortex"]`/…, each
+                // `ScreenShaderData("FilterMiniTower")` (`ScreenEffectInitializer.cs:18-21`).
+                // The rows pass no activation source, so `uTargetPosition` stays
+                // default (pass 12 does not read it).
+                params.pass_index = tr_render::PassId::MINI_TOWER.0;
+                if let Some((color, use_opacity)) = monolith_tint(metrics.active_monolith_type) {
+                    params.color = [color[0], color[1], color[2], 0.0];
+                    params.opacity = self.board.opacity(id) * use_opacity;
+                }
+            }
+            FilterId::MoonLord => {
+                // `SceneState.cs:85`/`:91`: `Filters.Scene["MoonLord"]`
+                // (`MoonLordScreenShaderData`, aimAtPlayer:false) and
+                // `["MonolithMoonLord"]` (aimAtPlayer:true), both `FilterMoonLord`
+                // (`ScreenEffectInitializer.cs:22-24`). No `UseColor`/`UseOpacity`
+                // row: `uColor` stays One (the pass carries its own tint) and the
+                // pass fades by the anchor distance.
+                params.pass_index = tr_render::PassId::MOON_LORD.0;
+                let moon_lord_seen = metrics
+                    .closest_npc_position
+                    .get(398)
+                    .map_or(false, |&p| p != [0.0, 0.0]);
+                let (target, strength) = if moon_lord_seen {
+                    // The boss row tracks the `UpdateMoonLordIndex` anchor
+                    // (`MoonLordScreenShaderData.cs:20-79`).
+                    tr_core::scene::moon_lord_shader_apply(
+                        false,
+                        metrics.center,
+                        inputs.moon_lord_npcs,
+                    )
+                } else {
+                    // `MonolithMoonLord` — aimAtPlayer:true targets the scene
+                    // centre with full strength (`MoonLordScreenShaderData.cs:83-87`).
+                    (metrics.center, 1.0)
+                };
+                params.target_pos = target;
+                self.latest_filter_strength = strength;
             }
             // Never tint winners (`FilterBoard::winner` pools `FILTERS`):
             // their uniforms are built in `apply_visuals`.

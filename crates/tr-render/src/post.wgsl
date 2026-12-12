@@ -141,6 +141,10 @@ const WATER_AMPLITUDE_PX: f32 = 2.0;
 // `FilterMoonLordShake` HLSL is not translated (the phase-4 rule) — the
 // amplitude is the port's, the intensity is the source's.
 const MOON_LORD_AMPLITUDE_PX: f32 = 6.0;
+// Pass 13's baked colour: the `FilterMoonLord` row never calls `UseColor`
+// (`ScreenEffectInitializer.cs:22-24`), so the precompiled pass carries its own
+// red; this hue is the port's stand-in for it.
+const MOON_LORD_TINT: vec3<f32> = vec3<f32>(0.85, 0.18, 0.22);
 
 // Pass 8: FilterHeatDistortion — the whole view shimmers. Two decorrelated
 // reads of the noise image (scrolling upward with uTime) give a 2-D offset
@@ -197,6 +201,66 @@ fn moon_lord_uv(uv: vec2<f32>) -> vec2<f32> {
     return uv + off_px / params.screen_resolution;
 }
 
+// Pass 11: FilterTower — the celestial-pillar screen wash. The initializer rows
+// carry the pillar colour and a 0.3-0.5 `UseOpacity`
+// (`ScreenEffectInitializer.cs:14-17`), and `SceneState.cs:81-84` feeds the
+// pillar's live position as `uTargetPosition` (`UseTargetPosition(
+// activationSource)`, `SceneState.cs:341`), so the wash pools around the
+// pillar. The precompiled `FilterTower` HLSL is not translated (plan A2): the
+// per-channel multiply shape follows the `uColor` values (the BloodMoon row's
+// `(2, -0.8, -0.6)` is only meaningful as a multiply), and the radial falloff
+// with its half-strength floor is the port's.
+fn pass_tower(scene: vec4<f32>, uv: vec2<f32>) -> vec4<f32> {
+    let radius = max(1.0, 0.5 * params.screen_resolution.y);
+    let falloff = 1.0 - min(1.0, distance(world_px(uv), params.target_pos) / radius);
+    // The filter only runs while the player is close enough to the pillar, so
+    // the wash keeps at least half its opacity away from the anchor.
+    let amount = clamp(params.opacity, 0.0, 1.0) * (0.5 + 0.5 * falloff);
+    let tinted = clamp(scene.rgb * params.color.rgb, vec3<f32>(0.0), vec3<f32>(1.0));
+    return vec4<f32>(mix(scene.rgb, tinted, amount), scene.a);
+}
+
+// Pass 12: FilterMiniTower — the monolith tint: the same per-channel colour
+// multiply, flat over the view. The monolith rows pass no activation source
+// (`SceneState.cs:87-91` -> `UseTargetPosition(default)`, i.e. Zero), so a
+// distance falloff would key on the world origin instead of the monolith.
+// Approximation (plan A2).
+fn pass_mini_tower(scene: vec4<f32>) -> vec4<f32> {
+    let tinted = clamp(scene.rgb * params.color.rgb, vec3<f32>(0.0), vec3<f32>(1.0));
+    return vec4<f32>(
+        mix(scene.rgb, tinted, clamp(params.opacity, 0.0, 1.0)),
+        scene.a,
+    );
+}
+
+// Pass 13: FilterMoonLord — the Moon Lord's screen wash. `MoonLordScreenShader
+// Data.Apply` (`:92`) fades it by `Utils.Remap(Distance(anchor, scene
+// centre), 4000, 8000, 1, 0)` and points `uTargetPosition` at the tracked core
+// (`:93`), so the tint pools on the boss. The red multiply stands in for the
+// precompiled pass (that shader never calls `UseColor`, so `uColor` stays One)
+// and the wobble is the ritual shake's noise shape scaled by the same fade —
+// both are the port's, the anchor falloff is the source's.
+fn pass_moon_lord(uv: vec2<f32>) -> vec4<f32> {
+    let strength = clamp(
+        (8000.0 - distance(world_px(uv), params.target_pos)) / 4000.0, 0.0, 1.0,
+    );
+    let amount = clamp(params.opacity, 0.0, 1.0) * strength;
+    let p = world_px(uv) / params.image_size * 8.0;
+    let t = params.time * 10.0;
+    let nx = textureSampleLevel(noise_tex, noise_sampler, p + vec2<f32>(t, 0.0), 0.0).r;
+    let ny = textureSampleLevel(
+        noise_tex, noise_sampler, p.yx + vec2<f32>(0.5, t * 0.9), 0.0,
+    ).r;
+    let off_px = (vec2<f32>(nx, ny) - 0.5) * 2.0 * MOON_LORD_AMPLITUDE_PX * amount;
+    // Explicit level 0: the scene is single-mip, and `textureSampleLevel` has
+    // no uniform-control-flow requirement inside the pass switch.
+    let scene = textureSampleLevel(
+        scene_tex, scene_sampler, uv + off_px / params.screen_resolution, 0.0,
+    );
+    let tinted = clamp(scene.rgb * MOON_LORD_TINT, vec3<f32>(0.0), vec3<f32>(1.0));
+    return vec4<f32>(mix(scene.rgb, tinted, amount), scene.a);
+}
+
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     // Passes 0-7 sample the scene at `in.uv` exactly (byte-identical to the
@@ -241,6 +305,15 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         }
         case 4u, 5u, 6u, 7u: {
             result = pass_storm(scene, storm_noise);
+        }
+        case 11u: {
+            result = pass_tower(scene, in.uv);
+        }
+        case 12u: {
+            result = pass_mini_tower(scene);
+        }
+        case 13u: {
+            result = pass_moon_lord(in.uv);
         }
         default: {
             result = pass_passthrough(scene);
