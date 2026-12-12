@@ -492,7 +492,9 @@ impl SpriteRenderer {
         // or an empty RGBA stand-in when the retail fonts are unavailable (the
         // layout's texture entry is format-agnostic; instances never address it).
         let font_view = match font {
-            Some(font) => Self::upload_font_atlas(gpu, font),
+            Some(font) if gpu.features.contains(wgpu::Features::TEXTURE_COMPRESSION_BC) => {
+                Self::upload_font_atlas(gpu, font)
+            }
             None => {
                 let tex = device.create_texture(&wgpu::TextureDescriptor {
                     label: Some("font-atlas-empty"),
