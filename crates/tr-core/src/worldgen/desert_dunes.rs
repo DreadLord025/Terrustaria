@@ -305,7 +305,9 @@ fn place_curved_line(
         if p != previous {
             previous = p;
             let num3 = desc.area.w / 2 - (p.0 - desc.area.center_x()).abs();
-            let num4 = desc.surface.height(p.0) + (num3.max(0) as f64).sqrt() as i32 * 3;
+            // `:125` truncates **after** the multiply (`(int)(Math.Sqrt(num3) * 3.0)`),
+            // so the skirt depth rounds down once, not `sqrt` then `* 3`.
+            let num4 = desc.surface.height(p.0) + ((num3.max(0) as f64).sqrt() * 3.0) as i32;
             // The roof notch (`:126-132`): non-sand tiles above the crest clear.
             for i in (p.1 - 10)..p.1 {
                 if let Some(t) = world.tile(p.0, i) {
