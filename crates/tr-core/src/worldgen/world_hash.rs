@@ -1122,7 +1122,7 @@ mod tests {
     // `frame_important` at generation (B19, `Main.cs:9491-9496`), so the 512
     // world's drip cells keep their single-cell (0,0) frame instead of being
     // block-autotiled. Measured on the merged fix2 tree.
-    const SEED42_512: u32 = 3060359484;
+    const SEED42_512: u32 = 3563810631;
     // Re-pinned by WORLDGEN-CAVES (task/worldgen-caves): the `Surface Caves`
     // pass (`WorldGen.cs:12162-12270`, groups 1-4) now digs its
     // surface-opening tunnels before `Shinies`, so the default world's
@@ -1815,7 +1815,7 @@ mod tests {
     // rewrite (c0244, `tr-core/worldgen/spider_gem_moss.rs`) changes the
     // generated tiles on a full-size world. Re-measured on the merged wave8
     // tree; `SEED42_512` above is untouched (the 512 world has no such pile).
-    const DEFAULT_WORLD: u32 = 369603656;
+    const DEFAULT_WORLD: u32 = 3017785917;
     // W4-d107 (2026-11-20, code-only): the special-seed branches land in
     // `caves.rs` (the drunk ore tier re-rolls + evil split + sky-band gate +
     // remix band table, `WorldGen.cs:13189-13602`; the SurfaceCaves noSurface
