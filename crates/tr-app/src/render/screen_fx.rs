@@ -268,14 +268,16 @@ pub(crate) fn draw_moonlord_pieces(
         let snapped =
             crate::render::entities::snap_to_screen_pub(piece.position, camera, zoom, screen);
         // `MoonlordPiece.Draw` (`:55-58`): the sheet's own size, the piece's
-        // rotation about `_origin`.
+        // rotation about `_origin`. World-buffer units: the pre-rotation
+        // top-left and the sheet-size origin are world pixels, not scaled.
+        let o = piece.origin;
         r.push_sprite_origin_rot(
-            snapped,
-            [w * zoom, h * zoom],
+            [snapped[0] - o[0], snapped[1] - o[1]],
+            [w, h],
             uv,
             [c[0], c[1], c[2], 1.0],
             piece.rotation,
-            [piece.origin[0] * zoom, piece.origin[1] * zoom],
+            o,
         );
     }
 }
@@ -310,13 +312,17 @@ pub(crate) fn draw_moonlord_explosions(
         );
         let snapped =
             crate::render::entities::snap_to_screen_pub(blast.position, camera, zoom, screen);
+        // `MoonlordExplosion.Draw` (`:129-132`): `origin = frame.Size()/2`,
+        // scale 1 — world-buffer units, so no zoom on size/origin and the
+        // pre-rotation top-left is `snapped - origin`.
+        let o = [fw as f32 * 0.5, fh as f32 * 0.5];
         r.push_sprite_origin_rot(
-            snapped,
-            [fw as f32 * zoom, fh as f32 * zoom],
+            [snapped[0] - o[0], snapped[1] - o[1]],
+            [fw as f32, fh as f32],
             uv,
             blast.light(),
             0.0,
-            [fw as f32 * 0.5 * zoom, fh as f32 * 0.5 * zoom],
+            o,
         );
     }
 }
