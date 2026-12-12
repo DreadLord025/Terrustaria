@@ -128,6 +128,22 @@ impl PassId {
     /// the whole view wobbles by `uIntensity` (the `Main.cs:64977-64979`
     /// countdown formula the tick driver feeds).
     pub const MOON_LORD_SHAKE: PassId = PassId(10);
+    /// `FilterTower` (post_140): the celestial-pillar screen tints — Nebula
+    /// `(1, 0, 0.9)`/0.35, Solar `(1, 0.7, 0)`/0.3, Stardust `(0, 0.5, 1)`/0.5,
+    /// Vortex `(0, 0.7, 0.7)`/0.5 (`ScreenEffectInitializer.cs:14-17`), active
+    /// while the player is near the matching pillar (`SceneState.cs:81-84`).
+    /// The body is the `post.wgsl` arm; until it lands the index runs the
+    /// passthrough (an unknown `pass_index` falls to `fs_main`'s `default`).
+    pub const TOWER: PassId = PassId(11);
+    /// `FilterMiniTower` (post_140): the four monolith tints, same colours and
+    /// opacities as the towers (`ScreenEffectInitializer.cs:18-21`), active off
+    /// `ActiveMonolithType` (`SceneState.cs:87-91`). Body in `post.wgsl`.
+    pub const MINI_TOWER: PassId = PassId(12);
+    /// `FilterMoonLord` (post_140): the `MoonLordScreenShaderData` red tint —
+    /// rows `MoonLord`/`MonolithMoonLord` (`ScreenEffectInitializer.cs:22-24`),
+    /// active off `ClosestNPCPosition[398]`/`ActiveMonolithType`
+    /// (`SceneState.cs:85`/`:91`). Body in `post.wgsl`.
+    pub const MOON_LORD: PassId = PassId(13);
 }
 
 /// Filter name → vanilla pass name → WGSL pass index. Rows are the
@@ -135,21 +151,24 @@ impl PassId {
 /// (`ScreenEffectInitializer.cs:14-48`), pass names verbatim as they appear in
 /// `ScreenShader.xnb` (DW-2.4; the XNB also carries `FilterColor`, which no
 /// initializer row uses). Indices: 0 = passthrough; phase 3 wired the
-/// tint/noise subset (Graveyard/Noir/BloodMoon/Sandstorm/Blizzard × fg/bg) —
-/// unported rows stay visually inert.
+/// tint/noise subset (Graveyard/Noir/BloodMoon/Sandstorm/Blizzard × fg/bg);
+/// the tower/monolith/MoonLord rows point at [`PassId::TOWER`]/
+/// [`PassId::MINI_TOWER`]/[`PassId::MOON_LORD`] (post_140, shader arms in
+/// `post.wgsl`) — until those arms and an activation reader land the rows stay
+/// visually inert. Unported rows still resolve to the passthrough.
 pub const PASS_TABLE: &[(&str, &str, u32)] = &[
     // (Filters.Scene key, ScreenShader.fx pass name, WGSL pass index)
-    ("Nebula", "FilterTower", 0),
-    ("Solar", "FilterTower", 0),
-    ("Stardust", "FilterTower", 0),
-    ("Vortex", "FilterTower", 0),
-    ("MonolithNebula", "FilterMiniTower", 0),
-    ("MonolithSolar", "FilterMiniTower", 0),
-    ("MonolithStardust", "FilterMiniTower", 0),
-    ("MonolithVortex", "FilterMiniTower", 0),
-    ("MoonLord", "FilterMoonLord", 0),
+    ("Nebula", "FilterTower", 11),
+    ("Solar", "FilterTower", 11),
+    ("Stardust", "FilterTower", 11),
+    ("Vortex", "FilterTower", 11),
+    ("MonolithNebula", "FilterMiniTower", 12),
+    ("MonolithSolar", "FilterMiniTower", 12),
+    ("MonolithStardust", "FilterMiniTower", 12),
+    ("MonolithVortex", "FilterMiniTower", 12),
+    ("MoonLord", "FilterMoonLord", 13),
     ("MoonLordShake", "FilterMoonLordShake", 10),
-    ("MonolithMoonLord", "FilterMoonLord", 0),
+    ("MonolithMoonLord", "FilterMoonLord", 13),
     ("Graveyard", "FilterGraveyard", 1),
     ("testInvert", "FilterInvert", 0),
     ("BloodMoon", "FilterBloodMoon", 3),
@@ -797,7 +816,9 @@ mod tests {
 
     /// Phase 3 wired the tint/noise subset: the pass-name → index mapping must
     /// agree between `PASS_TABLE` and the WGSL `fs_main` switch (a drift would
-    /// run the wrong filter body under a correct name).
+    /// run the wrong filter body under a correct name). post_140 adds the
+    /// tower/monolith/MoonLord indices; their `fs_main` arms are the paired
+    /// half of that change in `post.wgsl`.
     #[test]
     fn test_phase3_pass_indices_match_pass_names() {
         for (filter, pass_name, idx) in PASS_TABLE {
@@ -814,8 +835,11 @@ mod tests {
                 "FilterWaterDistortion" => PassId::WATER_DISTORTION,
                 // S1-G-6: the shake pass.
                 "FilterMoonLordShake" => PassId::MOON_LORD_SHAKE,
-                // Not ported: the towers/monoliths/MoonLord/CRT/test passes
-                // (M4/test content).
+                // post_140: the pillar / monolith / MoonLord tints.
+                "FilterTower" => PassId::TOWER,
+                "FilterMiniTower" => PassId::MINI_TOWER,
+                "FilterMoonLord" => PassId::MOON_LORD,
+                // Not ported: Sepia/CRT/test/crystal passes (M4/test content).
                 _ => PassId::PASSTHROUGH,
             };
             assert_eq!(
