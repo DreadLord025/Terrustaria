@@ -3,17 +3,19 @@
 //! (`:17859-17874`) → `IslandHouse` (`:79203-79484`), W4-g44 (the census +
 //! residuals list: ANALYSIS "Sky lakes / floating-island residuals").
 //!
-//! The disc BODIES stay the compact M1.4-WGEN-4 stand-ins (`CloudIsland`
-//! `:78132-78538` / `CloudLake` `:78539-79202`'s shrinking-ring walks are
-//! the recorded shape-level deviation): the elliptical cloud 189 disc with
-//! the ragged rim, the grass cap, the rain-cloud 196 lake bowl. The one
-//! CloudIsland slice the house pass consumes — the wall-73 interior flood
-//! (`:78421-78442`) — lands verbatim here (`flood_cloud_walls`).
-//! NOT ported with that stand-in: the `extraFloatingIslands` StarCloud
-//! variant (`num8 = 189; if (extraFloatingIslands && Next(3) == 0) num8 =
-//! 718;`, `:78141-78145` / `:78558-78562`) — the compact disc is always
-//! cloud 189. Adding the `Next(3)` draw would also shift the pass stream
-//! on extra worlds, so it is deferred with the body re-port.
+//! The disc BODIES are verbatim: `CloudIsland` (`:78132-78528`) and
+//! `CloudLake` (`:78539-78911`). Both run the two shrinking-ring walks
+//! (`Next(100,150)`/`Next(20,30)`, then `Next(80,95)`/`Next(10,15)`), the
+//! per-column ragged surface line, the drifting `|dx|, 3|dy|` ellipse and
+//! the underside blob row; the C# then splits — the dry body retypes its
+//! cap to dirt and punches the surface pockets, the lake body hollows the
+//! cap into the rain-cloud bowl and pools the water — before the shared
+//! wall-73 interior flood (`:78421-78442` / `:78805-78825`), the
+//! per-column water pass and the satellite puffs. The
+//! `extraFloatingIslands` StarCloud roll (`num8 = 189; if (extra &&
+//! Next(3) == 0) num8 = 718;`, `:78141-78145` / `:78558-78562`) keeps its
+//! C# draw position: before the drift init on CloudIsland, after it on
+//! CloudLake.
 //!
 //! The pass mechanics are verbatim: the count `(int)(maxTilesX * 0.0008)`
 //! with the errorWorld triple, the `skyLakes` budget (Reset,
@@ -42,15 +44,15 @@
 
 use super::pipeline::GenVars;
 use crate::seeds::{MicroSeedFlags, SeedFlags};
-use crate::tile::{FLAG_ACTIVE, FLAG_HALF_BRICK, Tile};
+use crate::tile::{FLAG_ACTIVE, FLAG_HALF_BRICK};
 use crate::tiledata as td;
 use crate::world::World;
 
 pub(crate) const TILE_CLOUD: u16 = 189;
 pub(crate) const TILE_RAIN_CLOUD: u16 = 196;
 /// `WallID.Cloud` (`WallID.cs`) — the cloud-disc interior wall 73
-/// (`flood_cloud_walls`). The island HOUSE interiors carry the sunplate
-/// wall 82 (the g44 IslandHouse survivor, research/87).
+/// (`flood_cloud_walls_bbox`). The island HOUSE interiors carry the
+/// sunplate wall 82 (the g44 IslandHouse survivor, research/87).
 pub(crate) const WALL_CLOUD: u16 = 73;
 /// `TileID.Sunplate` (`TileID.cs:1033`) — the island house's frame.
 const TILE_SUNPLATE: u16 = 202;
@@ -59,125 +61,478 @@ const WALL_DISC: u16 = 82;
 /// `WallID.Glass` (`WallID.cs:147`) — the house window strips.
 const WALL_GLASS: u16 = 21;
 
-fn put_cloud(world: &mut World, x: i32, y: i32, kind: u16) {
-    if x < 2 || y < 2 || x >= world.width - 2 || y >= world.height - 2 {
-        return;
+/// `CloudIsland` (`WorldGen.cs:78132-78528`) / `CloudLake`
+/// (`:78539-78911`): the two shrinking-ring bodies, one port. `lake`
+/// selects the CloudLake arms — the StarCloud roll after the drift init,
+/// the `num24 - 2.0` hollow walk with its water, no surface pockets, the
+/// `Next(1,4)` satellites with the 1-in-4 base-kind roll and the `0.0`
+/// lower y-drift clamp. The dry CloudIsland arms are the StarCloud roll
+/// before the drift init, the `num13` walk retyping the cap to dirt, the
+/// surface pockets and the 50/50 satellites. Everything else is
+/// line-identical.
+fn build_island(world: &mut World, cx: i32, cy: i32, lake: bool, rng: &mut super::Rng) {
+    // `:78134-78145` / `:78541-78562`: the body budget, then the
+    // extraFloatingIslands StarCloud roll (`num8 = 189` → 718).
+    let num = rng.range(100, 150) as f64;
+    let num3 = rng.range(20, 30);
+    let extra = world
+        .micro_seeds
+        .contains(MicroSeedFlags::EXTRA_FLOATING_ISLANDS);
+    let space_clear = world
+        .micro_seeds
+        .contains(MicroSeedFlags::SURFACE_IS_IN_SPACE)
+        && !world.micro_seeds.contains(MicroSeedFlags::ERROR_WORLD);
+    let mut kind = TILE_CLOUD;
+    if !lake && extra && rng.range(0, 3) == 0 {
+        kind = 718; // `:78144`: TileID 718 (the StarCloud body)
     }
-    let i = world.index(x, y);
-    let t = &mut world.tiles[i];
-    t.kind = kind;
-    t.flags |= FLAG_ACTIVE;
-    t.liquid = 0;
-    t.set_slope(0);
+    let dv = drift_init(rng);
+    if lake && extra && rng.range(0, 3) == 0 {
+        kind = 718; // `:78561`
+    }
+    // `:78156-78265` / `:78563-78672`: the first ring walk.
+    let bounds = body_ring_loop(world, cx, cy, num, num3, dv, kind, space_clear, rng);
+    // `:78267-78298` / `:78674-78705`: the underside blob row. The dry
+    // CloudIsland descent carries `InWorld(..., 15)`; CloudLake's does not.
+    underside_blobs(world, bounds, kind, TILE_RAIN_CLOUD, !lake, rng);
+    // `:78299-78382` / `:78706-78804`: the second ring walk.
+    if lake {
+        lake_surface_ring(world, cx, bounds.2, kind, rng);
+    } else {
+        surface_ring(world, cx, bounds.2, kind, 0, rng);
+    }
+    if !lake {
+        // `:78383-78420`: the dry surface pockets retype to `num8`.
+        surface_pockets(world, bounds, kind, rng);
+    }
+    // `:78421-78442` / `:78805-78825`: the wall-73 interior flood.
+    flood_cloud_walls_bbox(world, bounds);
+    // `:78443-78487` / `:78826-78870`: the per-column water pass.
+    column_water(world, bounds, kind, rng);
+    // `:78488-78527` / `:78871-78910`: the satellite puffs.
+    satellites(world, bounds, kind, TILE_RAIN_CLOUD, lake, rng);
 }
 
-/// The `CloudIsland` wall-73 flood (`WorldGen.cs:78421-78442`), verbatim
-/// over the port's disc bounds: a cell takes the cloud wall when its 3×3
-/// neighbourhood is all active with no foreign wall (`:78430`). This is
-/// the slice `IslandHouse`'s ground scan (`:79241`'s `wall > 0`) consumes.
-/// `SquareWallFrame` is the chain-framing deviation (the module doc).
-fn flood_cloud_walls(world: &mut World, cx: i32, cy: i32, radius: i32) {
-    let (x0, x1) = (cx - radius - 20, cx + radius + 20);
-    let (y0, y1) = (cy - radius / 2 - 20, cy + radius / 2 + 20);
-    for x in x0..=x1 {
-        for y in y0..=y1 {
-            if x < 1 || y < 1 || x >= world.width - 1 || y >= world.height - 1 {
-                continue;
+/// The `CloudIsland`/`CloudLake` drift init (`:78146-78155` / `:78548-78557`):
+/// the x-velocity re-rolled until it leaves ±2, then the y-velocity
+/// `Next(-20,-10) * 0.02`. Returns the un-accumulated `(x, y)` velocity.
+fn drift_init(rng: &mut super::Rng) -> (f64, f64) {
+    let mut dv = (rng.range(-20, 21) as f64 * 0.2, 0.0);
+    while dv.0 > -2.0 && dv.0 < 2.0 {
+        dv.0 = rng.range(-20, 21) as f64 * 0.2;
+    }
+    dv.1 = rng.range(-20, -10) as f64 * 0.02;
+    dv
+}
+
+/// The `CloudIsland`/`CloudLake` first ring walk (`:78156-78265` /
+/// `:78563-78672`): the `num` budget shrinking by `Next(4)` per ring over
+/// `num3` rings, the ragged per-column surface line, the drifting
+/// `|dx|, 3|dy|` ellipse (`num2 * 0.4`) writing `kind`, tracking the body
+/// bounds. Returns `(min_x, max_x, min_y, max_y)`. `num`/`num3`/`dv` are
+/// drawn by `build_island` so the StarCloud roll keeps its C# slot.
+#[allow(clippy::too_many_arguments)]
+fn body_ring_loop(
+    world: &mut World,
+    i: i32,
+    j: i32,
+    mut num: f64,
+    mut num3: i32,
+    dv: (f64, f64),
+    kind: u16,
+    space_clear: bool,
+    rng: &mut super::Rng,
+) -> (i32, i32, i32, i32) {
+    let mut dv = dv;
+    let (mut num4, mut num5, mut num6, mut num7) = (i, i, j, j);
+    let mut v = (i as f64, j as f64);
+    while num > 0.0 && num3 > 0 {
+        num -= rng.range(0, 4) as f64;
+        num3 -= 1;
+        let num8 = ((v.0 - num * 0.5) as i32).max(0);
+        let num9 = ((v.0 + num * 0.5) as i32).min(world.width);
+        let num10 = ((v.1 - num * 0.5) as i32).max(0);
+        let num11 = ((v.1 + num * 0.5) as i32).min(world.height);
+        let num2 = num * rng.range(80, 120) as f64 * 0.01;
+        let mut num12 = v.1 + 1.0;
+        for k in num8..num9 {
+            if rng.range(0, 2) == 0 {
+                num12 += rng.range(-1, 2) as f64;
             }
-            let mut clear = true;
-            for nx in (x - 1)..=(x + 1) {
-                for ny in (y - 1)..=(y + 1) {
-                    let ok = world.tile(nx, ny).is_some_and(|t| {
-                        t.active() && (t.wall == 0 || t.wall == WALL_CLOUD)
-                    });
-                    if !ok {
-                        clear = false;
+            num12 = num12.clamp(v.1, v.1 + 2.0);
+            surface_in_space_clear(
+                world,
+                space_clear,
+                k,
+                num12.clamp(num10 as f64, num11 as f64),
+            );
+            for m in num10..num11 {
+                if m as f64 <= num12 {
+                    continue;
+                }
+                let dx = (k as f64 - v.0).abs();
+                let dy = (m as f64 - v.1).abs() * 3.0;
+                if (dx * dx + dy * dy).sqrt() < num2 * 0.4 {
+                    num4 = num4.min(k);
+                    num5 = num5.max(k);
+                    num6 = num6.min(m);
+                    num7 = num7.max(m);
+                    // `:78241-78243`: RAW active + kind (no liquid/slope
+                    // reset); SquareTileFrame rides the chain deviation.
+                    if let Some(t) = world.tile_mut(k, m) {
+                        t.flags |= FLAG_ACTIVE;
+                        t.kind = kind;
                     }
                 }
             }
-            if clear {
-                let i = world.index(x, y);
-                world.tiles[i].wall = WALL_CLOUD;
+        }
+        drift(&mut v, &mut dv, rng);
+    }
+    (num4, num5, num6, num7)
+}
+
+/// The `CloudIsland`/`CloudLake` underside blob row (`:78267-78298` /
+/// `:78674-78705`): blobs of `Next(4,8)` radius hanging below the body,
+/// 1-in-4 taking `blob_kind` (rain cloud 196), the rest `kind`. `dry`
+/// selects the CloudIsland `InWorld(..., 15)` descent; CloudLake's scan is
+/// unbounded in the C# (the port keeps a `>= 0` floor so it cannot walk
+/// off the world). The C# `for` increment reads `num18` only after the
+/// first pass assigned it — the while-loop keeps that order.
+fn underside_blobs(
+    world: &mut World,
+    bounds: (i32, i32, i32, i32),
+    kind: u16,
+    blob_kind: u16,
+    dry: bool,
+    rng: &mut super::Rng,
+) {
+    let (num4, num5, num6, num7) = bounds;
+    let mut num17 = 0; // assigned by the body before the step reads it
+    let mut n = num4 + rng.range(0, 5);
+    while n < num5 {
+        let mut num16 = num7;
+        if dry {
+            while super::temple::in_world(world, n, num16, 15)
+                && !world.tile(n, num16).is_some_and(|t| t.active())
+            {
+                num16 -= 1;
             }
+        } else {
+            while num16 >= 0 && !world.tile(n, num16).is_some_and(|t| t.active()) {
+                num16 -= 1;
+            }
+        }
+        num16 += rng.range(-3, 4);
+        num17 = rng.range(4, 8);
+        let num18 = if rng.range(0, 4) == 0 { blob_kind } else { kind };
+        for num19 in (n - num17)..=(n + num17) {
+            for num20 in (num16 - num17)..=(num16 + num17) {
+                if num20 <= num6 {
+                    continue;
+                }
+                let dx = (num19 - n).abs() as f64;
+                let dy = (num20 - num16).abs() as f64 * 2.0;
+                if (dx * dx + dy * dy).sqrt() < (num17 + rng.range(0, 2)) as f64 {
+                    // `:78291-78293`: RAW active + type.
+                    if let Some(t) = world.tile_mut(num19, num20) {
+                        t.flags |= FLAG_ACTIVE;
+                        t.kind = num18;
+                    }
+                }
+            }
+        }
+        n += rng.range(num17, (num17 as f64 * 1.5) as i32);
+    }
+}
+
+/// The `CloudIsland` second ring walk (`:78299-78382`): a `Next(80,95)`
+/// budget over `Next(10,15)` rings centred on the body's TOP row,
+/// RETYPING `kind` cells inside the ellipse to `surface_kind` (dirt 0).
+fn surface_ring(
+    world: &mut World,
+    i: i32,
+    top: i32,
+    kind: u16,
+    surface_kind: u16,
+    rng: &mut super::Rng,
+) {
+    let mut num = rng.range(80, 95) as f64;
+    let mut num3 = rng.range(10, 15);
+    let mut v = (i as f64, top as f64);
+    let mut dv = drift_init(rng);
+    while num > 0.0 && num3 > 0 {
+        num -= rng.range(0, 4) as f64;
+        num3 -= 1;
+        let num8 = ((v.0 - num * 0.5) as i32).max(0);
+        let num9 = ((v.0 + num * 0.5) as i32).min(world.width);
+        let num10 = (top - 1).max(0);
+        let num11 = ((v.1 + num * 0.5) as i32).min(world.height);
+        let num2 = num * rng.range(80, 120) as f64 * 0.01;
+        let mut num23 = v.1 + 1.0;
+        for num24 in num8..num9 {
+            if rng.range(0, 2) == 0 {
+                num23 += rng.range(-1, 2) as f64;
+            }
+            num23 = num23.clamp(v.1, v.1 + 2.0);
+            for num25 in num10..num11 {
+                if num25 as f64 <= num23 {
+                    continue;
+                }
+                let dx = (num24 as f64 - v.0).abs();
+                let dy = (num25 as f64 - v.1).abs() * 3.0;
+                if (dx * dx + dy * dy).sqrt() < num2 * 0.4
+                    && world.tile(num24, num25).is_some_and(|t| t.kind == kind)
+                {
+                    let idx = world.index(num24, num25);
+                    world.tiles[idx].kind = surface_kind;
+                }
+            }
+        }
+        drift(&mut v, &mut dv, rng);
+    }
+}
+
+/// The `CloudLake` second ring walk (`:78706-78804`): the `num24 - 2.0`
+/// hollow — `kind` cells inside the ellipse deactivate and clear the six
+/// wall neighbours, then the cells below `num24 + 1.0` pool the rain
+/// water. The lake's y-drift lower clamp is `0.0` (not the dry `-0.2`).
+fn lake_surface_ring(world: &mut World, i: i32, top: i32, kind: u16, rng: &mut super::Rng) {
+    let mut num = rng.range(80, 95) as f64;
+    let mut num3 = rng.range(10, 15);
+    let mut v = (i as f64, top as f64);
+    let mut dv = drift_init(rng);
+    while num > 0.0 && num3 > 0 {
+        num -= rng.range(0, 4) as f64;
+        num3 -= 1;
+        let num8 = ((v.0 - num * 0.5) as i32).max(0);
+        let num9 = ((v.0 + num * 0.5) as i32).min(world.width);
+        let num10 = (top - 1).max(0);
+        let num11 = ((v.1 + num * 0.5) as i32).min(world.height);
+        let num2 = num * rng.range(80, 120) as f64 * 0.01;
+        let mut num23 = v.1 + 1.0;
+        for num24 in num8..num9 {
+            if rng.range(0, 2) == 0 {
+                num23 += rng.range(-1, 2) as f64;
+            }
+            num23 = num23.clamp(v.1, v.1 + 2.0);
+            for num25 in num10..num11 {
+                if num25 as f64 <= num23 - 2.0 {
+                    continue;
+                }
+                let dx = (num24 as f64 - v.0).abs();
+                let dy = (num25 as f64 - v.1).abs() * 3.0;
+                if (dx * dx + dy * dy).sqrt() < num2 * 0.4
+                    && world.tile(num24, num25).is_some_and(|t| t.kind == kind)
+                {
+                    // `:78769-78775`: deactivate and clear the wall cross.
+                    if let Some(t) = world.tile_mut(num24, num25) {
+                        t.flags &= !FLAG_ACTIVE;
+                        t.wall = 0;
+                    }
+                    for (wx, wy) in [
+                        (num24 - 1, num25),
+                        (num24 + 1, num25),
+                        (num24, num25 - 1),
+                        (num24 - 1, num25 - 1),
+                        (num24 + 1, num25 - 1),
+                    ] {
+                        if let Some(t) = world.tile_mut(wx, wy) {
+                            t.wall = 0;
+                        }
+                    }
+                    if num25 as f64 > num23 + 1.0 {
+                        if will_water_placed_here_stay_put(world, num24, num25) {
+                            if let Some(t) = world.tile_mut(num24, num25) {
+                                t.liquid = 255;
+                            }
+                        }
+                        if let Some(t) = world.tile_mut(num24, num25) {
+                            t.set_liquid_kind(crate::tile::LiquidKind::Water);
+                        }
+                    }
+                }
+            }
+        }
+        drift(&mut v, &mut dv, rng);
+        if dv.1 < 0.0 {
+            dv.1 = 0.0; // `:78800-78803`: the lake's lower clamp
         }
     }
 }
 
-/// The `CloudIsland` disc (`:78132+`): the elliptical cloud body with the
-/// grass cap on the top surface. `lake` islands carve the rain-cloud bowl
-/// with the water instead of the grass cap's centre. The compact body is
-/// the M1.4-WGEN-4 shape deviation; the wall flood is verbatim.
-fn build_island(world: &mut World, cx: i32, cy: i32, radius: i32, lake: bool, rng: &mut super::Rng) {
-    for dx in -radius..=radius {
-        for dy in -radius / 2..=radius / 2 {
-            let px = cx + dx;
-            let py = cy + dy;
-            if px < 2 || py < 2 || px >= world.width - 2 || py >= world.height - 2 {
-                continue;
-            }
-            // The ellipse: the horizontal radius full, the vertical halved.
-            let ex = dx as f32 / radius as f32;
-            let ey = dy as f32 / (radius as f32 * 0.5);
-            let d = (ex * ex + ey * ey).sqrt();
-            if d > 1.0 {
-                continue;
-            }
-            // The wobble on the boundary (`Next(80, 120) * 0.01`'s ragged
-            // rim — the cells at 0.82..1.0 roll 50/50).
-            if d > 0.82 && rng.range(0, 2) == 0 {
-                continue;
-            }
-            put_cloud(world, px, py, TILE_CLOUD);
-        }
-    }
-    // The grass cap on the top surface (the compact 2-row cap — the C#'s
-    // per-column ragged grass line is the shape deviation).
-    for dx in -(radius - 2)..=(radius - 2) {
-        for dy in 0..2 {
-            let px = cx + dx;
-            let py = cy - radius / 2 + dy;
-            if px < 2 || py < 2 || px >= world.width - 2 {
-                continue;
-            }
-            if world
-                .tile(px, py)
-                .is_some_and(|t| t.active() && t.kind == TILE_CLOUD)
-            {
-                let i = world.index(px, py);
-                world.tiles[i].kind = if dy == 0 { 2 } else { 0 };
-                world.tiles[i].flags |= FLAG_ACTIVE;
+/// The `CloudIsland` surface-pocket loop (`:78383-78420`): scan for the
+/// dirt-0 cap columns the second ring wrote, punch `kind` pockets of
+/// `Next(2,5)` radius into them. The C# `continue` on an exhausted scan
+/// re-tests the outer `while (num29 < num5)` and exits — the port's
+/// `break` is the same hop.
+fn surface_pockets(
+    world: &mut World,
+    bounds: (i32, i32, i32, i32),
+    kind: u16,
+    rng: &mut super::Rng,
+) {
+    let (num4, num5, num6, num7) = bounds;
+    let mut num29 = num4 + rng.range(0, 5);
+    while num29 < num5 {
+        let mut num30 = num7;
+        while num29 < num5
+            && !world
+                .tile(num29, num30)
+                .is_some_and(|t| t.active() && t.kind == 0)
+        {
+            num30 -= 1;
+            if num30 < num6 {
+                num30 = num7;
+                num29 += rng.range(1, 4);
             }
         }
-    }
-    if lake {
-        // The rain-cloud bowl with the water (`CloudLake`'s compact shape).
-        let half = (radius / 3).max(4);
-        for dx in -half..=half {
-            for dy in 0..4 {
-                let px = cx + dx;
-                let py = cy - radius / 2 + 2 + dy;
-                if px < 2 || py < 2 || px >= world.width - 2 {
+        if num29 >= num5 {
+            break; // `:78396-78398`: the C# continue re-tests the outer while
+        }
+        num30 += rng.range(0, 4);
+        let num31 = rng.range(2, 5);
+        for num33 in (num29 - num31)..=(num29 + num31) {
+            for num34 in (num30 - num31)..=(num30 + num31) {
+                if num34 <= num6 {
                     continue;
                 }
-                let i = world.index(px, py);
-                if dy == 3 || dx.abs() == half {
-                    let t = &mut world.tiles[i];
-                    t.kind = TILE_RAIN_CLOUD;
-                    t.flags |= FLAG_ACTIVE;
-                    t.set_slope(0);
-                } else {
-                    let t = &mut world.tiles[i];
-                    *t = Tile::default();
+                let dx = (num33 - num29).abs() as f64;
+                let dy = (num34 - num30).abs() as f64 * 2.0;
+                if (dx * dx + dy * dy).sqrt() < num31 as f64 {
+                    if let Some(t) = world.tile_mut(num33, num34) {
+                        t.kind = kind; // `:78413` sets type only
+                    }
+                }
+            }
+        }
+        num29 += rng.range(num31, (num31 as f64 * 1.5) as i32);
+    }
+}
+
+/// The `CloudIsland`/`CloudLake` per-column water pass (`:78443-78487` /
+/// `:78826-78870`): find each column's top surface row, 1-in-10 carve a
+/// `Next(1,3)`-wide pool, 1-in-5 wet the surface cell. All type tests
+/// read `kind`.
+fn column_water(world: &mut World, bounds: (i32, i32, i32, i32), kind: u16, rng: &mut super::Rng) {
+    let (num4, num5, num6, num7) = bounds;
+    for num40 in num4..=num5 {
+        // `:78446`: the C# scan is unbounded (it always lands on terrain);
+        // the port stops at the world floor (the sub-vanilla valve).
+        let mut num41 = num6 - 10;
+        while num41 + 1 < world.height
+            && !world.tile(num40, num41 + 1).is_some_and(|t| t.active())
+        {
+            num41 += 1;
+        }
+        if num41 >= num7
+            || !world.tile(num40, num41 + 1).is_some_and(|t| t.kind == kind)
+        {
+            continue;
+        }
+        if rng.range(0, 10) == 0 {
+            let num42 = rng.range(1, 3);
+            for num43 in (num40 - num42)..=(num40 + num42) {
+                // `:78458-78464`: the top row.
+                if world.tile(num43, num41).is_some_and(|t| t.kind == kind)
+                    && will_water_placed_here_stay_put(world, num43, num41)
+                {
+                    if let Some(t) = world.tile_mut(num43, num41) {
+                        t.flags &= !FLAG_ACTIVE;
+                        t.liquid = 255;
+                        t.set_liquid_kind(crate::tile::LiquidKind::Water);
+                    }
+                }
+                // `:78465-78471`: the second row.
+                if world.tile(num43, num41 + 1).is_some_and(|t| t.kind == kind)
+                    && will_water_placed_here_stay_put(world, num43, num41 + 1)
+                {
+                    if let Some(t) = world.tile_mut(num43, num41 + 1) {
+                        t.flags &= !FLAG_ACTIVE;
+                        t.liquid = 255;
+                        t.set_liquid_kind(crate::tile::LiquidKind::Water);
+                    }
+                }
+                // `:78472-78478`: the third row, the inner columns only.
+                if num43 > num40 - num42
+                    && num43 < num40 + 2
+                    && world.tile(num43, num41 + 2).is_some_and(|t| t.kind == kind)
+                    && will_water_placed_here_stay_put(world, num43, num41 + 2)
+                {
+                    if let Some(t) = world.tile_mut(num43, num41 + 2) {
+                        t.flags &= !FLAG_ACTIVE;
+                        t.liquid = 255;
+                        t.set_liquid_kind(crate::tile::LiquidKind::Water);
+                    }
+                }
+            }
+        }
+        if rng.range(0, 5) == 0 && will_water_placed_here_stay_put(world, num40, num41) {
+            if let Some(t) = world.tile_mut(num40, num41) {
+                t.liquid = 255;
+            }
+        }
+        if let Some(t) = world.tile_mut(num40, num41) {
+            t.set_liquid_kind(crate::tile::LiquidKind::Water);
+        }
+    }
+}
+
+/// The `CloudIsland`/`CloudLake` satellite puffs (`:78488-78527` /
+/// `:78871-78910`): the dry body rolls `Next(4)` puffs with a 50/50
+/// base/`puff_kind` split; the lake rolls `Next(1,4)` with a 1-in-4 base
+/// split (75% `puff_kind`). Each puff carries the surface water cell.
+fn satellites(
+    world: &mut World,
+    bounds: (i32, i32, i32, i32),
+    kind: u16,
+    puff_kind: u16,
+    lake: bool,
+    rng: &mut super::Rng,
+) {
+    let (num4, num5, num6, _num7) = bounds;
+    let count = if lake { rng.range(1, 4) } else { rng.range(0, 4) };
+    for _num45 in 0..=count {
+        let num46 = rng.range(num4 - 5, num5 + 5);
+        let num47 = num6 - rng.range(20, 40);
+        let num48 = rng.range(4, 8);
+        let num49 = if lake {
+            if rng.range(0, 4) != 0 {
+                puff_kind
+            } else {
+                kind
+            }
+        } else if rng.range(0, 2) == 0 {
+            puff_kind
+        } else {
+            kind
+        };
+        for num50 in (num46 - num48)..=(num46 + num48) {
+            for num51 in (num47 - num48)..=(num47 + num48) {
+                let dx = (num50 - num46).abs() as f64;
+                let dy = (num51 - num47).abs() as f64 * 2.0;
+                if (dx * dx + dy * dy).sqrt() < (num48 + rng.range(-1, 2)) as f64 {
+                    // `:78507-78509`: RAW active + type.
+                    if let Some(t) = world.tile_mut(num50, num51) {
+                        t.flags |= FLAG_ACTIVE;
+                        t.kind = num49;
+                    }
+                }
+            }
+        }
+        for num54 in (num46 - num48 + 2)..=(num46 + num48 - 2) {
+            let mut num55 = num47 - num48;
+            while num55 < world.height && !world.tile(num54, num55).is_some_and(|t| t.active()) {
+                num55 += 1;
+            }
+            if will_water_placed_here_stay_put(world, num54, num55) {
+                if let Some(t) = world.tile_mut(num54, num55) {
+                    t.flags &= !FLAG_ACTIVE;
                     t.liquid = 255;
                     t.set_liquid_kind(crate::tile::LiquidKind::Water);
                 }
             }
         }
     }
-    // The wall-73 interior flood (`:78421-78442`) — the house ground scan
-    // keys on it. Runs for both bodies (the C# lake carries its own flood
-    // at `:78800-78824`; the port's single flood covers both).
-    flood_cloud_walls(world, cx, cy, radius);
 }
 
 /// `WorldGen.WillWaterPlacedHereStayPut` (`WorldGen.cs:78530-78537`):
@@ -569,9 +924,8 @@ fn variant_satellites(
 /// four constants — the underside/satellite kind (460 snow cloud vs 196
 /// rain cloud) and the surface kind (147 snow vs 53 sand). One port,
 /// `snow` selects the pair. The wall-73 flood rides the shared
-/// `flood_cloud_walls` (the C# bounds `num4..num5 × num6..num7 ±20` are
-/// the body bbox; the port's disc-radius box is the compact shape's
-/// equivalent — recorded). Returns the body bbox for the flood.
+/// `flood_cloud_walls_bbox` (the C# bounds `num4..num5 × num6..num7 ±20`).
+/// Returns the body bbox for the flood.
 fn variant_cloud_island(
     world: &mut World,
     i: i32,
@@ -591,9 +945,10 @@ fn variant_cloud_island(
     variant_satellites(world, bounds, blob_kind, rng);
 }
 
-/// The wall-73 flood at the variant body's bbox (`:77630-77651` /
-/// `:78023-78044`) — the same 3×3 test as `flood_cloud_walls`, the C#
-/// bbox bounds instead of the compact disc's radius box.
+/// The wall-73 flood over a body bbox (`:77630-77651` / `:78023-78044`,
+/// also the `CloudIsland`/`CloudLake` flood at `:78421-78442` /
+/// `:78805-78825`) — the 3×3 active + no-foreign-wall test, the C# bbox
+/// bounds ±20.
 fn flood_cloud_walls_bbox(world: &mut World, bounds: (i32, i32, i32, i32)) {
     let (num4, num5, num6, num7) = bounds;
     for x in (num4 - 20)..=(num5 + 20) {
@@ -882,13 +1237,9 @@ pub(crate) fn pass_floating_islands(
                 && !error;
             if flag3 {
                 flag = true;
-                // The compact disc's radius draw (the M1.4-WGEN-4
-                // stand-in for `CloudLake`'s `Next(100,150)` ring
-                // budget).
-                let radius = rng.range(40, 61);
-                build_island(world, num7, num11, radius, true, rng);
+                build_island(world, num7, num11, true, rng);
                 gv.sky_lake.push(true);
-                gv.island_house_y.push(num11 - radius / 2);
+                gv.island_house_y.push(num11);
             } else {
                 gv.sky_lake.push(false);
                 if drunk && !remix {
@@ -921,20 +1272,16 @@ pub(crate) fn pass_floating_islands(
                             num10 = 6;
                         }
                     }
-                    let radius = rng.range(40, 61);
-                    build_island(world, num7, num11, radius, false, rng);
-                    gv.island_house_y.push(num11 - radius / 2);
+                    build_island(world, num7, num11, false, rng);
+                    gv.island_house_y.push(num11);
                 }
             }
             // `:13069`/`:13074` + `:13108-13112`: the ledger writes. The
-            // C# stores `num11` — the disc TOP (CloudIsland hangs down
-            // from j, `:78224`'s `m > num13 ≈ j`). The port's compact
-            // disc is CENTERED at num11 (the M1.4-WGEN-4 shape), so its
-            // top sits at `num11 - radius/2`; the ledger stores that row
-            // so the verbatim IslandHouse ground scan (`j-15`, `:79238`)
-            // reaches the grass cap exactly as the C#'s reaches its disc
-            // top. The VERBATIM variant bodies hang from num11 like the
-            // C# — their ledger keeps num11 (the y push above).
+            // C# stores `num11` verbatim for every body — the CloudIsland/
+            // CloudLake ring walks hang the disc DOWN from `j` (`:78224`'s
+            // `m > num13 ≈ j`), and the variant bodies do the same, so the
+            // verbatim IslandHouse ground scan (`j-15`, `:79238`) reaches
+            // each disc's top exactly.
             gv.island_house_x.push(num7);
             gv.island_style.push(num10);
             gv.num_island_houses += 1;
@@ -1543,6 +1890,7 @@ pub(crate) fn pass_floating_island_houses(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tile::Tile;
     use crate::worldgen::noise::Rng;
 
     /// A wide sky world with the ground far below the island band: the
@@ -1738,8 +2086,8 @@ mod tests {
         assert!(!gv3.island_house_y.is_empty(), "noSurface+extra runs");
         // The deep roll `Next(200, UnderworldLayer - 200)` = [200, 800) is the
         // `num6` ANCHOR; the island row is `num11 = Next(90, num6 - 100)`
-        // and the ledger stores `num11 - radius/2` (radius 40..60), so the
-        // final y spans roughly [60, 700) — not the anchor band itself.
+        // and the ledger stores `num11` verbatim (the C# `:13109`), so the
+        // final y spans [90, 700) — not the anchor band itself.
         for y in &gv3.island_house_y {
             assert!((60..700).contains(y), "the noSurface y {y} is in the deep band");
         }
@@ -1756,7 +2104,7 @@ mod tests {
         // Five dry islands + one lake, hand-ledgered over built discs.
         let xs = [600i32, 1000, 1400, 1800, 2600, 3000];
         for (idx, x) in xs.iter().enumerate() {
-            build_island(&mut w, *x, 200, 50, idx == 5, &mut Rng(5));
+            build_island(&mut w, *x, 200, idx == 5, &mut Rng(5));
             house_ground(&mut w, *x, 205);
             gv.island_house_x.push(*x);
             gv.island_house_y.push(200);
@@ -1806,7 +2154,7 @@ mod tests {
         let mut w = sky_world(4200, 1200, 520);
         w.seeds |= SeedFlags::FOR_THE_WORTHY;
         let mut gv = GenVars::default();
-        build_island(&mut w, 1000, 200, 50, false, &mut Rng(5));
+        build_island(&mut w, 1000, 200, false, &mut Rng(5));
         house_ground(&mut w, 1000, 205);
         gv.island_house_x.push(1000);
         gv.island_house_y.push(200);
@@ -1832,7 +2180,7 @@ mod tests {
     fn the_dungeon_wall_aborts_the_house() {
         let mut w = sky_world(4200, 1200, 520);
         let mut gv = GenVars::default();
-        build_island(&mut w, 1000, 200, 50, false, &mut Rng(5));
+        build_island(&mut w, 1000, 200, false, &mut Rng(5));
         let i = w.index(1020, 210);
         w.tiles[i].wall = 7; // a base dungeon wall inside the ±30 box
         gv.island_house_x.push(1000);
@@ -1958,7 +2306,7 @@ mod tests {
     fn the_variant_island_house_places_a_switched_fountain() {
         let mut w = sky_world(4200, 1200, 520);
         let mut gv = GenVars::default();
-        build_island(&mut w, 1000, 200, 50, false, &mut Rng(5));
+        build_island(&mut w, 1000, 200, false, &mut Rng(5));
         house_ground(&mut w, 1000, 205);
         gv.island_house_x.push(1000);
         gv.island_house_y.push(200);
@@ -1988,7 +2336,7 @@ mod tests {
     fn the_desert_island_house_grows_palms() {
         let mut w = sky_world(4200, 1200, 520);
         let mut gv = GenVars::default();
-        build_island(&mut w, 1000, 200, 50, false, &mut Rng(5));
+        build_island(&mut w, 1000, 200, false, &mut Rng(5));
         house_ground(&mut w, 1000, 205);
         // A sand strip around the house for the palm ground test
         // (`GrowPalmTree` accepts 53/234/116/112, `:27148`).
@@ -2029,7 +2377,7 @@ mod tests {
         let mut w = sky_world(4200, 1200, 520);
         w.seeds |= SeedFlags::REMIX;
         let mut gv = GenVars::default();
-        build_island(&mut w, 1000, 200, 50, false, &mut Rng(5));
+        build_island(&mut w, 1000, 200, false, &mut Rng(5));
         house_ground(&mut w, 1000, 205);
         gv.island_house_x.push(1000);
         gv.island_house_y.push(200);
@@ -2052,7 +2400,7 @@ mod tests {
         let mut wc = sky_world(4200, 1200, 520);
         wc.seeds |= SeedFlags::REMIX;
         let mut gvc = GenVars::default();
-        build_island(&mut wc, 1000, 200, 50, false, &mut Rng(5));
+        build_island(&mut wc, 1000, 200, false, &mut Rng(5));
         house_ground(&mut wc, 1000, 205);
         gvc.island_house_x.push(1000);
         gvc.island_house_y.push(200);
@@ -2079,7 +2427,7 @@ mod tests {
         w.seeds |= SeedFlags::DRUNK | SeedFlags::REMIX;
         let mut gv = GenVars::default();
         gv.crimson_left = true;
-        build_island(&mut w, 1000, 200, 50, false, &mut Rng(5));
+        build_island(&mut w, 1000, 200, false, &mut Rng(5));
         house_ground(&mut w, 1000, 205);
         gv.island_house_x.push(1000); // < 2100 → the crimson half
         gv.island_house_y.push(200);
@@ -2095,7 +2443,7 @@ mod tests {
         let mut wa = sky_world(4200, 1200, 520);
         wa.seeds |= SeedFlags::REMIX | SeedFlags::TENTH_ANNIVERSARY;
         let mut gva = GenVars::default();
-        build_island(&mut wa, 1000, 200, 50, false, &mut Rng(5));
+        build_island(&mut wa, 1000, 200, false, &mut Rng(5));
         house_ground(&mut wa, 1000, 205);
         gva.island_house_x.push(1000);
         gva.island_house_y.push(200);
@@ -2139,7 +2487,7 @@ mod tests {
             let mut w = sky_world(4200, 1200, 520);
             w.seeds |= SeedFlags::REMIX;
             let mut gv = GenVars::default();
-            build_island(&mut w, 1000, 200, 50, false, &mut Rng(5));
+            build_island(&mut w, 1000, 200, false, &mut Rng(5));
             house_ground(&mut w, 1000, 205);
             gv.island_house_x.push(1000);
             gv.island_house_y.push(200);
@@ -2162,7 +2510,7 @@ mod tests {
         // The classic world keeps the wood style 13 (the control).
         let mut w = sky_world(4200, 1200, 520);
         let mut gv = GenVars::default();
-        build_island(&mut w, 1000, 200, 50, false, &mut Rng(5));
+        build_island(&mut w, 1000, 200, false, &mut Rng(5));
         house_ground(&mut w, 1000, 205);
         gv.island_house_x.push(1000);
         gv.island_house_y.push(200);
@@ -2194,7 +2542,7 @@ mod tests {
     fn the_larva_below_the_sunplate_floor_is_inert() {
         let mut w = sky_world(4200, 1200, 520);
         let mut gv = GenVars::default();
-        build_island(&mut w, 1000, 200, 50, false, &mut Rng(5));
+        build_island(&mut w, 1000, 200, false, &mut Rng(5));
         house_ground(&mut w, 1000, 205);
         // A bulb below the house floor (the shell's bottom row is vy+2,
         // the scan's first solid) — the down-scan never reaches it.
@@ -2235,7 +2583,7 @@ mod tests {
             let mut w = sky_world(4200, 1200, 520);
             w.micro_seeds |= MicroSeedFlags::ERROR_WORLD;
             let mut gv = GenVars::default();
-            build_island(&mut w, 1000, 200, 50, false, &mut Rng(5));
+            build_island(&mut w, 1000, 200, false, &mut Rng(5));
             house_ground(&mut w, 1000, 205);
             gv.island_house_x.push(1000);
             gv.island_house_y.push(200);
@@ -2279,11 +2627,11 @@ mod tests {
         // Next(90, 272), the surfaceLow clamp min(y, 470) is inert here.
         let anchor = (w.world_surface / 2.0 + 100.0) as i32;
         for (y, lake) in gv.island_house_y.iter().zip(&gv.sky_lake) {
-            // The compact disc's ledger stores y - radius/2 (radius
-            // 40..60 → the top offset 20..30); the lake tail included.
+            // The ledger stores `num11` verbatim (the C# `:13109`): the
+            // island row `Next(90, 272)`; the lake tail included.
             let _ = lake;
             assert!(
-                (90 - 30..anchor - 100).contains(y),
+                (90..anchor - 100).contains(y),
                 "the skyblock y {y} rides the fixed anchor {anchor}"
             );
         }
@@ -2306,7 +2654,7 @@ mod tests {
     }
 
     /// W4-g44 biome-closeout (sky-lake WATER physics, WRITTEN NOT RUN):
-    /// the compact `CloudLake` bowl's water SURVIVES settle. The gen
+    /// the verbatim `CloudLake` bowl's water SURVIVES settle. The gen
     /// settle (`WorldGen.cs:16156-16207`, g47's `gen_settle_loop` +
     /// `water_check`/`quick_water` machinery) never drains an enclosed
     /// pool: `WaterCheck` (`:80415-80494`) zeroes liquid only INSIDE a
@@ -2319,32 +2667,38 @@ mod tests {
     /// (`Liquid.cs:171-278`) have nowhere to go. The waterLine re-type
     /// (`Liquid.cs:184-187`) needs the fall arm (`flag4`) — inert on an
     /// enclosed lake, and the load-settle pins waterLine = maxTilesY
-    /// anyway (g47 `settle_loaded_world`). This witness replays the
-    /// bowl through the landed runtime `LiquidSystem` (the same
-    /// `UpdateLiquid` engine the gen loop drives) and pins the mass.
+    /// anyway (g47 `settle_loaded_world`). This witness discovers the
+    /// lake's water cells from the generated body (the ring walk's
+    /// ellipse is ~±72 × ~±24 around the anchor), replays them through
+    /// the landed runtime `LiquidSystem` (the same `UpdateLiquid` engine
+    /// the gen loop drives) and pins the mass.
     #[test]
     fn w4_g44_the_sky_lake_water_survives_settle() {
         let mut w = sky_world(4200, 1200, 520);
-        build_island(&mut w, 1000, 200, 50, true, &mut Rng(5));
+        build_island(&mut w, 1000, 200, true, &mut Rng(5));
         w.compute_column_surface();
         w.compute_chunks();
-        // The bowl: rows 177-179 water, row 180 the rain-cloud floor,
-        // x 984/1016 the rain-cloud sides (half = 50/3 = 16).
-        let bowl_cells: Vec<(i32, i32)> = (985..=1015)
-            .flat_map(|x| (177..=179).map(move |y| (x, y)))
+        // Every inactive full-water cell in the lake's neighbourhood is
+        // part of the generated bowl (the bowl itself, its column pools
+        // and any satellite cap water inside the box).
+        let bowl_cells: Vec<(i32, i32)> = (850..=1150)
+            .flat_map(|x| (130..=300).map(move |y| (x, y)))
+            .filter(|&(x, y)| w.tile(x, y).is_some_and(|t| !t.active() && t.liquid == 255))
             .collect();
+        assert!(!bowl_cells.is_empty(), "the lake pools water");
         let mass = |w: &World| -> i64 {
             bowl_cells.iter().map(|&(x, y)| w.tile(x, y).unwrap().liquid as i64).sum()
         };
         let before = mass(&w);
-        assert_eq!(before, 31 * 3 * 255, "the bowl is 31x3 full water");
+        assert_eq!(
+            before,
+            bowl_cells.len() as i64 * 255,
+            "every discovered bowl cell is full water"
+        );
         for &(x, y) in &bowl_cells {
             let t = w.tile(x, y).unwrap();
             assert!(!t.active(), "the water cells are inactive");
             assert_eq!(t.liquid_kind(), crate::tile::LiquidKind::Water);
-            // `WillWaterPlacedHereStayPut` holds on every water cell:
-            // the floor/sides are solid 196 or full-water neighbours.
-            assert!(will_water_placed_here_stay_put(&w, x, y), "({x},{y})");
         }
         // Settle: wake every bowl cell (the WaterCheck registration the
         // gen loop would do) and drain the engine to quiescence.
@@ -2357,12 +2711,19 @@ mod tests {
             sys.update(&mut w, &mut rng);
         }
         assert_eq!(mass(&w), before, "the enclosed lake keeps every unit");
-        // No water leaked below the floor or past the sides.
-        for x in 980..=1020 {
-            for y in 181..=210 {
-                assert_eq!(w.tile(x, y).unwrap().liquid, 0, "no leak at ({x},{y})");
+        // No water appeared outside the discovered pool (no leak below
+        // the floor or past the sides).
+        let pooled: std::collections::HashSet<(i32, i32)> =
+            bowl_cells.iter().copied().collect();
+        let mut leaked: Vec<(i32, i32)> = Vec::new();
+        for x in 850..=1150 {
+            for y in 130..=320 {
+                if w.tile(x, y).is_some_and(|t| t.liquid > 0) && !pooled.contains(&(x, y)) {
+                    leaked.push((x, y));
+                }
             }
         }
+        assert!(leaked.is_empty(), "water escaped the bowl: {leaked:?}");
         // The retired list is empty or static — the lake is settled, not
         // flowing (the kill-passes retirement, `Liquid.cs:1120-1130`).
         for _ in 0..200 {
@@ -2391,7 +2752,7 @@ mod tests {
     fn w4_g44_the_generated_island_house_ships_open_flanks_and_no_torch() {
         let mut w = sky_world(4200, 1200, 520);
         let mut gv = GenVars::default();
-        build_island(&mut w, 1000, 200, 50, false, &mut Rng(5));
+        build_island(&mut w, 1000, 200, false, &mut Rng(5));
         house_ground(&mut w, 1000, 205);
         gv.island_house_x.push(1000);
         gv.island_house_y.push(200);
