@@ -41,7 +41,7 @@ impl App {
         // re-save (`save_player_plr`) and the hardcore erase
         // (`kill_me_for_good`) must target that same file, not re-resolve
         // from the name.
-        self.play_player = save_created_character(&draft, 0);
+        self.play_player = save_created_character(&draft, 0, self.rngs.global());
         self.front_backup = None;
         self.front = None;
         self.enter_front(FrontScreen::CharSelect);
@@ -396,12 +396,14 @@ impl App {
 /// (`_player.difficulty == 3`) gets its own starter kit — iron tools, the
 /// Baby Bird Staff, 100 torches/rope, a magic mirror, a grappling hook, the
 /// Creative Wings accessory and the 1-hour Creative buff — while every other
-/// difficulty gets the copper trio (`:1747-1754`). `Prefix(-1)`'s random
-/// roll (`Item.cs:524-547`) is not modelled: the port has always written
-/// prefix 0 at creation (the copper trio precedent, BUG-8).
+/// difficulty gets the copper trio (`:1747-1754`). `Prefix(-1)`'s natural
+/// roll (`Item.cs:524-547`) rides the caller's `Main.rand` stand-in
+/// (`NamedRngs::global`) once per prefixable starter item, in slot order,
+/// then the Creative Wings (`:1739`) — session_418.
 fn starter_kit(
     difficulty: u8,
     name: &str,
+    rng: &mut impl crate::prefix::PrefixRandom,
 ) -> (
     [(i32, i32, u8); 58],
     [(i32, u8, bool); 20],
@@ -411,7 +413,7 @@ fn starter_kit(
     // The inventory table is `Player::starter_inventory`'s (the same
     // difficulty split, a4 review P2 #3): widen the live 50-slot grid to the
     // 58-slot `.plr` array (a fresh character's coin/ammo rows stay empty).
-    let live_inventory = crate::player::Player::starter_inventory(difficulty);
+    let live_inventory = crate::player::Player::starter_inventory(difficulty, rng);
     let mut inventory = [(0i32, 0i32, 0u8); 58];
     for (i, slot) in live_inventory.iter().enumerate() {
         if slot.kind != 0 && slot.count > 0 {
@@ -422,8 +424,9 @@ fn starter_kit(
     let mut misc = [(0i32, 0u8, 0i32, 0u8); 5];
     let mut buffs: Vec<(i32, i32)> = Vec::new();
     if difficulty == 3 {
-        // `:1738-1739`: the Creative Wings in the first accessory slot.
-        armor[3] = (4978, 0, false);
+        // `:1738-1739`: the Creative Wings in the first accessory slot, and
+        // its `Prefix(-1)` natural roll.
+        armor[3] = (4978, crate::prefix::roll_prefix(4978, -1, rng) as u8, false);
         // `:1740-1744`: the wolf-pet name easter egg — the wolf mount item.
         let lower = name.to_lowercase();
         if lower == "wolf pet" || lower == "wolfpet" {
@@ -445,13 +448,14 @@ fn starter_kit(
 fn save_created_character(
     draft: &ui::char_creation::NewPlayerDraft,
     favorites: u64,
+    rng: &mut impl crate::prefix::PrefixRandom,
 ) -> Option<std::path::PathBuf> {
     // `SetupPlayerStatsAndInventoryBasedOnDifficulty` (`:1713-1762`): the
     // starter kit is difficulty-dependent (Journey vs the copper trio). The
     // file is the character's inventory source (`Player.LoadPlayer` reads all
     // 58 slots, `:55340-55362`), so a created character spawns in the world
     // with exactly this kit.
-    let (inventory, armor, misc, buffs) = starter_kit(draft.difficulty, &draft.name);
+    let (inventory, armor, misc, buffs) = starter_kit(draft.difficulty, &draft.name, rng);
     let file = crate::player_file::PlayerFileWrite {
         name: draft.name.clone(),
         difficulty: draft.difficulty,
@@ -587,12 +591,16 @@ mod tests {
         let players = dir.join("Documents/My Games/Terrustaria/Players");
         std::fs::create_dir_all(&players).unwrap();
         crate::app::tr_hooks::with_pin("USERPROFILE", dir.to_str().unwrap(), || {
+            // The creation-time `Main.rand` stand-in (`NamedRngs::global`
+            // in the app): the starter `Prefix(-1)` rolls draw from it.
+            let mut rng = tr_core::UnifiedRandom::new(0);
             let journey = ui::char_creation::NewPlayerDraft {
                 name: "Journey".into(),
                 difficulty: 3,
                 ..Default::default()
             };
-            let path = save_created_character(&journey, 0).expect("the journey character writes");
+            let path =
+                save_created_character(&journey, 0, &mut rng).expect("the journey character writes");
             let file = crate::player_file::read_player_file(&path).expect("the .plr reads");
             let ids: Vec<i32> = file.inventory.iter().take(9).map(|s| s.0).collect();
             assert_eq!(
@@ -616,7 +624,7 @@ mod tests {
                 ..Default::default()
             };
             let path =
-                save_created_character(&classic, 0).expect("the classic character writes");
+                save_created_character(&classic, 0, &mut rng).expect("the classic character writes");
             let file = crate::player_file::read_player_file(&path).expect("the .plr reads");
             assert_eq!(
                 file.inventory.iter().take(3).map(|s| s.0).collect::<Vec<_>>(),
@@ -646,10 +654,14 @@ mod tests {
                 name: "Zealot".into(),
                 ..Default::default()
             };
-            let first = save_created_character(&draft, 0).expect("the first character writes");
+            let mut rng = tr_core::UnifiedRandom::new(0);
+            let first =
+                save_created_character(&draft, 0, &mut rng).expect("the first character writes");
             let first_bytes = std::fs::read(&first).unwrap();
-            let second = save_created_character(&draft, 0).expect("the second character writes");
-            let third = save_created_character(&draft, 0).expect("the third character writes");
+            let second =
+                save_created_character(&draft, 0, &mut rng).expect("the second character writes");
+            let third =
+                save_created_character(&draft, 0, &mut rng).expect("the third character writes");
             assert_eq!(first.file_name().unwrap(), "Zealot.plr");
             assert_eq!(second.file_name().unwrap(), "Zealot2.plr");
             assert_eq!(third.file_name().unwrap(), "Zealot3.plr");
