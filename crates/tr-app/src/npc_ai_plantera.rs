@@ -29,15 +29,15 @@
 //! - expert/getGoodWorld branches are constants-off (the port is
 //!   single-difficulty classic, `World::MOON_POINT_SCALAR` precedent).
 //! - `justHit` (`:31905`, expert-only) has no port field — off with expert.
-//! - the gore trio 378/379/380 (`:32028-32030`) consumes its FOUR
-//!   `Main.rand.Next` per gore in order (position pair + the NewGore
-//!   velocity kicks, `Gore.cs:1327-1328`) but emits nothing (gore draw is
-//!   a documented skip, same as the Brain machine S1-D-3e; LEAD-REVIEW G3).
+//! - the gore trio 378/379/380 (`:32028-32030`) draws `Next(width)` /
+//!   `Next(height)` per gore plus the NewGore velocity kicks (the E1-E3
+//!   `npc_hit_effect_e::fungi_spore_birth_gores` body, wired).
 //! - `timeLeft` refresh (`:31727-31734`) and `NPC.plantBoss` (`:31735`)
 //!   have no port fields — skipped, recorded in ANALYSIS.
 
 use crate::npc::Npc;
 use crate::player::Player;
+use tr_core::gore::GorePool;
 use tr_core::{UnifiedRandom, World};
 
 /// `ProjectileID.SeedPlantera` (275, `Projectile.cs:3614-3621`).
@@ -290,6 +290,7 @@ pub fn step(
     player: &Player,
     rng: &mut UnifiedRandom,
     hook_anchor: (f32, f32),
+    gore: &mut GorePool,
 ) {
     // `:31722-31726` — a dead target sets BOTH flags: flag56 (the flee) and
     // flag55 (the leash + the later phase stats/cadence/volley). The
@@ -415,20 +416,10 @@ pub fn step(
     }
 
     // `:32026-32032` — the gore trio 378/379/380: each gore draws
-    // `Next(width)` then `Next(height)` for the position (`Main.rand`
-    // order preserved), then `Gore.NewGore` itself draws the velocity
-    // kicks `Next(10, 31)` (Y lift) and `Next(-20, 21)` (X kick)
-    // (`Gore.cs:1327-1328`) — FOUR draws per gore. The emit is a
-    // documented skip but the draws are consumed (stream-neutral rule,
-    // LEAD-REVIEW G3: the original port drew only the 6 position values).
+    // `Next(width)` then `Next(height)` for the position and the NewGore
+    // velocity kicks (E1-E3's `fungi_spore_birth_gores`, the module's body).
     if npc.local_ai[2] == 0.0 {
-        let (w, h) = npc.size();
-        for _ in 0..3 {
-            let _gx = rng.next_max(w as i32);
-            let _gy = rng.next_max(h as i32);
-            let _kick_y = rng.next_range(10, 31);
-            let _kick_x = rng.next_range(-20, 21);
-        }
+        crate::npc_hit_effect_e::fungi_spore_birth_gores(npc, gore, rng, world);
         npc.local_ai[2] = 1.0;
     }
 
@@ -608,7 +599,7 @@ mod tests {
         let player = jungle_player(&w);
         let mut rng = UnifiedRandom::new(0);
         let center = pl.center();
-        step(&mut pl, &w, &player, &mut rng, center);
+        step(&mut pl, &w, &player, &mut rng, center, &mut GorePool::new());
         assert_eq!(pl.local_ai[0], 1.0, "the hook init latch");
         assert_eq!(pl.wants_plantera_hooks, 3);
         assert_eq!(pl.defense_override, Some(36), "phase 1, no enrage");
@@ -627,13 +618,13 @@ mod tests {
         let player = jungle_player(&w);
         let mut rng = UnifiedRandom::new(0);
         let center = pl.center();
-        step(&mut pl, &w, &player, &mut rng, center);
+        step(&mut pl, &w, &player, &mut rng, center, &mut GorePool::new());
         assert_eq!(pl.wants_plantera_tentacles, 8);
         assert_eq!(pl.local_ai[0], 2.0);
         assert_eq!(pl.local_ai[2], 1.0, "the gore latch fired");
         pl.wants_plantera_tentacles = 0;
         let center = pl.center();
-        step(&mut pl, &w, &player, &mut rng, center);
+        step(&mut pl, &w, &player, &mut rng, center, &mut GorePool::new());
         assert_eq!(pl.wants_plantera_tentacles, 0, "no second batch");
         assert_eq!(pl.defense_override, Some(10));
         assert_eq!(pl.damage_override, Some(70));
@@ -658,7 +649,7 @@ mod tests {
             player.y = py * 16.0;
             let mut rng = UnifiedRandom::new(0);
             let center = pl.center();
-            step(&mut pl, &w, &player, &mut rng, center);
+            step(&mut pl, &w, &player, &mut rng, center, &mut GorePool::new());
             let (vx, vy) = pl.wants_plantera_spore.expect("the spore fired");
             // The mirrored C# arithmetic on a twin stream.
             let mut twin = UnifiedRandom::new(0);
@@ -722,7 +713,7 @@ mod tests {
         let mut rng = UnifiedRandom::new(0);
         let center = pl.center();
         let (x0, y0) = (pl.x, pl.y);
-        step(&mut pl, &w, &player, &mut rng, center);
+        step(&mut pl, &w, &player, &mut rng, center, &mut GorePool::new());
         assert!(pl.x + 43.0 >= 1680.0, "the motion crossed into column 105");
         assert!((pl.y - y0).abs() < 0.1, "the vertical motion is one accel step");
         assert!(
@@ -742,7 +733,7 @@ mod tests {
         pl2.vx = 15.0;
         let mut rng2 = UnifiedRandom::new(0);
         let center2 = pl2.center();
-        step(&mut pl2, &w, &player, &mut rng2, center2);
+        step(&mut pl2, &w, &player, &mut rng2, center2, &mut GorePool::new());
         assert_eq!(pl2.wants_hostile_shot.len(), 1, "the clear line fires");
     }
 
@@ -759,7 +750,7 @@ mod tests {
         let player = jungle_player(&w);
         let mut rng = UnifiedRandom::new(0);
         let center = pl.center();
-        step(&mut pl, &w, &player, &mut rng, center);
+        step(&mut pl, &w, &player, &mut rng, center, &mut GorePool::new());
         // Mirror: 3 x (Next(w), Next(h), Next(10,31), Next(-20,21)) then
         // the spore's X/Y jitter — the spore vector pins the stream state.
         let mut twin = UnifiedRandom::new(0);

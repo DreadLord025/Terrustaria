@@ -595,14 +595,10 @@ pub fn style121_step(npc: &mut Npc, env: &mut Style121Env<'_>) -> Style121Outcom
                 hide = true;
             }
             if npc.ai[1] == 60.0 {
-                // Gore.NewGore(Center + (-40, -h/2), velocity, 1258).
-                env.gore.new_gore(
-                    env.rng,
-                    env.world,
-                    center + Vec2::new(-40.0, -h / 2.0),
-                    Vec2::new(npc.vx, npc.vy),
-                    1258,
-                    1.0,
+                // Gore.NewGore(Center + (-40, -h/2), velocity, 1258) — E5's
+                // `queen_slime_vanish_crown` (the INTEGER half, `:45424`).
+                crate::npc_hit_effect_e::queen_slime_vanish_crown(
+                    npc, env.gore, env.rng, env.world,
                 );
             }
             if npc.ai[1] >= 60.0 && env.net_mode != 1 {
