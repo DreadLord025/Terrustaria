@@ -36815,6 +36815,28 @@ mod i_tail_tests {
         assert!(!internal.despawn_expired());
     }
 
+    /// The deferred `EncourageDespawn` clamp: `post_tick(0)` is the `0` cull
+    /// request (`despawn_expired` true), NOT the `-1` unmanaged sentinel
+    /// (`tick_despawn` returns at `timer <= 0` and never repairs it, so the
+    /// cull would become a no-op). `post_tick(300)` keeps the 299 window.
+    #[test]
+    fn the_deferred_encourage_despawn_clamps_at_zero() {
+        let mut cull = Npc::new(NpcKind::DevourerHead, 160.0, 9600.0, 1, 0.0);
+        assert_eq!(cull.despawn_timer, -1, "the raw sentinel");
+        cull.encourage_despawn_post_tick(0);
+        assert_eq!(cull.despawn_timer, 0, "post_tick(0) is the cull request");
+        assert!(cull.despawn_expired(), "expired before any tick");
+        let far = [(0.0f32, 0.0f32, 20.0f32, 42.0f32)];
+        cull.tick_despawn(Some(&far), false, false, false);
+        assert_eq!(cull.despawn_timer, 0, "tick_despawn keeps the 0 request");
+        assert!(cull.despawn_expired(), "expired after a tick too");
+        // The t>0 post-tick semantics stay one tick shorter.
+        let mut live = Npc::new(NpcKind::DevourerHead, 160.0, 9600.0, 1, 0.0);
+        live.encourage_despawn_post_tick(300);
+        assert_eq!(live.despawn_timer, 299);
+        assert!(!live.despawn_expired());
+    }
+
     /// I7-8 — `checkDead`'s Destroyer relocation (`NPC.cs:78199-78219`).
     /// The head at (0, 0) with the player at (5000, 0): the nearest live
     /// body (at 4000, 0) wins over the tail (at 100, 0); with no live
