@@ -38179,6 +38179,7 @@ impl ProjectilePool {
                                     world,
                                     npcs,
                                     sub_steps as i32 - 2 - sub as i32,
+                                    rng,
                                 )
                             }
                             // W4-f20 slice D — the 7 rowed aiStyle-1 kinds

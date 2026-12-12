@@ -145,7 +145,7 @@ fn counts_flight(kind: u16) -> bool {
 /// pressure-band draw (`Dust.cs:114-152`) depends on the live pool slot the
 /// slice-B arms do not model; the audit counts only these six (B483-3/4/5).
 /// The dust bodies stay skipped — only the stream step is reproduced.
-fn consume_new_dust_draws(rng: &mut dyn DropRng) {
+pub(crate) fn consume_new_dust_draws(rng: &mut dyn DropRng) {
     let _ = rng.next_max(1); // position.X (`num2 - 4`, `:170`)
     let _ = rng.next_max(1); // position.Y (`num3 - 4`, `:171`)
     let _ = rng.next_range(-20, 21); // velocity.X (`:172`)
