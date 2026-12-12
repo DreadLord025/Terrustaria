@@ -45,9 +45,11 @@
 //! `main_rand` = `Main.rand`) and draws in C# order. TILE-DRAW-3 folded
 //! the two streams into one pinned `FastRandom` for the inline leaf arm
 //! (ANALYSIS "Wind sway and tree leaves"); this module keeps them
-//! separate. The inline 192/384 arm in `render/tiles.rs` has since been
-//! reconciled with [`emit_living_tree_leaf`]: the sideways `Next(2)` is
-//! unconditional and there is no `sway_enabled` gate on the roll.
+//! separate. The inline 192/384 arm in `render/tiles.rs` is now DELETED
+//! (tile_draw_particles_498): the tile-draw entry calls this battery for
+//! every drawn tile, so [`emit_living_tree_leaf`] owns the shed once per
+//! eligible draw — the below-spawn then the unconditional sideways
+//! `Next(2)`, with no `sway_enabled` gate on the roll.
 //!
 //! `WorldGen.genRand` appears only inside `KillTile_MakeTileDust`
 //! (`WorldGen.cs:67032` passim) — the rubble arm's spawn body is the

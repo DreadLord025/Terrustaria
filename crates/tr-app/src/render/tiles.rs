@@ -1792,22 +1792,21 @@ pub(crate) fn draw_tiles(
                     ],
                     style.brightness,
                 );
-                // W4-g85 — `DrawSingleTile`'s `DrawTiles_EmitParticles` entry
-                // (`TileDrawing.cs:965-968`), the orb-family slice only. The
-                // C# slot is BEFORE the visibility/black gates (`:975-991`):
-                // a fully dark orb cell still runs the battery (the ambient
-                // arm has no light test; the shine arm's dark return is
-                // inside the body). The kind gate precedes every draw: a
-                // non-family cell costs zero RNG (the full battery is
-                // W4-d60's keep-one lane; the family kinds reach their arms
-                // with zero prior `_rand` draws — every preceding arm fails
-                // its type/set test first, census
-                // docs/research/W4-g85-orb-draw.md §6). The entry quarter-roll
-                // is a fresh per-tile FastRandom derivation (no stream state);
-                // the arm gates ride `leaf_rng` (the `_rand` stand-in) and the
-                // NewDust internals ride `orb_main_rand` (Main.rand).
+                // tile_draw_particles_498 — `DrawSingleTile`'s
+                // `DrawTiles_EmitParticles` entry (`TileDrawing.cs:965-968`),
+                // now for EVERY drawn tile, not the orb-family subset. The C#
+                // gate is `_isActiveAndNotPaused && (!Lighting.UpdateEveryFrame
+                // || new FastRandom(Main.TileFrameSeed).WithModifier(x,y)
+                // .Next(4) == 0)` — it is KIND-FREE, so the whole battery
+                // (`:6688-7547`) rolls its `_rand` gates once per drawn tile.
+                // The C# slot is BEFORE the visibility/black gates (`:975-991`):
+                // a fully dark cell still runs the battery (the ambient arm has
+                // no light test; the shine arm's dark return is inside the
+                // body). The entry quarter-roll is a fresh per-tile FastRandom
+                // derivation (no stream state); the arm gates ride `leaf_rng`
+                // (the `_rand` stand-in) and the NewDust/NewGore internals ride
+                // `orb_main_rand` (the Main.rand stand-in).
                 if active
-                    && matches!(tile.kind, 31 | 696 | 12 | 639)
                     && crate::render::orb_draw::emit_entry_gate(
                         !game_paused,
                         // `Lighting.UpdateEveryFrame` (`Lighting.cs:77-87`):
@@ -1834,36 +1833,76 @@ pub(crate) fn draw_tiles(
                         (tile_light[2] * 255.0).min(255.0) as u8,
                         255,
                     );
-                    // The `:7335` ambient arm — 31/696 only; the type test
-                    // inside draws nothing for 12/639.
-                    crate::render::orb_draw::orb_ambient_dust(
-                        &mut crate::render::orb_draw::GateRand(&mut leaf_rng),
-                        orb_main_rand,
-                        dust,
-                        orb_ctx,
+                    // The `Main` statics the body reads (`EmitCtx`). Per-tile
+                    // because `tile_frame_anim` is `Main.tileFrame[type]`; the
+                    // `shop`-style record falls back to 0 luck with no player
+                    // (the C# `Main.player[Main.myPlayer]` always exists).
+                    let emit_ctx = crate::tile_draw_particles::EmitCtx {
+                        wind: wind.speed_current,
+                        time_for_visual_effects: params.time_for_visuals as f64,
+                        leaf_frequency: tr_core::wind::leaf_frequency(wind.speed_current),
+                        luck: player.map_or(0.0, |p| p.luck()),
+                        shimmer_alpha: params.shimmer_alpha,
+                        tile_frame_anim: tile_anim.animation_row(tile.kind),
+                        disco: params.disco,
+                        should_show_invisible_blocks: show_invisible_blocks,
+                        weather: tr_core::growth::WeatherCtx {
+                            raining: params.raining,
+                            cloud_alpha: rain_cloud_alpha,
+                            remix_world,
+                        },
+                    };
+                    let mut emit_out = crate::tile_draw_particles::EmitOut::default();
+                    crate::tile_draw_particles::draw_tiles_emit_particles(
                         world,
                         tx,
                         ty,
-                        tile.kind,
-                        tile.frame_x,
-                    );
-                    // The `:7413` shine arm — the family's live rows are
-                    // 12/639 (`Main.tileShine` 300); 31/696 have no row and
-                    // the slice returns before any draw. The C# reaches the
-                    // shine arm only when the ambient arm's chain test
-                    // failed — for 12/639 the ambient type test always
-                    // fails, so both calls in sequence are stream-exact.
-                    crate::render::orb_draw::orb_shine_sparkle(
-                        &mut crate::render::orb_draw::GateRand(&mut leaf_rng),
-                        orb_main_rand,
-                        dust,
-                        orb_ctx,
-                        world,
-                        tx,
-                        ty,
-                        tile.kind,
+                        tile,
+                        eff_frame_x as i32,
+                        eff_frame_y as i32,
                         light_bytes,
+                        &emit_ctx,
+                        &mut leaf_rng,
+                        orb_main_rand,
+                        dust,
+                        orb_ctx,
+                        gore,
+                        &wind.wind_grid,
+                        &mut emit_out,
                     );
+                    // Drain `EmitOut` (`ParticleOrchestrator.RequestParticleSpawn`
+                    // → `SpawnParticlesDirect`, SYNCHRONOUS — ParticleOrchestrator.cs
+                    // :52-59, so the emitter internals roll the pass stream at
+                    // request time). Only RainbowBoulder3 (49) has a ported body
+                    // (d54, `orch_dispatch`); PooFly 31 / RainbowBoulder2 48 /
+                    // NatureFly 53 drop at the unported `_` arm with no draws.
+                    // The `gen_rng` slot (`WorldGen.genRand`) is unused by these
+                    // four kinds — its clone advance is discarded.
+                    let players = [player];
+                    let mut gen_rng = world.frame_rng.clone();
+                    for req in emit_out.particles.drain(..) {
+                        let settings = crate::orchestrator_dust::OrchestraSettings {
+                            position: req.position,
+                            movement: req.movement,
+                            info: 0,
+                            invoker: 0,
+                        };
+                        crate::orchestrator_dust::spawn_orchestra(
+                            req.kind,
+                            &settings,
+                            orb_main_rand,
+                            &mut gen_rng,
+                            params.disco,
+                            dust,
+                            orb_ctx,
+                            world,
+                            &players[..],
+                        );
+                    }
+                    // `emit_out.rubble_dust` is the deferred d54 spawn body
+                    // (module docs): its `_rand` draws already landed inside
+                    // the battery; the plan has no consumer until d54 wires it.
+                    let _ = emit_out.rubble_dust;
                 }
                 // A3/A4: fully black cell -> greedy merged rectangle.
                 // Vanilla paints black coverage from two places, both under
@@ -2758,53 +2797,11 @@ pub(crate) fn draw_tiles(
                         color_override,
                     );
                     stats.quads += 1;
-                    // W4-g68: the inline leaf arm is reconciled with the
-                    // faithful `EmitLivingTreeLeaf` body (the W4-d60 flagged
-                    // deviation): no `sway_enabled` gate, the sideways
-                    // `Next(2)` is UNCONDITIONAL, the below-spawn needs two
-                    // open downwind cells in strong wind, the paint column
-                    // rides the gore frame, and type 384 sheds 914.
-                    // `TileDrawing.cs:6848-6855` + `:7549-7592`.
-                    // W4-g68 wiring-3: the site-1 quarter-roll gate
-                    // (`DrawSingleTile`, `:965-968`) — the C# wraps the
-                    // WHOLE `DrawTiles_EmitParticles` call (the 192/384
-                    // arms included) in `_isActiveAndNotPaused &&
-                    // (!Lighting.UpdateEveryFrame || FastRandom(
-                    // Main.TileFrameSeed).WithModifier(x,y).Next(4)==0)`.
-                    // `UpdateEveryFrame` (`Lighting.cs:77-87`) is false
-                    // whenever render targets are required (the normal
-                    // path), so the quarter-roll normally APPLIES: the
-                    // shed rate is frequency/4 × 1/4 per eligible draw,
-                    // and the eligible set rotates on the 5-draw
-                    // TileFrameSeed cycle (`Main.cs:61719-61723` — the
-                    // port's `flame::tile_frame_seed_at` schedule). The
-                    // roll is a THROWAWAY per-tile FastRandom: it does
-                    // NOT step `leaf_rng`.
-                    if emit_effects
-                        && matches!(tile.kind, 192 | 384)
-                        && tr_core::tile_light::FastRandom::new(
-                            tr_core::flame::tile_frame_seed_at(anim_time),
-                        )
-                        .with_modifier(tx, ty)
-                        .next(4)
-                            == 0
-                    {
-                        let max_value =
-                            tr_core::wind::leaf_frequency(wind.speed_current) / 4;
-                        if leaf_rng.next_range(0, max_value) == 0 {
-                            let leaf_type = if tile.kind == 192 { 910 } else { 914 };
-                            crate::tile_draw_particles::emit_living_tree_leaf(
-                                world,
-                                tx,
-                                ty,
-                                leaf_type,
-                                wind.speed_current,
-                                &mut leaf_rng,
-                                main_rand,
-                                gore,
-                            );
-                        }
-                    }
+                    // tile_draw_particles_498: the inline 192/384 leaf arm that
+                    // used to live here is deleted — the entry battery above
+                    // (`DrawSingleTile` `:965-968` → `:6848-6855`/`:7549-7592`)
+                    // now owns the leaf shed for every tile, so keeping this copy
+                    // would roll the quarter/leaf gates twice and shed twins.
                 }
                 // `TileDrawing.DrawSingleTile` closes with `DrawSingleTile_Flames`
                 // (`TileDrawing.cs:1723`): the flame/glow overlays draw right
@@ -4810,43 +4807,41 @@ mod tests {
         }
     }
 
-    /// W4-g68 wiring-3: the site-1 leaf cadence
-    /// (`TileDrawing.cs:965-968` → `:6848-6855`). The C# gates the WHOLE
-    /// `DrawTiles_EmitParticles` call on the THROWAWAY
-    /// `FastRandom(Main.TileFrameSeed).WithModifier(x,y).Next(4)==0`
-    /// quarter-roll (the normal render-target path —
-    /// `Lighting.UpdateEveryFrame` is false, `Lighting.cs:77-87`), THEN
-    /// the 192/384 arms roll `_rand.Next(_leafFrequency/4)`. The port's
-    /// inline arm must carry BOTH gates, the quarter-roll FIRST, and the
-    /// throwaway roll must not step `leaf_rng`.
+    /// tile_draw_particles_498: EVERY drawn tile runs the whole
+    /// `DrawTiles_EmitParticles` battery (`TileDrawing.cs:965-968` →
+    /// `:6688-7547`), NOT an orb-only subset — the C# entry gate is
+    /// kind-free, so the `_rand` gates roll once per drawn tile. The old
+    /// inline 192/384 leaf arm is deleted: the battery owns the leaf shed
+    /// (one `_rand.Next(_leafFrequency/4)` roll, not two).
     #[test]
-    fn w4_g68_the_leaf_arm_carries_the_site1_quarter_roll() {
+    fn every_drawn_tile_runs_the_emit_battery() {
         let src = include_str!("tiles.rs");
         let body = &src[src.find("pub(crate) fn draw_tiles(").unwrap()..];
         let body = &body[..body.find("#[cfg(test)]").unwrap()];
-        let arm = &body[body.find("matches!(tile.kind, 192 | 384)").unwrap()..];
-        let arm = &arm[..arm.find("draw_tile_flames").unwrap()];
-        let quarter = arm
-            .find("tile_frame_seed_at(anim_time)")
-            .expect("the throwaway TileFrameSeed quarter-roll");
-        let with_mod = arm.find(".with_modifier(tx, ty)").expect("WithModifier(x,y)");
-        let next4 = arm.find(".next(4)").expect("Next(4)");
-        let freq = arm
-            .find("leaf_frequency(wind.speed_current) / 4")
-            .expect("the frequency/4 gate");
+        // The full-battery seam is invoked...
         assert!(
-            quarter < freq && with_mod < freq && next4 < freq,
-            "the quarter-roll precedes the frequency gate (the C# call-site wrap)"
+            body.contains("crate::tile_draw_particles::draw_tiles_emit_particles("),
+            "the DrawTiles_EmitParticles battery is wired"
         );
-        // The throwaway is a fresh FastRandom — never `leaf_rng` (the
-        // `_rand` stand-in): the C# roll does not step the gate stream.
-        let roll = &arm[arm.find("FastRandom::new(").unwrap()..next4];
+        // ...inside the C# `:965-968` gate (`emit_entry_gate` ports it, with
+        // the THROWAWAY quarter-roll in `orb_draw.rs`)...
+        let gate = &body[body.find("emit_entry_gate(").unwrap()..];
+        let gate = &gate[..gate.find("draw_tiles_emit_particles(").unwrap()];
         assert!(
-            !roll.contains("leaf_rng"),
-            "the quarter-roll is THROWAWAY — leaf_rng steps only on the frequency gate"
+            gate.contains("tile_frame_seed_at(anim_time)"),
+            "the throwaway TileFrameSeed quarter-roll feeds the gate"
         );
-        // The rate census: frequency/4 × 1/4 — at dead calm the C# shed
-        // chance per eligible tile-draw is 1/(14000/4) × 1/4 = 1/14000.
+        // ...and the gate is KIND-FREE: no orb-family `matches!` filter.
+        assert!(
+            !gate.contains("matches!(tile.kind"),
+            "the entry gate is kind-free (`TileDrawing.cs:965-968`)"
+        );
+        // The duplicate inline leaf arm is gone (it would double-shed).
+        assert!(
+            !body.contains("matches!(tile.kind, 192 | 384)"),
+            "the inline 192/384 leaf arm is deleted"
+        );
+        // The rate census: the battery's `:6691` frequency/4 gate at calm.
         assert_eq!(tr_core::wind::leaf_frequency(0.0) / 4, 3500);
         // The 5-draw seed cycle: the port's schedule advances the seed 12
         // times per second (60 fps / 5), the flame pass's convention.
