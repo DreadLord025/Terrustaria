@@ -38220,6 +38220,7 @@ impl ProjectilePool {
                                     world,
                                     &npcs[..],
                                     &self.local_immunity[i * 256..(i + 1) * 256],
+                                    rng,
                                 )
                             }
                             // S1-D-4 — the Frost Moon family's four
