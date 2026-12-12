@@ -2756,6 +2756,11 @@ impl App {
                             // W4-d70: the Moon Lord parts' `GetMoonLordColoring`
                             // input (`Main.cs:26325`).
                             filter_driver.latest_filter_strength,
+                            // `draw_3204`: the drama pieces/blasts the fused
+                            // `All` walk emits at the behind-gore seam. The
+                            // destructured field is `&mut`; the emit only
+                            // reads, so hand the walk a shared reborrow.
+                            Some(&*scene_state),
                         );
                         world.frame_rng = orb_rand;
                         *world_key = Some(key);
@@ -3198,32 +3203,10 @@ impl App {
                             }
                         }
                     }
-                    // `Main.cs:63276-63277` (`DoDraw_WallsTilesNPCs`): the Moon
-                    // Lord's death drama pieces + blasts belong between
-                    // `DrawBackGore` (`:63275`) and
-                    // `DrawCacheNPCsBehindNonSolidTiles` (`:63279`), i.e. under
-                    // both tile layers (`Main.cs:63280`/`:63295`). This emit runs
-                    // after the fused `draw_tiles` pass (draw.rs:2596) has pushed
-                    // every tile quad, so the drama currently composites OVER the
-                    // world; the faithful seam is inside `draw_tiles`, between the
-                    // back-gore emit and the behind-non-solid NPC pass.
-                    crate::render::screen_fx::draw_moonlord_pieces(
-                        renderer,
-                        lookups,
-                        light,
-                        draw_cam,
-                        world_zoom,
-                        screen,
-                        scene_state,
-                    );
-                    crate::render::screen_fx::draw_moonlord_explosions(
-                        renderer,
-                        lookups,
-                        draw_cam,
-                        world_zoom,
-                        screen,
-                        scene_state,
-                    );
+                    // `draw_3204`: `MoonlordDeathDrama.DrawPieces`/`DrawExplosions`
+                    // (`Main.cs:63276-63277`) no longer emit here — they run at
+                    // the fused `draw_tiles` behind-gore seam, under both tile
+                    // layers (`:63280`/`:63295`).
                     draw_phase("projectiles");
                     // `Overlays.Scene.Draw(RenderLayers.InWorldUI)` /
                     // `Main.DrawProj` (`Main.cs:57277-57327`): projectiles are
@@ -6041,6 +6024,9 @@ impl App {
                                 metrics: &self.scene_metrics,
                                 bg_style: self.bg_style,
                                 ug_back: &mut self.ug_back,
+                                // `draw_3204`: the drama pieces/blasts the
+                                // `All` walk emits at the behind-gore seam.
+                                scene_state,
                             };
                             // The skyTarget gate (`Main.cs:62021-62027`):
                             // `CanCapture || ForegroundSunlightEffects` (the

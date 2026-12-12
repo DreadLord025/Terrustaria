@@ -765,6 +765,9 @@ fn draw_capture_tiles(
         cw.orb_ctx,
         cw.game_paused,
         cw.latest_filter_strength,
+        // `draw_3204`: the capture path runs split filters only and draws the
+        // drama at its own `capture_entities` seam (`Main.cs:56944-56945`).
+        None,
     )
 }
 

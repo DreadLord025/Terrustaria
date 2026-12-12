@@ -133,6 +133,10 @@ pub(crate) struct LayerFrame<'a> {
     /// across frames on the App like `hellBlackBoxBottom` — the layer
     /// callback threads it (delta 64d §2).
     pub ug_back: &'a mut crate::render::bg_styles::UgBackState,
+    /// `draw_3204`: the `MoonlordDeathDrama` state the fused `All` walk draws
+    /// at its behind-gore seam (`Main.cs:63276-63277`). The layer callbacks
+    /// run split filters only, so their passes never read it.
+    pub scene_state: &'a tr_core::scene::SceneState,
 }
 
 /// `Main.RenderToTargets` (`Main.cs:57277-57327`) EXECUTED with the App's
@@ -573,6 +577,9 @@ fn draw_tile_pass(
         frame.orb_ctx,
         frame.game_paused,
         frame.latest_filter_strength,
+        // `draw_3204`: split filters never reach the drama seam, but the
+        // parameter rides the shared `draw_tiles` bind.
+        Some(frame.scene_state),
     )
 }
 
