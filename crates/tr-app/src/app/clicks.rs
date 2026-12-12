@@ -37,6 +37,11 @@ const CURSOR_TRASH: i32 = 6;
 /// `AlternateClickAction.Sell`'s cursor id (`ItemSlot.cs:218`): the
 /// Shift-click sell while a shop is open (`GetSellOrTrash`, `:198-209`).
 const CURSOR_SELL: i32 = 10;
+/// `AlternateClickAction.Unequip`'s cursor id (`ItemSlot.cs:215`): the
+/// Shift-click quick-transfer of a worn armour/vanity/dye/misc cell back into
+/// the backpack (`OverrideLeftClick`'s cursor-7 arm, `:777-799`). The same id
+/// is `AlternateClickAction.TransferToBackpack` (`:214`).
+const CURSOR_UNEQUIP: i32 = 7;
 
 /// `ItemSlot.ShiftInUse` (`ItemSlot.cs:328-338`): the physical Shift keys are
 /// `Main.keyState.PressingShift()`'s port (`app.keys` tracks the pressed
@@ -44,6 +49,13 @@ const CURSOR_SELL: i32 = 10;
 /// out.
 fn shift_in_use(app: &App) -> bool {
     app.keys.contains(&KeyCode::ShiftLeft) || app.keys.contains(&KeyCode::ShiftRight)
+}
+
+/// `ItemSlot.ControlInUse` (`ItemSlot.cs:340` —
+/// `Main.keyState.PressingControl()`): the physical Control keys, read live
+/// from the same pressed-codes set as [`shift_in_use`].
+fn control_in_use(app: &App) -> bool {
+    app.keys.contains(&KeyCode::ControlLeft) || app.keys.contains(&KeyCode::ControlRight)
 }
 
 /// `Main.FavoriteKey` (`Main.cs:67196` — `Keys.LeftAlt`; the binding string
@@ -1023,6 +1035,47 @@ impl App {
             self.toggle_loadout_share(context, idx);
             return;
         }
+        // `OverrideLeftClick`'s cursor-7 arm (`ItemSlot.cs:777-799`): the
+        // worn cell quick-transfers into the backpack —
+        // `inv[slot] = player.GetItem(inv[slot], QuickTransferFromSlot)` —
+        // the leftover stays in the cell, and the transfer closes with sound
+        // 12. `LeftClick` consults `OverrideLeftClick` before the busy gate
+        // (`:923`), so the arm sits above it too. `CoinSlot.ForceSlotState`
+        // (`:796`) has no equip-row state to force (the rows are the coin and
+        // ammo arrays only).
+        if left && self.cursor_override == CURSOR_UNEQUIP {
+            let mut item = self.equip_cell(context, idx);
+            if item.count > 0 {
+                // `Player.GetItem`'s walk over the port's split carry storage:
+                // the ammo pre-pass, the grid merge and the empty-slot scans
+                // (`Player.cs:39330-39394`, the non-coin arm; the void vault
+                // `:39395` stays out, the recorded cursor-8 deviation).
+                let favs = self.favorite_slots.clone();
+                let mut fills = 0u32;
+                let left_over = crate::item::deposit_pickup(
+                    &mut self.inventory,
+                    &mut self.equip.ammo,
+                    item.kind,
+                    item.prefix,
+                    item.count,
+                    move |i: usize| favs.contains(&i),
+                    &mut |_moved| fills += 1,
+                );
+                // The per-fill `SoundEngine.PlaySound(7)` (`Player.cs:39444`).
+                for _ in 0..fills {
+                    self.audio.play_pickup_sound(false, self.rngs.global());
+                }
+                // `inv[slot] = GetItem(...)` — the unplaced remainder stays.
+                item.count = left_over;
+                if left_over == 0 {
+                    item = EMPTY_SLOT;
+                }
+                self.set_equip_cell(context, idx, item);
+                // `SoundEngine.PlaySound(12)` (`:797`).
+                self.audio.play_menu("Menu_Tick");
+            }
+            return;
+        }
         // `LeftClick`'s busy gate (`ItemSlot.cs:922-926`): while an item
         // animation or the use cooldown runs, the press does nothing (the
         // `OverrideLeftClick` half rides the cursor-override arms above).
@@ -1096,7 +1149,8 @@ impl App {
                 // The C#'s `:1685-1697` `SwapEquip` arm covers contexts
                 // 0/3/4/32 ONLY — an equip cell (8/10/12/16-20/33) right-
                 // clicks straight into the pickup block below (unequip is
-                // the SHIFT arm, `GetAlternateClickAction` `:700-715`).
+                // the SHIFT arm, `GetAlternateClickAction` `:700-715`, and
+                // its cursor-7 click arm above).
             }
             // `:1700-1713` — the paced one-per-transfer split.
             let can_take = held.count == 0
@@ -5122,8 +5176,10 @@ impl App {
     /// the two ported surfaces: a hovered chest cell (context 3 → cursor 8
     /// when the inventory can take the stack, `:692-698`) and a hovered
     /// inventory grid slot (context 0 → cursor 9 when the open chest can take
-    /// it, `:680-686` via `TryPlacingInChest(justCheck: true)`). The
-    /// Control-in-use trash arm (`:637-643`) and the gamepad arms are out.
+    /// it, `:680-686` via `TryPlacingInChest(justCheck: true)`). The Control
+    /// arm (`:637-643`) lights the trash/sell cursor over the grid/coin/ammo
+    /// rows, and a hovered equip cell (context 8-12/16-20/33) lights cursor 7
+    /// (`:700-715`); the gamepad arms are out.
     /// `ItemSlot.OverrideLeftClick`'s cursor-2 arm (`ItemSlot.cs:737-743`):
     /// append `ItemTagHandler.GenerateTag(item)` to the chat and play 12 when
     /// it fit. The world-item path opens the chat first (`Main.cs:39814-39821`);
@@ -5264,8 +5320,52 @@ impl App {
             }
         }
         let chest = self.open_container();
+        // `GetAlternateClickAction`'s Control arm (`ItemSlot.cs:636-643`):
+        // `flag = Options.DisableLeftShiftTrashCan && !UsingGamepad`. With the
+        // option on (the static default, `:36`) the quick trash/sell rides
+        // Control, and the Shift arms below are skipped (`:644`'s `else if`).
+        // The contexts `<= 4`, 7 and 32 answer `GetSellOrTrash`; the port's
+        // surfaces are the inventory grid (0) and the coin/ammo rows (1/2).
+        if self.settings.disable_left_shift_trash
+            && !self.settings.quick_trash
+            && control_in_use(self)
+        {
+            self.set_sell_or_trash_cursor();
+            return;
+        }
         if !shift_in_use(self) {
             return;
+        }
+        // `GetAlternateClickAction`'s equip Unequip arm (`ItemSlot.cs:700-715`):
+        // a worn armour/vanity/dye/misc cell (contexts 8-12/16-20/33) lights
+        // cursor 7 — the shared `TransferToBackpack` id (`:214-215`) — when
+        // `ItemSpace(inv[slot]).CanTakeItemToPersonalInventory`, i.e. the
+        // backpack (grid/ammo/void-vault rows) can take the piece; the head
+        // guard's favorite refusal (`:632`) is the port's unported flag. The
+        // C# dispatch is per hovered slot, so the equip columns answer before
+        // the research/reforge/chest arms (their rects are disjoint); the
+        // probe retires the pointer so no later arm can also claim a hit.
+        {
+            let (sw, sh) = self.hud_screen_size();
+            let screen = Vec2::new(sw, sh);
+            let cell = self.lookups.ui_back.map_or(52.0, |b| b.width as f32);
+            if let Some((ctx, idx)) = ui::inventory::equip_cell_at(
+                self.hud_pointer(),
+                screen,
+                self.main_m_h(),
+                self.equip_page,
+                cell,
+                ui::inventory::ExtraAccessoryShow::of(self.player.as_ref()),
+            ) {
+                let item = self.equip_cell(ctx, idx);
+                if matches!(ctx, 8 | 9 | 10 | 11 | 12 | 16 | 17 | 18 | 19 | 20 | 33)
+                    && item.count > 0
+                    && chest::inventory_has_room_for(self, item.kind)
+                {
+                    self.cursor_override = CURSOR_UNEQUIP;
+                }
+                return;
+            }
         }
         // The Journey research menu's ctx-0 arm (`ItemSlot.cs:659-665`):
         // while the research page shows, any non-air non-favorited grid slot
@@ -5348,6 +5448,24 @@ impl App {
         // kinds 71-74 → null, everything else → Sell). The head guard
         // (`:631-634`): air or favorited slots answer null. The ctx-1/ctx-2
         // rows reach the same tail (`:657-665`) (B5).
+        //
+        // `:687`'s `!Options.DisableQuickTrash && !flag` gate — the Shift
+        // tail only exists while quick trash is on and the left-shift trash
+        // option is off; with the defaults (`:36-37`) it is dead and the
+        // click falls through to the ordinary movement.
+        if self.settings.quick_trash || self.settings.disable_left_shift_trash {
+            return;
+        }
+        self.set_sell_or_trash_cursor();
+    }
+
+    /// The sell/trash cursor probe — `GetAlternateClickAction`'s
+    /// `GetSellOrTrash` arm (`ItemSlot.cs:198-209`): a hovered coin/ammo cell
+    /// (ctx 1/2) or inventory grid slot (ctx 0) with a non-air, non-favorited
+    /// item lights [`CURSOR_TRASH`], or [`CURSOR_SELL`] while a shop is open
+    /// (the coin kinds 71-74 answer null). Shared by the Control arm
+    /// (`:637-643`) and the Shift tail (`:687-690`).
+    fn set_sell_or_trash_cursor(&mut self) {
         if let Some((ctx, k)) = self.coin_ammo_at_mouse() {
             let item = if ctx == 1 {
                 self.equip.coins[k]
@@ -6760,9 +6878,11 @@ mod tests {
     }
 
     #[test]
-    fn bug20_shift_click_moves_the_stack_to_the_trash() {
-        // Bug 20: `GetAlternateClickAction`'s tail + `OverrideLeftClick`'s
-        // cursor-6 arm (`ItemSlot.cs:679-682`/`:759-775`) — Shift-clicking an
+    fn bug20_ctrl_click_moves_the_stack_to_the_trash() {
+        // Bug 20: `GetAlternateClickAction`'s Control arm
+        // (`ItemSlot.cs:636-643`) + `OverrideLeftClick`'s cursor-6 arm
+        // (`:759-775`) — with the default options (`DisableLeftShiftTrashCan =
+        // true`, `DisableQuickTrash = false`, `:36-37`) Ctrl-clicking an
         // inventory slot REPLACES the trash with the stack and leaves the slot
         // empty; the cues fire.
         let mut app = inv_app();
@@ -6778,9 +6898,15 @@ mod tests {
             count: 2,
             prefix: 0,
         };
-        // Shift held over the grid's first cell.
-        app.keys.insert(KeyCode::ShiftLeft);
         app.mouse_pos = Vec2::new(20.0 + 28.0, 20.0 + 28.0);
+        // Shift alone is the ordinary movement with the default options: the
+        // `:687` `!flag` half keeps the Shift tail dead.
+        app.keys.insert(KeyCode::ShiftLeft);
+        app.handle_chest_clicks();
+        assert_eq!(app.cursor_override, -1, "Shift no longer lights the trash");
+        app.keys.remove(&KeyCode::ShiftLeft);
+        // Control lights it (the `:637-643` arm).
+        app.keys.insert(KeyCode::ControlLeft);
         let before = app.audio.played_count();
         app.ui_left_press = true;
         assert!(!app.handle_chest_clicks(), "no chest surface takes it");
@@ -6792,6 +6918,70 @@ mod tests {
         assert_eq!(app.equip.trash.count, 7);
         assert_eq!(app.inventory[0].count, 0, "the slot is emptied");
         assert!(app.audio.played_count() > before, "the cues fired");
+
+        // With the option OFF and quick trash ON, Shift is the trash key
+        // again (`:687`'s `!flag`) and Control is not (the `:637` `flag`).
+        let mut app = inv_app();
+        app.inventory[0] = crate::item::ItemSlot {
+            kind: 3,
+            name: "Dirt",
+            count: 7,
+            prefix: 0,
+        };
+        app.settings.disable_left_shift_trash = false;
+        app.settings.quick_trash = true;
+        app.mouse_pos = Vec2::new(20.0 + 28.0, 20.0 + 28.0);
+        app.keys.insert(KeyCode::ShiftLeft);
+        app.handle_chest_clicks();
+        assert_eq!(app.cursor_override, CURSOR_TRASH, "the option restores Shift");
+        app.keys.remove(&KeyCode::ShiftLeft);
+        app.keys.insert(KeyCode::ControlLeft);
+        app.handle_chest_clicks();
+        assert_eq!(app.cursor_override, -1, "no Ctrl trash with the option off");
+    }
+
+    /// clicks_1096 — `GetAlternateClickAction`'s Unequip arm
+    /// (`ItemSlot.cs:700-715`) + `OverrideLeftClick`'s cursor-7 arm
+    /// (`:777-799`): Shift+hover over a worn armour cell lights cursor 7 and
+    /// the click quick-transfers the piece into the backpack with sound 12.
+    #[test]
+    fn shift_click_unequips_into_the_backpack() {
+        let mut app = inv_app();
+        app.equip_page = 0;
+        app.equip.armor[0] = slot(90, 1); // Iron Helmet, worn
+        app.mouse_pos = equip_mouse(&app, 0, 8, 0);
+        app.keys.insert(KeyCode::ShiftLeft);
+        let before = app.audio.played_count();
+        app.handle_chest_clicks();
+        assert_eq!(app.cursor_override, CURSOR_UNEQUIP, "cursor 7 lights");
+        app.ui_left_press = true;
+        app.handle_inventory_clicks();
+        assert_eq!(app.equip.armor[0].count, 0, "the cell aired out");
+        assert!(
+            app.inventory[..crate::item::INV]
+                .iter()
+                .any(|s| s.kind == 90 && s.count == 1),
+            "the piece landed in the backpack"
+        );
+        assert!(
+            app.audio.played_count() > before,
+            "sound 12 + the GetItem fill chime"
+        );
+
+        // The `ItemSpace(...).CanTakeItemToPersonalInventory` gate: a full
+        // backpack leaves the cursor dark (the click then falls through to the
+        // ordinary equip pickup, which is the C# `LeftClick` body).
+        let mut app = inv_app();
+        app.equip_page = 0;
+        app.equip.armor[0] = slot(90, 1);
+        let full = registry::max_stack(3);
+        for i in 0..crate::item::INV {
+            app.inventory[i] = slot(3, full); // full Dirt stacks: no merge room
+        }
+        app.mouse_pos = equip_mouse(&app, 0, 8, 0);
+        app.keys.insert(KeyCode::ShiftLeft);
+        app.handle_chest_clicks();
+        assert_eq!(app.cursor_override, -1, "no room, no cursor");
     }
 
     #[test]
@@ -11285,11 +11475,13 @@ mod s1_p_i44_shop_click_tests {
     }
 
     #[test]
-    fn the_shift_click_sells_from_the_inventory_grid() {
-        // `GetSellOrTrash` (`ItemSlot.cs:198-209`): with a shop open the
-        // Shift-hover lights cursor 10; the click runs the cursor-10 arm
-        // (`:851-869`) — the slot turns to air, the purse grows, the shop
-        // re-stocks the sold units.
+    fn the_ctrl_click_sells_from_the_inventory_grid() {
+        // `GetAlternateClickAction`'s Control arm (`ItemSlot.cs:637-643`) +
+        // `GetSellOrTrash` (`:198-209`): with a shop open the Ctrl-hover
+        // lights cursor 10; the click runs the cursor-10 arm (`:851-869`) —
+        // the slot turns to air, the purse grows, the shop re-stocks the
+        // sold units. (The default `DisableLeftShiftTrashCan` makes Control
+        // the trash/sell key, `:36`.)
         let mut app = shop_app();
         app.inventory[0] = ItemSlot {
             kind: 8,
@@ -11297,7 +11489,7 @@ mod s1_p_i44_shop_click_tests {
             count: 6,
             prefix: 0,
         };
-        app.keys.insert(KeyCode::ShiftLeft);
+        app.keys.insert(KeyCode::ControlLeft);
         // Grid slot 0's centre — (20 + 26·0.85, 20 + 26·0.85) ≈ (42, 42).
         app.mouse_pos = Vec2::new(42.0, 42.0);
         // The hover evaluation runs in the chest handler's head
@@ -11325,7 +11517,7 @@ mod s1_p_i44_shop_click_tests {
             count: 50,
             prefix: 0,
         };
-        app.keys.insert(KeyCode::ShiftLeft);
+        app.keys.insert(KeyCode::ControlLeft);
         app.mouse_pos = Vec2::new(42.0, 42.0);
         app.handle_chest_clicks();
         assert_eq!(app.cursor_override, -1, "no sell cursor on coins");
@@ -11338,7 +11530,7 @@ mod s1_p_i44_shop_click_tests {
             count: 6,
             prefix: 0,
         };
-        app.keys.insert(KeyCode::ShiftLeft);
+        app.keys.insert(KeyCode::ControlLeft);
         app.mouse_pos = Vec2::new(42.0, 42.0);
         app.handle_chest_clicks();
         assert_eq!(app.cursor_override, CURSOR_TRASH);
@@ -11392,8 +11584,8 @@ mod s1_p_i44_shop_click_tests {
         // Park the cursor unit into grid slot 0 (the plain place swap).
         app.inventory[0] = app.mouse_item;
         app.mouse_item = EMPTY_SLOT;
-        // Shift-hover the slot with the shop open → the sell cursor.
-        app.keys.insert(KeyCode::ShiftLeft);
+        // Ctrl-hover the slot with the shop open → the sell cursor.
+        app.keys.insert(KeyCode::ControlLeft);
         app.mouse_pos = Vec2::new(42.0, 42.0);
         app.handle_chest_clicks();
         assert_eq!(app.cursor_override, CURSOR_SELL);
@@ -11422,7 +11614,7 @@ mod s1_p_i44_shop_click_tests {
             prefix: 0,
         };
         assert_eq!(app.shop_sellback.get_amount(8, 0), 0, "no memo");
-        app.keys.insert(KeyCode::ShiftLeft);
+        app.keys.insert(KeyCode::ControlLeft);
         app.mouse_pos = Vec2::new(42.0, 42.0);
         app.handle_chest_clicks();
         assert_eq!(app.cursor_override, CURSOR_SELL);
@@ -11444,7 +11636,7 @@ mod s1_p_i44_shop_click_tests {
     /// `BuildCommand` chain (`ItemSlot.cs:4446`), unported. This witness
     /// pins the hint's full gate ladder: the coin refusal (71-74 → no
     /// cursor), the favourite refusal (`:632`), the no-shop trash fallback
-    /// (`GetSellOrTrash` `:200-203`), and the shift release clearing it.
+    /// (`GetSellOrTrash` `:200-203`), and the Control release clearing it.
     #[test]
     fn w4_e19_the_quicksell_hint_is_the_cursor_gate_ladder() {
         let mut app = shop_app();
@@ -11454,7 +11646,7 @@ mod s1_p_i44_shop_click_tests {
             count: 6,
             prefix: 0,
         };
-        app.keys.insert(KeyCode::ShiftLeft);
+        app.keys.insert(KeyCode::ControlLeft);
         app.mouse_pos = Vec2::new(42.0, 42.0);
         app.handle_chest_clicks();
         assert_eq!(app.cursor_override, CURSOR_SELL, "the sell hint lights");
@@ -11472,10 +11664,11 @@ mod s1_p_i44_shop_click_tests {
         app.shop_npc = None;
         app.handle_chest_clicks();
         assert_eq!(app.cursor_override, CURSOR_TRASH, "the trash fallback");
-        // Shift released → nothing (`ShiftInUse` gate, `:644`).
-        app.keys.remove(&KeyCode::ShiftLeft);
+        // Control released → nothing (`ControlInUse`/`ShiftInUse` gates,
+        // `:637`/`:644`).
+        app.keys.remove(&KeyCode::ControlLeft);
         app.handle_chest_clicks();
-        assert_eq!(app.cursor_override, -1, "no shift, no hint");
+        assert_eq!(app.cursor_override, -1, "no ctrl, no hint");
     }
 }
 
