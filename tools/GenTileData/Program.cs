@@ -342,7 +342,11 @@ var mergeCalls = 0;
 for (int i = bodyStart; i < wgLines.Length; i++)
 {
     var line = StripComment(wgLines[i]);
-    var callIdx = line.IndexOf("TileMergeAttempt", StringComparison.Ordinal);
+    // Match the exact `TileMergeAttempt(` token so `TileMergeAttemptFrametest`
+    // (and `TileMergeAttemptWeird`) are not folded into the directed `MERGE`
+    // relation — the frametest arms are unconditional frame folds in framing.rs,
+    // and a directed `MERGE` row would pre-empt their blend arms.
+    var callIdx = line.IndexOf("TileMergeAttempt(", StringComparison.Ordinal);
     if (callIdx < 0) continue;
     var open = line.IndexOf('(', callIdx);
     if (open < 0) continue;
@@ -359,7 +363,7 @@ for (int i = bodyStart; i < wgLines.Length; i++)
     if (callArgs.Count < 2) continue;
 
     // The first two arguments are (myType, lookfor); the rest are ref neighbour slots.
-    var myTokens = ResolveMy(callArgs[0], i, caseAt, wgLines);
+    var myTokens = ResolveMy(callArgs[0], callArgs[1], i, caseAt, wgLines, mainBools);
     if (myTokens.Count == 0) continue;
     var look = ResolveLook(callArgs[1], sets, mainBools, largeFrames);
     if (look.Count == 0) continue;
@@ -1300,7 +1304,8 @@ static List<string> SplitTopLevel(string s)
     return parts;
 }
 
-static List<int> ResolveMy(string token, int line, List<int>?[] caseAt, string[] lines)
+static List<int> ResolveMy(string token, string lookToken, int line, List<int>?[] caseAt,
+                           string[] lines, Dictionary<string, bool[]> mainBools)
 {
     var t = token.Trim();
     if (int.TryParse(t, out var lit)) return lit < 0 ? [] : [lit];
@@ -1313,6 +1318,14 @@ static List<int> ResolveMy(string token, int line, List<int>?[] caseAt, string[]
     {
         var cases = caseAt[line];
         if (cases is { Count: > 0 }) return cases;
+        // `WorldGen.cs:81537-81559`: the outer `switch (num)` default arm frames
+        // every brick / pile id against its own family (`TileMergeAttempt(num,
+        // Main.tileBrick)` / `Main.tilePile`). These lines carry no active `case`
+        // label, so resolve the framed ids from the lookfor bool array.
+        var look = lookToken.Trim();
+        if ((look == "Main.tileBrick" || look == "Main.tilePile")
+            && mainBools.TryGetValue(look["Main.".Length..], out var family))
+            return Enumerable.Range(0, TileCount).Where(i => family[i]).ToList();
         return [];
     }
     return [];
