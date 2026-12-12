@@ -4495,7 +4495,208 @@ impl App {
                 blood: self.world.t_blood,
             }),
         );
+        // `MessageBuffer.cs:843-869` тАФ the join world-state bundle (items, the
+        // `136` cavern grid, the bestiary burst, the live NPCs / pets, the
+        // moon-lord countdown, the tower shields and the banner full state)
+        // lands BEFORE `49 InitialSpawn`, exactly like the C# body.
+        self.host_join_world_state(server, id);
         server.send(id, &S2c::InitialSpawn);
+    }
+
+    /// The join world-state bundle's non-player half (`MessageBuffer.cs:843-869`):
+    /// the item burst, the `136` cavern grid, the bestiary kill counts, the live
+    /// NPC / pet snapshot, the moon-lord countdown, the tower shields and the
+    /// banner full state. Lifted out of `host_slot_join_complete` so it rides
+    /// the spawn-request stream ahead of `49 InitialSpawn` (the C# order).
+    fn host_join_world_state(&mut self, server: &net::Server, id: u32) {
+        // The join item burst (`MessageBuffer.cs:843-850`): one `21 ItemDrop`
+        // + one `22 ItemOwner` per live slot, to the joining client only.
+        // The reservation rides the C# field default 255 = unreserved
+        // (`WorldItem.cs:139`); the grab-delay pair carries the drop's LIVE
+        // `grabDelayPlayer`/`grabDelayTime` (`NetMessage.cs:681-682`), not
+        // zeros — a player drop's 100-tick lock survives the join
+        // (S1-P-i51). The position closes the body (`:683`).
+        for (i, it) in self.items.iter().enumerate() {
+            let slot = i as i16;
+            let st = Self::item_state_of(slot, it);
+            // W4-g52 — the `SendData(21)` pre-switch (`NetMessage.cs:89-100`):
+            // instanced never syncs, air rewrites to `151`. The `22` owner
+            // announcement below is unconditional (the C# join burst sends it
+            // per live slot regardless of the `21` gate).
+            if let Some(msg) = Self::item_send_gate(slot, it) {
+                server.send(id, &msg);
+            }
+            server.send(
+                id,
+                &S2c::ItemOwner(Box::new(net::ItemOwner {
+                    slot,
+                    reserved_for: 255,
+                    hold: 0,
+                    grab_delay_player: it.grab_delay_player,
+                    grab_delay: it.grab_delay_time.max(0) as u32,
+                    x: it.pos.x,
+                    y: it.pos.y,
+                })),
+            );
+            // The burst counts as sent: the next cadence diff only re-sends
+            // the slot when it actually changes.
+            self.net_item_last.insert(slot, st);
+        }
+        // `MessageBuffer.cs:870` — `TrySendData(136, whoAmI)`: the cavern
+        // grid rides the join bundle BEFORE the bestiary burst (`:871`'s
+        // `OnPlayerJoining`), the C#'s exact order.
+        server.send(
+            id,
+            &S2c::CavernMonsterTypes(net::CavernMonsterTypes {
+                types: self.world.cavern_monster_type.map(|row| row.map(|t| t as u16)),
+            }),
+        );
+        // `MessageBuffer.cs:871` → `BestiaryUnlocksTracker.OnPlayerJoining`
+        // → `NPCKillsTracker.OnPlayerJoining` (`NPCKillsTracker.cs:98-107`):
+        // every recorded credit's current count goes to the joining slot as a
+        // `NetBestiaryModule.SerializeKillCount`.
+        let snapshot: Vec<(String, i32)> = self
+            .bestiary
+            .kills
+            .pairs()
+            .map(|(credit, count)| (credit.to_string(), count))
+            .collect();
+        for (credit, count) in snapshot {
+            let Some(entry) = crate::bestiary::ENTRIES
+                .iter()
+                .find(|e| e.credit_id == credit.as_str())
+            else {
+                continue;
+            };
+            server.send(
+                id,
+                &S2c::NetModule {
+                    module: crate::app::netmodules::module_id::BESTIARY,
+                    body: crate::app::netmodules::BestiaryKill::new(
+                        entry.net_id as i16,
+                        count,
+                    )
+                    .encode(),
+                },
+            );
+        }
+        // W4-g52 audit — the join bundle's `MessageBuffer.cs:851-866` tail:
+        // one `23` + `54` per live NPC slot, one `27` per pet/netImportant
+        // projectile. (The `57` evil bytes and the `103`/`101`/`136`
+        // event-state pushes are f21/d99/d94/d92-lane codecs — they land with
+        // those merges. The banner `FullState` now closes the tail below.) The
+        // `23` body stamps the
+        // cadence's stores (uid, generation, last-info) exactly like a
+        // cadence first sight, so the next tick does not re-send the spawn;
+        // the C# cadence re-sends on its own netSpam budget regardless.
+        {
+            let mut next = self.next_npc_uid;
+            for n in self.npcs.iter_mut() {
+                if n.uid == 0 {
+                    n.uid = next;
+                    next += 1;
+                }
+            }
+            self.next_npc_uid = next;
+        }
+        for (slot, npc) in self.npcs.iter().enumerate() {
+            if npc.hp <= 0 {
+                continue; // `Main.npc[i].active`
+            }
+            let kind = crate::npc::wire_net_id(npc.kind);
+            let (spawn, generation) = match self.net_npc_gen.get(&(slot as u32)) {
+                Some((k, g)) if *k == kind => (false, *g),
+                _ => {
+                    let g = self
+                        .net_npc_gen
+                        .get(&(slot as u32))
+                        .map(|(_, g)| g.wrapping_add(1))
+                        .unwrap_or(1);
+                    (true, g)
+                }
+            };
+            self.net_npc_gen.insert(slot as u32, (kind, generation));
+            let info = Self::npc_info_of(slot, npc, spawn, generation);
+            server.send(id, &S2c::NpcInfo(Box::new(info)));
+            self.net_npc_last_info.insert(npc.uid, info);
+            self.net_npc_uid_slot.insert(npc.uid, slot as u32);
+            self.net_npc_states.entry(npc.uid).or_default();
+            server.send(
+                id,
+                &S2c::NpcBuffs(net::NpcBuffs {
+                    npc: slot as i16,
+                    buffs: npc_buffs_of(npc),
+                }),
+            );
+        }
+        for (slot, p) in self.projectiles.slots().iter().enumerate() {
+            // `:861`: `projPet[type] || netImportant`.
+            if !p.active
+                || !(crate::projectile::proj_pet(p.kind) || p.net_important)
+            {
+                continue;
+            }
+            let key = self.projectiles.key_of(slot);
+            let st = net::ProjectileState {
+                key,
+                x: p.pos.x,
+                y: p.pos.y,
+                vx: p.vel.x,
+                vy: p.vel.y,
+                kind: p.kind as i16,
+                ai0: if p.ai[0] != 0.0 { Some(p.ai[0]) } else { None },
+                ai1: if p.ai[1] != 0.0 { Some(p.ai[1]) } else { None },
+                banner_id: 0,
+                damage: p.damage as i16,
+                knock_back: p.knock_back,
+                original_damage: p.original_damage as i16,
+                ai2: if p.ai[2] != 0.0 { Some(p.ai[2]) } else { None },
+            };
+            server.send(id, &S2c::Projectile(Box::new(st.clone())));
+            // The cadence's change-detect store: the join burst counts as
+            // sent (the same convention as the item burst's net_item_last)
+            // — but ONLY for the host's OWN shots: the cadence's live set
+            // is owner-gated (`Projectile.cs:17210`), so a foreign-owner
+            // pet stamped here would read as "gone" on the next diff and
+            // fire a spurious `29` kill. The C# join burst has no owner
+            // gate (`:861`), its cadence does — the split is the source's.
+            if p.owner == self.local_id as u8 {
+                self.net_proj_prev.insert(key, st);
+            }
+        }
+        // `MessageBuffer.cs:868` — `TrySendData(103)` passes no target, so the
+        // `SendData` default arm fans the apocalypse countdown's two statics to
+        // EVERY broadcast-open slot (`NetMessage.cs:1692-1811`), not the joiner
+        // alone; then `:869`'s targeted `TrySendData(101, whoAmI)` shields. C#
+        // order, immediately before the banner full state. The C# raises the
+        // joiner's own `broadcast` flag in the same `12` arm that sends this
+        // bundle (`MessageBuffer.cs:928`); here the bundle rides the earlier
+        // spawn-request stream, so the not-yet-open joiner takes the explicit
+        // `send` while the in-world peers take the fan-out.
+        let countdown = S2c::MoonlordCountdown(net::MoonlordCountdown {
+            max: self.world.max_moon_lord_countdown,
+            countdown: self.world.moon_lord_countdown,
+        });
+        server.broadcast(&countdown);
+        server.send(id, &countdown);
+        server.send(
+            id,
+            &S2c::TowerShields(net::TowerShields {
+                solar: self.world.tower_shield_solar.max(0) as u16,
+                vortex: self.world.tower_shield_vortex.max(0) as u16,
+                nebula: self.world.tower_shield_nebula.max(0) as u16,
+                stardust: self.world.tower_shield_stardust.max(0) as u16,
+            }),
+        );
+        // `MessageBuffer.cs:866` — `BannerSystem.NetBannersModule.WriteFullState()`
+        // to the joining slot only (R-L7-5).
+        server.send(
+            id,
+            &S2c::NetModule {
+                module: crate::app::netmodules::module_id::BANNERS,
+                body: self.banner_full_state().encode(),
+            },
+        );
     }
 
     /// W4-g52 тАФ the per-tick `RemoteClient.CheckSection` stamp
@@ -5136,39 +5337,6 @@ impl App {
         );
         let joined = S2c::Joined { id, name };
         server.broadcast(&joined);
-        // The join item burst (`MessageBuffer.cs:843-850`): one `21 ItemDrop`
-        // + one `22 ItemOwner` per live slot, to the joining client only.
-        // The reservation rides the C# field default 255 = unreserved
-        // (`WorldItem.cs:139`); the grab-delay pair carries the drop's LIVE
-        // `grabDelayPlayer`/`grabDelayTime` (`NetMessage.cs:681-682`), not
-        // zeros тАФ a player drop's 100-tick lock survives the join
-        // (S1-P-i51). The position closes the body (`:683`).
-        for (i, it) in self.items.iter().enumerate() {
-            let slot = i as i16;
-            let st = Self::item_state_of(slot, it);
-            // W4-g52 тАФ the `SendData(21)` pre-switch (`NetMessage.cs:89-100`):
-            // instanced never syncs, air rewrites to `151`. The `22` owner
-            // announcement below is unconditional (the C# join burst sends it
-            // per live slot regardless of the `21` gate).
-            if let Some(msg) = Self::item_send_gate(slot, it) {
-                server.send(id, &msg);
-            }
-            server.send(
-                id,
-                &S2c::ItemOwner(Box::new(net::ItemOwner {
-                    slot,
-                    reserved_for: 255,
-                    hold: 0,
-                    grab_delay_player: it.grab_delay_player,
-                    grab_delay: it.grab_delay_time.max(0) as u32,
-                    x: it.pos.x,
-                    y: it.pos.y,
-                })),
-            );
-            // The burst counts as sent: the next cadence diff only re-sends
-            // the slot when it actually changes.
-            self.net_item_last.insert(slot, st);
-        }
         // `NetMessage.cs:2818` тАФ `SendCreditsRollRemainingTimeToPlayer`:
         // kind 0 rides the join bundle only while the roll is live
         // (`CreditsRollEvent.cs:29`'s `!= 0` gate).
@@ -5179,44 +5347,6 @@ impl App {
                     kind: 0,
                     value: self.world.credits_roll_remaining_time,
                 }),
-            );
-        }
-        // `MessageBuffer.cs:870` тАФ `TrySendData(136, whoAmI)`: the cavern
-        // grid rides the join bundle BEFORE the bestiary burst (`:871`'s
-        // `OnPlayerJoining`), the C#'s exact order.
-        server.send(
-            id,
-            &S2c::CavernMonsterTypes(net::CavernMonsterTypes {
-                types: self.world.cavern_monster_type.map(|row| row.map(|t| t as u16)),
-            }),
-        );
-        // `MessageBuffer.cs:871` тЖТ `BestiaryUnlocksTracker.OnPlayerJoining`
-        // тЖТ `NPCKillsTracker.OnPlayerJoining` (`NPCKillsTracker.cs:98-107`):
-        // every recorded credit's current count goes to the joining slot as a
-        // `NetBestiaryModule.SerializeKillCount`.
-        let snapshot: Vec<(String, i32)> = self
-            .bestiary
-            .kills
-            .pairs()
-            .map(|(credit, count)| (credit.to_string(), count))
-            .collect();
-        for (credit, count) in snapshot {
-            let Some(entry) = crate::bestiary::ENTRIES
-                .iter()
-                .find(|e| e.credit_id == credit.as_str())
-            else {
-                continue;
-            };
-            server.send(
-                id,
-                &S2c::NetModule {
-                    module: crate::app::netmodules::module_id::BESTIARY,
-                    body: crate::app::netmodules::BestiaryKill::new(
-                        entry.net_id as i16,
-                        count,
-                    )
-                    .encode(),
-                },
             );
         }
         // `MessageBuffer.cs:930-935` тАФ the State-3тЖТ10 join arm's
@@ -5235,90 +5365,6 @@ impl App {
                     counts_as_host: true,
                 }),
             );
-        }
-        // W4-g52 audit тАФ the join bundle's `MessageBuffer.cs:851-866` tail:
-        // one `23` + `54` per live NPC slot, one `27` per pet/netImportant
-        // projectile. (The `57` evil bytes and the `103`/`101`/`136`
-        // event-state pushes are f21/d99/d94/d92-lane codecs тАФ they land with
-        // those merges. The banner `FullState` now closes the tail below.) The
-        // `23` body stamps the
-        // cadence's stores (uid, generation, last-info) exactly like a
-        // cadence first sight, so the next tick does not re-send the spawn;
-        // the C# cadence re-sends on its own netSpam budget regardless.
-        {
-            let mut next = self.next_npc_uid;
-            for n in self.npcs.iter_mut() {
-                if n.uid == 0 {
-                    n.uid = next;
-                    next += 1;
-                }
-            }
-            self.next_npc_uid = next;
-        }
-        for (slot, npc) in self.npcs.iter().enumerate() {
-            if npc.hp <= 0 {
-                continue; // `Main.npc[i].active`
-            }
-            let kind = crate::npc::wire_net_id(npc.kind);
-            let (spawn, generation) = match self.net_npc_gen.get(&(slot as u32)) {
-                Some((k, g)) if *k == kind => (false, *g),
-                _ => {
-                    let g = self
-                        .net_npc_gen
-                        .get(&(slot as u32))
-                        .map(|(_, g)| g.wrapping_add(1))
-                        .unwrap_or(1);
-                    (true, g)
-                }
-            };
-            self.net_npc_gen.insert(slot as u32, (kind, generation));
-            let info = Self::npc_info_of(slot, npc, spawn, generation);
-            server.send(id, &S2c::NpcInfo(Box::new(info)));
-            self.net_npc_last_info.insert(npc.uid, info);
-            self.net_npc_uid_slot.insert(npc.uid, slot as u32);
-            self.net_npc_states.entry(npc.uid).or_default();
-            server.send(
-                id,
-                &S2c::NpcBuffs(net::NpcBuffs {
-                    npc: slot as i16,
-                    buffs: npc_buffs_of(npc),
-                }),
-            );
-        }
-        for (slot, p) in self.projectiles.slots().iter().enumerate() {
-            // `:861`: `projPet[type] || netImportant`.
-            if !p.active
-                || !(crate::projectile::proj_pet(p.kind) || p.net_important)
-            {
-                continue;
-            }
-            let key = self.projectiles.key_of(slot);
-            let st = net::ProjectileState {
-                key,
-                x: p.pos.x,
-                y: p.pos.y,
-                vx: p.vel.x,
-                vy: p.vel.y,
-                kind: p.kind as i16,
-                ai0: if p.ai[0] != 0.0 { Some(p.ai[0]) } else { None },
-                ai1: if p.ai[1] != 0.0 { Some(p.ai[1]) } else { None },
-                banner_id: 0,
-                damage: p.damage as i16,
-                knock_back: p.knock_back,
-                original_damage: p.original_damage as i16,
-                ai2: if p.ai[2] != 0.0 { Some(p.ai[2]) } else { None },
-            };
-            server.send(id, &S2c::Projectile(Box::new(st.clone())));
-            // The cadence's change-detect store: the join burst counts as
-            // sent (the same convention as the item burst's net_item_last)
-            // тАФ but ONLY for the host's OWN shots: the cadence's live set
-            // is owner-gated (`Projectile.cs:17210`), so a foreign-owner
-            // pet stamped here would read as "gone" on the next diff and
-            // fire a spurious `29` kill. The C# join burst has no owner
-            // gate (`:861`), its cadence does тАФ the split is the source's.
-            if p.owner == self.local_id as u8 {
-                self.net_proj_prev.insert(key, st);
-            }
         }
         // W4-g52 audit тАФ `SyncConnectedPlayer`'s tail
         // (`NetMessage.cs:2816-2819`): `SendNPCHousesAndTravelShop` (one `60`
@@ -5402,15 +5448,6 @@ impl App {
                 }),
             );
         }
-        // `MessageBuffer.cs:866` тАФ `BannerSystem.NetBannersModule.WriteFullState()`
-        // to the joining slot only (R-L7-5).
-        server.send(
-            id,
-            &S2c::NetModule {
-                module: crate::app::netmodules::module_id::BANNERS,
-                body: self.banner_full_state().encode(),
-            },
-        );
         log::info!("slot {id} fully joined");
     }
 
@@ -5503,6 +5540,13 @@ impl App {
                     self.apply_world_info_repush(&info);
                     return;
                 }
+                // `WorldGen.clearWorld`'s NPC/item half (`Netplay.cs:500`):
+                // the joining world's pools clear when the header lands. The
+                // world-state burst (`21`/`23`) arrives BEFORE `49`, so this
+                // must not ride the install (`client_install_world`), where
+                // it would wipe what the burst already rebuilt.
+                self.npcs.clear();
+                self.items.clear();
                 let (sx, sy) = (info.spawn_tile_x as i32, info.spawn_tile_y as i32);
                 self.net_info = Some(*info);
                 self.net_state = net::client_state::WORLD_INFO;
@@ -8106,6 +8150,23 @@ impl App {
         world.t_good = self.world_evil_good;
         world.t_evil = self.world_evil_evil;
         world.t_blood = self.world_evil_blood;
+        // `136` (`NPC.cavernMonsterType`) is a Main static too (`NPC.cs:6585`,
+        // allocated at `:95268`) and survives `clearWorld`; the join push now
+        // lands BEFORE `49` (`MessageBuffer.cs:870`), so it must survive this
+        // install as well. `enter_loaded_world`'s `WorldFile.cs:771` roll is
+        // re-applied below: the C# client skips that tail and the `136` push
+        // is authoritative.
+        let cavern_grid = self.world.cavern_monster_type;
+        // The `103`/`101` statics ride the same join bundle (`:868-869`) and
+        // survive `clearWorld` in the C# (`NPC.MaxMoonLordCountdown` /
+        // `NPC.MoonLordCountdown` / `NPC.ShieldStrengthTower*`), so carry them
+        // across the install for the same reason.
+        world.max_moon_lord_countdown = self.world.max_moon_lord_countdown;
+        world.moon_lord_countdown = self.world.moon_lord_countdown;
+        world.tower_shield_solar = self.world.tower_shield_solar;
+        world.tower_shield_vortex = self.world.tower_shield_vortex;
+        world.tower_shield_nebula = self.world.tower_shield_nebula;
+        world.tower_shield_stardust = self.world.tower_shield_stardust;
         world.blood_moon = info.blood_moon;
         world.sundial_cooldown = info.sundial_cooldown;
         world.moondial_cooldown = info.moondial_cooldown;
@@ -8174,8 +8235,6 @@ impl App {
         self.wind.speed_current = info.wind_speed_target;
         self.liquids = LiquidSystem::new(&self.world);
         self.map = Some(map::WorldMap::new(&self.world));
-        self.npcs.clear();
-        self.items.clear();
         // `NPC.ClearAll` (`NPC.cs:8369`) тАФ the pending-damage queue clears
         // with the world (W4-g51 id-162).
         self.net_pending_damages.clear();
@@ -8190,6 +8249,10 @@ impl App {
         // The net install enters the world exactly like the single-player
         // `Main.LoadWorld` tail does (`App::enter_loaded_world`).
         self.enter_loaded_world();
+        // The `WorldFile.cs:771` world-id roll above is the SP/host tail; the
+        // net client reads the host's grid verbatim from the `136` join push
+        // (`MessageBuffer.cs:870`), so it wins over the roll.
+        self.world.cavern_monster_type = cavern_grid;
         log::info!(
             "world installed: {}x{}",
             self.world.width,
@@ -8646,6 +8709,8 @@ impl App {
         }
         // The live uid set (for the despawn diff below).
         let mut live: std::collections::HashSet<u32> = std::collections::HashSet::new();
+        // The slot-shift set: a live uid whose Vec index moved (compaction).
+        let mut moved: Vec<(u32, u32, Option<u32>)> = Vec::new();
         for (slot, npc) in self.npcs.iter().enumerate() {
             let uid = npc.uid;
             // `NPC.UpdateNPC` returns early when `!active` (`NPC.cs:90277`): a
@@ -8733,6 +8798,18 @@ impl App {
                 self.net_npc_outbox.push((uid, s));
             }
             self.net_npc_last_info.insert(uid, info);
+            // A slot shift (the Vec compacted under the uid) still needs the
+            // OLD slot retired: record it so the gone-diff below can send the
+            // life-0 `23` there before the surviving body recreates the key.
+            // The generation is captured NOW: a later slot's body overwrites
+            // the slot-keyed `net_npc_gen` entry, and the client's despawn
+            // guard compares against the generation it stored at the old slot.
+            if let Some(&old) = self.net_npc_uid_slot.get(&uid) {
+                if old != slot as u32 {
+                    let old_gen = self.net_npc_gen.get(&old).map(|(_, g)| *g);
+                    moved.push((uid, old, old_gen));
+                }
+            }
             self.net_npc_uid_slot.insert(uid, slot as u32);
         }
         // Clear the AI flags (the UpdateNPC tail, `NPC.cs:90515`).
@@ -8758,6 +8835,34 @@ impl App {
                 self.net_npc_despawns.push(info);
             }
             self.net_npc_states.remove(&uid);
+        }
+        // The shifted uids (slot changed, uid still live): the client still
+        // holds the occupant at the OLD slot, so retire it with the same
+        // life-0 `23`. The generation is the one the client stored at that
+        // slot (`old_gen`, read before a later slot's body overwrote the
+        // entry) so the despawn guard (`MessageBuffer.cs:1661-1664`) matches;
+        // the surviving body that follows recreates the key at the new slot
+        // (`recreate` is true when the slot is absent).
+        for (uid, old, old_gen) in moved {
+            if let Some(mut info) = self.net_npc_last_info.get(&uid).copied() {
+                let kind = info.kind;
+                info.slot = old as u8;
+                if let Some(g) = old_gen {
+                    info.generation = g as u8;
+                }
+                info.hp = 0;
+                info.life_full = false;
+                info.spawn = false;
+                self.net_npc_despawns.push(info);
+                // Drop the OLD slot's generation entry only while it is still
+                // this uid's stale one: the slot's new occupant may have
+                // overwritten it later in the cadence walk.
+                if let Some(g) = old_gen {
+                    if self.net_npc_gen.get(&old) == Some(&(kind, g)) {
+                        self.net_npc_gen.remove(&old);
+                    }
+                }
+            }
         }
         // Prune the generation bookkeeping of slots beyond the live list (the
         // old broadcast's tail; the uid-keyed despawn diff above owns the wire).
@@ -13680,6 +13785,46 @@ mod handshake_tests {
         assert!(host_app.net_npc_despawns.is_empty(), "the despawn fires once");
     }
 
+    /// STREAM-ORDER (NPC slot shift): a LIVE uid whose Vec slot moved keeps its
+    /// old slot on the client, so the same gone-diff retires it with a life-0
+    /// `23` addressed to the OLD slot before the surviving body recreates the
+    /// key at the new one (`MessageBuffer.cs:1661-1664`'s generation guard).
+    #[test]
+    fn a_shifted_npc_slot_streams_a_life0_body_at_the_old_slot() {
+        let (mut host_app, mut client_app) = in_world_pair();
+        for i in 0..3 {
+            host_app.npcs.push(crate::npc::Npc::spawn_slime_sky(
+                100.0 + i as f32,
+                100.0,
+                crate::npc::SlimeVariant::Blue,
+            ));
+        }
+        pump(&mut host_app, &mut client_app, 15);
+        assert_eq!(client_app.npcs.len(), 3, "the client learned the three NPCs");
+        // The sim's death retain compacts the Vec: both survivors shift down.
+        host_app.npcs.remove(0);
+        host_app.npc_sync_cadence();
+        // The removed uid retires slot 0; each shifted survivor retires ITS old
+        // slot (1 then 2) - one life-0 body per stale client key, despawns
+        // first (`flush_npc_outbox`), so the bodies that follow recreate.
+        assert_eq!(
+            host_app
+                .net_npc_despawns
+                .iter()
+                .map(|d| d.slot)
+                .collect::<Vec<_>>(),
+            vec![0, 1, 2],
+            "each stale slot is retired exactly once"
+        );
+        assert!(host_app.net_npc_despawns.iter().all(|d| d.hp == 0));
+        pump(&mut host_app, &mut client_app, 40);
+        assert_eq!(client_app.npcs.len(), 2, "the two survivors recreated");
+        assert!(
+            !client_app.net_npcs.contains_key(&2),
+            "the old top slot is gone"
+        );
+    }
+
     /// W4-d70 DOC-SWEEP тАФ `45 TeamChange`: the client's team click relays
     /// through the host to the host's own peer copy
     /// (`MessageBuffer.cs:2325-2342`).
@@ -16459,6 +16604,27 @@ mod message_family_tests {
         pump(&mut host_app, &mut client_app, 10);
         assert_eq!(client_app.world.max_moon_lord_countdown, 3600);
         assert_eq!(client_app.world.moon_lord_countdown, 1800);
+    }
+
+    /// `MessageBuffer.cs:868-869` — the join bundle pushes the apocalypse
+    /// countdown (`103`) and the four tower shields (`101`) before the banner
+    /// full state; a fresh joiner reads both statics.
+    #[test]
+    fn the_join_bundle_pushes_the_moonlord_countdown_and_the_tower_shields() {
+        let (mut host_app, mut client_app) = connect_pair("", "");
+        host_app.world.max_moon_lord_countdown = 3600;
+        host_app.world.moon_lord_countdown = 1234;
+        host_app.world.tower_shield_solar = 42;
+        host_app.world.tower_shield_vortex = 7;
+        host_app.world.tower_shield_nebula = 3;
+        host_app.world.tower_shield_stardust = 99;
+        drive_to(&mut host_app, &mut client_app, net::client_state::IN_WORLD);
+        assert_eq!(client_app.world.max_moon_lord_countdown, 3600);
+        assert_eq!(client_app.world.moon_lord_countdown, 1234);
+        assert_eq!(client_app.world.tower_shield_solar, 42);
+        assert_eq!(client_app.world.tower_shield_vortex, 7);
+        assert_eq!(client_app.world.tower_shield_nebula, 3);
+        assert_eq!(client_app.world.tower_shield_stardust, 99);
     }
 
     /// `case 104` (`MessageBuffer.cs:3715-3735`): the open shop's slot is
@@ -19537,7 +19703,23 @@ mod w4_g52_relay_tests {
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
         assert_eq!(second.net_state, net::client_state::IN_WORLD);
+        // The join now flips the client to State 10 ahead of `49`, so the peer's
+        // `12 PlayerSpawn` may still be in flight: wait for the host's record
+        // before the NPC exists. The first `23` is one-shot (`spawnNeedsSyncing`
+        // clears before the per-client loop, `NetMessage.cs:1725-1730`) and the
+        // cadence has no client to target while the slot is unregistered.
+        let mut waited = 0;
+        while !host_app.remote_players.contains_key(&(second.local_id as u32)) && waited < 200 {
+            host_app.poll_net();
+            second.poll_net();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            waited += 1;
+        }
         let peer2 = second.local_id as u32;
+        assert!(
+            host_app.remote_players.contains_key(&peer2),
+            "the host registered the joining peer"
+        );
         // Park the FIRST peer far from the NPC's section: (4,3).
         host_app
             .remote_players
