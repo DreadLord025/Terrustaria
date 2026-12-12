@@ -31,12 +31,13 @@
 //!   `ai[1]++` then `>= 30f` → `Kill(); return` (`:54719-54724`) — the
 //!   kill fires BEFORE the flight/rotation tail, exactly as the C# orders.
 //!
-//! RNG: NONE of the ported state paths draws `Main.rand` — the only dust
-//! in these kinds' blocks is the 576's 5-dust-242 trail (`:56299-56307`,
-//! the plain `NewDust` overload), SKIPPED with its internal draws (the
-//! ai001_a/b/c/d convention). The module takes no rng parameter, so the
-//! `UpdateProjectiles` stream (`Main.cs:17775-17777`) is untouched BY
-//! CONSTRUCTION for every kind. The 435/576 `SoundID.Item12` cues ride
+//! RNG: only the 576's 5-dust-242 trail (`:56299-56307`, the plain
+//! `NewDust` overload) draws `Main.rand`. The bodies stay unspawned, but
+//! the stream is consumed: seven draws per body (the six `NewDust`
+//! internals, `Dust.cs:170-190`, plus the type-242 `Next(-10, 6)` at
+//! `:216`) — 5 × 7 = 35 draws per tick on the `UpdateProjectiles` stream
+//! (`Main.cs:17775-17777`). No other slice-E state path draws. The
+//! 435/576 `SoundID.Item12` cues ride
 //! `wants_sound` (the S1-E-21h drain, no draws); the 709's
 //! `PlayTrackedSound(DD2_SkyDragonsFuryShot)` (`:54717`) folds to the
 //! inert no-cue latch (the pool has no tracked-sound layer, S1-E-23 —
@@ -58,6 +59,7 @@
 
 use glam::Vec2;
 use tr_core::World;
+use tr_core::loot::DropRng;
 
 use crate::npc::Npc;
 use crate::projectile::Projectile;
@@ -89,11 +91,41 @@ pub(crate) fn covers(kind: u16) -> bool {
     SLICE_E_KINDS.contains(&kind)
 }
 
+/// Consume the seven `Main.rand` draws one `Dust.NewDust` body spends for
+/// the 576's dust type 242 (`Dust.cs:170-190` plus the type-242 velocity
+/// roll at `:214-216`): the two `Next(1)` box offsets (width/height < 5
+/// clamp to 5), the two `Next(-20, 21)` velocity rolls, the `Next(3)`
+/// frame-Y pick, the `Next(-20, 21)` scale roll, and the type-242
+/// `Next(-10, 6)`. The pressure-band gates (`Dust.cs:114-152`) depend on
+/// the live pool slot this module does not model (the slice-B B483-3/4/5
+/// convention); `ChildSafety.Disabled` is TRUE by default
+/// (`GameContent/ChildSafety.cs:33`), so the `:194-213` re-roll never
+/// runs. The dust bodies stay unspawned — only the stream step is
+/// reproduced.
+fn consume_dust_242_draws(rng: &mut dyn DropRng) {
+    let _ = rng.next_max(1); // position.X (`num2 - 4`, `:170`)
+    let _ = rng.next_max(1); // position.Y (`num3 - 4`, `:171`)
+    let _ = rng.next_range(-20, 21); // velocity.X (`:172`)
+    let _ = rng.next_range(-20, 21); // velocity.Y (`:173`)
+    let _ = rng.next_max(3); // frame.Y (`:175`)
+    let _ = rng.next_range(-20, 21); // scale (`:190`)
+    let _ = rng.next_range(-10, 6); // the type-242 velocity.Y overwrite (`:216`)
+}
+
 /// `AI_001`'s slice-E body for one slot, in the C#'s own block order.
 /// W4-f20 F7: `npcs`/`immune` feed the Harpy-charm tail (`:57769-57793`)
 /// in `finish` — the slice-E kinds are not arrows (the producer's `arrow`
 /// gate never charms them), so the tail is the two-bit no-op for them.
-pub(crate) fn step(p: &mut Projectile, world: &World, npcs: &[Npc], immune: &[i32]) {
+/// `rng` threads the `UpdateProjectiles` stream (`Main.cs:17775-17777`):
+/// the 576's dust-242 trail consumes 35 draws per tick (module doc), and
+/// every other arm draws nothing.
+pub(crate) fn step(
+    p: &mut Projectile,
+    world: &World,
+    npcs: &[Npc],
+    immune: &[i32],
+    rng: &mut dyn DropRng,
+) {
     match p.kind {
         MARTIAN_TURRET_BOLT => {
             // `:54909-54933` — the head block. `:54911-54915`: the
@@ -160,10 +192,18 @@ pub(crate) fn step(p: &mut Projectile, world: &World, npcs: &[Npc], immune: &[i3
                 }
             }
             // `:56296-56308` — the light (0.4, 0.2, 0.4) SKIPPED (the
-            // proj_lights layer's census) + the 5-dust-242 trail
-            // (`:56299-56307`, the plain `NewDust` overload — the
-            // internal draws ride with the skipped body, the module-doc
-            // convention). NO state reads either.
+            // proj_lights layer's census); the 5-dust-242 trail
+            // (`:56299-56307`) keeps its bodies unspawned but consumes
+            // their draws so the stream stays aligned: 5 × 7 = 35 per
+            // tick (`consume_dust_242_draws` — the six `NewDust`
+            // internals plus the type-242 `Next(-10, 6)`). The C# loop is
+            // unconditional at the call site; the `Dust.cs:98-101`
+            // on-screen cull lives INSIDE `NewDust` and would zero them
+            // off-camera, but this module carries no screen state (the
+            // slice-B arms skip the same cull).
+            for _ in 0..5 {
+                consume_dust_242_draws(rng);
+            }
             // `flag3 = false` (`:56008`): the counter rests, the generic
             // gravity never fires — a straight laser. The rotation tail
             // is the DEFAULT (`:57750` — 576 is not in the :57642 arm).
@@ -283,7 +323,8 @@ fn move_only(p: &mut Projectile, world: &World) {
 // =====================================================================
 // Witness tests — WRITTEN, NOT RUN (code-only mode: no cargo/rustc).
 // Every expected value below is hand-derived from the cited C# lines;
-// the RNG-order argument is by construction (the module takes no rng).
+// the RNG-order argument is by construction (`rng` reaches only the 576
+// trail, whose 35-draw-per-tick count has its own witness below).
 // The rows live on c11/d11/d15 — the witnesses hand-build the row slice
 // (the d7 unwired-module precedent), never `proj_data`.
 // =====================================================================
@@ -295,6 +336,20 @@ mod tests {
     /// A tile-free world: the flight witnesses run in open air.
     fn world() -> World {
         World::new("t".into(), 512, 64)
+    }
+
+    /// One witness tick through the slice-E arm. The state witnesses read
+    /// no draw values (the only consumer, the 576 trail, discards them),
+    /// so a fresh stream per tick leaves their expectations unchanged —
+    /// the draw COUNT has its own witness below.
+    fn tick(p: &mut Projectile, w: &World) {
+        step(
+            p,
+            w,
+            &[],
+            &[],
+            &mut tr_core::unified_random::UnifiedRandom::new(0),
+        );
     }
 
     /// A slot carrying the 435 row slice BY HAND (`Projectile.cs:5056-
@@ -402,7 +457,7 @@ mod tests {
     fn w4_f20e_the_turret_bolt_latches_frames_and_flies_straight() {
         let w = world();
         let mut p = bolt(2.0, 0.0);
-        step(&mut p, &w, &[], &[]);
+        tick(&mut p, &w);
         assert_eq!(p.ai[1], 1.0, "the one-shot latch (`:54913`)");
         assert_eq!(
             p.wants_sound,
@@ -411,7 +466,7 @@ mod tests {
         );
         p.wants_sound = None; // the drain consumed it (the pass tail)
         for _ in 0..29 {
-            step(&mut p, &w, &[], &[]);
+            tick(&mut p, &w);
         }
         assert_eq!(p.ai[1], 1.0, "the latch never re-arms");
         assert_eq!(p.wants_sound, None, "one cue per life");
@@ -431,7 +486,7 @@ mod tests {
     fn w4_f20e_the_turret_bolt_adds_pi_when_left_facing() {
         let w = world();
         let mut p = bolt(-2.0, 0.0);
-        step(&mut p, &w, &[], &[]);
+        tick(&mut p, &w);
         assert_eq!(p.sprite_direction, -1, "vx < 0 (`:54921`)");
         let want = p.vel.y.atan2(p.vel.x) + std::f32::consts::PI;
         assert!((p.rot - want).abs() < 1e-6, "(`:57646`)");
@@ -446,10 +501,10 @@ mod tests {
         let mut p = bolt(2.0, 0.0);
         p.alpha = 255;
         for _ in 0..7 {
-            step(&mut p, &w, &[], &[]);
+            tick(&mut p, &w);
         }
         assert_eq!(p.alpha, 0, "255 - 40×7 clamps at 0 (`:54918`)");
-        step(&mut p, &w, &[], &[]);
+        tick(&mut p, &w);
         assert_eq!(p.alpha, 0, "the clamp holds");
     }
 
@@ -462,7 +517,7 @@ mod tests {
     fn w4_f20e_the_nebula_laser_latches_and_fades_after_two() {
         let w = world();
         let mut p = laser(3.0, 0.0);
-        step(&mut p, &w, &[], &[]);
+        tick(&mut p, &w);
         assert_eq!(p.ai[1], 1.0, "the one-shot latch (`:55363`)");
         assert_eq!(
             p.wants_sound,
@@ -470,12 +525,12 @@ mod tests {
             "the Item12 cue at base.position (`:55364`)"
         );
         p.wants_sound = None; // the drain consumed it (the pass tail)
-        step(&mut p, &w, &[], &[]);
+        tick(&mut p, &w);
         assert_eq!(p.local_ai[1], 2.0, "the counter (`:55637`)");
         assert_eq!(p.alpha, 255, "the fade gate is > 2 (`:55638`)");
         assert_eq!(p.wants_sound, None, "one cue per life");
         for _ in 0..17 {
-            step(&mut p, &w, &[], &[]);
+            tick(&mut p, &w);
         }
         assert_eq!(p.local_ai[1], 19.0);
         assert_eq!(p.alpha, 0, "255 - 15×17 clamps at 0 (`:55642`)");
@@ -492,9 +547,47 @@ mod tests {
     fn w4_f20e_the_nebula_laser_keeps_the_default_rotation() {
         let w = world();
         let mut p = laser(-3.0, 0.0);
-        step(&mut p, &w, &[], &[]);
+        tick(&mut p, &w);
         let want = p.vel.y.atan2(p.vel.x) + 1.57;
         assert!((p.rot - want).abs() < 1e-6, "(`:57750`)");
+    }
+
+    /// `projectile_ai001_e_96` — the 576's 5-dust-242 trail (`:56299-56307`)
+    /// consumes 5 bodies × 7 draws per tick (the six `Dust.NewDust`
+    /// internals, `Dust.cs:170-190`, plus the type-242 `Next(-10, 6)` at
+    /// `:216`); the 435 and 709 arms draw nothing.
+    #[test]
+    fn w4_f20e_only_the_nebula_laser_consumes_the_dust_stream() {
+        /// A draw counter: every `Next`/`NextFloat` sample is one step.
+        struct Count(usize);
+        impl DropRng for Count {
+            fn next_range(&mut self, _min: i32, _max: i32) -> i32 {
+                self.0 += 1;
+                0
+            }
+            fn next_float(&mut self) -> f32 {
+                self.0 += 1;
+                0.0
+            }
+        }
+        let w = world();
+        // 576: 35 draws on the first tick (the loop is unconditional) and
+        // 35 more on the second.
+        let mut p = laser(3.0, 0.0);
+        let mut count = Count(0);
+        step(&mut p, &w, &[], &[], &mut count);
+        assert_eq!(count.0, 35, "5 × (6 NewDust internals + the :216 roll)");
+        step(&mut p, &w, &[], &[], &mut count);
+        assert_eq!(count.0, 70, "35 per tick, not one-shot");
+        // 435 and 709: no dust in their blocks.
+        let mut b = bolt(2.0, 0.0);
+        let mut bolt_count = Count(0);
+        step(&mut b, &w, &[], &[], &mut bolt_count);
+        assert_eq!(bolt_count.0, 0, "the turret bolt draws nothing (`:54909-54933`)");
+        let mut s = shot(4.0, 0.0);
+        let mut shot_count = Count(0);
+        step(&mut s, &w, &[], &[], &mut shot_count);
+        assert_eq!(shot_count.0, 0, "the monk shot draws nothing (`:54696-54725`)");
     }
 
     /// 709 (`:54696-54725`, `:56025` flag3 = false): 29 ticks at (4, 0)
@@ -507,7 +600,7 @@ mod tests {
         let w = world();
         let mut p = shot(4.0, 0.0);
         for _ in 0..29 {
-            step(&mut p, &w, &[], &[]);
+            tick(&mut p, &w);
         }
         assert!(p.active, "alive at ai[1] = 29 (`:54720`)");
         assert_eq!(p.ai[1], 29.0, "the age counter (`:54719`)");
@@ -531,11 +624,11 @@ mod tests {
         let w = world();
         let mut p = shot(4.0, 0.0);
         for _ in 0..29 {
-            step(&mut p, &w, &[], &[]);
+            tick(&mut p, &w);
         }
         let x_before = p.pos.x;
         let life_before = p.time_left;
-        step(&mut p, &w, &[], &[]);
+        tick(&mut p, &w);
         assert!(!p.active, "the 30-tick kill (`:54722`)");
         assert_eq!(p.time_left, 0, "the death convention");
         assert_eq!(p.ai[1], 30.0, "the increment precedes the kill");
@@ -549,7 +642,7 @@ mod tests {
     fn w4_f20e_the_monk_shot_adds_pi_when_left_facing() {
         let w = world();
         let mut p = shot(-4.0, 0.0);
-        step(&mut p, &w, &[], &[]);
+        tick(&mut p, &w);
         assert_eq!(p.sprite_direction, -1, "vx < 0 (`:54703`)");
         let want = p.vel.y.atan2(p.vel.x) + std::f32::consts::PI;
         assert!((p.rot - want).abs() < 1e-6, "(`:57646`)");
