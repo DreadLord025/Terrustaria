@@ -3199,8 +3199,14 @@ impl App {
                         }
                     }
                     // `Main.cs:63276-63277` (`DoDraw_WallsTilesNPCs`): the Moon
-                    // Lord's death drama pieces + blasts, after the walls and the
-                    // WoF/back gore, under the non-solid tiles.
+                    // Lord's death drama pieces + blasts belong between
+                    // `DrawBackGore` (`:63275`) and
+                    // `DrawCacheNPCsBehindNonSolidTiles` (`:63279`), i.e. under
+                    // both tile layers (`Main.cs:63280`/`:63295`). This emit runs
+                    // after the fused `draw_tiles` pass (draw.rs:2596) has pushed
+                    // every tile quad, so the drama currently composites OVER the
+                    // world; the faithful seam is inside `draw_tiles`, between the
+                    // back-gore emit and the behind-non-solid NPC pass.
                     crate::render::screen_fx::draw_moonlord_pieces(
                         renderer,
                         lookups,
