@@ -30946,6 +30946,16 @@ impl ProjectilePool {
             let pkind = p.kind;
             let (ppx, ppy, pw, ph) = (p.pos.x, p.pos.y, p.w, p.h);
             let pai0 = p.ai[0];
+            // `:12951-12954` - the 482 ClingerStaff wall halves its damage
+            // against the aiStyle-6/37 flyers (after DamageVar, before the
+            // particle arms).
+            if pkind == CLINGER_STAFF {
+                dmg = crate::projectile_ai_style87::clinger_staff_damage(
+                    &self.slots[slot],
+                    &npcs[idx],
+                    dmg,
+                );
+            }
             // `Projectile.cs:12955-13000` — `ownedBySomeone`'s particle-
             // orchestra request: `NextVector2FromRectangle(targetNPC.Hitbox)`
             // (the X then Y `NextFloat` pair) builds the settings position,
@@ -31431,6 +31441,10 @@ impl ProjectilePool {
                 rng,
             );
             self.special_bullet_status_npc(slot, &mut npcs[idx], rng);
+            // `:11665-11668` - the 482's CursedInferno (buff 39, 420 ticks).
+            if self.slots[slot].kind == CLINGER_STAFF {
+                crate::projectile_ai_style87::clinger_staff_status_npc(&mut npcs[idx]);
+            }
             // `:13585-13588` — `TryDoingOnHitEffects`: an owned shot on a
             // life > 5 victim runs `Player.OnHit`'s Hallowed arm (buff 59,
             // 1800) through `Player.on_hit_dodge_grant`; the six kinds skip
@@ -40591,6 +40605,20 @@ impl ProjectilePool {
                                 owner_cx,
                                 sibling_kill,
                             );
+                            // `:31925-31935` - the dust curtain; the C#
+                            // `Kill(); return;` above exits before it.
+                            if !sibling_kill {
+                                let mut d = crate::projectile_dust::ProjDust {
+                                    pool: &mut *dust,
+                                    ctx: dust_ctx,
+                                    rng: &mut *rng,
+                                };
+                                crate::projectile_dust::style87_clinger_curtain_482(
+                                    &self.slots[i],
+                                    world,
+                                    &mut d,
+                                );
+                            }
                             self.slots[i].kill_step(world);
                         }
                         // W4-d9 — the aiStyle-89 CultistRitual 490 marker
