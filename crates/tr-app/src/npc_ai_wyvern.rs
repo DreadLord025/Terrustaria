@@ -291,7 +291,7 @@ pub fn wyvern_head_step(
     // false: no `velocity.Y += num10` (that is the diggers' sink).
     let p = target_player(players, npc.target);
     if p.dead {
-        npc.encourage_despawn(300);
+        npc.encourage_despawn_post_tick(300);
     }
     // `:51154-51190` — the chain assembly (the request; the pool lives
     // outside this step). `ai[0] == 0` is the C#'s exact float compare.
@@ -748,7 +748,7 @@ pub fn wyvern_family_step(
             // (87-92 have no surface-gate case); the head's own step ran
             // this too.
             if target_player(players, npcs[i].target).dead {
-                npcs[i].encourage_despawn(300);
+                npcs[i].encourage_despawn_post_tick(300);
             }
             // The orphan-LEADER death — the FIRST switch (`:51401-51405`
             // + `:51425-51433`): 88-92 check `ai[1]` (the leader).
@@ -1123,7 +1123,7 @@ mod tests {
         n.vx = 6.0;
         n.vy = 3.0;
         wyvern_head_step(&mut n, &w, &[p], &ctx(), 0);
-        assert_eq!(n.despawn_timer, 300);
+        assert_eq!(n.despawn_timer, 299, "the deferred EncourageDespawn(300) post-tick window");
         assert_eq!(n.vy, 3.0 - 0.25, "the dead-target climb");
     }
 

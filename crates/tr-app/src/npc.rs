@@ -6336,6 +6336,14 @@ impl Npc {
         }
     }
 
+    /// `NPC.EncourageDespawn` from a DEFERRED site (one that runs after the
+    /// NPC's own `CheckActive` decrement in the same tick): the C# write is
+    /// followed by the `timeLeft--` at `NPC.cs:77986`, so the effective
+    /// window is one tick shorter. In-loop callers use [`Self::encourage_despawn`].
+    pub(crate) fn encourage_despawn_post_tick(&mut self, t: i32) {
+        self.encourage_despawn(t.saturating_sub(1));
+    }
+
     /// `NPC.cs:77986`: `this.timeLeft--`, once per NPC update.
     /// The hook (263) is on `DoesntDespawnToInactivity`'s list
     /// (`NPC.cs:77826` — `CheckActive` returns before the decrement,

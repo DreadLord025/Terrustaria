@@ -39,9 +39,12 @@ fn sky_app() -> App {
 /// Mirror the full SlimeRainSpawns draw sequence on a twin stream: the
 /// `Next(num2)` gate, the two window draws, then the kind chain. Returns
 /// the expected variant for a hit (or None when the gate misses).
-fn replay_spawn(seed: i32, nearby: f32, pcx: f32, pcy: f32) -> (bool, Option<SlimeVariant>) {
+fn replay_spawn(seed: i32, nearby: f32, pcx: f32, pcy: f32, expert: bool) -> (bool, Option<SlimeVariant>) {
     let mut r = UnifiedRandom::new(seed);
-    let num2 = 45 + (450.0f32 * (nearby / 15.0)) as i32;
+    let mut num2 = 45 + (450.0f32 * (nearby / 15.0)) as i32;
+    if expert {
+        num2 = (num2 as f64 * 0.85) as i32;
+    }
     if r.next_max(num2) != 0 {
         return (false, None);
     }
@@ -54,6 +57,14 @@ fn replay_spawn(seed: i32, nearby: f32, pcx: f32, pcy: f32) -> (bool, Option<Sli
     // The kind chain (the validity scan is RNG-free).
     let variant = if r.next_max(200) == 0 {
         SlimeVariant::Pinky
+    } else if expert {
+        if r.next_max(7) == 0 {
+            SlimeVariant::Purple
+        } else if r.next_max(3) == 0 {
+            SlimeVariant::Green
+        } else {
+            SlimeVariant::Blue
+        }
     } else if r.next_max(10) == 0 {
         SlimeVariant::Purple
     } else if r.next_max(5) < 2 {
@@ -144,7 +155,7 @@ fn w4_f39_the_denominator_truncates_the_f32_product() {
     // The twin spends Next(64) + the window + the kind chain; the live
     // arm spends the same sequence (the validity scan is RNG-free).
     let mut twin = UnifiedRandom::new(app.world.seed as i32);
-    replay_spawn_twin(&mut twin, nearby, pcx, pcy);
+    replay_spawn_twin(&mut twin, nearby, pcx, pcy, false);
     super::slime_rain_spawns(&mut app);
     assert_eq!(
         *app.rngs.stream(RngKey::SpawnNpc),
@@ -206,7 +217,7 @@ fn w4_f39_the_full_draw_sequence_matches_the_twin_replay() {
     let (pcx, pcy) = app.player.as_ref().unwrap().center();
     app.rngs.reset(fire);
     super::slime_rain_spawns(&mut app);
-    let (hit, want_variant) = replay_spawn(fire, 0.0, pcx, pcy);
+    let (hit, want_variant) = replay_spawn(fire, 0.0, pcx, pcy, false);
     assert!(hit, "the gate fired");
     // The validity scan may refuse the spawn (the window tile is solid or
     // out of band) — when it lands, the variant matches the replay.
@@ -218,7 +229,7 @@ fn w4_f39_the_full_draw_sequence_matches_the_twin_replay() {
     // The stream spent exactly the replay's draws (the validity scan is
     // RNG-free, so a refusal still spends the kind-chain draws).
     let mut twin = UnifiedRandom::new(fire);
-    let _ = replay_spawn_twin(&mut twin, 0.0, pcx, pcy);
+    let _ = replay_spawn_twin(&mut twin, 0.0, pcx, pcy, false);
     assert_eq!(
         *app.rngs.stream(RngKey::SpawnNpc),
         twin,
@@ -226,9 +237,44 @@ fn w4_f39_the_full_draw_sequence_matches_the_twin_replay() {
     );
 }
 
+#[test]
+fn w4_f39_expert_world_scales_num2_and_takes_the_next7_next3_chain() {
+    // `NPC.cs:5902-5905` + `:5935-5945`: `Main.expertMode` scales num2 by
+    // 0.85 and replaces the classic Next(10)/Next(5) chain with
+    // Next(7) → Purple / Next(3) → Green. Setting the world GameMode to 1
+    // (Expert) must move both the gate and the variant chain.
+    let expert_num2 = (45.0f64 * 0.85) as i32;
+    assert_eq!(expert_num2, 38, "expert 45 → 38");
+    let fire = (1..2_000_000i32)
+        .find(|&s| UnifiedRandom::new(s).next_max(expert_num2) == 0)
+        .expect("an expert fire seed exists");
+    let mut app = sky_app();
+    app.world.game_mode = 1;
+    let (pcx, pcy) = app.player.as_ref().unwrap().center();
+    app.rngs.reset(fire);
+    super::slime_rain_spawns(&mut app);
+    let (hit, want_variant) = replay_spawn(fire, 0.0, pcx, pcy, true);
+    assert!(hit, "the expert gate fired");
+    if let Some(spawned) = app.npcs.last() {
+        if spawned.kind == NpcKind::Slime {
+            assert_eq!(Some(spawned.slime), want_variant, "the expert chain matches");
+        }
+    }
+    let mut twin = UnifiedRandom::new(fire);
+    replay_spawn_twin(&mut twin, 0.0, pcx, pcy, true);
+    assert_eq!(
+        *app.rngs.stream(RngKey::SpawnNpc),
+        twin,
+        "the expert draw sequence matches the twin"
+    );
+}
+
 /// The replay's draw consumption only (for the stream-equality pin).
-fn replay_spawn_twin(r: &mut UnifiedRandom, nearby: f32, pcx: f32, pcy: f32) {
-    let num2 = 45 + (450.0f32 * (nearby / 15.0)) as i32;
+fn replay_spawn_twin(r: &mut UnifiedRandom, nearby: f32, pcx: f32, pcy: f32, expert: bool) {
+    let mut num2 = 45 + (450.0f32 * (nearby / 15.0)) as i32;
+    if expert {
+        num2 = (num2 as f64 * 0.85) as i32;
+    }
     if r.next_max(num2) != 0 {
         return;
     }
@@ -239,6 +285,13 @@ fn replay_spawn_twin(r: &mut UnifiedRandom, nearby: f32, pcx: f32, pcy: f32) {
         (pcy as f64 - 900.0) as i32,
     );
     if r.next_max(200) == 0 {
+        return;
+    }
+    if expert {
+        if r.next_max(7) == 0 {
+            return;
+        }
+        let _ = r.next_max(3);
         return;
     }
     if r.next_max(10) == 0 {

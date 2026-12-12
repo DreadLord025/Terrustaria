@@ -1054,7 +1054,11 @@ fn spawn_on_player_with_announcement(
             Some(h)
         }
         _ => {
-            let mut b = Npc::new(kind, px, py, 1, 0.0);
+            // `NPC.NewNPC` sets `Bottom = (X, Y)` (`NPC.cs:80770`): the
+            // spawn point is the BOTTOM-CENTRE, so the top-left is
+            // `(px - w*0.5, py - h)` (the file's other conversions).
+            let (w, h) = kind.size();
+            let mut b = Npc::new(kind, px - w * 0.5, py - h, 1, 0.0);
             b.hp = b.max_hp;
             Some(b)
         }
@@ -2577,18 +2581,12 @@ pub(crate) fn style74_death_feed(app: &mut App, npc: &Npc) {
 
 /// W5 arch-dead — the canonical `NPC.HitEffect` gore dispatcher. Waves A/B
 /// (`npc_hit_effect_a::hit_effect`, which chains wave B) and C/D are called
-/// here with the death batch's `UpdateNPCs` stream. Kinds the g60 dust lane
-/// owns are skipped (that lane already paid the same C# dust statement's
-/// draws); the kinds it does not cover keep the full HitEffect body.
-///
-/// The gate is keyed on the vanilla `NPC.type` (`cs_id`), the same id space
-/// as [`crate::npc_death_dust::lane_covers`] — the previous `to_u16()`
-/// (port-protocol id) never matched the vanilla-keyed table, so the skip
-/// never fired (c0842/c0843).
+/// here with the death batch's `UpdateNPCs` stream. Every gore lane gates
+/// only its DUST half on [`crate::npc_death_dust::dust_lane_owns`]: the dust
+/// lanes above already paid the same C# dust statement's draws, while the
+/// `gore.new_gore` bodies and their argument picks stay unconditional (so
+/// each C# draw is consumed exactly once).
 fn death_hit_effect_dispatch(app: &mut App, npc: &mut Npc) {
-    if crate::npc_death_dust::lane_covers(npc.kind.cs_id()) {
-        return;
-    }
     let ctx = app.spawn_ctx();
     let hit_dir = npc.last_hit_dir;
     let ty = npc.kind.cs_id() as i32;
@@ -3549,12 +3547,12 @@ fn update_worms_ctx(
     // The port's stable `worm_id`/`seg_index` link stands in for the index
     // walk — deactivate the head and every higher index of its chain (an
     // EoW split fragment ahead of it keeps its own life, as the C#'s walk
-    // never reaches it). `encourage_despawn(0)` is the port's `active =
-    // false` shape (the despawn retain, no death effects).
+    // never reaches it). `encourage_despawn_post_tick(0)` is the port's
+    // `active = false` shape (the despawn retain, no death effects).
     for (wid, seg) in despawn_chains {
         for n in npcs.iter_mut() {
             if n.worm_id == wid && n.seg_index >= seg {
-                n.encourage_despawn(0);
+                n.encourage_despawn_post_tick(0);
             }
         }
     }
@@ -3571,7 +3569,7 @@ fn update_worms_ctx(
         // `player.dead` term is family-wide): `EncourageDespawn(300)`.
         if let Some(ctx) = head_ctx {
             if ctx.dead {
-                npcs[i].encourage_despawn(300);
+                npcs[i].encourage_despawn_post_tick(300);
             }
         }
         // The heads don't trail — the split heads keep their seg_index
@@ -3940,7 +3938,7 @@ fn worm_head_step(
             | NpcKind::DuneSplicerHead
     ) || (tomb_crawler && !ctx.zone_underground_desert);
     if ctx.dead || (surface_flag && (ctx.py as f64) < world.world_surface * 16.0) {
-        npc.encourage_despawn(300);
+        npc.encourage_despawn_post_tick(300);
         if surface_flag {
             // `num10` (`:51111`): 0.2 default, the 513's 0.1.
             npc.vy += if tomb_crawler { 0.1 } else { 0.2 };
@@ -7325,10 +7323,14 @@ fn slime_rain_spawns_body(app: &mut App, rng: &mut UnifiedRandom) {
         return;
     }
     // `:5901`: `num2 = 45 + (int)(450f * (nearbyActiveNPCs / 15f))` — the
-    // f32 product truncates to int. The expert ×0.85 (`:5902-5905`) and
-    // the journey slider (`:5906-5913`) fold (single-difficulty, no
-    // creative powers).
-    let num2 = 45 + (450.0f32 * (nearby / 15.0)) as i32;
+    // f32 product truncates to int. `:5902-5905`: Main.expertMode scales it
+    // by 0.85 (`(int)((double)num2 * 0.85)`) before the gate. The journey
+    // slider (`:5906-5913`) folds (single-difficulty, no creative powers).
+    let expert = app.expert_mode();
+    let mut num2 = 45 + (450.0f32 * (nearby / 15.0)) as i32;
+    if expert {
+        num2 = (num2 as f64 * 0.85) as i32;
+    }
     // `:5914`: `Main.rand.Next(num2) != 0 → return`.
     if rng.next_max(num2) != 0 {
         return;
@@ -7356,11 +7358,19 @@ fn slime_rain_spawns_body(app: &mut App, rng: &mut UnifiedRandom) {
     {
         return;
     }
-    // `:5930-5953`: the kind chain. `Next(200)==0` → Pinky(-4); else the
-    // classic `Next(10)==0` → Purple(-7), `Next(5)<2` → Green(-3), else
-    // Blue. (The expert `Next(7)`/`Next(3)` arms fold.)
+    // `:5930-5953`: the kind chain. `Next(200)==0` → Pinky(-4); then the
+    // expert `Next(7)` → Purple(-7), `Next(3)` → Green(-3) arms; else the
+    // classic `Next(10)==0` → Purple, `Next(5)<2` → Green, else Blue.
     let variant = if rng.next_max(200) == 0 {
         SlimeVariant::Pinky
+    } else if expert {
+        if rng.next_max(7) == 0 {
+            SlimeVariant::Purple
+        } else if rng.next_max(3) == 0 {
+            SlimeVariant::Green
+        } else {
+            SlimeVariant::Blue
+        }
     } else if rng.next_max(10) == 0 {
         SlimeVariant::Purple
     } else if rng.next_max(5) < 2 {
@@ -11635,8 +11645,8 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         }
         // W5 arch-dead — the canonical `NPC.HitEffect` gore table
         // (`npc_hit_effect_a..e`). The dust lanes above own the dust-bearing
-        // halves; `death_hit_effect_dispatch` skips exactly those kinds so one
-        // C# statement keeps one draw.
+        // halves; each gore lane gates only its dust on `dust_lane_owns`, so
+        // one C# statement keeps one draw.
         death_hit_effect_dispatch(app, npc);
         // `NPC.checkDead` plays `this.DeathSound` at `base.position`
         // (`NPC.cs:78186-78194`) — the kind's own death cue through the
@@ -13875,10 +13885,14 @@ pub(crate) fn spawn_npcs(app: &mut App) {
     // per-call LCG advance the splitmix bridge needed dies outright.
     let mut spawned = None;
     // `NPC.SpawnNPC`'s noSpawnCycle head (`NPC.cs:80171-80175`, W4-f47):
-    // the shimmer statue-poof / item-drop arms set the flag; ONE spawn
-    // cycle is skipped (the flag clears even when the timer/crowd gates
+    // the shimmer statue-poof / item-drop arms set the latch; ONE spawn
+    // cycle is skipped (the latch clears even when the timer/crowd gates
     // would have refused anyway — the C# consumes it unconditionally).
-    let spawn_cycle_skipped = std::mem::replace(&mut app.npc_no_spawn_cycle, false);
+    // Both port latches are drained at the head: `spawn_no_cycle` is the
+    // NPC-side `wants_spawn_no_cycle` drain (npc.rs:4816-4818), the
+    // `npc_no_spawn_cycle` the sim-side arm.
+    let spawn_cycle_skipped = std::mem::replace(&mut app.npc_no_spawn_cycle, false)
+        | std::mem::replace(&mut app.spawn_no_cycle, false);
     if !spawn_cycle_skipped && app.npcs.len() < 200 && app.npc_timer <= 0.0 {
         // The `App` method needs `&App`; hoist it above the spawn stream.
         let journey_mode = app.active_player_difficulty() == 3;
@@ -13889,10 +13903,21 @@ pub(crate) fn spawn_npcs(app: &mut App) {
         let journey_spawns_disabled =
             journey_mode && app.creative_powers.spawn_rate_disabled();
         let journey_spawn_rate = app.creative_powers.spawn_rate_multiplier();
-        // `Spawner.CanSpawnEnemiesNear` (`NPC.cs:344-363`): a dead player
-        // blocks the attempt, and the Journey exact-zero cache blocks it
-        // too (`:350-357`, the `journey_spawns_disabled` snapshot above).
-        // The Moon Lord gate has no source yet.
+        // `Spawner.CanSpawnEnemiesNear` (`NPC.cs:344-363`) wraps the WHOLE
+        // attempt (`SpawnNPC`'s `:294-304` call order): the slime-rain
+        // pre-roll and the regular spawner both sit inside it, so a dead
+        // player / the Journey exact-zero cache / a Moon Lord core within
+        // 4500 px refuses before ANY draw.
+        let can_spawn = app
+            .player
+            .as_ref()
+            .is_some_and(|p| can_spawn_enemies_near(app, p));
+        if !can_spawn {
+            // The port resets the spawn clock every tick (the tail below);
+            // the C# `SpawnNPC` still runs, it just never reaches the body.
+            app.npc_timer = 1.0 / 60.0;
+            return;
+        }
         // The Slime Rain sky spawns (`Spawner.SlimeRainSpawns`,
         // `NPC.cs:5892-5955`) — the pre-roll before the regular spawner
         // (`SpawnNPC`'s `:296-299` call order, under the same `SpawnNPC`
@@ -13904,13 +13929,14 @@ pub(crate) fn spawn_npcs(app: &mut App) {
         // (the `Next(200)` Pinky included). The fn binds the persistent
         // `SpawnNPC` stream itself (the regular spawner re-binds it below
         // — the same stream, the draws advance across the two arms).
-        if app.world.slime_rain {
+        if can_spawn && app.world.slime_rain {
             slime_rain_spawns(app);
         }
+        // `NPC.AnyDanger()` (`NPC.cs:80243-80288`): the Moon Lord countdown,
+        // the invasion, the moon/DD2 events and the boss/danger roster —
+        // hoisted above the `rng` stream borrow (the helper takes `&App`).
+        let world_any_danger = any_danger(app);
         let mut rng = app.rngs.stream(RngKey::SpawnNpc);
-        // `Spawner.CanSpawnEnemiesNear` (`NPC.cs:349-351`): a dead player
-        // blocks the attempt (the journey and Moon Lord gates have no
-        // sources yet).
         // `NPC.CountNPCS(id)`'s scan source (`NPC.cs:7982-7995`): the active
         // roster's vanilla types — the moon ladders' per-kind cap gates
         // (`CountNPCS(id) < cap`) read it per arm.
@@ -14064,12 +14090,8 @@ pub(crate) fn spawn_npcs(app: &mut App) {
                     let ty = app.player.as_ref().map_or(0, |p| (p.y / TILE_PX) as i32);
                     (ty as f64) > (app.world.world_surface * 4.0 + app.world.rock_layer) / 5.0
                 },
-                // The skyMob/probe gates (`SetSpawnFlags`' `invaders`, the
-                // `downedGolemBoss`/`downedMartians` rolls, the skyMob
-                // dispatch's type-4 read, and `AnyDanger`'s boss loop —
-                // the port's boss-flagged kinds; the pillar countdown and
-                // the moon events have no sources yet). `SetSpawnFlags`'s
-                // write is `ShouldSpawnInvasionEnemies(player.position)`
+                // `SetSpawnFlags`'s write is
+                // `ShouldSpawnInvasionEnemies(player.position)`
                 // (`NPC.cs:403`) — read here, at the same per-attempt
                 // point; the ladder's pick inputs ride the ctx (the
                 // roster gates read `AnyNPCs` once per attempt, the
@@ -14104,29 +14126,8 @@ pub(crate) fn spawn_npcs(app: &mut App) {
                 downed_golem: app.world.downed_golem,
                 downed_martians: app.world.downed_martians,
                 invasion_type: app.world.invasion_type,
-                any_danger: app.world.invasion_type > 0
-                    || app.npcs.iter().any(|n| {
-                        n.hp > 0
-                            && matches!(
-                                n.kind,
-                                NpcKind::KingSlime
-                                    | NpcKind::EyeOfCthulhu
-                                    | NpcKind::QueenBee
-                                    | NpcKind::SkeletronHead
-                                    | NpcKind::WallOfFlesh
-                                    | NpcKind::TheDestroyer
-                                    | NpcKind::SkeletronPrime
-                                    | NpcKind::Retinazer
-                                    | NpcKind::Spazmatism
-                                    | NpcKind::Plantera
-                                    | NpcKind::BrainOfCthulhu
-                                    | NpcKind::Golem
-                                    | NpcKind::GolemHead
-                                    | NpcKind::GolemFistLeft
-                                    | NpcKind::GolemFistRight
-                                    | NpcKind::GolemHeadFree
-                            )
-                    }),
+                // `NPC.AnyDanger()` — hoisted above the stream borrow.
+                any_danger: world_any_danger,
                 probe_exists: app
                     .npcs
                     .iter()
@@ -14164,8 +14165,7 @@ pub(crate) fn spawn_npcs(app: &mut App) {
         // retired pre-path rebuilt the gates, drew the pick off `item_rng`
         // and placed the NPC at a fixed offset. The state persists across
         // ticks in the stream (S1-A-11).
-        let (spawn, _suppressed) = spawner::spawn_npc_call(ctx, &mut rng, app.spawn_no_cycle);
-        app.spawn_no_cycle = false; // the latch is consumed by one call
+        let (spawn, _suppressed) = spawner::spawn_npc_call(ctx, &mut rng, false);
         spawned = spawn;
     }
     if let Some(n) = spawned {
@@ -14455,6 +14455,11 @@ pub(crate) fn spawn_loot(app: &mut App, npc: &Npc) -> Option<bool> {
     // `NPCLoot()` fires from the death path inside `NPC.UpdateNPC`
     // (`NPC.cs:78218/78223/78429`) — the drop rolls ride the `UpdateNPCs`
     // stream via the P1 `DropRng` impl.
+    // `Main.expertMode`/`Main.masterMode` (`Main.cs:2698-2700`) — hoisted
+    // above the long-lived drop stream (the same borrow reason as the void
+    // bag probe); the exact `Main.Difficulty` formula lives on `App`.
+    let expert_mode = app.expert_mode();
+    let master_mode = app.master_mode();
     let rng = app.rngs.stream(RngKey::UpdateNpcs);
     let zones = &app.scene_metrics;
     // The drop rules read the killer's luck (`info.player.RollLuck`,
@@ -14477,8 +14482,8 @@ pub(crate) fn spawn_loot(app: &mut App, npc: &Npc) -> Option<bool> {
     let mut info = tr_core::loot::DropAttemptInfo {
         rng: &mut *rng,
         luck: app.player.as_ref().map(|p| p.luck()).unwrap_or(0.0),
-        is_expert: false,
-        is_master: false,
+        is_expert: expert_mode,
+        is_master: master_mode,
         active_players: 1,
         extra_gel: false,
         is_in_simulation: false,
@@ -14883,9 +14888,9 @@ fn summon_dungeon_spirit(app: &mut App, npc: &Npc) {
     {
         return;
     }
-    // `Main.expertMode` — the port models the classic world (the e25
-    // constants-off note), so the range is 13.
-    let range = 13;
+    // `Main.expertMode` (`Main.cs:2700`): `range = 9` on Expert/Master,
+    // else 13 (`NPC.cs:79068-79072`).
+    let range = if app.expert_mode() { 9 } else { 13 };
     let luck = app.player.as_ref().map(|p| p.luck()).unwrap_or(0.0);
     let rng = app.rngs.stream(RngKey::UpdateNpcs);
     if tr_core::loot::roll_luck(rng, luck, range) != 0 {
@@ -15062,9 +15067,9 @@ fn spawn_heals(app: &mut App, npc: &Npc) {
         .unwrap_or((false, false, 0.0));
     let life_max = npc.max_hp;
     let damage = npc.damage_override.unwrap_or(npc.kind.contact_damage());
-    // `Main.expertMode` — the port models the classic world (the e25 seam,
-    // the boss_bags constants-off note).
-    let expert = false;
+    // `Main.expertMode` (`Main.cs:2700`) — the shared world-difficulty
+    // formula on `App` (`NPCLoot_DropHeals`' expert rows).
+    let expert = app.expert_mode();
     let (tenth, halloween, xmas) = (
         app.world
             .seeds
@@ -26957,7 +26962,7 @@ mod worm_tests {
         let mut next_id = 1u32;
         // Player centre y = 160 < 1920: gated.
         update_worms_in(&world, Some((160.0, 160.0)), &mut npcs, &mut rng, &mut next_id);
-        assert_eq!(npcs[0].despawn_timer, 300, "EncourageDespawn(300)");
+        assert_eq!(npcs[0].despawn_timer, 299, "the deferred EncourageDespawn(300) post-tick window");
         // The +0.2 sink lands before the air stumble's +0.11 gravity.
         assert!(npcs[0].vy >= 0.2, "the gate sinks the head");
         // Below the surface: no gate.

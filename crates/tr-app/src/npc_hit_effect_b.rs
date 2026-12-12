@@ -260,7 +260,9 @@ fn dd2_death_dust(
 ) {
     let (w, h) = npc.size();
     let p = Vec2::new(npc.x, npc.y);
-    for _ in 0..20 {
+    // The g60 dust lane already paid this kind's C# death burst; the gore
+    // lanes must not re-draw it (the wave-D keep-one gate).
+    for _ in 0..crate::npc_death_dust::death_dust_count(npc, 20) {
         dust.new_dust(
             rng, dust_ctx, world, p, w as i32, h as i32, dust_type,
             hit_direction as f32, -1.0, 0, Color::default(), 1.0,

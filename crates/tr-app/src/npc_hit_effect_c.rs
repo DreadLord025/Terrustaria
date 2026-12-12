@@ -282,6 +282,11 @@ fn death_dust_loop(
     hit_direction: f32,
     count: i32,
 ) {
+    // The death-dust lanes already paid this kind's C# burst; the gore lane
+    // must not re-draw it (the wave-D keep-one gate). The gore bodies stay.
+    if crate::npc_death_dust::dust_lane_owns(npc.kind.cs_id() as i32) {
+        return;
+    }
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
     for _ in 0..count {
@@ -980,7 +985,7 @@ fn solar_spearman_death(
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
     // `:82804-82815` — 20 iterations: type-241 dust + the Next(3)-gated type-6.
-    for _ in 0..20 {
+    for _ in 0..crate::npc_death_dust::death_dust_count(npc, 20) {
         dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 241, hit_direction, -1.0, 0,
             Color::default(), 1.0,
@@ -1023,7 +1028,7 @@ fn solar_solenian_death(
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
     // `:82842-82853` — 20 iterations: type-241 + the Next(3)-gated type-6.
-    for _ in 0..20 {
+    for _ in 0..crate::npc_death_dust::death_dust_count(npc, 20) {
         dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 241, hit_direction, -1.0, 0,
             Color::default(), 1.0,
@@ -1068,14 +1073,14 @@ fn solar_crawltipede_death(
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
     // `:82873-82876` — the 6-dust type-241 burst.
-    for _ in 0..6 {
+    for _ in 0..crate::npc_death_dust::death_dust_count(npc, 6) {
         dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 241, 2.5 * hit_direction, -2.5, 0,
             Color::default(), 1.0,
         );
     }
     // `:82877-82880` — the 2-dust type-6 burst (alpha 100, transparent, scale 2).
-    for _ in 0..2 {
+    for _ in 0..crate::npc_death_dust::death_dust_count(npc, 2) {
         dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 6, 2.5 * hit_direction, -2.5, 100,
             Color::TRANSPARENT, 2.0,
@@ -1103,7 +1108,7 @@ fn solar_flare_death(
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
     // `:82903-82911` — 40 iterations: type-241 + ungated type-6.
-    for _ in 0..40 {
+    for _ in 0..crate::npc_death_dust::death_dust_count(npc, 40) {
         dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 241, hit_direction, -1.0, 0,
             Color::default(), 1.0,
@@ -1142,7 +1147,7 @@ fn solar_sroller_death(
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
     // `:82937-82948` — 30 iterations: type-241 + the Next(2)-gated type-6.
-    for _ in 0..30 {
+    for _ in 0..crate::npc_death_dust::death_dust_count(npc, 30) {
         dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 241, hit_direction, -1.0, 0,
             Color::default(), 1.0,
@@ -1278,7 +1283,7 @@ fn nebula_soldier_death(
     // `:83105-83108` — the 10-dust type-241 burst.
     death_dust_loop(npc, dust, dust_ctx, rng, world, 241, hit_direction, 10);
     // `:83109-83118` — the 20-dust SelectRandom(229,229,240) burst.
-    for _ in 0..20 {
+    for _ in 0..crate::npc_death_dust::death_dust_count(npc, 20) {
         let ty = select_random(rng, &[229, 229, 240]);
         let idx = dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, ty, 0.0, 0.0, 0,
@@ -1366,7 +1371,7 @@ fn nebula_beast_death(
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
     // `:83226-83237` — 20 iterations: type-241 + the Next(3)-gated type-229.
-    for _ in 0..20 {
+    for _ in 0..crate::npc_death_dust::death_dust_count(npc, 20) {
         dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 241, hit_direction, -1.0, 0,
             Color::default(), 1.0,
@@ -1410,7 +1415,7 @@ fn nebula_brain_death(
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
     // `:83258-83269` — 10 iterations: type-241 + the Next(2)-picked 229/240.
-    for _ in 0..10 {
+    for _ in 0..crate::npc_death_dust::death_dust_count(npc, 10) {
         dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 241, hit_direction, -1.0, 0,
             Color::default(), 1.0,
@@ -1443,6 +1448,11 @@ fn vortex_death_dust(
     count: i32,
     gate: Option<i32>,
 ) {
+    // The death-dust lanes already paid this kind's C# burst; the gore lane
+    // must not re-draw it (the wave-D keep-one gate). The gore bodies stay.
+    if crate::npc_death_dust::dust_lane_owns(npc.kind.cs_id() as i32) {
+        return;
+    }
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
     for _ in 0..count {
@@ -1569,7 +1579,7 @@ fn stardust_spider_death(
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
     // `:83496-83502` — 20 iterations: type-17 + ungated type-229.
-    for _ in 0..20 {
+    for _ in 0..crate::npc_death_dust::death_dust_count(npc, 20) {
         dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 17, hit_direction, -1.0, 0,
             Color::default(), 1.0,
@@ -1606,7 +1616,7 @@ fn stardust_cell_death(
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
     // `:83547-83556` — 20 iterations: the Next(3)!=0-gated type-17 + ungated 229.
-    for _ in 0..20 {
+    for _ in 0..crate::npc_death_dust::death_dust_count(npc, 20) {
         // `:83549` — the INVERSE gate: spawn when Next(3) != 0.
         if rng.next_max(3) != 0 {
             dust.new_dust(
@@ -1649,7 +1659,7 @@ fn stardust_dragon_body_death(
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
     // `:83649-83656` — 20 iterations: type-17 + the Next(2)-gated type-229.
-    for _ in 0..20 {
+    for _ in 0..crate::npc_death_dust::death_dust_count(npc, 20) {
         dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 17, hit_direction, -1.0, 0,
             Color::default(), 1.0,
@@ -2399,14 +2409,14 @@ fn cultist_boss_death(
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
     // `:84140-84143` — the 30-dust type-5 burst.
-    for _ in 0..30 {
+    for _ in 0..crate::npc_death_dust::death_dust_count(npc, 30) {
         dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 5, 2.5 * hit_direction, -2.5, 0,
             Color::default(), 1.0,
         );
     }
     // `:84144-84149` — the 10-dust type-16 burst.
-    for _ in 0..10 {
+    for _ in 0..crate::npc_death_dust::death_dust_count(npc, 10) {
         let idx = dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 16, 0.0, 0.0, 0,
             Color::default(), 1.5,
@@ -2499,7 +2509,7 @@ fn sharkron_death(
 ) {
     // `:84218-84222` — the 75-dust burst at Center-(25,25), 50x50 box.
     let dust_pos = center(npc) - Vec2::new(25.0, 25.0);
-    for _ in 0..75 {
+    for _ in 0..crate::npc_death_dust::death_dust_count(npc, 75) {
         let idx = dust.new_dust(
             rng, dust_ctx, world, dust_pos, 50, 50, 5, 2.0 * hit_direction, -2.0, 0,
             Color::default(), 1.0,
@@ -2532,7 +2542,7 @@ fn duke_fishron_death(
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
     // `:84269-84272` — the 150-dust type-5 burst.
-    for _ in 0..150 {
+    for _ in 0..crate::npc_death_dust::death_dust_count(npc, 150) {
         dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 5, 2.0 * hit_direction, -2.0, 0,
             Color::default(), 1.0,
@@ -2566,7 +2576,7 @@ fn brain_scrambler_death(
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
     // `:84292-84295` — the 30-dust type-227 burst.
-    for _ in 0..30 {
+    for _ in 0..crate::npc_death_dust::death_dust_count(npc, 30) {
         dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 227, 2.5 * hit_direction, -2.5, 0,
             Color::default(), 1.0,
@@ -2594,7 +2604,7 @@ fn ray_gunner_death(
 ) {
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
-    for _ in 0..30 {
+    for _ in 0..crate::npc_death_dust::death_dust_count(npc, 30) {
         dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 227, 2.5 * hit_direction, -2.5, 0,
             Color::default(), 1.0,
@@ -2621,7 +2631,7 @@ fn martian_officer_death(
 ) {
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
-    for _ in 0..30 {
+    for _ in 0..crate::npc_death_dust::death_dust_count(npc, 30) {
         dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 227, 2.5 * hit_direction, -2.5, 0,
             Color::default(), 1.0,
@@ -2648,7 +2658,7 @@ fn gray_grunt_death(
 ) {
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
-    for _ in 0..30 {
+    for _ in 0..crate::npc_death_dust::death_dust_count(npc, 30) {
         dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 227, 2.5 * hit_direction, -2.5, 0,
             Color::default(), 1.0,
@@ -2675,7 +2685,7 @@ fn martian_engineer_death(
 ) {
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
-    for _ in 0..30 {
+    for _ in 0..crate::npc_death_dust::death_dust_count(npc, 30) {
         dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 227, 2.5 * hit_direction, -2.5, 0,
             Color::default(), 1.0,
@@ -2704,7 +2714,7 @@ fn martian_turret_death(
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
     // `:84415-84419` — the 30-dust type-226 burst (scale 0.5).
-    for _ in 0..30 {
+    for _ in 0..crate::npc_death_dust::death_dust_count(npc, 30) {
         let idx = dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 226, -1.5 * hit_direction, -1.5, 0,
             Color::default(), 1.0,
@@ -2734,7 +2744,7 @@ fn martian_walker_death(
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
     // `:84438-84442` — the 30-dust type-226 burst (scale 0.5).
-    for _ in 0..30 {
+    for _ in 0..crate::npc_death_dust::death_dust_count(npc, 30) {
         let idx = dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 226, -1.5 * hit_direction, -1.5, 0,
             Color::default(), 1.0,
@@ -2764,7 +2774,7 @@ fn giga_zapper_death(
 ) {
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
-    for _ in 0..30 {
+    for _ in 0..crate::npc_death_dust::death_dust_count(npc, 30) {
         dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 227, 2.5 * hit_direction, -2.5, 0,
             Color::default(), 1.0,
@@ -2845,7 +2855,7 @@ fn martian_probe_death(
 ) {
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
-    for _ in 0..10 {
+    for _ in 0..crate::npc_death_dust::death_dust_count(npc, 10) {
         let idx = dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 226, -2.5 * hit_direction, -2.5, 0,
             Color::default(), 1.0,
@@ -2873,7 +2883,7 @@ fn scutlix_death(
 ) {
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
-    for _ in 0..30 {
+    for _ in 0..crate::npc_death_dust::death_dust_count(npc, 30) {
         dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 227, 2.5 * hit_direction, -2.5, 0,
             Color::default(), 1.0,
@@ -2906,7 +2916,7 @@ fn martian_saucer_death(
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
     // `:84567-84571` — the 30-dust type-228 burst (scale 0.5).
-    for _ in 0..30 {
+    for _ in 0..crate::npc_death_dust::death_dust_count(npc, 30) {
         let idx = dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 228, -1.5 * hit_direction, -1.5, 0,
             Color::default(), 1.0,
@@ -3062,7 +3072,7 @@ fn scarecrow_death(
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
     // `:84806-84809` — the 60-dust type-194 burst (scale 1.1).
-    for _ in 0..60 {
+    for _ in 0..crate::npc_death_dust::death_dust_count(npc, 60) {
         dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 194, 2.0 * hit_direction, -2.0, 0,
             Color::default(), 1.1,
@@ -3092,7 +3102,7 @@ fn pumpking_death(
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
     // `:84828-84831` — the 60-dust type-189 burst (scale 1.1).
-    for _ in 0..60 {
+    for _ in 0..crate::npc_death_dust::death_dust_count(npc, 60) {
         dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 189, 2.0 * hit_direction, -2.0, 0,
             Color::default(), 1.1,
@@ -3138,7 +3148,7 @@ fn mourning_wood_death(
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
     // `:84849-84852` — the 60-dust type-191 burst (scale 1.1).
-    for _ in 0..60 {
+    for _ in 0..crate::npc_death_dust::death_dust_count(npc, 60) {
         dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 191, 2.0 * hit_direction, -2.0, 0,
             Color::default(), 1.1,
@@ -3167,7 +3177,7 @@ fn everscream_death(
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
     // `:84878-84881` — the 60-dust type-196 burst.
-    for _ in 0..60 {
+    for _ in 0..crate::npc_death_dust::death_dust_count(npc, 60) {
         dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 196, 2.0 * hit_direction, -2.0, 0,
             Color::default(), 1.0,

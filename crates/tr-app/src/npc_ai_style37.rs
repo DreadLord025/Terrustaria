@@ -1136,7 +1136,7 @@ pub fn probe_step_with_difficulty(
     // despawn window.
     if world.day_time {
         n.vy -= num2 * 2.0;
-        n.encourage_despawn(10);
+        n.encourage_despawn_post_tick(10);
     }
     // `:50911-50914` — the velocity-reversal resync. Kept verbatim, but it
     // cannot fire: the C# `oldVelocity` is only written inside

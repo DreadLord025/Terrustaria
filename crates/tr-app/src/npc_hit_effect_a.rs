@@ -423,9 +423,11 @@ fn deerclops_death(
 ) {
     let (w, h) = npc.size();
     // `:81894-81900` — the 120-dust burst, the box grown by 15 each side.
+    // The g60 dust lane already paid this kind's burst, so the gore lane
+    // skips its dust (the wave-D keep-one gate); the gores stay.
     let num15 = 15;
     let vector3 = Vec2::new(npc.x - num15 as f32, npc.y - num15 as f32);
-    for _ in 0..120 {
+    for _ in 0..crate::npc_death_dust::death_dust_count(npc, 120) {
         let idx = dust.new_dust(
             rng, dust_ctx, world, vector3, w as i32 + num15 * 2, h as i32 + num15 * 2,
             5, 0.0, 0.0, 0, Color::default(), 1.5,
