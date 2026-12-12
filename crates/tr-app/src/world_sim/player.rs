@@ -812,11 +812,10 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
     // The tick closure cannot use whole-`App` methods (`app.player_step`
     // owns it): the door echoes, the progression rows, the NPC buff sends
     // and the Eyebrella screen size defer past the player borrow (the
-    // The tick closure needs the whole `App` beside the held `p` field
-    // borrow; the raw view is taken BEFORE the borrow (it is Copy and the
-    // `App` never moves) and only the disjoint-field step body uses it.
-    let app_ptr: *mut App = app;
-    // `switch_sends`/`force_clear` convention).
+    // `switch_sends`/`force_clear` convention). The stepper moves the
+    // player out of `app` for the call (the body owns it as a local) and
+    // puts it back when the tick returns, so the closure borrows `app`
+    // directly — no raw aliasing view of the same field.
     let mut door_echoes: Vec<(u8, i32, i32, i32)> = Vec::new();
     let mut progression_events: Vec<u32> = Vec::new();
     let mut npc_buff_drain = false;
@@ -1585,15 +1584,15 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
         let mut run_pixels = 0.0f32;
         // `FixedStepper::tick` borrows `app.player_step` for the call while
         // the step body needs the whole `App` (the player_dust drains). Move
-        // the accumulator out and hand the body a raw `App` view; the outer
-        // `p` borrow is a disjoint field and stays checked. The body never
-        // touches `player_step` (the accumulator is restored below).
+        // the accumulator out and the player out of `app`; the body borrows
+        // the whole `App` beside the local `p`, and both are restored below.
         let mut player_step = std::mem::replace(
             &mut app.player_step,
             crate::world_sim::step::FixedStepper::new(1.0 / 60.0, 8),
         );
+        let mut player_owned = app.player.take().expect("the player borrow");
+        let p = &mut player_owned;
         player_step.tick(dt, |_| {
-            let app: &mut App = unsafe { &mut *app_ptr };
             // S1-P-i55 — `Main.LocalGolfState.Update()` (`Main.cs:17219`)
             // runs once per world update BEFORE `UpdatePlayers` — the
             // dead-player branch included (the C# call is unconditional).
@@ -3023,7 +3022,18 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             // swap covers both). Sandstorm / Blizzard queue no dust.
             let jump_burst = p.take_jump_dust();
             if let Some(burst) = jump_burst {
-                crate::player_dust::drain_jump_dust(app, burst);
+                // W4-g17 keep-one: the three gore arms are fully replayed by
+                // the gore lane below (`fart/santank/cloud_jump_gores`: the
+                // dust loops, the gore-type draws and the gore bodies), so
+                // draining their dust pass here would spend the draws twice.
+                if !matches!(
+                    burst.kind,
+                    crate::player::ExtraJump::Fart
+                        | crate::player::ExtraJump::Santank
+                        | crate::player::ExtraJump::Cloud
+                ) {
+                    crate::player_dust::drain_jump_dust(app, burst);
+                }
             }
             // W4-g17 wiring — the extra-jump visual tails (`Player.cs:
             // 20849-21021`, `player_gore_a`): the committed jump queued in
@@ -3518,6 +3528,8 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
         });
         player_step.drop_backlog();
         app.player_step = player_step;
+        app.player = Some(player_owned);
+        let p = app.player.as_mut().expect("the player was just restored");
         // F5-R — `Player.cs:25703`'s single `CheckResearchAchievement()` per
         // tick is the `crate::research::check_research_achievement` call in
         // the armor-set tail below (App.last_research_version latch). The
