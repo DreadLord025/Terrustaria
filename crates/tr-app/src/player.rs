@@ -1622,6 +1622,11 @@ pub struct Player {
     /// ghost draw's `GetImmuneAlpha` reads (`:54162-54181`). `UpdateDead`
     /// adds 2 per tick capped at 255 (`:17022-17026`); `Ghost()` zeroes it.
     pub immune_alpha: i32,
+    /// `Player.immuneAlphaDirection` (`Player.cs:1426`): the ±1 sign the
+    /// immunity blink steps its alpha by (`UpdateImmunity` `:18872`), flipped
+    /// at the 50/205 edges (`:18873-18880`). C# default 0, so the first
+    /// blink tick snaps the alpha toward the band.
+    pub immune_alpha_direction: i32,
     /// `Player.ghost` (`Player.cs:38909`'s spectating / `:17053`): the
     /// hardcore permadeath ghost — set when the respawn timer expires on a
     /// hardcore player whose `statLifeMax` hit 0 (or whose world does not
@@ -5297,7 +5302,15 @@ impl Player {
     /// review P2 #3 shared source). The collector's-edition row
     /// (`:1756-1759`, item 603) needs `Main.runningCollectorsEdition`, which
     /// this port does not model and the retail build leaves off.
-    pub fn starter_inventory(difficulty: u8) -> [ItemSlot; INV] {
+    ///
+    /// Each prefixable starter slot then takes the C# `Prefix(-1)` natural
+    /// roll in slot order (`:1723-1731` Journey / `:1750-1754` classic); the
+    /// torch/rope rows carry no roll, and the Creative Wings armor roll
+    /// (`:1739`) belongs to the session caller.
+    pub fn starter_inventory(
+        difficulty: u8,
+        rng: &mut impl crate::prefix::PrefixRandom,
+    ) -> [ItemSlot; INV] {
         let mut inv = [crate::item::EMPTY_SLOT; INV];
         // `:1722-1737` (Journey) / `:1749-1754` (classic), in slot order.
         let kit: &[(usize, u16, u32)] = if difficulty == 3 {
@@ -5326,6 +5339,20 @@ impl Player {
                 count: stack,
                 prefix: 0,
             };
+        }
+        // `UICharacterCreation.cs:1723-1731` (Journey, five rolls on slots
+        // 0..4) / `:1750-1754` (classic, three rolls on slots 0..2): the
+        // `Prefix(-1)` natural roll per prefixable starter slot, in slot
+        // order. The torch/rope rows (`:1732-1735`) and the mirror/hook rows
+        // (`:1736-1737`) take none; the Creative Wings armor roll (`:1739`)
+        // is the session caller's.
+        let prefix_slots: &[usize] = if difficulty == 3 {
+            &[0, 1, 2, 3, 4]
+        } else {
+            &[0, 1, 2]
+        };
+        for &slot in prefix_slots {
+            inv[slot].prefix = crate::prefix::roll_prefix(inv[slot].kind, -1, rng);
         }
         inv
     }
@@ -5373,6 +5400,7 @@ impl Player {
             ghost_frame: 0,
             ghost_frame_counter: 0,
             immune_alpha: 0,
+            immune_alpha_direction: 0,
             spore_sac: false,
             death_source_projectile: None,
             death_hit_dir: 0,
@@ -9030,9 +9058,9 @@ impl Player {
     }
 
     /// `Player.UpdateImmunity` (`Player.cs:18856-18894`): the i-frame
-    /// `Player.UpdateImmunity` (`Player.cs:18856-18869`): the i-frame
     /// countdown — `immune` clears at 0 and `immuneNoBlink` rides with it;
-    /// the `immuneAlpha` blinkVisual half is draw-side and stays out.
+    /// the `immuneAlpha` blink fade (`:18866-18881`) walks here, so the
+    /// per-layer render tint reads the live alpha.
     /// (R-03-5's port; the dodge handlers above write the same fields via
     /// `SetImmuneTimeForAllTypes`, so both windows decay through here.)
     /// M4-HAZARD-1: the tail loop (`:18887-18893`) decrements EVERY
@@ -9045,6 +9073,22 @@ impl Player {
                 self.immune = false;
                 self.immune_no_blink = false;
             }
+            // `Player.cs:18866-18881`: a no-blink window pins the fade at 0;
+            // otherwise `immuneAlpha += direction * 50` and the direction
+            // flips at the 50 / 205 edges (the `<=` / `>=` bands).
+            if self.immune_no_blink {
+                self.immune_alpha = 0;
+            } else {
+                self.immune_alpha += self.immune_alpha_direction * 50;
+                if self.immune_alpha <= 50 {
+                    self.immune_alpha_direction = 1;
+                } else if self.immune_alpha >= 205 {
+                    self.immune_alpha_direction = -1;
+                }
+            }
+        } else {
+            // `Player.cs:18883-18886`: outside the window the fade resets.
+            self.immune_alpha = 0;
         }
         // W4-d125: `UpdateImmunity`'s per-counter tail
         // (`Player.cs:18887-18893`): every positive `hurtCooldowns` slot
@@ -11809,9 +11853,14 @@ impl Player {
                 }
             }
             // The penetration rows: the Shark Tooth Necklace (3212,
-            // `:13286-13289`) and the Honey Comb (4007, `:14485-14489`)
-            // add a flat 5 each.
-            3212 | 4007 => self.armor_penetration += 5,
+            // `:13286-13289`) adds a flat 5; the Stinger Necklace (4007,
+            // `:14486-14489`) adds the same 5 AND arms the honeycomb
+            // (`honeyCombItem`) the bee release reads.
+            3212 => self.armor_penetration += 5,
+            4007 => {
+                self.honey_comb = true;
+                self.armor_penetration += 5;
+            }
             // The Lava Charm family (`:15168-15183`): 906 (Lava Charm),
             // 4038 (Molten Charm), 3999 (Molten Skull Rose) and 4003
             // (Lava Waders) each add 420 ticks of lava immunity; 908
@@ -14395,6 +14444,22 @@ impl Player {
                 j += 1;
             }
         }
+        // `Player.cs:25931-25946`: slowOgreSpit (1/3 + the grounded |vx| > 1
+        // half), dazed (1/3) and burned (0.5) cap the strongest move-speed
+        // debuff BEFORE slow/chilled. The C# row order is slowOgreSpit,
+        // dazed, burned, slow, chilled, shieldRaised.
+        if self.slow_ogre_spit {
+            self.strongest_move_speed_debuff = self.strongest_move_speed_debuff.min(1.0 / 3.0);
+            if self.vy == 0.0 && self.vx.abs() > 1.0 {
+                self.vx /= 2.0;
+            }
+        }
+        if self.dazed {
+            self.strongest_move_speed_debuff = self.strongest_move_speed_debuff.min(1.0 / 3.0);
+        }
+        if self.burned {
+            self.strongest_move_speed_debuff = self.strongest_move_speed_debuff.min(0.5);
+        }
         if self.slow {
             self.strongest_move_speed_debuff = self.strongest_move_speed_debuff.min(0.5);
         }
@@ -14403,9 +14468,6 @@ impl Player {
         }
         // `Player.cs:25955-25962`: the raised shield caps the move speed at
         // 1/3 (the strongest debuff wins) and halves a grounded |vx| > 3.
-        // The sibling `slowOgreSpit` (:25931-25938) / `dazed` (:25939-25942)
-        // / `burned` (:25943-25946) 1/3-and-0.5 caps are unported rows —
-        // only the shield arm lands here (W4-f48 lane 20).
         if self.shield_raised {
             self.strongest_move_speed_debuff = self.strongest_move_speed_debuff.min(1.0 / 3.0);
             if self.vy == 0.0 && self.vx.abs() > 3.0 {
@@ -15320,9 +15382,17 @@ impl Player {
             let wind_speed_current = wind.map(|w| w.speed_current).unwrap_or(0.0);
             self.horizontal_movement(input, wind_speed_current);
         }
+        // `Player.cs:19632-19636` (`UpdateJumpHeight`): the sticky clamp runs
+        // after the mount stat merge (`:19619-19631`, `update_mount` above)
+        // and BEFORE the dazed clamp — a mounted sticky player is divided
+        // once, here, not in both places.
+        if self.sticky {
+            self.jump_height /= 10;
+            self.jump_speed /= 5.0;
+        }
         // `Player.cs:19637-19641` (`UpdateJumpHeight`'s tail): Dazed (160)
         // divides the jump statics — height /5, speed /2 — after the sticky
-        // clamp (the mount block above carries that one).
+        // clamp the C# applies first (`:19632-19636`).
         if self.dazed {
             self.jump_height /= 5;
             self.jump_speed /= 2.0;
@@ -20317,18 +20387,14 @@ impl Player {
             return;
         }
         // `Player.cs:19619-19631`: the jump statics — replace, or additive
-        // when the mount says so; `:19635-19637` the sticky clamp after (the
-        // `dazed` clamp `:19638-19641` has no port counterpart).
+        // when the mount says so (the sticky/dazed clamps `:19632-19641` run
+        // with the tick's unconditional pair after the mount block).
         if self.mount.movement_stats_are_additive() {
             self.jump_height += self.mount.jump_height(self.vx);
             self.jump_speed += self.mount.jump_speed(self.vx);
         } else {
             self.jump_height = self.mount.jump_height(self.vx);
             self.jump_speed = self.mount.jump_speed(self.vx);
-        }
-        if self.sticky {
-            self.jump_height /= 10;
-            self.jump_speed /= 5.0;
         }
         // `:26625-26635`: the wings/rocket suppression + the slowdown floor.
         if !self.mount.can_use_wings() {
@@ -23500,10 +23566,13 @@ impl Player {
                     // `ImmunityCooldownID.Lava` counter (`Player.cs:27708`) —
                     // Lava is NOT in `Sets.Retaliate` (`ImmunityCooldownID.cs:
                     // 49`), so the counter-based retaliate gate never queues.
+                    // `Player.cs:27708` passes `hitDirection = 0`, so the lava
+                    // hit takes NO knockback (the `hurt_fall`/petrify lane);
+                    // `from_x` stays the centre for the dust/dir maths.
                     if self.hurt_inner(
                         num79,
                         cx,
-                        true,
+                        false,
                         rng,
                         true,
                         false,
@@ -25333,15 +25402,23 @@ mod tests {
         let mut p = Player::spawn(&w);
         p.update(&w, PlayerInput::default());
         assert_eq!(p.get_armor_penetration(true), 0);
-        // The Shark Tooth Necklace (3212) and the Honey Comb (4007): +5 each,
-        // both class-independent.
+        // The Shark Tooth Necklace (3212) and the Stinger Necklace (4007):
+        // +5 each, both class-independent; only the Stinger arms the honeycomb.
         p.equipped[3] = 3212;
         p.update(&w, PlayerInput::default());
         assert_eq!(p.get_armor_penetration(true), 5);
         assert_eq!(p.get_armor_penetration(false), 5);
+        assert!(
+            !p.honey_comb,
+            "3212 is the bare Shark Tooth — no honeycomb half"
+        );
         p.equipped[4] = 4007;
         p.update(&w, PlayerInput::default());
         assert_eq!(p.get_armor_penetration(false), 10);
+        assert!(
+            p.honey_comb,
+            "4007 is the Stinger Necklace — its honeycomb half arms"
+        );
         // The Sharpened buff (159) adds 12 that only melee hits see.
         p.buffs.add_buff(159, 3600);
         p.update(&w, PlayerInput::default());
@@ -26058,13 +26135,55 @@ mod tests {
         assert!((p.melee_damage - 1.0).abs() < 1e-6, "removal re-derives");
     }
 
+    /// A scripted prefix rng for the starter-kit witnesses (the
+    /// `boss_bags.rs` ScriptRng shape): each `next_max` pops the script —
+    /// asserted inside the requested range — and an exhausted script returns
+    /// the range minimum. `count` is the draw census.
+    struct StarterPrefixRng {
+        draws: std::collections::VecDeque<i32>,
+        count: usize,
+    }
+    impl StarterPrefixRng {
+        fn new(draws: &[i32]) -> Self {
+            Self {
+                draws: std::collections::VecDeque::from(draws.to_vec()),
+                count: 0,
+            }
+        }
+    }
+    impl crate::prefix::PrefixRandom for StarterPrefixRng {
+        fn next_max(&mut self, max: i32) -> i32 {
+            self.count += 1;
+            let v = self.draws.pop_front().unwrap_or(0);
+            assert!((0..max).contains(&v), "scripted draw {v} outside [0, {max})");
+            v
+        }
+    }
+
     /// BUG-8 — `UICharacterCreation.SetupPlayerStatsAndInventoryBasedOnDifficulty`
     /// (`UICharacterCreation.cs:1749-1754`): the fresh non-Journey kit is
     /// exactly the copper trio in slots 0..2, with no 50-dirt/50-stone/
     /// 99-torch/99-shuriken rows and no Copper Hammer. Slots 3+ are empty.
     #[test]
     fn bug8_the_fresh_starter_inventory_is_the_copper_trio() {
-        let inv = Player::starter_inventory(0);
+        // `:1750-1754`: ONE `Prefix(-1)` per copper slot. The script's first
+        // pair (4-way gate 1, then table index 0) rolls prefix 1 on slot 0;
+        // slots 1-2 hit the 1/4 no-prefix gate (draw 0).
+        let mut rng = StarterPrefixRng::new(&[1, 0, 0, 0]);
+        let inv = Player::starter_inventory(0, &mut rng);
+        assert_eq!(
+            inv[0].prefix, 1,
+            "the Prefix(-1) natural roll lands on slot 0 (`:1750`)"
+        );
+        assert_eq!(
+            (inv[1].prefix, inv[2].prefix),
+            (0, 0),
+            "the scripted no-prefix gate on slots 1-2"
+        );
+        assert_eq!(
+            rng.count, 4,
+            "slot 0 hits the table (2 draws), slots 1-2 the gate (1 each)"
+        );
         assert_eq!(
             (inv[0].kind, inv[0].count),
             (3507, 1),
@@ -26090,7 +26209,10 @@ mod tests {
         );
         // a4 review P2 #3 — the live fallback follows the same difficulty
         // table as the created `.plr` (`UICharacterCreation.cs:1722-1737`).
-        let journey = Player::starter_inventory(3);
+        // The script rolls prefix 1 on slot 0 (`[1, 0]`) and hits the
+        // no-prefix gate on slots 1..4 (`[0]` each).
+        let mut jrng = StarterPrefixRng::new(&[1, 0, 0, 0, 0, 0]);
+        let journey = Player::starter_inventory(3, &mut jrng);
         assert_eq!(
             journey.iter().take(9).map(|s| (s.kind, s.count)).collect::<Vec<_>>(),
             vec![
@@ -26105,6 +26227,20 @@ mod tests {
                 (84, 1),
             ],
             "the Journey iron kit reaches the live fallback (P2 #3)"
+        );
+        assert_eq!(
+            journey[..5].iter().map(|s| s.prefix).collect::<Vec<_>>(),
+            vec![1, 0, 0, 0, 0],
+            "the five Prefix(-1) starter rolls (`:1723-1731`)"
+        );
+        assert_eq!(
+            (journey[5].prefix, journey[6].prefix),
+            (0, 0),
+            "the torch/rope rows take no Prefix call (`:1732-1735`)"
+        );
+        assert_eq!(
+            jrng.count, 6,
+            "slot 0 hits the table (2 draws), slots 1-4 the no-prefix gate (1 each)"
         );
     }
 
