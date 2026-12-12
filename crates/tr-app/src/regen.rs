@@ -143,8 +143,17 @@ pub struct RegenInputs {
     /// `powerups::use_shimmer_permanent`; the engine reads the flag.
     pub used_arcane_crystal: bool,
     // — items / misc states (M3-EQUIP) —
-    /// soulDrain / heartyMeal / honey / shinyStone-still regen adds
-    /// (`:19156-19168`), folded by the owner.
+    /// The Honey buff's flat `lifeRegen += 2` (`Player.cs:19134-19138`); the
+    /// engine applies it AFTER the Shiny Stone `flag` block's +4 and BEFORE
+    /// the campfire/heart auras (the C# order). Its `lifeRegenTime += 2` still
+    /// rides [`RegenInputs::extra_time`]. The C# gate is `Player.honey`, the
+    /// buff-48 latch (`:10070-10073`, cleared by `ResetEffects` `:18351`;
+    /// granted on honey contact `:27746`) — the caller's `holding(48)` matches
+    /// (the LIQUID contact flag is `Collision.honey`, a different field).
+    pub honey: bool,
+    /// soulDrain / heartyMeal / shinyStone-still regen adds
+    /// (`:19156-19168`), folded by the owner. Honey's flat +2 is NOT here —
+    /// it has its own [`RegenInputs::honey`] slot (`:19134-19138`).
     pub extra_regen: i32,
     /// soulDrain +2, shinyStone-still +4, honey +2 time adds
     /// (`:19121-19137`), folded by the owner (the aegis +0.2 has its OWN
@@ -219,6 +228,7 @@ impl Default for RegenInputs {
             nebula_level_mana: 0,
             nebula_level_life: 0,
             used_arcane_crystal: false,
+            honey: false,
             extra_regen: 0,
             extra_time: 0.0,
             aegis_crystal: false,
@@ -286,10 +296,10 @@ pub fn update_life_regen(
     // has already folded the accessory rows (`GrantArmorBenefits`) and the
     // Nebula buff's `lifeRegen += 6 * level` (`:10451`) into `lifeRegen`, so
     // `18 - 20` nets to 0 here (not `0 + 18`). `extra_regen` carries that
-    // accessory+buff fold, so the zero must sit AFTER it. Only the C#'s later
-    // rows (honey `:19137`, soulDrain `:19164`, heartyMeal `:19168`) and the
-    // campfire/heart auras come after the check; the port folds honey into
-    // `extra_regen`, so it lands just ahead of this zero.
+    // accessory+buff fold, so the zero must sit AFTER it. Of the C# rows after
+    // the check, honey's flat +2 (`:19134-19138`) now has its own arm below
+    // (still after this zero, as in the source); only the campfire/heart
+    // auras follow it here.
     if state.life_regen < 0 && in_.nebula_level_life > 0 {
         state.life_regen = 0;
     }
@@ -311,6 +321,12 @@ pub fn update_life_regen(
         }
         state.life_regen_time += 4.0;
         state.life_regen += 4;
+    }
+    // `:19134-19138` — the Honey buff's flat `lifeRegen += 2`, AFTER the
+    // Shiny Stone `flag` block's +4 and BEFORE the starving lane and the
+    // campfire/heart aura adds (the C# order; the +2 time rides `extra_time`).
+    if in_.honey {
+        state.life_regen += 2;
     }
     if in_.campfire {
         state.life_regen += 1;
