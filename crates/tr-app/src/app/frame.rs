@@ -1559,6 +1559,13 @@ mod tests {
         assert_eq!(app.game_update_count, count0, "no world step ran");
         // The setting releases the pause and the branch resumes.
         app.settings.play_when_unfocused = true;
+        // weather_383: `Main.UpdateTime` now rides the 60 Hz `time_step`
+        // (`Main.cs:18087` — once per fixed game update, not per rendered
+        // frame), so a frame only advances the clock after a full 1/60 s of
+        // dt has accumulated. Backdate the head's stamp so this frame owes
+        // exactly one fixed step.
+        app.last_frame =
+            std::time::Instant::now() - std::time::Duration::from_millis(17);
         app.frame();
         assert!(
             !app.game_paused,
