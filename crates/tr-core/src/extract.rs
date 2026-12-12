@@ -137,6 +137,9 @@ pub fn roll_extractinator_drop(
                 stack += rng.next_range(1, 21);
             }
             if rng.next_range(0, 6) == 0 {
+                stack += rng.next_range(1, 21);
+            }
+            if rng.next_range(0, 6) == 0 {
                 stack += rng.next_range(1, 20);
             }
         } else if rng.next_range(0, 60) == 0 {
