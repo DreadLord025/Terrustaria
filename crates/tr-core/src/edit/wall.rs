@@ -555,8 +555,9 @@ fn kill_wall_apply(
     clear_wall_paint_and_coating(world, x, y);
     let mut record = TileKill::default();
     // `WorldGen.SquareWallFrame(i, j)` then `TileFrame(i, j)` for the cell.
-    // `after_wall_edit`'s `reframe_area` also runs `CheckTorch`; a torch whose
-    // support was the wall is removed there — record it so its item spawns.
+    // `after_wall_edit` also runs `CheckTorch` on the edited cell; a torch
+    // whose support was the wall is removed there — record it so its item
+    // spawns.
     for tk in after_wall_edit(world, x, y) {
         record.cell_kills.push(CellKillEvent {
             x: tk.x,
@@ -649,7 +650,28 @@ pub fn replace_wall(world: &mut World, x: i32, y: i32, target: u16) -> Option<u1
 
 fn after_wall_edit(world: &mut World, x: i32, y: i32) -> Vec<crate::torch::TorchKill> {
     touch(world, x, y);
-    framing::reframe_area(world, x, y, 2, true)
+    // `WorldGen.SquareWallFrame(i, j)` (`:80198-80209`) is the WALL walk only,
+    // and it is the whole re-frame of `KillWall`/`PlaceWall`/`ReplaceWall`
+    // (`:60403`, `:75138`, `:62554`); the tile half belongs to the separate
+    // `SquareTileFrame`/`TileFrame`, which those sites reach at most for the
+    // one `FramesOnKillWall` cell. wall_652: the combined `reframe_area`
+    // re-framed tiles over the 5x5 and re-rolled the centre tile's variant
+    // from `frame_rng` — a draw the C# wall edit never takes.
+    framing::reframe_walls_area(world, x, y, 2, true);
+    // The tile half also ran `CheckTorch`; the only torch a wall edit can
+    // unsupport is the one in the edited cell (it hung on the removed wall).
+    // C# removes it through `TileFrame` -> `CheckTorch` (`:60404-60406`, torch
+    // 4 is in `TileID.Sets.FramesOnKillWall`); keep that one-cell check
+    // so its item still spawns (ED-06). `wall == 0` scopes it to the break.
+    let lost_support = world
+        .tile(x, y)
+        .is_some_and(|t| t.wall == 0 && t.active() && crate::tiledata::SET_TORCHES.has(t.kind));
+    if lost_support {
+        if let Some(kill) = crate::torch::check_torch(world, x, y) {
+            return vec![kill];
+        }
+    }
+    Vec::new()
 }
 
 #[cfg(test)]
