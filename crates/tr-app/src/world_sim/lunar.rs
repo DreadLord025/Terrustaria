@@ -77,7 +77,8 @@ pub fn trigger_lunar_apocalypse(
             }
         }
         let (tx, ty) = spot.unwrap_or((center, (world.world_surface as i32 - 40).max(2)));
-        let mut n = Npc::new(*kind, tx as f32 * TILE_PX, ty as f32 * TILE_PX, 1, 0.0);
+        let (w, h) = kind.size();
+        let mut n = Npc::new(*kind, tx as f32 * TILE_PX - w * 0.5, ty as f32 * TILE_PX - h, 1, 0.0);
         n.hp = n.max_hp;
         npcs.push(n);
     }
@@ -233,7 +234,8 @@ pub fn update_moon_lord_countdown(app: &mut App) {
         app.world.width as f32 * TILE_PX * 0.5,
         app.world.world_surface as f32 * TILE_PX,
     ));
-    let mut core = Npc::new(NpcKind::MoonLordCore, px, py - 150.0, 1, 0.0);
+    let (w, h) = NpcKind::MoonLordCore.size();
+    let mut core = Npc::new(NpcKind::MoonLordCore, px - w * 0.5, py - 150.0 - h, 1, 0.0);
     core.hp = core.max_hp;
     // S1-D-3: `SpawnOnPlayer` → `NewNPC` leaves `ai[0] = 0`
     // (`NPC.cs:80777`); the C#'s `localAI[3]` latch (`:41163-41168`) arms
