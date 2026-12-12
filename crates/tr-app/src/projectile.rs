@@ -43634,8 +43634,14 @@ impl ProjectilePool {
                         128 => {
                             let expert =
                                 player.as_deref().is_some_and(|p| p.buffs.expert_mode);
-                            let spawn =
-                                self.slots[i].ai_sandnado_mark(rng, expert, local_owner);
+                            let spawn = self.slots[i].ai_sandnado_mark(
+                                world,
+                                rng,
+                                expert,
+                                local_owner,
+                                dust,
+                                dust_ctx,
+                            );
                             if let Some(s) = spawn {
                                 let owner_id = self.slots[i].owner;
                                 if let Some(slot) = self.spawn_with_data_ai_owned(

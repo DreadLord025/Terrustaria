@@ -6,28 +6,23 @@
 //! mark spins up, fades in, spawns the hostile sandnado (657) at tick 60,
 //! fades out and dies at tick 120.
 //!
-//! **RNG census (by construction).** Every explicit `Main.rand` draw this
-//! arm makes stays on the stream in the C#'s order. The two `Dust.NewDust`
-//! INTERNAL draw groups are NOT consumed: the arm has no dust-pool seam, so
-//! they cannot be spent and the stream DIVERGES from C# at each plume/orbit
-//! dust (the F5 delta); the bodies are not spawned. Per tick:
-//! * the spawn plume (`localAI[1] < 30`, `:36094-36117`): one dust —
+//! **RNG census (by construction).** Every `Main.rand` draw this arm makes
+//! stays on the stream in the C#'s order, including the two `Dust.NewDust`
+//! internal groups: the arm takes the live pool (the aiStyle-127
+//! `ai_sandnado_dust` seam) and the emitters
+//! `projectile_dust::style128_sandnado_plume_658` /
+//! `style128_sandnado_orbits_658` own the bodies. Per tick:
+//! * the spawn plume (`localAI[1] < 30`, `:36094-36117`): ONE dust 269 —
 //!   `NextFloat` (`:36100`, the lerp amount), `NextFloat` (`:36101`, the X
-//!   lerp); C# then spends the 269 `NewDust` internals (`:36106`), NOT
-//!   spent here; then — only when `vector163.X > -1.2` — `NextFloat`
-//!   (`:36113`, velocity X), then `NextFloat` (`:36115`, velocity Y).
+//!   lerp), then the 269 `NewDust` internals (`:36106`: 7 range draws — the
+//!   six default-block rolls plus the per-type `Next(-10, 6)` tweak); then
+//!   — only when `vector163.X > -1.2` — `NextFloat` (`:36113`, velocity X),
+//!   then `NextFloat` (`:36115`, velocity Y).
 //! * the two orbit-dust loops (`:36152-36177`): 2 iterations each, a
-//!   `Next(10) == 0` gate per iteration; on a taken gate C# spends the 267
-//!   `NewDust` internals (`:36157` / `:36170`), NOT spent here.
+//!   `Next(10) == 0` gate per iteration; on a taken gate the 267
+//!   `NewDust` internals (`:36157` / `:36170`: 6 range draws — 267 has no
+//!   per-type tweak).
 //! The tick-60 sandnado spawn (`:36184-36192`) draws NOTHING.
-//!
-//! Wiring the real bodies needs the aiStyle-128 dispatch to pass the pool
-//! (the aiStyle-127 arm's `ai_sandnado_dust` seam): the staged emitters are
-//! `projectile_dust::style128_sandnado_plume_658` and
-//! `projectile_dust::style128_sandnado_orbits_658`. That dispatch
-//! (`projectile.rs`, outside this cluster) does not pass `dust`/`dust_ctx`
-//! yet, so their internals stay unspent — a tracked deviation; the old
-//! "no dust layer" rationale is false (the live pool exists).
 //!
 //! Deviations (the standing pool precedents, ANALYSIS): the
 //! `SoundID.Item60` cue (`:36092`) rides `wants_sound`; the
@@ -40,13 +35,6 @@ use glam::Vec2;
 use tr_core::loot::DropRng;
 
 use crate::projectile::{Projectile, opacity_of};
-
-/// `MathHelper.Lerp(value1, value2, amount)` (XNA): `value1 + (value2 -
-/// value1) * amount` — NOT `Utils.GetLerpValue` (the port's
-/// `get_lerp_value` is the inverse ramp).
-fn math_helper_lerp(a: f32, b: f32, t: f32) -> f32 {
-    a + (b - a) * t
-}
 
 /// `Kill()` (`Projectile.cs:70644-70648`) — the sibling-module deactivation
 /// (the `projectile_ai_spear` precedent; `Projectile::kill` is private).
@@ -72,12 +60,17 @@ impl Projectile {
     /// spawn (`owner == Main.myPlayer`). Returns the tick-60 spawn intent
     /// (the pool resolves it — the arm cannot see the slot array). The
     /// movement is the dispatch's free integrate (`tileCollide = false`);
-    /// the arm pins velocity to zero.
+    /// the arm pins velocity to zero. The plume and orbit dust ride the
+    /// aiStyle-127 seam (`dust`/`dust_ctx`, the emitters own the
+    /// `NewDust` internals).
     pub(crate) fn ai_sandnado_mark(
         &mut self,
+        world: &tr_core::World,
         rng: &mut dyn DropRng,
         expert: bool,
         local_owner: u8,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
     ) -> Option<MarkSpawn> {
         use std::f32::consts::TAU;
         let mut spawn = None;
@@ -87,25 +80,16 @@ impl Projectile {
             let (cx, cy) = self.center();
             self.wants_sound = Some((2, 60, cx, cy, 0.0, 1.0));
         }
-        // `:36094-36117` — the spawn plume (localAI[1] < 30), one dust.
+        // `:36094-36117` — the spawn plume (localAI[1] < 30), ONE dust 269
+        // on the live pool: the emitter owns the amount-first / conditional-X
+        // / unconditional-Y draw order and the `NewDust` internals.
         if self.local_ai[1] < 30.0 {
-            for _ in 0..1 {
-                let value15 = -0.5f32;
-                let value16 = 0.9f32;
-                let amount4 = rng.next_float(); // `:36100`
-                let mut vector163 = Vec2::new(
-                    math_helper_lerp(0.1, 1.0, rng.next_float()), // `:36101`
-                    math_helper_lerp(value15, value16, amount4),
-                );
-                vector163.x *= math_helper_lerp(2.2, 0.6, amount4);
-                vector163.x *= -1.0;
-                // The 269 `NewDust` internals (`:36106`) cannot be spent
-                // without the pool; the conditional draws stay.
-                if vector163.x > -1.2 {
-                    let _ = rng.next_float(); // `:36113` velocity X
-                }
-                let _ = rng.next_float(); // `:36115` velocity Y
-            }
+            let mut d = crate::projectile_dust::ProjDust {
+                pool: &mut *dust,
+                ctx: dust_ctx,
+                rng: &mut *rng,
+            };
+            crate::projectile_dust::style128_sandnado_plume_658(self, world, &mut d);
         }
         // `:36118-36124` — the first-tick latch: the 0.8 scale base, the
         // facing, the Centre snap to the tile grid.
@@ -139,19 +123,21 @@ impl Projectile {
             }
         }
         // `:36148-36151` — the AddLight at full opacity: no port layer.
-        // `:36152-36164` — the first orbit-dust loop (rotation-applied).
-        for _ in 0..2 {
-            if rng.next_range(0, 10) == 0 {
-                // 267 body skipped; its `NewDust` internals (`:36157`) are
-                // unspent (no pool seam here).
-            }
-        }
-        // `:36165-36177` — the second orbit-dust loop (no rotation).
-        for _ in 0..2 {
-            if rng.next_range(0, 10) == 0 {
-                // 267 body skipped; its `NewDust` internals (`:36170`) are
-                // unspent (no pool seam here).
-            }
+        // `:36152-36177` — the two orbit-dust loops (267): the emitter owns
+        // the per-loop `Next(10) == 0` gate and the rotation-applied /
+        // plain-spin asymmetry.
+        {
+            let mut d = crate::projectile_dust::ProjDust {
+                pool: &mut *dust,
+                ctx: dust_ctx,
+                rng: &mut *rng,
+            };
+            crate::projectile_dust::style128_sandnado_orbits_658(
+                self,
+                world,
+                &mut d,
+                opacity_of(self.alpha) * self.local_ai[0],
+            );
         }
         // `:36178-36181` — the scale ramp outside the hold window.
         if self.local_ai[1] < 33.0 || self.local_ai[1] > 87.0 {
@@ -208,6 +194,23 @@ mod w4_d13_style128_tests {
         p
     }
 
+    fn world() -> tr_core::World {
+        tr_core::World::new("d13".into(), 64, 64)
+    }
+
+    /// A permissive ctx: the whole world on-screen, the full budget — the
+    /// pool never culls (the `projectile_dust` test convention).
+    fn ctx() -> tr_core::particles::SpawnCtx {
+        tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::splat(64.0 * 16.0),
+            max_dust_to_draw: 6000,
+        }
+    }
+
     struct CensusRng {
         ranges: Vec<(i32, i32)>,
         floats: usize,
@@ -222,6 +225,13 @@ mod w4_d13_style128_tests {
             self.floats += 1;
             0.0
         }
+    }
+
+    /// One AI tick on a fresh scratch pool (the pre-wiring 4-arg shape).
+    fn tick(p: &mut Projectile, rng: &mut CensusRng, expert: bool) -> Option<MarkSpawn> {
+        let w = world();
+        let mut dust = tr_core::particles::DustPool::new();
+        p.ai_sandnado_mark(&w, rng, expert, 0, &mut dust, &ctx())
     }
 
     /// The row's `SetDefaults` slice (`Projectile.cs:7071-7082`).
@@ -243,7 +253,7 @@ mod w4_d13_style128_tests {
     fn w4_d13_the_first_tick_snaps_to_the_tile_grid() {
         let mut p = mark(Vec2::new(100.0, 100.0)); // centre (107, 107)
         let mut rng = CensusRng { ranges: Vec::new(), floats: 0 };
-        let _ = p.ai_sandnado_mark(&mut rng, false, 0);
+        let _ = tick(&mut p, &mut rng, false);
         assert_eq!(p.local_ai[0], 0.8, "the scale base");
         assert_eq!(p.direction, 1);
         // centre tile (6, 6) → snap (104, 104); pos = (97, 97).
@@ -262,7 +272,7 @@ mod w4_d13_style128_tests {
         p.local_ai[1] = 59.0; // ++ → 60
         p.sound_delay = -1;
         let mut rng = CensusRng { ranges: Vec::new(), floats: 0 };
-        let spawn = p.ai_sandnado_mark(&mut rng, false, 0).expect("the spawn");
+        let spawn = tick(&mut p, &mut rng, false).expect("the spawn");
         assert_eq!(spawn.damage, 30, "the normal damage");
         assert_eq!((spawn.x, spawn.y), (104.0, 104.0), "the Centre anchor");
         // Expert: 22.
@@ -270,7 +280,7 @@ mod w4_d13_style128_tests {
         q.local_ai[0] = 0.8;
         q.local_ai[1] = 59.0;
         q.sound_delay = -1;
-        let spawn = q.ai_sandnado_mark(&mut rng, true, 0).expect("the spawn");
+        let spawn = tick(&mut q, &mut rng, true).expect("the spawn");
         assert_eq!(spawn.damage, 22, "the expert damage");
         // A foreign owner spawns nothing.
         let mut r = mark(Vec2::new(97.0, 97.0));
@@ -278,7 +288,7 @@ mod w4_d13_style128_tests {
         r.local_ai[0] = 0.8;
         r.local_ai[1] = 59.0;
         r.sound_delay = -1;
-        assert!(r.ai_sandnado_mark(&mut rng, false, 0).is_none());
+        assert!(tick(&mut r, &mut rng, false).is_none());
     }
 
     /// `:36193-36196` — the 120-tick life kill.
@@ -289,7 +299,7 @@ mod w4_d13_style128_tests {
         p.local_ai[1] = 119.0; // ++ → 120
         p.sound_delay = -1;
         let mut rng = CensusRng { ranges: Vec::new(), floats: 0 };
-        let _ = p.ai_sandnado_mark(&mut rng, false, 0);
+        let _ = tick(&mut p, &mut rng, false);
         assert!(!p.active, "the 120 kill");
         assert_eq!(p.time_left, 0);
     }
