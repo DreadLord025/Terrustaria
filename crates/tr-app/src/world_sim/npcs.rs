@@ -14748,7 +14748,13 @@ pub(crate) fn spawn_loot(app: &mut App, npc: &Npc) -> Option<bool> {
             // does not draw — pinned 0 so the stream stays aligned.
             let prefix = crate::prefix::roll_prefix(kind, -1, rng);
             let vx = rng.next_range(-30, 31) as f32 * 0.1;
-            let vy = rng.next_range(-40, -15) as f32 * 0.1;
+            // `Item.cs:49743-49749` — the `ItemNoGravity` arm keeps the same
+            // X draw and takes Y ∈ [-3.0, 3.0]; exactly ONE Y draw either way.
+            let vy = if crate::item::item_no_gravity(kind) {
+                rng.next_range(-30, 31) as f32 * 0.1
+            } else {
+                rng.next_range(-40, -15) as f32 * 0.1
+            };
             app.items.push(ItemDrop::new(
                 kind,
                 req.stack as u32,

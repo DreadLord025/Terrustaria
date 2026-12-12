@@ -1593,8 +1593,14 @@ fn spawn_item_drop_at_with_prefix(
     // draws on the 0.1 lattice (X ∈ [-3.0, 3.0], Y ∈ [-4.0, -1.6]) — the same
     // model the heart scatter uses (`npcs.rs:14005-14009`). The old 3-float
     // triplet (r1/r2/r3 + a phantom `phase`) is superseded.
+    // `Item.cs:49743-49749` — `ItemNoGravity` items take the same X draw but
+    // Y ∈ [-3.0, 3.0]; each arm performs exactly ONE Y draw.
     let vel_x = rng.next_range(-30, 31) as f32 * 0.1;
-    let vel_y = rng.next_range(-40, -15) as f32 * 0.1;
+    let vel_y = if crate::item::item_no_gravity(kind) {
+        rng.next_range(-30, 31) as f32 * 0.1
+    } else {
+        rng.next_range(-40, -15) as f32 * 0.1
+    };
     let mut drop = ItemDrop::new(
         kind,
         count,
