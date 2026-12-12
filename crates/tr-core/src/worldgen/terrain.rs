@@ -10,8 +10,8 @@
 
 use super::noise::Noise;
 use super::{
-    TILE_ASH, TILE_DIRT, TILE_HARDENED_SAND, TILE_ICE, TILE_SAND, TILE_SANDSTONE, TILE_SNOW,
-    TILE_STONE, WALL_DIRT, WALL_SANDSTONE, WALL_STONE,
+    TILE_ASH, TILE_DIRT, TILE_HARDENED_SAND, TILE_SAND, TILE_SANDSTONE, TILE_STONE, WALL_DIRT,
+    WALL_SANDSTONE, WALL_STONE,
 };
 use crate::seeds::MicroSeedFlags;
 use crate::tile::{Tile, FLAG_ACTIVE};
@@ -294,9 +294,6 @@ pub(crate) fn fill_terrain(
     let mut rock_low = f64::INFINITY;
     let mut rock_high = f64::NEG_INFINITY;
 
-    // Eastern third of the world is a snow biome.
-    let snow_start = width * 2 / 3;
-
     for x in 0..width {
         // `recorded` is the height-map row — the port's analogue of the C#'s
         // `num3` (the surface row the anchors and the layer bands derive
@@ -332,17 +329,11 @@ pub(crate) fn fill_terrain(
                     // `spreading grass`, AFTER `living trees`). Writing grass
                     // here broke the living-tree anchor (`type == 0`,
                     // `WorldGen.cs:15554`) — A4-2/P1.
-                    tile.kind = if x >= snow_start {
-                        TILE_SNOW
-                    } else if desert {
+                    tile.kind = if desert {
                         TILE_SAND
                     } else {
                         TILE_DIRT
                     };
-                } else if x >= snow_start && y < rock_layer as i32 {
-                    // The `IceBiome` pass (`WorldGen`): the snow band's
-                    // underground is the ice shell down to the rock layer.
-                    tile.kind = TILE_ICE;
                 } else if y < recorded + dirt_depth {
                     tile.kind = if desert { TILE_SAND } else { TILE_DIRT };
                 } else if desert && y < recorded + dirt_depth + 14 {
