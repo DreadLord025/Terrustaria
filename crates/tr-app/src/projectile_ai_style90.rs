@@ -13,7 +13,8 @@
 //!   gate (`screenWidth + 17*16`), the ±17-tile window, the per-cell
 //!   `Next(4)` roll FIRST (the `&&` head — consumed for EVERY cell), the
 //!   17-tile radius, the world bounds, the active + `IsTileSpelunkable`
-//!   tile test, the dust 204 (skipped body).
+//!   tile test, the dust 204 spark (skipped body, its six NewDust draws
+//!   consumed).
 //! * `:32435-32460` — the hover: the owner-centre offset (+40·direction,
 //!   −40), the >1000 teleport (the stale vector/length keep driving the
 //!   accel — the C# does not recompute), the >200 speed ramp +
@@ -35,9 +36,10 @@
 //!
 //! Documented deviations (W4-d9, code-only):
 //! * the light (`:32410`) is skipped — the ProjLight seam owns lights;
-//! * the scan's dust 204 body (`:32426-32429`) is skipped (no dust layer);
-//!   only the EXPLICIT `Main.rand.Next(4)` draws are consumed, in C# order
-//!   (the style-81/86 convention — `Dust.NewDust` internals are not drawn);
+//! * the scan's dust 204 body (`:32426-32429`) is a skipped visual (no dust
+//!   layer), but its `Dust.NewDust` six-draw default block IS consumed, in C#
+//!   order after the cell's explicit `Main.rand.Next(4)` roll (the style-81/86
+//!   `new_dust_draws` shape);
 //! * the scan gate's `Main.player[Main.myPlayer].Center` folds onto the
 //!   owner snapshot: the port simulates only the local owner's slots
 //!   single-player (`Projectile.cs:17210`'s owner gate), so owner ==
@@ -117,6 +119,25 @@ fn center(p: &Projectile) -> Vec2 {
     Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5)
 }
 
+/// `Dust.NewDust(new Vector2(num754 * 16, num755 * 16), 16, 16, 204, 0f, 0f,
+/// 150, default, 0.3f)` (`Projectile.cs:32426`) — its six default-block draws
+/// (`Dust.cs:170-175`, `:190`) for the 16×16 box (dimensions clamped to ≥ 5,
+/// `:155-162`). The dust-204 body is a skipped visual and draws nothing
+/// itself: `fadeIn`, `velocity *= 0.1f` and `noLight` (`:32427-32429`) are
+/// plain writes; `ChildSafety.Disabled` is true (`ChildSafety.cs:33`), so the
+/// dangerous-dust re-roll is skipped; type 204 hits none of the later
+/// per-type draw branches (`Dust.cs:214-252`). The pool-pressure band rolls
+/// (`Dust.cs:114-152`) depend on unmodelled `Main.dust` occupancy and stay
+/// with the dust layer (the style-81/86 assumption).
+fn style90_lantern_spark_492(rng: &mut dyn DropRng) {
+    let _ = rng.next_max(12); // `:170` position.X (`Next(16 - 4)`)
+    let _ = rng.next_max(12); // `:171` position.Y (`Next(16 - 4)`)
+    let _ = rng.next_range(-20, 21); // `:172` velocity.X
+    let _ = rng.next_range(-20, 21); // `:173` velocity.Y
+    let _ = rng.next_max(3); // `:175` frame.Y
+    let _ = rng.next_range(-20, 21); // `:190` scale
+}
+
 /// The arm's `Main.player[owner]` snapshot (the `SpearOwner` seam shape):
 /// the centre, the direction, the death flag and the `magicLantern`
 /// keep-alive (`Player.cs:2082`). The scan gate's `Main.myPlayer` centre
@@ -193,8 +214,10 @@ pub(crate) fn ai_magic_lantern(
                     {
                         if let Some(t) = world.tile(num754, num755) {
                             if t.active() && is_tile_spelunkable(t.kind, t.frame_x, t.frame_y) {
-                                // `:32426-32429` — the dust 204 (skipped
-                                // body; the explicit draws above stand).
+                                // `:32426-32429` — the dust 204 spark. The
+                                // body is a skipped visual; the six NewDust
+                                // draws ride the stream after the cell roll.
+                                style90_lantern_spark_492(rng);
                             }
                         }
                     }
@@ -419,6 +442,44 @@ mod tests {
         assert_eq!(p.local_ai[0], 0.0, "the counter resets");
         assert_eq!(rng.draws.len(), 35 * 35, "one roll per window cell");
         assert!(rng.draws.iter().all(|&d| d == (0, 4)), "every draw is Next(4)");
+    }
+
+    /// A qualifying cell's dust 204 then consumes its six `Dust.NewDust`
+    /// default-block draws (`Projectile.cs:32426`; `Dust.cs:170-175`, `:190`)
+    /// for the 16×16 box — `Next(16-4)` twice, the `Next(-20, 21)` velocity
+    /// pair, `Next(3)`, then the scale `Next(-20, 21)`.
+    #[test]
+    fn w4_d9_the_lantern_spark_consumes_new_dust_draws() {
+        struct Zeroing {
+            draws: Vec<(i32, i32)>,
+        }
+        impl DropRng for Zeroing {
+            fn next_range(&mut self, min: i32, max: i32) -> i32 {
+                self.draws.push((min, max));
+                0 // every cell roll opens the dust gate
+            }
+            fn next_float(&mut self) -> f32 {
+                0.5
+            }
+        }
+
+        let mut p = proj();
+        p.pos = Vec2::new(32.0 * TILE_PX - 9.0, 32.0 * TILE_PX - 16.0);
+        p.local_ai[0] = 9.0; // the next tick is the scan tick
+        let mut w = empty_world();
+        // The only spelunkable tile in the window: the lantern's centre cell.
+        let i = w.index(32, 32);
+        w.tiles[i] = Tile { kind: 6, ..Default::default() };
+        w.tiles[i].flags |= FLAG_ACTIVE;
+        let o = owner_at(32.0 * TILE_PX, 32.0 * TILE_PX);
+        let mut rng = Zeroing { draws: Vec::new() };
+        ai_magic_lantern(&mut p, &w, o, 1280, &mut rng);
+        assert_eq!(rng.draws.len(), 35 * 35 + 6, "the cell rolls + one spark");
+        assert_eq!(
+            &rng.draws[35 * 35..],
+            &[(0, 12), (0, 12), (-20, 21), (-20, 21), (0, 3), (-20, 21)],
+            "the NewDust block for Width/Height 16"
+        );
     }
 
     /// The tileCollide flip: a solid wall between the lantern and the
