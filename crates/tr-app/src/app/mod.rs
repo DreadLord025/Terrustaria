@@ -5654,8 +5654,12 @@ impl App {
         // P2 #3). The hydrated Player's difficulty is the best-known fallback
         // for a file-less session; a readable `.plr` overwrites this below.
         let fallback_difficulty = player.as_ref().map_or(0, |p| p.difficulty);
+        // File-less session: no character-creation stream exists yet, so the
+        // starter-kit prefix rolls use a fixed local stream (the real
+        // creation path in `session.rs` passes its live rng).
+        let mut boot_prefix_rng = tr_core::unified_random::UnifiedRandom::new(0);
         let mut inventory: [ItemSlot; INV] =
-            crate::player::Player::starter_inventory(fallback_difficulty);
+            crate::player::Player::starter_inventory(fallback_difficulty, &mut boot_prefix_rng);
         // The played card's `.plr` IS the character's inventory
         // (`Player.LoadPlayer`'s 58-slot walk, `Player.cs:55340-55362`; the
         // port keeps the 10x5 grid here and coins/ammo in `EquipSlots`). A

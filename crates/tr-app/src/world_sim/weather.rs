@@ -854,10 +854,36 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
     // daylight. The roll itself is NOT here — it must sit inside StartNight
     // before the natural EoC/mech/blood draws (B1).
     if app.world.spawn_meteor && !app.world.day_time {
+        // `:6384-6397` — the impact box's entity vetoes: players carry the
+        // 62/39 spawn-protection rect around their centre, NPCs their own
+        // hitbox in pixels (`left, top, w, h`). A client ignores the player
+        // rects (`ignorePlayers`).
+        let players: Vec<[f32; 4]> = app
+            .player
+            .as_ref()
+            .map(|p| {
+                let (cx, cy) = p.center();
+                vec![[cx - 31.0, cy - 19.5, 62.0, 39.0]]
+            })
+            .unwrap_or_default();
+        let occupied: Vec<[f32; 4]> = app
+            .npcs
+            .iter()
+            .filter(|n| n.hp > 0)
+            .map(|n| {
+                let (cx, cy) = n.center();
+                let (w, h) = n.size();
+                [cx - w * 0.5, cy - h * 0.5, w, h]
+            })
+            .collect();
+        let ignore_players = app.is_client();
         tr_core::worldgen::meteor::resolve(
             &mut app.world,
             post,
             app.rngs.stream(crate::app::RngKey::UpdateTime),
+            &occupied,
+            &players,
+            ignore_players,
         );
     }
 }

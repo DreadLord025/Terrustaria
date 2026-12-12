@@ -495,7 +495,8 @@ impl SpriteRenderer {
             Some(font) if gpu.features.contains(wgpu::Features::TEXTURE_COMPRESSION_BC) => {
                 Self::upload_font_atlas(gpu, font)
             }
-            None => {
+            // No retail font, or the adapter lacks BC: an empty RGBA stand-in.
+            Some(_) | None => {
                 let tex = device.create_texture(&wgpu::TextureDescriptor {
                     label: Some("font-atlas-empty"),
                     size: wgpu::Extent3d {

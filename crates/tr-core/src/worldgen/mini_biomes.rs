@@ -1133,8 +1133,9 @@ pub(crate) fn pass_sword_shrines(
                         .micro_seeds
                         .contains(crate::seeds::MicroSeedFlags::NO_SURFACE))
             {
+                let dy = rng.range(50, 100);
                 y = rng.range(
-                    world.world_surface as i32 + rng.range(50, 100),
+                    world.world_surface as i32 + dy,
                     world.height - 300,
                 );
             }

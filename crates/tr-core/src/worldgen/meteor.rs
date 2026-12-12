@@ -458,7 +458,7 @@ mod tests {
     /// A 1 px player box far outside any test world: satisfies
     /// `drop_meteor`'s active-player requirement (`:6259-6266`) without ever
     /// touching an impact box.
-    const FAR_PLAYER: [[f32; 4]] = [[-100_000.0, -100_000.0, 1.0, 1.0]];
+    const FAR_PLAYER: [[f32; 4]; 1] = [[-100_000.0, -100_000.0, 1.0, 1.0]];
 
     #[test]
     fn the_meteor_stamps_the_ore_body() {

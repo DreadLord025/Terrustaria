@@ -3544,7 +3544,7 @@ mod tests {
         let mut drunk_oracle = PassRng::from_seed(0xD00D);
         DungeonGenVarSetup::roll(
             &mut drunk,
-            crate::seeds::SeedFlags::DRUNK,
+            crate::seeds::SeedFlags::none() | crate::seeds::SeedFlags::DRUNK,
             false,
             false,
         );
