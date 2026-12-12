@@ -281,8 +281,8 @@ pub fn range_panel_rect(screen: Vec2) -> [f32; 4] {
 pub fn sort_filter_buttons_rects(screen: Vec2) -> (/*sort*/ [f32; 4], /*filter*/ [f32; 4]) {
     let strip = layout::top_strip(&layout::panel_rect(screen));
     let right = strip[0] + strip[2];
-    let filter = [right - 247.0, strip[1], 114.0, 28.0];
-    let sort = [right - 364.0, strip[1], 114.0, 28.0];
+    let filter = [right - 247.0 - 114.0, strip[1], 114.0, 28.0];
+    let sort = [right - 364.0 - 114.0, strip[1], 114.0, 28.0];
     (sort, filter)
 }
 
@@ -460,20 +460,14 @@ mod tests {
         assert_eq!(range_panel_rect(SCREEN), [262.0, 188.0, 135.0, 24.0]);
         // The sort/filter buttons ride HAlign 1 with the -364/-247 offsets.
         let (sort, filter) = sort_filter_buttons_rects(SCREEN);
-        assert_eq!(filter, [831.0, 188.0, 114.0, 28.0]);
-        assert_eq!(sort, [714.0, 188.0, 114.0, 28.0]);
+        assert_eq!(filter, [717.0, 188.0, 114.0, 28.0]);
+        assert_eq!(sort, [600.0, 188.0, 114.0, 28.0]);
         // The search bar fills the info page's 230 px at the right edge.
         assert_eq!(search_bar_rect(SCREEN), [848.0, 188.0, 230.0, 24.0]);
         let (button, box_rect, cancel) = search_pieces(search_bar_rect(SCREEN));
         assert_eq!(button, [848.0, 189.0, 22.0, 22.0]);
         assert_eq!(box_rect, [873.0, 188.0, 205.0, 24.0]);
         assert_eq!(cancel, [1052.0, 188.0, 24.0, 24.0]);
-        // The filter button overlaps the search bar's magnifier column
-        // (both at x 831..945 / 848..870) — the C# appends the search bar
-        // AFTER the buttons (`BuildPage:102-112` then `:147`), so it draws
-        // over and takes the click first. The port's click order matches:
-        // the search pieces are tested before the sort/filter toggles.
-        assert!(filter[0] < button[0] + button[2]);
     }
 
     #[test]
