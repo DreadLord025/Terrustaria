@@ -2486,7 +2486,15 @@ pub(crate) fn draw_tiles(
                         origin,
                     );
                     stats.quads += 1;
-                } else if dd.top != 0 || dd.width != 16 || dd.height != 16 || dd.flip {
+                } else if (dd.top != 0 || dd.width != 16 || dd.height != 16 || dd.flip)
+                    // tiles_2489: this arm stands in for the `:1721` fallthrough,
+                    // but the cage arm (`:1647-1678`) precedes it in the C#
+                    // `if` chain — every cage kind carries `drawData.tileTop = 2`
+                    // (`drawdata.rs`, `TileDrawing.cs:5629-5907`), so without
+                    // this guard the `dd.top` shift stole the cell and the cage
+                    // never drew its body strip / `CageTop` cap.
+                    && td::SET_CRITTER_CAGE_LID_STYLE[tile.kind as usize] < 0
+                {
                     // `x*16 - (tileWidth - 16) / 2`, `y*16 + tileTop`; horizontal flip
                     // swaps the source columns. The centring is skipped for the
                     // `DoNotAdjustDrawPositionBasedOnTileWidth` kinds (711,
@@ -2624,10 +2632,13 @@ pub(crate) fn draw_tiles(
                         || (lid_style >= 3 && rect_y % 36 == 0)
                     {
                         // `sourceRectangle4.Y += 8; Height -= 8`; `position.Y += 8`.
+                        // tiles_2489: `pos` is `DrawSingleTile`'s `vector` minus
+                        // `tileTop` (`:1013`), so the cage's `drawData.tileTop = 2`
+                        // is added here, exactly as the `:1721` arm above does.
                         let body_uv = sub_uv_frac(tf.uv, 0.0, 8.0, cw, ch - 8.0, cw, ch);
                         push_lit(
                             r,
-                            [pos[0], pos[1] + 8.0],
+                            [pos[0], pos[1] + dd.top as f32 + 8.0],
                             [cw, ch - 8.0],
                             body_uv,
                             l,
@@ -2653,7 +2664,7 @@ pub(crate) fn draw_tiles(
                         ) {
                             push_lit(
                                 r,
-                                [pos[0], pos[1] - 2.0],
+                                [pos[0], pos[1] + dd.top as f32 - 2.0],
                                 [cw, 10.0],
                                 lid_uv,
                                 l,
@@ -2670,7 +2681,7 @@ pub(crate) fn draw_tiles(
                     } else {
                         push_lit(
                             r,
-                            pos,
+                            [pos[0], pos[1] + dd.top as f32],
                             [TILE_PX, TILE_PX],
                             flat_src_uv(&dd, tile, tf, atlas, lookups),
                             l,
