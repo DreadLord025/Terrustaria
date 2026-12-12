@@ -340,9 +340,10 @@ fn sand_mound_place(world: &mut World, desc: &DesertGeom, rng: &mut Rng) {
         let num5 = (1.0 - num4 * num4 * num4 * num4).max(0.0).sqrt();
         let num6 = desert.bottom() - (num5 * desert.h as f64) as i32 + num;
         if num4.abs() < 1.0 {
-            // `Utils.UnclampedSmoothStep(0.5, 0.8, |num4|)` (`Utils.cs:141-144`).
-            let t = ((num4.abs() - 0.5) / 0.3).clamp(0.0, 1.0);
-            let num7 = t * t * (3.0 - 2.0 * t);
+            // `Utils.UnclampedSmoothStep(0.5, 0.8, |num4|)` (`Utils.cs:141-144`): the
+            // vanilla helper is linear (`(x - min) / (max - min)`), not a clamped
+            // smoothstep or a cubic.
+            let num7 = (num4.abs() - 0.5) / 0.3;
             let num8 = (10 + (desert.top() as f64 - num7 * num7 * num7 * 20.0) as i32 + num2)
                 .min(num6);
             let x = i + desert.x;
