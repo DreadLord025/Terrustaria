@@ -752,18 +752,24 @@ class Gen:
             for x in split_args(remove_args):
                 x = re.sub(r"^\w+: ", "", x)
                 remove_ids += locals_.get(x) or [int(x)]
-            net = [i for i in ids if i not in remove_ids]
+            # `RegisterToNPC` registers the type id AND its negative net-id
+            # family (`ItemDropDatabase.cs:61-68`); `RemoveFromMultipleNPCs`
+            # then removes the named net ids (`:131-138`). So expand first and
+            # subtract afterwards — filtering the type ids before the expansion
+            # leaves the removed family rows (e.g. -4, -6..-9) registered.
+            expanded = []
+            for nid in ids:
+                expanded.append(nid)
+                if nid > 0:
+                    expanded += self.families.get(nid, [])
+            net = [i for i in expanded if i not in remove_ids]
             if inner_name in ("RegisterToMultipleNPCsNotRemixSeed", "RegisterToMultipleNPCsRemixSeed"):
                 cond = "NotRemixSeedHardmode" if inner_name.startswith("RegisterToMultipleNPCsNotRemix") else "RemixSeed"
-                for nid in net:
-                    expand = [nid] + (self.families.get(nid, []) if nid > 0 else [])
-                    self.emit_rule_for(
-                        expand, f"chain_on_success(leading_condition(Cond::{cond}), {rule})", gen
-                    )
+                self.emit_rule_for(
+                    net, f"chain_on_success(leading_condition(Cond::{cond}), {rule})", gen
+                )
             else:
-                for nid in net:
-                    expand = [nid] + (self.families.get(nid, []) if nid > 0 else [])
-                    self.emit_rule_for(expand, rule, gen)
+                self.emit_rule_for(net, rule, gen)
             return
         args = match_call(expr + ";", "RegisterToGlobal")
         if args is not None:
