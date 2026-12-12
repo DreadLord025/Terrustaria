@@ -14,22 +14,25 @@
 //! `friendly` stays false so `Damage_PVE_Inner` refuses, `:12611`).
 //!
 //! RNG: every draw rides the `UpdateProjectiles` stream (`Main.cs:17775` —
-//! the AI runs under that swap). The dust visuals are the documented skip
-//! (the pool has no dust layer); the CENSUS keeps every `Main.rand` draw:
-//! `Dust.NewDust`'s six (`Dust.cs:170-175`, `:190`, the `npc_ai_empress`
-//! precedent) + the torch-family seventh `Next(-10, 6)` (`Dust.cs:214-219`
-//! — every torch dust id EXCEPT 156/234/66 is in that list) + the AI's
-//! per-dust `Next(3)` noGravity roll (`:42811` / `:70984`). The pool-
-//! pressure skip draws (`Dust.cs:114-148`) and the off-screen early-out
-//! (`:98`) are the documented assumption (no skip draws), and
-//! `ChildSafety.Disabled = true` by default (`ChildSafety.cs:33`) so the
-//! dangerous-dust re-type arm (`Dust.cs:194-213`) never runs.
+//! the AI runs under that swap). Both dust loops allocate through
+//! `DustPool::new_dust` (`Dust.cs:75-256`), so every `Main.rand` draw is the
+//! full `Dust.NewDust` spend: the off-screen cull (`:98`), the pool-pressure
+//! bands (`:114-148`), the default block's six (`:170-175`, `:190`) + the
+//! torch-family seventh `Next(-10, 6)` (`Dust.cs:214-219` — every torch dust
+//! id EXCEPT 156/234/66 is in that list), then the AI's per-dust `Next(3)`
+//! noGravity roll (`:42811` / `:70984`). `ChildSafety.Disabled = true` by
+//! default (`ChildSafety.cs:33`) so the dangerous-dust re-type arm
+//! (`Dust.cs:194-213`) never runs; an on-screen, low-pressure pool spends
+//! exactly the six + the seventh.
 
 use glam::Vec2;
 use tr_core::loot::DropRng;
+use tr_core::particles::{Color, DustPool, SpawnCtx};
+use tr_core::World;
 
 use crate::player::Player;
 use crate::projectile::Projectile;
+use crate::projectile_dust::ProjDustRng;
 
 /// `TorchID.Dust` (`TorchID.cs:179-184`) — the per-style dust ids, verbatim.
 pub const TORCH_DUST: [i32; 24] = [
@@ -41,6 +44,9 @@ pub const TORCH_DUST: [i32; 24] = [
 /// `TORCH_DUST` can produce: every entry except 156 (desert), 234 (bone)
 /// and 66 (rainbow) takes the extra `Next(-10, 6)` velocity-Y draw
 /// (`Dust.cs:216`) — the X×0.3 / scale×0.7 writes are visual-only.
+/// Test-only: the live loops allocate through `DustPool::new_dust`, which
+/// applies the same family arm; this mirror pins it in the witnesses.
+#[cfg(test)]
 fn torch_family_extra_draw(dust_id: i32) -> bool {
     !matches!(dust_id, 156 | 234 | 66)
 }
@@ -49,7 +55,10 @@ fn torch_family_extra_draw(dust_id: i32) -> bool {
 /// (`Dust.cs:170-175`, `:190` + the `:214-219` family arm): the 4×4 box
 /// clamps to 5 (`:155-162`), so the position draws are `Next(1)` — they
 /// always roll 0 but still advance the stream. Six base draws + the
-/// family's seventh, in the C#'s order.
+/// family's seventh, in the C#'s order. Test-only: the live loops call
+/// `DustPool::new_dust`, which spends these draws itself; this mirror is the
+/// witnesses' independent expectation.
+#[cfg(test)]
 fn new_dust_census(rng: &mut dyn DropRng, dust_id: i32) {
     rng.next_range(0, 1); // :170 — Next(max(4,5)-4)
     rng.next_range(0, 1); // :171
@@ -127,12 +136,18 @@ fn self_hurt_players(p: &mut Projectile, player: &mut Player, rng: &mut dyn Drop
 /// used the rain stops hurting. The movement integrate is the pool's
 /// `kill_step` (the dispatch calls it after this arm — `HandleMovement`'s
 /// default: free flight while `tileCollide` is false, kill-on-tile once
-/// the budget arms it).
+/// the budget arms it). `dust`/`dust_ctx`/`world` are the live pool + frame
+/// spawn ctx + world the dispatch has in scope: the 4-dust trail allocates
+/// through `DustPool::new_dust` (`:42810`), so the `:98` cull, the `:114-148`
+/// bands and the missing visuals all run.
 pub fn ai_184_bad_torch_luck(
     p: &mut Projectile,
     player: Option<&mut Player>,
     local_owner: u8,
     rng: &mut dyn DropRng,
+    dust: &mut DustPool,
+    dust_ctx: &SpawnCtx,
+    world: &World,
 ) {
     // `:42789-42792` — the owner gate + the favor unlock gate. The C#
     // reads `Main.LocalPlayer` (always present); the port's `None` skips
@@ -162,31 +177,65 @@ pub fn ai_184_bad_torch_luck(
         p.tile_collide = true;
     }
     // `:42806-42821` — the 4-dust trail: each dust spawns at
-    // `position + velocity/4*i` (visual), rolls the NewDust census + the
-    // `Next(3) != 0` noGravity roll; the velocity ×0.3 and the disco
-    // colour (id 66) draw nothing.
+    // `position + velocity/4*i`, through the full `Dust.NewDust` allocator
+    // (the `:98` cull + the `:114-148` bands + the `:214-219` family arm),
+    // then the `Next(3) != 0` noGravity roll; the velocity ×0.3 and the
+    // disco colour (id 66) draw nothing.
     let dust_id = p.ai[0] as i32;
-    for _ in 0..4 {
-        new_dust_census(rng, dust_id);
+    for i in 0..4 {
+        // `:42810` — `Dust.NewDust(base.position + base.velocity / 4f * i,
+        // 4, 4, num, 0f, 0f, 100)`.
+        dust.new_dust(
+            &mut ProjDustRng(&mut *rng),
+            dust_ctx,
+            world,
+            p.pos + p.vel / 4.0 * i as f32,
+            4,
+            4,
+            dust_id,
+            0.0,
+            0.0,
+            100,
+            Color::default(),
+            1.0,
+        );
         let _no_gravity = rng.next_range(0, 3) != 0; // :42811
     }
 }
 
 /// The 949's `Kill()` census (`Projectile.cs:70976-70995`): the Item10
-/// cue at the center, then 20 dusts — each the NewDust census + the
-/// `Next(3)` noGravity roll (the velocity ×0.8 and the disco colour draw
-/// nothing). The cue rides the pool's sound queue (the pass-tail drain,
-/// the S1-E-21c batch convention — the C# plays it BEFORE the dust draws;
-/// the port's deferred pitch draw is the recorded sound-wave deviation).
+/// cue at the center, then 20 dusts — each through `DustPool::new_dust`
+/// (`:70983`) + the `Next(3)` noGravity roll (the velocity ×0.8 and the
+/// disco colour draw nothing). The cue rides the pool's sound queue (the
+/// pass-tail drain, the S1-E-21c batch convention — the C# plays it BEFORE
+/// the dust draws; the port's deferred pitch draw is the recorded sound-wave
+/// deviation).
 pub fn kill_census(
     p: &Projectile,
     rng: &mut dyn DropRng,
     sounds: &mut Vec<(u16, i32, f32, f32, f32)>,
+    dust: &mut DustPool,
+    dust_ctx: &SpawnCtx,
+    world: &World,
 ) {
     sounds.push((2, 10, p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5, 0.0));
     let dust_id = p.ai[0] as i32;
     for _ in 0..20 {
-        new_dust_census(rng, dust_id);
+        // `:70983` — `Dust.NewDust(base.position, 4, 4, num20, 0f, 0f, 100)`.
+        dust.new_dust(
+            &mut ProjDustRng(&mut *rng),
+            dust_ctx,
+            world,
+            p.pos,
+            4,
+            4,
+            dust_id,
+            0.0,
+            0.0,
+            100,
+            Color::default(),
+            1.0,
+        );
         let _no_gravity = rng.next_range(0, 3) != 0; // :70984
     }
 }
@@ -212,6 +261,34 @@ mod tests {
     use super::*;
     use crate::projectile::{proj_data, ProjectilePool, TORCH_GOD};
     use tr_core::UnifiedRandom;
+
+    /// On-screen, low-pressure dust fixture (the `item_dust` pattern): a
+    /// 400×300 air world, a 1920×1080 screen at the origin and the full
+    /// 6001-slot pool. Every slot sits below `max * 0.5`, so the `:114-148`
+    /// pressure bands draw nothing and `new_dust` spends exactly the six
+    /// default-block draws + the family seventh — the census witnesses'
+    /// expectation.
+    fn dust_fixture() -> (DustPool, SpawnCtx, tr_core::World) {
+        (
+            DustPool::new(),
+            SpawnCtx {
+                game_menu: false,
+                game_paused: false,
+                generating: false,
+                screen_position: Vec2::ZERO,
+                screen_size: Vec2::new(1920.0, 1080.0),
+                max_dust_to_draw: 6000,
+            },
+            tr_core::World::new("t".into(), 400, 300),
+        )
+    }
+
+    /// The 184 step on a throwaway fixture (the draw count is
+    /// pool-pressure-independent here, so a fresh pool per call matches).
+    fn run_ai(p: &mut Projectile, player: Option<&mut Player>, rng: &mut dyn DropRng) {
+        let (mut dust, ctx, world) = dust_fixture();
+        ai_184_bad_torch_luck(p, player, 0, rng, &mut dust, &ctx, &world);
+    }
 
     fn shot(dust_id: i32, distance: f32) -> Projectile {
         Projectile {
@@ -278,20 +355,20 @@ mod tests {
         // positive; <= 0 → tileCollide = true (the overshoot stays negative).
         let mut p = shot(6, 20.0);
         let mut rng = UnifiedRandom::new(1);
-        ai_184_bad_torch_luck(&mut p, None, 0, &mut rng);
+        run_ai(&mut p, None, &mut rng);
         assert_eq!(p.ai[1], 12.0, "20 − 8");
         assert!(!p.tile_collide);
-        ai_184_bad_torch_luck(&mut p, None, 0, &mut rng);
+        run_ai(&mut p, None, &mut rng);
         assert_eq!(p.ai[1], 4.0);
-        ai_184_bad_torch_luck(&mut p, None, 0, &mut rng);
+        run_ai(&mut p, None, &mut rng);
         assert_eq!(p.ai[1], -4.0, "the overshoot is kept");
         // The `else` arm fires on the NEXT tick (the C# if/else — the
         // drain tick itself does not arm the collide).
         assert!(!p.tile_collide);
-        ai_184_bad_torch_luck(&mut p, None, 0, &mut rng);
+        run_ai(&mut p, None, &mut rng);
         assert!(p.tile_collide, "the budget ran out");
         // Once armed it stays armed; the budget no longer drains.
-        ai_184_bad_torch_luck(&mut p, None, 0, &mut rng);
+        run_ai(&mut p, None, &mut rng);
         assert_eq!(p.ai[1], -4.0);
         assert!(p.tile_collide);
     }
@@ -302,11 +379,11 @@ mod tests {
         // (sound_id 2, style 8 — `soundid.rs:160`) at base.Center.
         let mut p = shot(6, 100.0);
         let mut rng = UnifiedRandom::new(1);
-        ai_184_bad_torch_luck(&mut p, None, 0, &mut rng);
+        run_ai(&mut p, None, &mut rng);
         assert_eq!(p.local_ai[0], 1.0);
         assert_eq!(p.wants_sound, Some((2, 8, 107.0, 112.0, 0.0, 1.0)));
         p.wants_sound = None;
-        ai_184_bad_torch_luck(&mut p, None, 0, &mut rng);
+        run_ai(&mut p, None, &mut rng);
         assert_eq!(p.wants_sound, None, "the latch holds");
     }
 
@@ -318,7 +395,7 @@ mod tests {
             let mut p = shot(dust_id, 1000.0);
             let mut rng = UnifiedRandom::new(99);
             let mut expect = UnifiedRandom::new(99);
-            ai_184_bad_torch_luck(&mut p, None, 0, &mut rng);
+            run_ai(&mut p, None, &mut rng);
             for _ in 0..4 {
                 new_dust_census(&mut expect, dust_id);
                 expect.next_range(0, 3);
@@ -335,7 +412,8 @@ mod tests {
         let mut rng = UnifiedRandom::new(7);
         let mut expect = UnifiedRandom::new(7);
         let mut sounds = Vec::new();
-        kill_census(&p, &mut rng, &mut sounds);
+        let (mut dust, ctx, world) = dust_fixture();
+        kill_census(&p, &mut rng, &mut sounds, &mut dust, &ctx, &world);
         assert_eq!(sounds, vec![(2, 10, 107.0, 112.0, 0.0)]);
         for _ in 0..20 {
             new_dust_census(&mut expect, 6);
@@ -346,7 +424,8 @@ mod tests {
         let p = shot(66, 0.0);
         let mut rng = UnifiedRandom::new(7);
         let mut expect = UnifiedRandom::new(7);
-        kill_census(&p, &mut rng, &mut Vec::new());
+        let (mut dust2, ctx2, world2) = dust_fixture();
+        kill_census(&p, &mut rng, &mut Vec::new(), &mut dust2, &ctx2, &world2);
         for _ in 0..20 {
             new_dust_census(&mut expect, 66);
             expect.next_range(0, 3);
@@ -375,7 +454,7 @@ mod tests {
         let mut rng = UnifiedRandom::new(31);
         let mut expect = UnifiedRandom::new(31);
         let dmg = tr_core::damage::damage_var(&mut expect, 40.0, 0.0);
-        ai_184_bad_torch_luck(&mut p, Some(&mut pl), 0, &mut rng);
+        run_ai(&mut p, Some(&mut pl), &mut rng);
         assert_eq!(pl.hp, 100 - dmg, "the DamageVar hit landed");
         assert!(p.active, "the shot never dies on the hit");
         assert_eq!(p.penetrate, -1);
@@ -388,7 +467,7 @@ mod tests {
         // The i-frames gate the repeat (`:15028` immune).
         assert!(pl.immune);
         let hp = pl.hp;
-        ai_184_bad_torch_luck(&mut p, Some(&mut pl), 0, &mut rng);
+        run_ai(&mut p, Some(&mut pl), &mut rng);
         assert_eq!(pl.hp, hp, "the immune gate holds");
     }
 
@@ -401,7 +480,7 @@ mod tests {
         let mut p = shot(6, 100.0);
         let mut rng = UnifiedRandom::new(31);
         let mut expect = UnifiedRandom::new(31);
-        ai_184_bad_torch_luck(&mut p, Some(&mut pl), 0, &mut rng);
+        run_ai(&mut p, Some(&mut pl), &mut rng);
         assert_eq!(pl.hp, 100, "no hurt after the unlock");
         // Only the dust census draws — no DamageVar.
         for _ in 0..4 {
@@ -418,18 +497,18 @@ mod tests {
         pl.dead = true;
         let mut p = shot(6, 100.0);
         let mut rng = UnifiedRandom::new(1);
-        ai_184_bad_torch_luck(&mut p, Some(&mut pl), 0, &mut rng);
+        run_ai(&mut p, Some(&mut pl), &mut rng);
         assert_eq!(pl.hp, 100);
         // Foreign owner → no hurt (the `owner == Main.myPlayer` gate).
         pl.dead = false;
         let mut p = shot(6, 100.0);
         p.owner = 1;
-        ai_184_bad_torch_luck(&mut p, Some(&mut pl), 0, &mut rng);
+        run_ai(&mut p, Some(&mut pl), &mut rng);
         assert_eq!(pl.hp, 100);
         // No overlap → no hurt (the shot far away).
         let mut p = shot(6, 100.0);
         p.pos = Vec2::new(500.0, 500.0);
-        ai_184_bad_torch_luck(&mut p, Some(&mut pl), 0, &mut rng);
+        run_ai(&mut p, Some(&mut pl), &mut rng);
         assert_eq!(pl.hp, 100);
     }
 
@@ -464,7 +543,7 @@ mod tests {
         pl.black_belt = true;
         let mut p = shot(6, 100.0);
         let mut rng = MinRng { ranges: Vec::new() };
-        ai_184_bad_torch_luck(&mut p, Some(&mut pl), 0, &mut rng);
+        run_ai(&mut p, Some(&mut pl), &mut rng);
         assert_eq!(pl.hp, 100, "the belt dodged the fireball");
         assert!(pl.immune, "NinjaDodge's SetImmuneTimeForAllTypes");
         // The stream order: the DamageVar variance roll, then the belt's
@@ -477,7 +556,7 @@ mod tests {
         let (_w2, mut pl2) = overlapping_player();
         let mut q = shot(6, 100.0);
         let mut rng2 = MinRng { ranges: Vec::new() };
-        ai_184_bad_torch_luck(&mut q, Some(&mut pl2), 0, &mut rng2);
+        run_ai(&mut q, Some(&mut pl2), &mut rng2);
         assert_eq!(pl2.hp, 100 - 34, "the un-dodged fireball hurts");
         assert!(!rng2.ranges.contains(&(0, 10)), "no belt, no dodge roll");
     }
