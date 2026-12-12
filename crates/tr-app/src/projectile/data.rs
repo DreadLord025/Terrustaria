@@ -2846,12 +2846,9 @@ pub fn flail_params(kind: u16) -> FlailParams {
         )
 }
 
-/// `DefaultToYoyo`'s per-kind `scale` ladder (`Projectile.cs:6028-6067`) —
-/// the SetDefaults body; every other kind (and the unlisted yoyos) keeps the
-
-/// `DefaultToYoyo`'s per-kind `scale` ladder (`Projectile.cs:6028-6067`) —
-/// the SetDefaults body; every other kind (and the unlisted yoyos) keeps the
-/// stock 1f.
+/// The per-kind `scale` ladder — `DefaultToYoyo` (`Projectile.cs:6028-6067`)
+/// plus the flail `SetDefaults` rows (`:1079`/`:1087`/`:1174`/`:2418`). Every
+/// other kind (and the unlisted yoyos/flails) keeps the stock 1f.
 fn set_defaults_scale(kind: u16) -> f32 {
     match kind {
         547 => 1.1,
@@ -2969,6 +2966,12 @@ pub(crate) fn set_defaults_light(kind: u16) -> f32 {
         // W4-d15 — the natural FallingStar's `light = 1f`
         // (`Projectile.cs:936`).
         NATURAL_FALLING_STAR => 1.0,
+        // data_3074 — the newly rowed kinds' `SetDefaults` light writes:
+        // the MagicDagger (`Projectile.cs:1767`), the IceSickle/DeathSickle
+        // pair (`:3479`/`:3603`) and the SniperBullet (`:3934`).
+        93 => 0.15,
+        263 | 274 => 0.5,
+        302 => 0.3,
         _ => 0.0,
     }
 }
@@ -3458,7 +3461,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 2,
                 true,
                 false,
-                true,
+                false,
                 (false, -2, false, -1, 255, 1.0),
             ),
             // W4-d8 — the mount crosshairs (441 Scutlix / 453 Drill,
@@ -3827,7 +3830,8 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             PROBE_LASER => (4.0, 4.0, 1, 3, 600, 2, true, false, false,
                 (false, -2, false, -1, 255, 1.2)),
             // `Projectile.cs:1803-1815` — the CursedFlameHostile: 16x16,
-            // aiStyle 8, penetrate -1, hostile.
+            // aiStyle 8, penetrate -1, hostile, `alpha = 100`, `scale = 1.3`
+            // (the second of the two `:1813-1814` writes wins).
             CURSED_FLAME => (
                 16.0,
                 16.0,
@@ -3838,7 +3842,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 true,
                 false,
                 false,
-                RESET_STATE,
+                (false, -2, false, -1, 100, 1.3),
             ),
             // `Projectile.cs:1885-1895` — the EyeFire: 6x6, aiStyle 23,
             // penetrate -1, extraUpdates 3, hostile.
@@ -4046,12 +4050,12 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 false,
                 (false, -2, false, -1, 255, 1.0),
             ),
-            // `Projectile.cs:3260-3277` — the Greek fires: the aiStyle-14
+            // `Projectile.cs:4193-4214` — the Greek fires: the aiStyle-14
             // flight, hostile, `penetrate = -1`, `timeLeft = 360` (the three
-            // sizes: 14x14, 12x14, 6x12).
+            // sizes: 14x16, 12x14, 6x12).
             GREEK_FIRE_1 => (
                 14.0,
-                14.0,
+                16.0,
                 14,
                 -1,
                 360,
@@ -4155,8 +4159,10 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // (`Projectile.cs:787`) stands. The aiStyle-14/16 branch burns
             // 60/tick while > 3000 (`:22494-22500`), i.e. ~3010 live.
             BOMB_SKELETRON => (22.0, 22.0, 16, -1, TIME_LEFT_DEFAULT, 0, true, false, false, RESET_STATE),
-            // `:950-961`: 4×4, `extraUpdates = 1`, `timeLeft = 600`.
-            MUSKET_BALL => (4.0, 4.0, 1, 1, 600, 1, true, false, false, RESET_STATE),
+            // `:950-961`: 4×4, `extraUpdates = 1`, `timeLeft = 600`,
+            // `alpha = 255`, `scale = 1.2`.
+            MUSKET_BALL => (4.0, 4.0, 1, 1, 600, 1, true, false, false,
+                (false, -2, false, -1, 255, 1.2)),
             // S1-P-i14 — the bullet-launch projectiles the gun arms fire
             // (the 242 HighVelocity row is S1-P-i18's `HIGH_VELOCITY_BULLET`
             // below — identical values, the V5 gate kept one arm).
@@ -4458,7 +4464,37 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // overlay below); the boxes are the per-kind `SetDefaults` rows:
             // 25/26/35/63/154 22×22 (`:1079`-`:2418`), 947/948 20×20 (`:8941`),
             // 247/757 34×34 (`:3299`/`:7807`), 1058 26×26 (`:9998`).
-            BALL_O_HURT | BLUE_MOON | SUNFURY | DAO_OF_POW | THE_MEATBALL => (
+            // `Projectile.cs:10671-10672` — the `SetDefaults` tail stores the
+            // POST-scale integer box (`(int)(width * scale)`), which this port
+            // otherwise skips: 25 is `22 * 0.9 = 19`, the 0.8 flails are
+            // `22 * 0.8 = 17`; 63 sets no scale so it keeps 22 (`:1435-1439`).
+            BALL_O_HURT => (
+                19.0,
+                19.0,
+                15,
+                -1,
+                TIME_LEFT_DEFAULT,
+                0,
+                true,
+                false,
+                false,
+                RESET_STATE,
+            ),
+            BLUE_MOON | SUNFURY | THE_MEATBALL => (
+                17.0,
+                17.0,
+                15,
+                -1,
+                TIME_LEFT_DEFAULT,
+                0,
+                true,
+                false,
+                false,
+                RESET_STATE,
+            ),
+            // `Projectile.cs:1435-1439` — type 63 writes NO `scale` (stock 1f),
+            // so the `width * scale` tail leaves it at 22x22.
+            DAO_OF_POW => (
                 22.0,
                 22.0,
                 15,
@@ -5048,7 +5084,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 1,
                 true,
                 false,
-                true,
+                false,
                 (false, -2, false, -1, 255, 0.6),
             ),
             // W4-d80 — the RC car (1105, `Projectile.cs:10294-10302`): 26x26,
@@ -7772,6 +7808,91 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 28.0, 28.0, 49, -1, 600, 0, true, false, false,
                 (false, -2, true, 10, 255, 1.0),
             ),
+            // data_3074 — the missing `SetDefaults` rows. The stock reset
+            // stands wherever the C# arm writes nothing (`:774-788`).
+            // `Projectile.cs:1069-1078` — the SpikyBall (24): 14x14, aiStyle
+            // 14, `penetrate = 7`, `timeLeft = 4800`, ranged.
+            24 => (14.0, 14.0, 14, 7, 4800, 0, true, false, false, RESET_STATE),
+            // `Projectile.cs:1152-1161` — the ThornChakram (33): 38x38,
+            // aiStyle 3, `penetrate = -1`, melee, `scale = 0.9`.
+            33 => (
+                38.0, 38.0, 3, -1, TIME_LEFT_DEFAULT, 0, true, false, false,
+                (false, -2, false, -1, 0, 0.9),
+            ),
+            // `Projectile.cs:1337-1344` — the Seed (51): 8x8, aiStyle 1,
+            // ranged; the stock penetrate 1 / tileCollide / life stand.
+            51 => (8.0, 8.0, 1, 1, TIME_LEFT_DEFAULT, 0, true, false, false, RESET_STATE),
+            // `Projectile.cs:1765-1776` — the MagicDagger (93): 12x12,
+            // aiStyle 2, `penetrate = 3`, magic, local immunity 20,
+            // `light = 0.15`.
+            93 => (
+                12.0, 12.0, 2, 3, TIME_LEFT_DEFAULT, 0, true, false, false,
+                (true, 20, false, -1, 0, 1.0),
+            ),
+            // `Projectile.cs:2458-2505` — the coin shots 158-161: 4x4,
+            // aiStyle 1, `penetrate = 1`, `alpha = 255`, `timeLeft = 600`,
+            // `extraUpdates = 1`, ranged.
+            158..=161 => (
+                4.0, 4.0, 1, 1, 600, 1, true, false, false,
+                (false, -2, false, -1, 255, 1.0),
+            ),
+            // `Projectile.cs:2506-2514` — the CannonballFriendly (162):
+            // 16x16, aiStyle 2, `penetrate = 4`, `alpha = 255`.
+            162 => (
+                16.0, 16.0, 2, 4, TIME_LEFT_DEFAULT, 0, true, false, false,
+                (false, -2, false, -1, 255, 1.0),
+            ),
+            // `Projectile.cs:2814-2822` — the PygmySpear (195): 10x10,
+            // aiStyle 1, `tileCollide = false`, `extraUpdates = 1`.
+            195 => (10.0, 10.0, 1, 1, TIME_LEFT_DEFAULT, 1, false, false, false, RESET_STATE),
+            // `Projectile.cs:3351-3357` — the ChlorophyteJackhammer (252):
+            // 18x18, `DefaultToDrillOrChainsaw` (aiStyle 20, `penetrate =
+            // -1`, `tileCollide = false`, melee), `scale = 1.1`.
+            252 => (
+                18.0, 18.0, 20, -1, TIME_LEFT_DEFAULT, 0, false, false, false,
+                (false, -2, false, -1, 0, 1.1),
+            ),
+            // `Projectile.cs:3474-3490` — the IceSickle (263): 34x34,
+            // aiStyle 18, `alpha = 100`, `penetrate = 4`, `scale = 1`,
+            // `timeLeft = 180`, idStatic-8, `light = 0.5`.
+            263 => (
+                34.0, 34.0, 18, 4, 180, 0, true, false, false,
+                (false, -2, true, 8, 100, 1.0),
+            ),
+            // `Projectile.cs:3578-3587` — the Bananarang (272): 32x32,
+            // aiStyle 3, `penetrate = -1`, melee, `scale = 0.9`.
+            272 => (
+                32.0, 32.0, 3, -1, TIME_LEFT_DEFAULT, 0, true, false, false,
+                (false, -2, false, -1, 0, 0.9),
+            ),
+            // `Projectile.cs:3598-3613` — the DeathSickle (274): 42x42,
+            // aiStyle 18, `alpha = 100`, `penetrate = 5`, `tileCollide =
+            // false`, `scale = 1.1`, `timeLeft = 180`, idStatic-10,
+            // `light = 0.5`.
+            274 => (
+                42.0, 42.0, 18, 5, 180, 0, false, false, false,
+                (false, -2, true, 10, 100, 1.1),
+            ),
+            // `Projectile.cs:3928-3942` — the SniperBullet (302): 4x4,
+            // aiStyle 1, hostile, `penetrate = -1`, `alpha = 255`,
+            // `extraUpdates = 7`, `scale = 1.18`, `timeLeft = 300`,
+            // `light = 0.3`, ignoreWater.
+            302 => (
+                4.0, 4.0, 1, -1, 300, 7, true, false, false,
+                (false, -2, false, -1, 255, 1.18),
+            ),
+            // `Projectile.cs:4046-4056` — the JackOLantern (312): 32x32,
+            // aiStyle 1, `alpha = 255`, `timeLeft = 300`, glowMask 257.
+            312 => (
+                32.0, 32.0, 1, 1, 300, 0, true, false, false,
+                (false, -2, false, -1, 255, 1.0),
+            ),
+            // `Projectile.cs:4057-4066` — the Spider (313): 30x30, aiStyle
+            // 26, `penetrate = -1`, `timeLeft *= 5` (3600 → 18000),
+            // netImportant.
+            313 => (
+                30.0, 30.0, 26, -1, 18000, 0, true, false, false, RESET_STATE,
+            ),
             _ => return None,
         };
     let (state_local, state_local_cooldown) = match kind {
@@ -7898,9 +8019,14 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             0
         },
         alpha,
-        // the yoyo family's per-kind scale ladder (`DefaultToYoyo`); every
-        // other row carries its own scale in the state group.
-        scale: if YOYO_KINDS.contains(&kind) {
+        // the yoyo/flail families' per-kind scale ladder (`DefaultToYoyo`
+        // `:6028-6067` / the flail SetDefaults rows `:1079`/`:1087`/`:1174`/
+        // `:2418`); every other row carries its own scale in the state group.
+        // NOTE: the gate is widened, not removed — `set_defaults_scale` returns
+        // 1.0 for unlisted kinds, so routing every row through it would discard
+        // the ~95 per-row scales (e.g. MUSKET_BALL's 1.2). Only the two
+        // families whose scale the C# ladder owns ride it.
+        scale: if YOYO_KINDS.contains(&kind) || FLAIL_KINDS.contains(&kind) {
             set_defaults_scale(kind)
         } else {
             scale
