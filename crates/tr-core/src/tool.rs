@@ -67,9 +67,11 @@ fn is_dungeon_tile(kind: u16) -> bool {
     matches!(kind, 41 | 43 | 44 | 677..=679)
 }
 
-/// `Main.tileNoFail` (`Main.cs`'s `tileNoFail[..] = true` assignments, the
-/// full walk) — the tiles that start at 100 damage (`GetPickaxeDamage`'s
-/// head, `Player.cs:53905-53908`): one pick hit breaks them.
+/// `Main.tileNoFail` (`Main.cs`'s `tileNoFail[..] = true` assignments — the
+/// full walk, including the nine echo-furniture rows set through
+/// `Main.AddEchoFurnitureTile`, `Main.cs:8412-8420` → `:8429`) — the tiles
+/// that start at 100 damage (`GetPickaxeDamage`'s head,
+/// `Player.cs:53905-53908`): one pick hit breaks them.
 pub fn is_no_fail_tile(kind: u16) -> bool {
     matches!(
         kind,
@@ -131,14 +133,23 @@ pub fn is_no_fail_tile(kind: u16) -> bool {
             | 636
             | 637
             | 638
+            | 647
+            | 648
+            | 649
+            | 650
+            | 651
+            | 652
             | 654
             | 655
             | 656
             | 666
+            | 693
+            | 694
             | 697
             | 700
             | 701
             | 705
+            | 706
             | 709
     )
 }
