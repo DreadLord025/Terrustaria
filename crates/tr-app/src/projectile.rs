@@ -44784,8 +44784,9 @@ impl ProjectilePool {
                 // W4-c10 — `Kill()`'s type-1080 arm (`Projectile.cs:70926-
                 // 70954`): the BirdDroppings' death grants Stinky 120/600 to
                 // the living local player whose rect intersects the drop's
-                // (`ApplyBuffTo` `:12391-12398`; the row's trap is false) and
-                // runs the 30-dust draw census. The Item177 cue rides the
+                // (`ApplyBuffTo` `:12391-12398`; the row's trap is false); the
+                // 30-dust draw census rides the g65 death-dust `1080` arm
+                // (`projectile_death_dust.rs`). The Item177 cue rides the
                 // d77 `kill_tail_cue` arm above (one play per death). The
                 // out-of-world deactivate never calls `Kill()` (`:16696`).
                 if self.slots[i].kind == BIRD_DROPPINGS && !died_out_of_world {
@@ -44802,8 +44803,6 @@ impl ProjectilePool {
                             }
                         }
                     }
-                    // `:70937-70951` — the 30-dust burst's draw census.
-                    crate::projectile_bird_droppings::bird_droppings_kill_draws(rng);
                 }
                 // W4-d7 wiring (F4) — `Kill()`'s Ale arm
                 // (`Projectile.cs:71952-71985`): the sound 13 + dust census +
