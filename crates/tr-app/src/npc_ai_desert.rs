@@ -21,12 +21,14 @@
 //!
 //! RNG (`Main.rand` rides the `UpdateNPCs` stream): the Vulture/FlyingAntlion
 //! draw nothing; the Antlion's burrow-dust arm (`NPC.cs:24517-24528`) draws
-//! `Next(2)` + the optional `Next(2)` noGravity/scale gate — the dust bodies
-//! are the projectile-arm skip, the explicit draws stay on the stream.
+//! `Next(2)` + the optional `Next(2)` noGravity/scale gate around its
+//! `NewDust` (type 32), whose own cull/pressure/default draws ride the same
+//! stream.
 
 use crate::npc::{HostileShotAi, Npc, NpcKind};
 use crate::npc_target::{target_closest, TargetCandidate};
 use crate::player::Player;
+use tr_core::particles::{Color, DustPool, SpawnCtx};
 use tr_core::{UnifiedRandom, World};
 
 /// The per-tick gravity/collision flags the C# AI writes — the caller
@@ -166,10 +168,17 @@ pub fn vulture_ai(npc: &mut Npc, world: &World, player: &Player) -> DesertOutcom
 
 /// W4-f42 — `AI_019` (`NPC.cs:24407-24536`), the Antlion's buried spit +
 /// surface emergence. Queues the sand-ball shot into `wants_hostile_shot_ai`;
-/// returns the emergence flags. The burrow-dust arm's explicit draws
-/// (`Next(2)` + the optional `Next(2)`) ride the caller's stream; the dust
-/// bodies are the projectile-arm skip.
-pub fn antlion_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut UnifiedRandom) -> DesertOutcome {
+/// returns the emergence flags. The burrow-dust arm (`:24517-24528`) spawns
+/// the type-32 puff; its `Next(2)` gate + the optional `Next(2)`
+/// noGravity/scale gate ride the caller's stream.
+pub fn antlion_ai(
+    npc: &mut Npc,
+    world: &World,
+    player: &Player,
+    rng: &mut UnifiedRandom,
+    dust: &mut DustPool,
+    dust_ctx: &SpawnCtx,
+) -> DesertOutcome {
     let (w, h) = npc.size();
     target_closest(npc, world, &[cand(player)], true, 19, 0);
     let (cx, cy) = (npc.x + w * 0.5, npc.y + h * 0.5);
@@ -282,11 +291,31 @@ pub fn antlion_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut Unifi
         npc.vy = -0.2;
         return DesertOutcome { no_gravity: true, no_tile_collide: true };
     }
-    // `:24517-24528` — the burrow dust: Next(2) gate, then the optional
-    // Next(2) noGravity/scale gate. The dust bodies are the skip; the two
-    // explicit draws stay on the stream.
+    // `:24517-24528` — the burrow dust: `Next(2)` gate, then `NewDust` (type
+    // 32) at the feet, the velocity flip on the spawned slot, and the
+    // optional `Next(2)` noGravity/scale gate.
     if rng.next_max(2) == 0 {
-        let _ = rng.next_max(2);
+        let idx = dust.new_dust(
+            rng,
+            dust_ctx,
+            world,
+            glam::Vec2::new(npc.x - 4.0, npc.y + h - 8.0),
+            w as i32 + 8,
+            24,
+            32,
+            0.0,
+            npc.vy / 2.0,
+            0,
+            Color::TRANSPARENT,
+            1.0,
+        );
+        let d = dust.slot_mut(idx);
+        d.velocity.x *= 0.4;
+        d.velocity.y *= -1.0;
+        if rng.next_max(2) == 0 {
+            d.no_gravity = true;
+            d.scale += 0.2;
+        }
     }
     DesertOutcome { no_gravity: false, no_tile_collide: false }
 }
@@ -489,7 +518,16 @@ mod tests {
         n.direction_y = -1;
         n.ai[0] = 0.0;
         let mut rng = UnifiedRandom::new(7);
-        let out = antlion_ai(&mut n, &w, &p, &mut rng);
+        let mut dust = tr_core::particles::DustPool::new();
+        let ctx = tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: glam::Vec2::ZERO,
+            screen_size: glam::Vec2::new(w.width as f32 * 16.0, w.height as f32 * 16.0),
+            max_dust_to_draw: 6000,
+        };
+        let out = antlion_ai(&mut n, &w, &p, &mut rng, &mut dust, &ctx);
         assert!(out.no_gravity && out.no_tile_collide, "the emergence flags");
         assert_eq!(n.vy, -0.2);
     }
