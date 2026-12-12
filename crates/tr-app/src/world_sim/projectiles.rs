@@ -1583,18 +1583,18 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // S1-D-3 W-9 fishron wiring — the aiStyle-64 cloud's next segment
     // (`Projectile.cs:29496`): the same kind, ai0 = 10, ai1 - 1, at the
     // segment point (the C#'s NewProjectile centre convention re-centred
-    // to the port's top-left spawn).
+    // to the port's top-left spawn). The 384/386 rows are hostile
+    // (`Projectile.cs:4664-4674`/`:4686-4696`), so the segment rides the
+    // hostile seam like its parent's `spawn_cloud` spawn.
     for (owner, kind, damage, kb, x, y, vx, vy, ai1) in app.projectiles.drain_cloud_segments() {
         if let Some(row) = crate::projectile::proj_data(kind) {
-            app.projectiles.spawn_with_data_ai_owned(
+            app.projectiles.spawn_hostile_ai_owned(
                 kind,
                 owner,
-                x - row.w * 0.5,
-                y - row.h * 0.5,
+                Vec2::new(x - row.w * 0.5, y - row.h * 0.5),
                 // The segment inherits the parent's velocity
                 // (`:29496`'s `base.velocity.X/Y`).
-                vx,
-                vy,
+                Vec2::new(vx, vy),
                 damage,
                 kb,
                 10.0,
@@ -3248,14 +3248,22 @@ mod summon_fixture_tests {
         assert_eq!(app.projectiles.active_count(), 4, "the second pair");
     }
 
-    /// A full pool declines the spawn — the C# `NewProjectile`'s 1000
-    /// sentinel (`Projectile.cs:10793`) drops the request — while the arm
-    /// still consumes the flag.
+    /// A full pool recycles its oldest slots — `NewProjectileSetup`
+    /// (`Projectile.cs:10843-10845`) falls to `FindOldestProjectile`
+    /// (`:10808-10821`, the lowest `timeLeft` among the non-`netImportant`
+    /// slots) — so the arm still consumes the flag and the pair replaces two
+    /// fillers rather than declining.
     #[test]
     fn the_summon_fixture_respects_a_full_pool() {
         let mut app = flow_app(None, vec![], vec![]);
+        // The flow world is 8x8: the pair's `cy - 48` anchor clamps to the top
+        // edge and the out-of-world guard (`Projectile.cs:16683-16703`) would
+        // deactivate the sentry. Use a world large enough for the anchors
+        // (the sibling pair test's fixture).
+        app.world = tr_core::World::new("summon".into(), 32, 32);
         app.player = Some(crate::player::Player::spawn(&app.world));
-        // Fill every slot with an active filler so the arm finds no space.
+        // Fill every slot with an active filler (the wooden arrow's 1200
+        // life is the lowest, so the pair recycles the first two).
         for _ in 0..MAX_PROJECTILES {
             app.projectiles.spawn_with_data_ai_owned(
                 WOODEN_ARROW,
@@ -3272,14 +3280,16 @@ mod summon_fixture_tests {
         }
         app.summon_shot = true;
         update_projectiles(&mut app, 1.0 / 60.0);
-        assert!(!app.summon_shot, "the flag consumed even on the decline");
-        assert_eq!(app.projectiles.active_count(), MAX_PROJECTILES);
-        assert!(
-            !app.projectiles
+        assert!(!app.summon_shot, "the flag consumed");
+        assert_eq!(app.projectiles.active_count(), MAX_PROJECTILES, "the pool stays full");
+        assert_eq!(
+            app.projectiles
                 .slots()
                 .iter()
-                .any(|p| p.active && (p.kind == HORNET || p.kind == FROST_HYDRA)),
-            "the pair declined: the pool stayed full of fillers"
+                .filter(|p| p.active && (p.kind == HORNET || p.kind == FROST_HYDRA))
+                .count(),
+            2,
+            "the pair recycled two of the oldest fillers"
         );
     }
 }
