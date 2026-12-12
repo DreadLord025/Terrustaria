@@ -279,6 +279,59 @@ fn pregen_entrance_settings(
     }
 }
 
+/// The `SetupDungeonGenVarVariables` product (`DungeonCrawler.cs:54-213`): the
+/// colour triple roll (+ the drunk wall re-roll) and the entrance-type loop
+/// with its pregen `RandomSeed`. dungeon_2413: the C# runs this setup at the
+/// head of the Dunes pass on `WorldGen.genRand` (`WorldGen.cs:11519`, before
+/// the `Count` roll), NOT on the Dungeon pass stream — the four draws used to
+/// live in [`generate_dungeon`], so the Dunes pass now rolls this once and
+/// publishes it for the crawler to read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DungeonGenVarSetup {
+    /// `genVars.dungeonColor` (`DungeonCrawler.cs:56-91`).
+    pub color: DungeonColor,
+    /// `genVars.brickWallType` (`:56-108`) — the drunk re-roll wins.
+    pub brick_wall: u16,
+    /// `genVars.preGenDungeonEntranceSettings.EntranceType` (`:184-210`).
+    pub entrance_type: DungeonEntranceType,
+    /// `...RandomSeed` (`:825`).
+    pub pregen_seed: i32,
+}
+
+impl DungeonGenVarSetup {
+    /// The `SetupDungeonGenVarVariables` draws in C# order: the colour
+    /// `Next(3)`, the drunk `Next(3)` re-roll (`:94-108`), the entrance-type
+    /// loop's two `Next(3)` per iteration (`:184-210`) and the pregen
+    /// `Next()` (`:825`). `r` is the Dunes pass stream (`WorldGen.genRand`);
+    /// [`generate_dungeon_with_setup`] consumes the returned values instead of
+    /// drawing them on its own stream.
+    pub fn roll(
+        r: &mut super::noise::PassRng,
+        flags: crate::seeds::SeedFlags,
+        crimson: bool,
+        surface_is_in_space: bool,
+    ) -> Self {
+        // The colour + drunk wall draws (`:56-108`) ride the pass stream
+        // directly. The entrance loop (`:184-210`) uses the `HallSeed` helper,
+        // so hand the shared UnifiedRandom over and put it back at the end —
+        // the caller's stream must continue exactly where the setup left it
+        // (the Dunes pass reads the `Count` roll next).
+        let (color, brick_wall) =
+            super::dungeon_genvars::roll_dungeon_color(r, flags, crimson);
+        let mut hall = HallSeed {
+            state: std::mem::replace(&mut r.0, crate::UnifiedRandom::new(0)),
+        };
+        let (entrance_type, pregen_seed) = roll_entrance_type(&mut hall, surface_is_in_space);
+        r.0 = hall.take_inner();
+        DungeonGenVarSetup {
+            color,
+            brick_wall,
+            entrance_type,
+            pregen_seed,
+        }
+    }
+}
+
 /// The dungeon stream. The C# uses `WorldGen.genRand` for the setup/layout
 /// and a fresh `new UnifiedRandom(RandomSeed)` per hall/room
 /// (`LegacyDungeonHall.cs:63`, `LegacyDungeonRoom.cs:90`); the port's
@@ -2368,6 +2421,34 @@ fn inflate_bounds(
     }
 }
 
+/// dungeon_2413 compatibility entry: the pipeline still calls this 4-argument
+/// signature and expects the whole `SetupDungeonGenVarVariables` prefix to be
+/// drawn on its own `HallSeed` (D1). Roll the setup on that stream — through
+/// the pass RNG the roll consumes — then hand the values to
+/// [`generate_dungeon_with_setup`]. This preserves the original draw order on
+/// the Dungeon stream, so the unchanged `step_dungeon` keeps compiling and
+/// generating identical worlds until it flips to publishing the Dunes-pass
+/// setup and calls the `_with_setup` entry directly.
+pub fn generate_dungeon(
+    world: &mut World,
+    x0: i32,
+    surface_y: i32,
+    r: &mut HallSeed,
+) -> (i32, i32) {
+    let surface_is_in_space = world
+        .micro_seeds
+        .contains(crate::seeds::MicroSeedFlags::SURFACE_IS_IN_SPACE);
+    let mut pass = super::noise::PassRng(r.take_inner());
+    let setup = DungeonGenVarSetup::roll(
+        &mut pass,
+        world.seeds,
+        world.crimson,
+        surface_is_in_space,
+    );
+    r.restore_inner(pass.0);
+    generate_dungeon_with_setup(world, x0, surface_y, r, &setup)
+}
+
 /// The full `MakeDungeon` + the pregen setup pass over the port's world: the
 /// `SetupDungeonGenVarVariables`/`SetupDungeonDataVariables` rolls
 /// (`DungeonCrawler.cs:54-338`), the `WorldGen.cs:14768-14812` start-row search,
@@ -2375,10 +2456,9 @@ fn inflate_bounds(
 ///
 /// Draw order on the port's `Dungeon` pass stream (D1: the crawler rides
 /// `WorldGen.genRand` — the pass's fresh `UnifiedRandom(worldSeed)` continued
-/// through every draw, `DungeonCrawler.cs:342`): colour (with the
-/// remix pin) → drunk wall → the entrance-type loop (`:184-210`) + pregen
-/// `RandomSeed` (`:825`) → the light styles (`:256-287`) → the precalc position
-/// search (`:288-337`, Dome/Tower only) → the mid-crust start row
+/// through every draw, `DungeonCrawler.cs:342`): the light styles (`:256-287`) →
+/// the precalc position search (`:288-337`, Dome/Tower only) → the mid-crust
+/// start row
 /// (`WorldGen.cs:14769`) → the strength/step rolls (`:355-362`) → the layout
 /// (the provider's `Next(20)` when precalculating,
 /// `LegacyDungeonLayoutProvider.cs:27`) → the entrance-hall loop (`:405-453`,
@@ -2397,8 +2477,17 @@ fn inflate_bounds(
 /// [`dungeon_location_draw`] ports the formula unwired; moving the draw is
 /// the A5/A6 `dungeonSide` lane and re-pins both world hashes, so this
 /// generator deliberately keeps the pinned column.
-pub fn generate_dungeon(world: &mut World, x0: i32, surface_y: i32, r: &mut HallSeed) -> (i32, i32) {
-    let remix = world.seeds.contains(crate::seeds::SeedFlags::REMIX);
+///
+/// The `SetupDungeonGenVarVariables` values (`DungeonCrawler.cs:54-213`) arrive
+/// pre-rolled as `setup`: the Dunes pass runs those draws on its own stream
+/// (`WorldGen.cs:11519`, dungeon_2413), so this pass must not re-draw them.
+pub fn generate_dungeon_with_setup(
+    world: &mut World,
+    x0: i32,
+    surface_y: i32,
+    r: &mut HallSeed,
+    setup: &DungeonGenVarSetup,
+) -> (i32, i32) {
     let drunk = world.seeds.contains(crate::seeds::SeedFlags::DRUNK);
     let no_surface = world
         .micro_seeds
@@ -2410,26 +2499,19 @@ pub fn generate_dungeon(world: &mut World, x0: i32, surface_y: i32, r: &mut Hall
         .micro_seeds
         .contains(crate::seeds::MicroSeedFlags::SURFACE_IS_IN_SPACE);
 
-    // `SetupDungeonGenVarVariables` `:56-108` — the colour roll (the remix pin
-    // overrides it after the draw) and the drunk wall re-roll.
-    let color = DungeonColor::roll(&mut |n| r.next(n), remix, world.crimson);
+    // `SetupDungeonGenVarVariables` (`DungeonCrawler.cs:54-213`) now runs on the
+    // Dunes pass stream (`WorldGen.cs:11519`, before the `Count` roll) and its
+    // product arrives pre-rolled in `setup` (dungeon_2413) — read the colour /
+    // wall / entrance type / pregen seed instead of drawing them here.
+    let color = setup.color;
     let brick = color.brick_tile();
     let cracked = color.cracked_tile();
-    let wall = if drunk {
-        match r.next(3) {
-            1 => 8,
-            2 => 9,
-            _ => 7,
-        }
-    } else {
-        color.brick_wall()
-    };
+    let wall = setup.brick_wall;
 
-    // `DungeonCrawler.cs:184-210` — the entrance-type loop (two `Next(3)` per
-    // iteration, the surface-in-space Tower retry) + the pregen `RandomSeed`.
-    let (rolled_type, pregen_seed) = roll_entrance_type(r, surface_is_in_space);
-    let mut entrance_type = rolled_type;
-    let mut pregen = pregen_entrance_settings(entrance_type, dual, pregen_seed);
+    // `DungeonCrawler.cs:184-210`'s entrance type + the pregen `RandomSeed`
+    // (`:825`) are part of that Dunes-pass setup.
+    let mut entrance_type = setup.entrance_type;
+    let mut pregen = pregen_entrance_settings(entrance_type, dual, setup.pregen_seed);
 
     // `SetupDungeonDataVariables` `:256-287` — shelf, lantern, skewed. These
     // draw BEFORE the precalc search, the start-row `Next(-200,200)` and the
@@ -3112,6 +3194,7 @@ fn walk_entrance_hall(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::worldgen::noise::PassRng;
 
     /// A flat stone world with the dirt-over-stone wall baseline (the same
     /// fixture shape the port's dungeon tests use).
@@ -3134,6 +3217,30 @@ mod tests {
         w
     }
 
+    /// dungeon_2413: the four `SetupDungeonGenVarVariables` draws
+    /// (`DungeonCrawler.cs:54-213`) now ride the Dunes pass stream, so the
+    /// tests roll them on the same seed first — the dungeon stream then sees
+    /// exactly the position it saw when the setup lived in
+    /// [`generate_dungeon`].
+    fn generate_with_setup(
+        world: &mut World,
+        x0: i32,
+        surface_y: i32,
+        r: &mut HallSeed,
+    ) -> (i32, i32) {
+        let mut pass = PassRng(r.take_inner());
+        let setup = DungeonGenVarSetup::roll(
+            &mut pass,
+            world.seeds,
+            world.crimson,
+            world
+                .micro_seeds
+                .contains(crate::seeds::MicroSeedFlags::SURFACE_IS_IN_SPACE),
+        );
+        r.restore_inner(pass.0);
+        generate_dungeon_with_setup(world, x0, surface_y, r, &setup)
+    }
+
     /// `MakeDungeon`'s `:0.94` step: the crawl and the spikes leave the rooms
     /// dark, then `DungeonGlobalLights` (`DungeonCrawler.cs:493`) hangs its
     /// lanterns and chandeliers and wires a switch to each.
@@ -3141,7 +3248,7 @@ mod tests {
     fn test_dungeon_features_the_lights_land_after_the_crawl() {
         let mut w = flat_world(4200, 600, 60);
         let mut rng = HallSeed::new(0x5EED);
-        generate_dungeon(&mut w, 2100, 60, &mut rng);
+        generate_with_setup(&mut w, 2100, 60, &mut rng);
         let mut lanterns = 0usize;
         let mut chandeliers = 0usize;
         for t in &w.tiles {
@@ -3170,7 +3277,7 @@ mod tests {
     fn test_dungeon_features_the_painted_walls_land_after_the_crawl() {
         let mut w = flat_world(4200, 600, 60);
         let mut rng = HallSeed::new(0x5EED);
-        generate_dungeon(&mut w, 2100, 60, &mut rng);
+        generate_with_setup(&mut w, 2100, 60, &mut rng);
         let mut base = 0usize;
         let mut painted = 0usize;
         for t in &w.tiles {
@@ -3198,7 +3305,7 @@ mod tests {
     fn test_dungeon_features_the_traps_land_after_the_crawl() {
         let mut w = flat_world(4200, 600, 60);
         let mut rng = HallSeed::new(0x5EED);
-        generate_dungeon(&mut w, 2100, 60, &mut rng);
+        generate_with_setup(&mut w, 2100, 60, &mut rng);
         let traps = w
             .tiles
             .iter()
@@ -3229,7 +3336,7 @@ mod tests {
     fn test_dungeon_features_the_banners_land_after_the_crawl() {
         let mut w = flat_world(4200, 600, 60);
         let mut rng = HallSeed::new(0x5EED);
-        generate_dungeon(&mut w, 2100, 60, &mut rng);
+        generate_with_setup(&mut w, 2100, 60, &mut rng);
         let cells = w
             .tiles
             .iter()
@@ -3281,7 +3388,7 @@ mod tests {
     fn test_dungeon_features_the_spikes_land_after_the_crawl() {
         let mut w = flat_world(4200, 600, 60);
         let mut rng = HallSeed::new(0x5EED);
-        generate_dungeon(&mut w, 2100, 60, &mut rng);
+        generate_with_setup(&mut w, 2100, 60, &mut rng);
         let mut spikes = 0usize;
         let mut on_dungeon_wall = 0usize;
         for y in 0..w.height {
@@ -3311,7 +3418,7 @@ mod tests {
         // carved air all land inside the world bounds.
         let mut w = flat_world(600, 400, 60);
         let mut rng = HallSeed::new(0xD00D);
-        generate_dungeon(&mut w, 300, 60, &mut rng);
+        generate_with_setup(&mut w, 300, 60, &mut rng);
         let mut brick_cells = 0usize;
         let mut wall_cells = 0usize;
         let mut carved = 0usize;
@@ -3397,8 +3504,8 @@ mod tests {
         let mut b = flat_world(600, 400, 60);
         let mut r1 = HallSeed::new(0xD00D);
         let mut r2 = HallSeed::new(0xD00D);
-        generate_dungeon(&mut a, 300, 92, &mut r1);
-        generate_dungeon(&mut b, 300, 92, &mut r2);
+        generate_with_setup(&mut a, 300, 92, &mut r1);
+        generate_with_setup(&mut b, 300, 92, &mut r2);
         for i in 0..a.tiles.len() {
             assert_eq!(a.tiles[i].kind, b.tiles[i].kind, "cell {i} kind");
         }
@@ -3407,26 +3514,51 @@ mod tests {
     /// W4-f24 R3b: the drunk wall re-roll (`DungeonCrawler.cs:94-108`)
     /// consumes exactly ONE extra Next(3) after the colour roll, and the
     /// drunk grid replays itself. Written NOT run (code-only).
+    ///
+    /// dungeon_2413: the setup prefix now rides `DungeonGenVarSetup::roll`
+    /// (the Dunes pass stream), so the witness pins that roll's exact
+    /// consumption — colour Next(3) + two entrance Next(3) + pregen Next() =
+    /// 4 draws classic, 5 when drunk.
     #[test]
     fn w4_f24_r3b_the_drunk_wall_reroll_burns_one_draw() {
-        // The stream-position witness on the SETUP prefix: the colour
-        // roll's Next(3) is draw 1 on both streams; the drunk re-roll is
-        // draw 2 (the wall override, :96 `genRand.Next(3)`), so the drunk
-        // strength roll 1 (draw 3) equals an oracle that burned colour +
-        // re-roll, while the classic strength roll 1 is draw 2. After the
-        // re-roll the streams never re-align (splitmix) — the pin is the
-        // exact position, not a tail equality.
-        let mut classic = HallSeed::new(0xD00D);
-        let mut drunk = HallSeed::new(0xD00D);
-        let mut oracle = HallSeed::new(0xD00D);
-        assert_eq!(classic.next(3), drunk.next(3), "the colour roll is draw 1");
-        let wall_roll = drunk.next(3);
-        assert!(wall_roll < 3, "the re-roll is a Next(3)");
-        oracle.next(3); // colour
-        oracle.next(3); // re-roll
+        let mut classic = PassRng::from_seed(0xD00D);
+        let mut classic_oracle = PassRng::from_seed(0xD00D);
+        DungeonGenVarSetup::roll(
+            &mut classic,
+            crate::seeds::SeedFlags::default(),
+            false,
+            false,
+        );
+        classic_oracle.next_max(3); // colour
+        classic_oracle.next_max(3); // entrance: Dome
+        classic_oracle.next_max(3); // entrance: Tower
+        classic_oracle.next(); // pregen RandomSeed
         for _ in 0..5 {
-            assert_eq!(drunk.next(1_000_000), oracle.next(1_000_000),
-                "the drunk setup tail rides colour+reroll");
+            assert_eq!(
+                classic.next_max(1_000_000),
+                classic_oracle.next_max(1_000_000),
+                "the classic setup prefix is 4 draws"
+            );
+        }
+        let mut drunk = PassRng::from_seed(0xD00D);
+        let mut drunk_oracle = PassRng::from_seed(0xD00D);
+        DungeonGenVarSetup::roll(
+            &mut drunk,
+            crate::seeds::SeedFlags::DRUNK,
+            false,
+            false,
+        );
+        drunk_oracle.next_max(3); // colour
+        drunk_oracle.next_max(3); // re-roll (the wall override, :96)
+        drunk_oracle.next_max(3); // entrance: Dome
+        drunk_oracle.next_max(3); // entrance: Tower
+        drunk_oracle.next(); // pregen RandomSeed
+        for _ in 0..5 {
+            assert_eq!(
+                drunk.next_max(1_000_000),
+                drunk_oracle.next_max(1_000_000),
+                "the drunk setup prefix is 5 draws"
+            );
         }
         // And the full drunk pass is deterministic (a == b).
         let mut a = flat_world(600, 400, 60);
@@ -3437,8 +3569,8 @@ mod tests {
         b.world_surface = 60.0;
         let mut ra = HallSeed::new(0xD00D);
         let mut rb = HallSeed::new(0xD00D);
-        generate_dungeon(&mut a, 300, 92, &mut ra);
-        generate_dungeon(&mut b, 300, 92, &mut rb);
+        generate_with_setup(&mut a, 300, 92, &mut ra);
+        generate_with_setup(&mut b, 300, 92, &mut rb);
         for i in 0..a.tiles.len() {
             assert_eq!(a.tiles[i].kind, b.tiles[i].kind, "cell {i} kind");
             assert_eq!(a.tiles[i].wall, b.tiles[i].wall, "cell {i} wall");
@@ -3452,8 +3584,8 @@ mod tests {
         let mut b = flat_world(600, 400, 60);
         let mut r1 = HallSeed::new(0xD00D);
         let mut r2 = HallSeed::new(0xD00D);
-        generate_dungeon(&mut a, 300, 60, &mut r1);
-        generate_dungeon(&mut b, 300, 60, &mut r2);
+        generate_with_setup(&mut a, 300, 60, &mut r1);
+        generate_with_setup(&mut b, 300, 60, &mut r2);
         for i in 0..a.tiles.len() {
             assert_eq!(a.tiles[i].kind, b.tiles[i].kind, "cell {i} kind");
             assert_eq!(a.tiles[i].wall, b.tiles[i].wall, "cell {i} wall");
@@ -3551,7 +3683,7 @@ mod tests {
         w.world_surface = 60.0;
         w.rock_layer = 300.0;
         let mut rng = HallSeed::new(0x5EED);
-        generate_dungeon(&mut w, 2100, 60, &mut rng);
+        generate_with_setup(&mut w, 2100, 60, &mut rng);
         let count = |kind: u16| {
             w.tiles
                 .iter()
