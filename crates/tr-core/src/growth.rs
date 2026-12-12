@@ -123,6 +123,10 @@ pub use herbs::{
 // seams stay on `growth` (verbatim move, behaviour frozen).
 pub use pumpkins::{grow_pumpkin, halloween_pumpkins, place_pumpkin};
 pub use overworld::is_fit_to_place_flower_in;
+// place_219: the `WorldGen.PlaceTile` flower arm (`WorldGen.cs:59507-59581`)
+// is the shared growth write; `edit::place` delegates its 3/24/110/201/637
+// arm here so the `genRand` chain lives in one place.
+pub(crate) use overworld::place_flower_tile;
 
 
 /// `TileID.Sets.CanGrowCrystalShards` (`TileID.cs:585`).
