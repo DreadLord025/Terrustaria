@@ -837,33 +837,6 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
         app.swing = secs;
         app.item_time = secs;
     }
-    // W4-f11 — the Grand Design's release-death mass-wire apply
-    // (`Projectile.cs:72051-72067` → `Wiring.MassWireOperation`): the
-    // ACTIVATION CONTRACT for the d13 union (research/235). d13's pool
-    // Kill hook queues `(owner, ps, pe)` (`take_mass_wire_ops`) and parks
-    // them on `app.pending_mass_wire_ops` at THIS seam; the merge wave
-    // drains them right here through the f11 apply. SEAL RE-TARGET
-    // (research/133 §8.4): the union calls the c42-MOVED copy
-    // `crate::world_sim::wiring::mass_wire_operation` (this module drops
-    // per §4a) and the direct drain REPLACES d13's park line — the
-    // buffer field drops, one drain shape, never both:
-    //   for (owner, psx, psy, pex, pey) in app.projectiles.take_mass_wire_ops() {
-    //       if owner as u32 != app.local_id { continue; } // the Kill gate
-    //       crate::world_sim::wiring::mass_wire_operation(
-    //           app, (psx, psy), (pex, pey),
-    //           app.wire_tool_mode,                  // RAW ToolMode (:3241)
-    //           crate::app::RngKey::UpdateProjectiles, // the Kill's stage
-    //       );
-    //   }
-    // (Batch-H: the `drop_rng` param is LANDED on the c42-moved fn per
-    // §8.4(a); g81's own `drain_mass_wire_ops` 2-tuple seam dedupes to d13's
-    // pool shape at the d13 union — 382 §3/§4.)
-    // The f11 half is READY: `mass_wire_operation` now takes the caller's
-    // stage stream (`drop_rng` — the d13 stream note closed); the mode is
-    // UNMASKED (the kite does not strip the Actuator bit — only the 3625
-    // click arm masks, `Player.cs:46908`); no cooldown gate (the Kill hook
-    // has none). The pool seam itself is d13's unmerged code — nothing
-    // drains on this branch yet (the documented deferral, both sides).
     // W4-d13 — the Wire Kite's per-tick writes (`Projectile.cs:35714`/
     // `:35831`): `Main.blockMouse = true` on the right-click press kill and
     // `SetDummyItemTime(2)` while the kite lives (the `take_spear_hold`
@@ -876,39 +849,6 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
         app.swing = secs;
         app.item_time = secs;
     }
-    // W4-d13 — `Kill()`'s type-651 MassWireOperation requests
-    // (`Projectile.cs:72051-72067`): the release-latch deaths queued their
-    // `(owner, ps, pe)` anchors; the app slot holds THIS tick's requests
-    // (a per-tick buffer — the C# applies synchronously inside Kill).
-    // ACTIVATION CONTRACT — SEALED against f11's retire (tip `14ca0a8d`,
-    // research/235 §2; renumbered 136→153→235 per the registry-150 key-136
-    // row). f11's apply landed on ITS branch (`24fa39f1` + the `84ed6342b`
-    // stream close): `wiring_devices::mass_wire_operation(app, ps, pe,
-    // mode, drop_rng)`, unmerged here. The merge wave drains THIS buffer
-    // at THIS seam (after `take_spear_hold`), before the next pass
-    // replaces it —
-    //   for (owner, psx, psy, pex, pey) in take_mass_wire_ops() {
-    //       if owner as u32 != app.local_id { continue; } // the Kill gate
-    //       mass_wire_operation(app, (psx, psy), (pex, pey),
-    //                           app.wire_tool_mode, // :3241 ToolMode, UNMASKED
-    //                           crate::app::RngKey::UpdateProjectiles);
-    //   }
-    // The shapes compose verbatim: ps/pe are TILE coords on both sides
-    // (`(int)X >> 4`, `Utils.cs:1807-1810`); the mode is the RAW
-    // `WiresUI.Settings.ToolMode` (`Wiring.cs:3241` — the kite does NOT
-    // strip the Actuator bit; only the 3625 click arm masks, f11's
-    // `Player.cs:46908`). No `wire_operations_cooldown` gate on this path
-    // (the C# Kill hook has none — the throttle is CanUseItem's, the use
-    // arm's). STREAM NOTE CLOSED (f11 `84ed6342b`): the fn rolls its
-    // cut-cache `Item.DropCache` drops on the CALLER's stage stream —
-    // the 3625 use arm passes `RngKey::UpdatePlayers` (unchanged), THIS
-    // drain passes `RngKey::UpdateProjectiles` (the Kill runs inside
-    // `Main.cs:17775`'s swap); no deviation to record. ONE drain shape
-    // (research/235 §2): the merger keeps EITHER this direct drain OR
-    // the buffer + a second-pass drain, never both (the buffer field
-    // drops if the direct drain wins). Until f11 merges, the requests
-    // drop tick-end (the documented deferral).
-    app.pending_mass_wire_ops = app.projectiles.take_mass_wire_ops();
     // W4-d14 — the monk staff swings' `player.reuseDelay` write
     // (`Projectile.cs:69457` = 10 / `:69531` = 2): the arm queued the tick
     // count on the swing's death; the port re-arms `app.reuse_delay` (the
