@@ -222,7 +222,13 @@ fn place_flower_above(
 /// is the C# chain verbatim; the `SquareTileFrame` re-frame is the framer's
 /// job (ANALYSIS). Shared by the overworld plant rolls and the underground
 /// slice's `PlaceTile(i, minJ, num3)` (`:74366`).
-pub(super) fn place_flower_tile(world: &mut World, i: i32, j: i32, num: u16, rng: &mut UnifiedRandom) {
+pub(crate) fn place_flower_tile(
+    world: &mut World,
+    i: i32,
+    j: i32,
+    num: u16,
+    rng: &mut UnifiedRandom,
+) {
     // `:59454-59470`: the PlaceTile liquid gate — 3/24/201/637 sit in the
     // `:59468` refusal list (110 does NOT). The overworld caller already
     // proved the cell dry; the underground slice's roll has no liquid gate.

@@ -10,12 +10,19 @@ use crate::framing;
 use crate::tile::Tile;
 use crate::tiledata as td;
 use crate::world::World;
+use crate::UnifiedRandom;
 
 /// Places a block/torch into an empty cell, preserving the wall. The caller checks
 /// reach and support; [`place_tile_with_entities`] additionally applies the C#
 /// `Collision.EmptyTile` player/NPC veto (`Collision.cs:1359-1381`).
+///
+/// The `genRand` tail (the flower arm `:59507-59581`) needs a stream this
+/// wrapper does not have; it feeds the [`super::kill::legacy_gen_rng`]
+/// stand-in (the edit-path convention). A stream-aware caller uses
+/// [`place_tile_with_entities`] instead.
 pub fn place_tile(world: &mut World, x: i32, y: i32, kind: u16) -> bool {
-    place_tile_with_entities(world, x, y, kind, true)
+    let mut rng = super::kill::legacy_gen_rng(world);
+    place_tile_with_entities(world, x, y, kind, true, &mut rng)
 }
 
 /// [`place_tile`] with the entity half of `Collision.EmptyTile` threaded in
@@ -33,6 +40,7 @@ pub fn place_tile_with_entities(
     y: i32,
     kind: u16,
     entity_free: bool,
+    rng: &mut UnifiedRandom,
 ) -> bool {
     // `WorldGen.cs:59349-59352` - `if (num >= TileID.Count) return false;`,
     // the very first gate: an out-of-range kind from the net packet 17 read
@@ -216,6 +224,35 @@ pub fn place_tile_with_entities(
         tile.frame_x = 0;
         tile.frame_y = 0;
     }
+    // `:59507-59581` — the FLOWER arm: kinds 3/24/110/201/637 run the shared
+    // growth write ([`crate::growth::place_flower_tile`]: the
+    // `IsFitToPlaceFlowerIn` soil gate, the 24→32 / 201→352 thorn conversions
+    // at `Next(13)`, the planter-box style list and the wall-gated frame
+    // rolls) INSTEAD of the generic default write below. The `genRand` draws
+    // are the arm's own chain, drawn from the caller's active stream.
+    if matches!(num, 3 | 24 | 110 | 201 | 637) {
+        // `Tile` is a class in the C#: the `:59473-59482` `Clear`/half-brick
+        // reset mutates the live `Main.tile[i, j]` before the arm runs, and
+        // the arm then writes that same cell. Commit the prepared copy first
+        // so the arm starts from the cleared state and a refusal leaves the
+        // cleared cell behind, exactly like the C#.
+        world.tiles[i] = tile;
+        crate::growth::place_flower_tile(world, x, y, num, rng);
+        // `:60255-60262` — the tail runs only when the cell ends active:
+        // `TruncatesWalls` (54/328/459/748 — never a flower kind) would run
+        // `SquareWallFrame`, then `SquareTileFrame` and `result = true`. A
+        // refusal on an empty cell leaves it inactive → `false`; an
+        // already-active occupant survives the refusal → it re-frames and
+        // answers `true`, like the C#.
+        let placed = world.tiles[i].active();
+        if placed || world.tiles[i] != t {
+            touch(world, x, y);
+        }
+        if placed {
+            after_edit(world, x, y);
+        }
+        return placed;
+    }
     // `:60234-60248` — the default arm (active + type), then the 53/396/397
     // paint arm the forced route already carried (B4). The rainbow arm folds
     // off (`SpecialSeedFeatures.RainbowSandAndBlackSandWalls` is the shimmer
@@ -350,7 +387,25 @@ pub fn place_tile_forced(world: &mut World, x: i32, y: i32, kind: u16) -> bool {
 /// direction (`Player.direction`: -1 left, 1 right). `false` = refused, the
 /// world is unchanged.
 pub fn place_item_tile(world: &mut World, x: i32, y: i32, kind: u16, style: i32, dir: i32) -> bool {
-    place_item_tile_impl(world, x, y, kind, style, dir, &mut Vec::new())
+    let mut rng = super::kill::legacy_gen_rng(world);
+    place_item_tile_with_rng(world, x, y, kind, style, dir, &mut rng)
+}
+
+/// [`place_item_tile`] with the caller's ACTIVE `genRand` stream threaded in:
+/// the `WorldGen.PlaceTile` flower arm (`WorldGen.cs:59507-59581`) draws its
+/// 24/201 thorn and frame rolls from it. The edit path passes its
+/// `UpdatePlayers` stream here; the plain wrapper feeds the
+/// [`super::kill::legacy_gen_rng`] stand-in.
+pub fn place_item_tile_with_rng(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    kind: u16,
+    style: i32,
+    dir: i32,
+    rng: &mut UnifiedRandom,
+) -> bool {
+    place_item_tile_impl(world, x, y, kind, style, dir, &mut Vec::new(), rng)
 }
 
 /// [`place_item_tile`] returning the `KillTile` records the object route's
@@ -363,8 +418,36 @@ pub fn place_item_tile_kills(
     style: i32,
     dir: i32,
 ) -> Option<Vec<super::TileKill>> {
+    let mut rng = super::kill::legacy_gen_rng(world);
+    place_item_tile_kills_with_rng(world, x, y, kind, style, dir, &mut rng)
+}
+
+/// [`place_item_tile_kills`] with the caller's ACTIVE `genRand` stream
+/// threaded in (the player's item-use route: `editing.rs` hands it the
+/// `UpdatePlayers` stream, so the flower arm's draws match C#).
+pub fn place_item_tile_kills_with_rng(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    kind: u16,
+    style: i32,
+    dir: i32,
+    rng: &mut UnifiedRandom,
+) -> Option<Vec<super::TileKill>> {
+    place_item_tile_kills_impl(world, x, y, kind, style, dir, rng)
+}
+
+fn place_item_tile_kills_impl(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    kind: u16,
+    style: i32,
+    dir: i32,
+    rng: &mut UnifiedRandom,
+) -> Option<Vec<super::TileKill>> {
     let mut kills = Vec::new();
-    if place_item_tile_impl(world, x, y, kind, style, dir, &mut kills) {
+    if place_item_tile_impl(world, x, y, kind, style, dir, &mut kills, rng) {
         Some(kills)
     } else {
         None
@@ -379,6 +462,7 @@ fn place_item_tile_impl(
     style: i32,
     dir: i32,
     kills: &mut Vec<super::TileKill>,
+    rng: &mut UnifiedRandom,
 ) -> bool {
     // Registry route (`Player.cs:39771-39772`): `TileObjectData.CustomPlace
     // (tileToCreate, placeStyle) && tileToCreate != 82 && tileToCreate != 227
@@ -457,7 +541,7 @@ fn place_item_tile_impl(
         return place_torch(world, x, y, style);
     }
     // Legacy single-tile route (`WorldGen.PlaceTile`).
-    place_tile(world, x, y, kind)
+    place_tile_with_entities(world, x, y, kind, true, rng)
 }
 
 /// `WorldGen.PlaceObject` (`WorldGen.cs:51425-51445`) — the net `79`
@@ -1800,7 +1884,10 @@ mod tests {
     #[test]
     fn w5_the_legacy_place_refuses_the_liquid_kind_list() {
         let mut w = ground_world();
-        assert!(place_tile(&mut w, 10, 19, 3), "a dry cell accepts tile 3");
+        // Tile 3 rides the `:59507` flower arm, so the cell needs fitting soil
+        // below (`IsFitToPlaceFlowerIn`, `:58237-58248` — dirt 2 here).
+        w.tile_mut(10, 20).unwrap().kind = 2;
+        assert!(place_tile(&mut w, 10, 19, 3), "a dry flower cell accepts tile 3");
         let mut w = ground_world();
         set_liquid(&mut w, 10, 19, 128, false);
         assert!(!place_tile(&mut w, 10, 19, 3), "liquid refuses tile 3");
