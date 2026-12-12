@@ -239,6 +239,15 @@ pub(crate) struct GenVars {
     layers: Option<Layers>,
     spans: Option<BiomeSpans>,
     shrine_spots: Vec<(i32, i32)>,
+    /// `GenVars.CurrentDungeonGenVars.dungeonSide == DungeonSide.Left` — the
+    /// Reset coin (`WorldGen.cs:11344` `genRand.Next(2) == 0`)
+    /// ([`reset_genvars`] draws it). The port still lays the dungeon out on
+    /// the right (the M5-BIOME Decision #10 module sweep is separate work),
+    /// but the Reset-derived origin/beach/band formulas now honour it, so a
+    /// left-drawn seed mirrors them exactly as the C# does. Stored for the
+    /// later consumers; `false` (Right) until `reset_genvars` writes it.
+    #[allow(dead_code)] // written by the Reset stand-in; read by M5-BIOME #10 later
+    pub(crate) dungeon_side_left: bool,
     /// The jungle origin column — `GenVars.jungleOriginX`
     /// (`GenVars.cs:166`). Vanilla draws it once in `Reset`, not in the
     /// pass (`WorldGen.cs:11341-11376` — `Next(15, 30)` with the dungeon-side
@@ -272,12 +281,12 @@ pub(crate) struct GenVars {
     /// The port draws them at the head of the terrain height-map step (the
     /// first consumer; the spans step remains the stand-in for the jungle
     /// draw): `Next(300, 340)` per side, the tenth-anniversary fixed 340
-    /// skipped (no seed framework), the dungeon-side extra widths applied —
-    /// the port's dungeon side is fixed Right (M5-BIOME), so the left side
-    /// always takes `beachSandDungeonExtraWidth` (40, `:11194`) and the right
-    /// side the `beachSandJungleExtraWidth` arm (20, `:11195`,
-    /// `:11420-11427` / `:11433-11440`). Ocean Sand (P2) and Beaches (P2)
-    /// consume them without redrawing.
+    /// skipped (no seed framework), the dungeon-side extra widths applied.
+    /// pipeline-5936 honours the Reset coin: a Right dungeon adds
+    /// `beachSandDungeonExtraWidth` (40, `:11194`) to the left and removes
+    /// `beachSandJungleExtraWidth` (20, `:11195`) from the right
+    /// (`:11420-11439`), a Left dungeon the mirror. Ocean Sand (P2) and
+    /// Beaches (P2) consume them without redrawing.
     #[allow(dead_code)] // written here; consumed from Phase 2 on
     pub(crate) left_beach_end: i32,
     #[allow(dead_code)] // written here; consumed from Phase 2 on
@@ -448,10 +457,12 @@ pub(crate) struct GenVars {
     /// `GenVars.CurrentDungeonGenVars.dungeonLocation` — the dungeon's column,
     /// drawn once in `WorldGen.Reset` (`WorldGen.cs:11441-11448`:
     /// `genRand.Next(leftBeachEnd + 50, (int)(maxTilesX*0.2))` on the left /
-    /// `Next((int)(maxTilesX*0.8), rightBeachStart - 50)` on the right). The
-    /// port fixes the dungeon to the Right, so this is the right-side draw.
-    /// D2: it replaces the old deterministic `plan_spans` formula so the
-    /// column is the vanilla Reset draw (the world hash shifts by design).
+    /// `Next((int)(maxTilesX*0.8), rightBeachStart - 50)` on the right).
+    /// pipeline-5936 makes the draw side-aware from the Reset coin (stored in
+    /// `dungeon_side_left`); the port still lays the dungeon OUT on
+    /// the right until the M5-BIOME Decision #10 module sweep. D2: it replaces
+    /// the old deterministic `plan_spans` formula so the column is the vanilla
+    /// Reset draw (the world hash shifts by design).
     pub(crate) dungeon_location: i32,
     /// `GenVars.structures.AddProtectedStructure` (`WorldGen.cs:15243`):
     /// the Shimmer pass's 200×200 protected rect — the port's
@@ -464,6 +475,14 @@ pub(crate) struct GenVars {
     /// tail CONTINUES the scatter's draw sequence (a fresh `pass_rng` would
     /// replay it). `None` until the scatter runs; taken back by the compose.
     pub(crate) final_cleanup_rng: Option<super::Rng>,
+    /// The threaded Micro Biomes Rng: the C# runs the whole Micro Biomes
+    /// pass (`WorldGen.cs:20901-21245`) on one `genRand`, so the port threads
+    /// a single `pass_rng()` instance through the six split steps
+    /// (dead man's chests, thin ice, sword shrines, campsites, mining
+    /// explosives, mahogany trees) instead of replaying the stream per step.
+    /// `None` until the first Micro Biomes step runs; each step takes it and
+    /// stores it back advanced.
+    pub(crate) micro_biomes_rng: Option<super::Rng>,
     /// `GenVars.boulderPetsPlaced` (`GenVars.cs`, reset 0 at
     /// `WorldGen.cs:8323`) — the Traps pass's pet-boulder budget counter:
     /// each plain 138 boulder that upgrades to the pet-spawning 716
@@ -671,6 +690,8 @@ impl Default for GenVars {
             dungeon_y: 0,
             protected_structures: Vec::new(),
             final_cleanup_rng: None,
+            micro_biomes_rng: None,
+            dungeon_side_left: false,
             num_oasis: 0,
             oasis_position: [(0, 0); 20],
             oasis_width: [0; 20],
@@ -1556,10 +1577,13 @@ macro_rules! step {
     };
 }
 
-/// The pipeline in execution order — byte-for-byte the call sequence of the
-/// pre-scaffold `generate()`. Steps consuming no RNG are safe to move in
-/// principle, but the order is pinned anyway: it is the world contract
-/// (`mod.rs`'s doc), and a re-shuffle would silently desync saved worlds.
+/// The pipeline in execution order — the pre-scaffold `generate()` call
+/// sequence, reordered toward the C# `AddGenerationPass` sequence by
+/// pipeline-1563 (sand patches, the Grass/Jungle/Mud-Caves block, fragile
+/// ice, the living-tree block) and pipeline-2010 (sword shrines before
+/// campsites). Steps consuming no RNG are safe to move in principle, but
+/// the order is pinned anyway: it is the world contract (`mod.rs`'s doc),
+/// and a re-shuffle would silently desync saved worlds.
 pub(crate) const EXECUTED_PIPELINE: &[Step] = &[
     step!("terrain height map", "Terrain", step_terrain_height_map),
     step!("terrain fill", "Terrain", step_terrain_fill),
@@ -1577,31 +1601,23 @@ pub(crate) const EXECUTED_PIPELINE: &[Step] = &[
     // terrain model used to flatten the desert inside the terrain step).
     step!("dunes", "Dunes", step_dunes),
     // The vanilla Ocean Sand slot (`WorldGen.cs:11580`): right after the
-    // spans planner, before the jungle (`:12466`). Vanilla runs it third
+    // spans planner, before Sand Patches (`:11689`). Vanilla runs it third
     // (after TerrainPass and Dunes, both compact-model steps here) — the
     // M5-OCEAN phase-2 insertion.
     step!("ocean sand", "Ocean Sand", step_ocean_sand),
-    // The vanilla Grass slot (`WorldGen.cs:12423`): the M5-SEED-2 micro-seed
-    // bodies the C# runs there (`DoDigExtraHoles` `:12427`, `DoRoundLandMasses`
-    // `:12431`) plus the unconditional grass scatter (`:12435-12461`).
-    step!("micro grass", "Grass", step_micro_grass),
-    step!("jungle", "Jungle", step_jungle),
-    step!(
-        "mud caves to grass",
-        "Mud Caves To Grass",
-        step_mud_caves_to_jungle_grass
-    ),
-    // The vanilla Full Desert slot (`WorldGen.cs:12500`): after Mud Caves To
-    // Grass (`:12468`) and before Mushroom Patches (`:12544`) — the
-    // M5-DESERT-structures underground desert.
+    // The vanilla Sand Patches slot (`WorldGen.cs:11689`): immediately after
+    // Ocean Sand (`:11580`) and before Tunnels (`:11718`) — the pipeline-1563
+    // move placed it at its chain neighbour (it used to sit just before
+    // `cave fields`). W4-d101 pass 1: its own `pass_rng("Sand Patches")`
+    // stream shifts no other step's ledger.
+    step!("sand patches", "Sand Patches", step_sand_patches),
+    // The vanilla Full Desert slot (`WorldGen.cs:12500`): between Mud Caves
+    // To Grass (`:12468`) and Mushroom Patches (`:12544`). The port keeps its
+    // pre-scaffold head slot here (before the cave family and the moved
+    // `micro grass` block) — a separate ordering deviation left by
+    // pipeline-1563's scope — while Mushroom Patches (`:12544`) follows it.
     step!("full desert", "Full Desert", step_full_desert),
     step!("mushroom patches", "Mushroom Patches", step_mushroom),
-    // The vanilla Sand Patches slot (`WorldGen.cs:11689`): after Ocean Sand
-    // (`:11580`) and before Tunnels (`:11718`) — the port's grouped
-    // surface-biome steps sit earlier (the pinned pre-scaffold order), so
-    // the step lands right before `cave fields`. W4-d101 pass 1: its own
-    // `pass_rng("Sand Patches")` stream shifts no other step's ledger.
-    step!("sand patches", "Sand Patches", step_sand_patches),
     step!("cave fields", "Tunnels", step_cave_fields),
     // The vanilla Mount Caves slot (`WorldGen.cs:11784`): after Tunnels
     // (`:11718`) and before Rocks In Dirt (`:11896`) — W4-d101 pass 2. The
@@ -1655,12 +1671,26 @@ pub(crate) const EXECUTED_PIPELINE: &[Step] = &[
     // (a classic world runs the step and draws nothing).
     step!("wavy caves", "Wavy Caves", step_wavy_caves),
     // The vanilla Generate Ice Biome slot (`WorldGen.cs:12312`): after
-    // Wavy Caves (`:12271`) and before Grass (`:12423`, the port's
-    // `micro grass` step sits earlier in the pinned order — the slot's
-    // neighbours here are the cave family and `dirt to mud`). W4-d101
+    // Wavy Caves (`:12271`) and before Grass (`:12423`) — pipeline-1563
+    // moved the `micro grass` + `jungle` + `mud caves to grass` block here,
+    // so the slot's vanilla neighbours now follow it directly. W4-d101
     // pass 8: the snow walk publishes GenVars.snowTop/Bottom/MinX/MaxX
     // for d102's Slush sweep.
     step!("generate ice biome", "Generate Ice Biome", step_generate_ice_biome),
+    // The vanilla Grass slot (`WorldGen.cs:12423`): the M5-SEED-2 micro-seed
+    // bodies the C# runs there (`DoDigExtraHoles` `:12427`, `DoRoundLandMasses`
+    // `:12431`) plus the unconditional grass scatter (`:12435-12461`).
+    // pipeline-1563: Grass (`:12423`) now runs after Generate Ice Biome
+    // (`:12312`), as in the AddPasses order; the block keeps the vanilla
+    // Grass → Jungle → Mud Caves To Grass (`:12423` → `:12466` → `:12468`)
+    // sequence so the clay/scatter tile-state consumer sees the ice shell.
+    step!("micro grass", "Grass", step_micro_grass),
+    step!("jungle", "Jungle", step_jungle),
+    step!(
+        "mud caves to grass",
+        "Mud Caves To Grass",
+        step_mud_caves_to_jungle_grass
+    ),
     step!("dirt to mud", "Dirt To Mud", step_dirt_to_mud),
     // The vanilla Silt slot (`WorldGen.cs:13143`): after Dirt To Mud
     // (`:13123`) and before Shinies (`:13182`) — W4-d102 pass 1. The step
@@ -1746,7 +1776,10 @@ pub(crate) const EXECUTED_PIPELINE: &[Step] = &[
     // published pyr anchors + the sand columns, so the move is world-safe;
     // its own stream keeps every other step's ledger intact.
     step!("pyramids", "Pyramids", step_pyramids),
-    step!("fragile ice", "Ice", step_fragile_ice),
+    // pipeline-1563 moved `fragile ice` (the C# `FragileIceOverIceBiomeWater`
+    // pass, `WorldGen.cs:16667`) out of this early slot to its AddPasses
+    // position after `waterfalls` — it reads live liquid, so it must run
+    // after Settle Liquids/Remove Water/Smooth World/Waterfalls.
     step!(
         "underground jungle trees",
         "Jungle Trees",
@@ -1865,11 +1898,14 @@ pub(crate) const EXECUTED_PIPELINE: &[Step] = &[
     // Sand (`:16211`), before Shell Piles (`:16266`) — W4-d103 pass 19.
     step!("oasis", "Oasis", step_oasis),
     step!("shell piles", "Shell Piles", step_shell_piles),
-    step!("slopes", "Smooth World", step_slopes),
     // W4-g36 A6/A7 KEEP-ONE (matrix-88 §2.5/§2.6): Wall Variety + Life
     // Crystals are d103-owned (wall_variety.rs / crystals.rs) — g36's
     // micro_finish/structures copies dropped; the d103 slots sit after
     // `waterfalls` below (the vanilla :16697/:16755 relative order).
+    // The vanilla Living Trees slot (`WorldGen.cs:15476`): pipeline-1563
+    // moved it before Smooth World (`:16419`), as in the AddPasses order —
+    // the pass builds the living-wood anchors the later slopes/settle family
+    // then sees (was after `slopes` from the pre-scaffold order).
     step!("living trees", "Living Trees", step_living_trees),
     // The vanilla Wood Tree Walls slot (`WorldGen.cs:15717`): immediately
     // after Living Trees (`:15476`) and before Cave Walls (`:17711`) — A6-7
@@ -1878,18 +1914,24 @@ pub(crate) const EXECUTED_PIPELINE: &[Step] = &[
     // after Wood Tree Walls), a separate ordering deviation. RNG-free (the C#
     // body draws nothing), so the move shifts no step's ledger.
     step!("wood tree walls", "Wood Tree Walls", step_wood_tree_walls),
+    // The vanilla Smooth World slot (`WorldGen.cs:16419`): pipeline-1563
+    // keeps it after the living-tree block (Living Trees `:15476` and Wood
+    // Tree Walls `:15717` precede it in AddPasses) and before Waterfalls.
+    step!("slopes", "Smooth World", step_slopes),
     // The vanilla Waterfalls slot (`WorldGen.cs:16610`): after Smooth World
     // (`:16419`) and Living Trees (`:15476`), before Planting Trees
-    // (`:20179`) — W4-d103 pass 20. The executed chain's Living Trees sits
-    // after `slopes` from the pre-scaffold order (vanilla runs it before
-    // Smooth World), so the step lands after the living wood exists — the
-    // sweep's `tileSolid[191] = false` window has its vanilla consumer.
+    // (`:20179`) — W4-d103 pass 20. The sweep's `tileSolid[191] = false`
+    // window has its vanilla consumer in the living wood planted above.
     step!("waterfalls", "Waterfalls", step_waterfalls),
+    // The vanilla Ice slot (`WorldGen.cs:16667`, `FragileIceOverIceBiomeWater`):
+    // after Waterfalls (`:16610`) and before Wall Variety (`:16697`) —
+    // pipeline-1563 moved it out of its old early slot (it reads live liquid,
+    // so it follows Settle Liquids/Remove Water/Smooth World/Waterfalls).
+    step!("fragile ice", "Ice", step_fragile_ice),
     // The vanilla Wall Variety slot (`WorldGen.cs:16697`): after Waterfalls
     // (`:16610`) and Ice (`:16667`), before Life Crystals (`:16755`) —
-    // W4-d103 pass 21. The executed chain's `fragile ice` sits earlier (the
-    // pre-scaffold order), so the relative Waterfalls < Wall Variety and
-    // Ice < Wall Variety pairs both hold with the step after `waterfalls`.
+    // W4-d103 pass 21. Both the Waterfalls < Wall Variety and Ice < Wall
+    // Variety pairs now hold with the steps adjacent.
     step!("wall variety", "Wall Variety", step_wall_variety),
     // The vanilla Life Crystals slot (`WorldGen.cs:16755`): after Wall
     // Variety (`:16697`), before Statues (`:16853`) — W4-d103 pass 22.
@@ -2004,13 +2046,15 @@ pub(crate) const EXECUTED_PIPELINE: &[Step] = &[
     // `Spread.Wall` sweep would otherwise wipe the mahogany wall-78
     // interiors — and after the vegetation family, immediately before
     // Settle Liquids Part 2 (`:21246`). The internal order keeps the C#'s:
-    // dead-man's chests (`:20916`), thin ice (`:20941`), campsites
-    // (`:21031`), sword shrines (`:20979`), mining explosives (`:21066`)
-    // and the mahogany block (`:21105`).
+    // dead-man's chests (`:20916`), thin ice (`:20941`), sword shrines
+    // (`:20979`), campsites (`:21031`), mining explosives (`:21066`) and the
+    // mahogany block (`:21105`) — pipeline-2010 restored the shrines-before-
+    // campsites pair (pipeline-4247's threaded stream needs it: the C# block
+    // order sets the draw words each later site consumes).
     step!("dead man's chests", "Micro Biomes", step_dead_mans_chests),
     step!("thin ice", "Micro Biomes", step_thin_ice),
-    step!("campsites", "Micro Biomes", step_campsites),
     step!("sword shrines", "Micro Biomes", step_sword_shrines),
+    step!("campsites", "Micro Biomes", step_campsites),
     step!("mining explosives", "Micro Biomes", step_mining_explosives),
     step!("mahogany trees", "Micro Biomes", step_mahogany_trees),
     // The vanilla Settle Liquids Again slot (`WorldGen.cs:21246`): after the
@@ -2548,11 +2592,11 @@ fn step_plan_biome_spans(
     _pass_config: &ConfigSection,
 ) {
     // A1-1: the Reset stand-in (`reset_genvars`) draws the jungle origin on the
-    // single Reset stream (`WorldGen.cs:11341-11376`, the Right-side arm, with
-    // the remix/anniversary band widening); this step consumes it instead of
-    // re-drawing from word 0. D2: the dungeon column is the Reset
-    // `dungeonLocation` draw (`WorldGen.cs:11441-11448`, `gv.dungeon_location`),
-    // not the old deterministic formula.
+    // single Reset stream (`WorldGen.cs:11341-11376`, the drawn dungeon-side
+    // arm, with the remix/anniversary band widening); this step consumes it
+    // instead of re-drawing from word 0. D2: the dungeon column is the Reset
+    // `dungeonLocation` draw (`WorldGen.cs:11441-11448`, `gv.dungeon_location`,
+    // side-aware since pipeline-5936), not the old deterministic formula.
     let jungle_origin_x = gv.jungle_origin_x;
     let dungeon_location = gv.dungeon_location;
     let (width, left_beach_end) = {
@@ -4206,7 +4250,7 @@ fn step_spawn_point(
 
 fn step_campsites(
     world: &mut World,
-    _gv: &mut GenVars,
+    gv: &mut GenVars,
     streams: &mut Streams,
     opts: &GenOptions,
     _noise: &Noise,
@@ -4218,12 +4262,19 @@ fn step_campsites(
     {
         return;
     }
-    mini_biomes::pass_campsites(world, &mut streams.pass_rng());
+    // The C# runs the campsite block on the single Micro Biomes `genRand`;
+    // take the threaded stream (creating it on the first executed step).
+    let mut rng = gv
+        .micro_biomes_rng
+        .take()
+        .unwrap_or_else(|| streams.pass_rng());
+    mini_biomes::pass_campsites(world, &mut rng);
+    gv.micro_biomes_rng = Some(rng);
 }
 
 fn step_dead_mans_chests(
     world: &mut World,
-    _gv: &mut GenVars,
+    gv: &mut GenVars,
     streams: &mut Streams,
     _opts: &GenOptions,
     _noise: &Noise,
@@ -4242,11 +4293,15 @@ fn step_dead_mans_chests(
     // `:20922-20924`: the candidate scan runs FIRST, then the DeadManChests
     // config roll (Min 10 / Max 20 / WorldWidth) — the pass draws the count
     // itself after the scan (the C# order). The step reads its own "Micro
-    // Biomes" section and draws from a fresh `pass_rng("Micro Biomes")`
-    // copy — the per-pass re-seed model (the wave-C thin-ice precedent).
+    // Biomes" section and draws from the threaded Micro Biomes stream
+    // (pipeline-4247: the six split steps share one vanilla `genRand`).
     let pass_config = super::config::WorldGenConfig::parse().pass("Micro Biomes");
-    let mut rng = streams.pass_rng();
+    let mut rng = gv
+        .micro_biomes_rng
+        .take()
+        .unwrap_or_else(|| streams.pass_rng());
     mini_biomes::pass_dead_mans_chests(world, pass_config.get_range("DeadManChests"), &mut rng);
+    gv.micro_biomes_rng = Some(rng);
 }
 
 fn step_thin_ice(
@@ -4267,18 +4322,20 @@ fn step_thin_ice(
     // Max 5 / WorldWidth). `apply_step` now hands the vanilla-name view
     // ("Micro Biomes"); this step still re-parses its own section because
     // the split step's display name differs from the vanilla pass name.
-    // The count and the placement draws share one fresh per-pass stream —
-    // `pass_rng` is seed-only `Rng(seed)` (the port's per-pass re-seed
-    // model), so the mahogany step's own fresh copy replays its wave-A
-    // ledger untouched by this insertion.
+    // The count and the placement draws share the threaded Micro Biomes
+    // stream (pipeline-4247: one vanilla `genRand` across the six sites).
     let pass_config = super::config::WorldGenConfig::parse().pass("Micro Biomes");
-    let mut rng = streams.pass_rng();
+    let mut rng = gv
+        .micro_biomes_rng
+        .take()
+        .unwrap_or_else(|| streams.pass_rng());
     let count = pass_config
         .get_range("ThinIcePatchCount")
         .map(|r| r.get_random(&mut rng, world.width, world.height))
         .unwrap_or(0);
     let world_surface = gv.layers().world_surface;
     mini_biomes::pass_thin_ice(world, world_surface, count, &mut rng);
+    gv.micro_biomes_rng = Some(rng);
 }
 
 fn step_spike_pits(
@@ -4332,14 +4389,19 @@ fn step_sword_shrines(
     {
         return;
     }
+    let mut rng = gv
+        .micro_biomes_rng
+        .take()
+        .unwrap_or_else(|| streams.pass_rng());
     let map = gv.map();
     mini_biomes::pass_sword_shrines(
         world,
         &map.heights,
         gv.layers().rock_layer,
         (map.desert_start, map.desert_end),
-        &mut streams.pass_rng(),
+        &mut rng,
     );
+    gv.micro_biomes_rng = Some(rng);
 }
 
 fn step_mining_explosives(
@@ -4365,11 +4427,13 @@ fn step_mining_explosives(
     }
     // `:21067`: the ExplosiveTrapCount config roll (Min 14 / Max 29 /
     // WorldArea). The step reads its own "Micro Biomes" section (the split
-    // step re-parses it explicitly) and draws from a fresh per-pass
-    // `Rng(seed)` — the per-pass re-seed model; the mahogany ledger stays
-    // untouched (the wave-C thin-ice precedent).
+    // step re-parses it explicitly) and draws from the threaded Micro Biomes
+    // stream (pipeline-4247: one vanilla `genRand` across the six sites).
     let pass_config = super::config::WorldGenConfig::parse().pass("Micro Biomes");
-    let mut rng = streams.pass_rng();
+    let mut rng = gv
+        .micro_biomes_rng
+        .take()
+        .unwrap_or_else(|| streams.pass_rng());
     let count = pass_config
         .get_range("ExplosiveTrapCount")
         .map(|r| r.get_random(&mut rng, world.width, world.height))
@@ -4386,6 +4450,7 @@ fn step_mining_explosives(
         opts.flags,
         &mut rng,
     );
+    gv.micro_biomes_rng = Some(rng);
 }
 
 fn step_mahogany_trees(
@@ -4400,9 +4465,12 @@ fn step_mahogany_trees(
     // (`WorldGenRange.GetRandom`, Min 6 / Max 11 / WorldWidth). The step
     // re-parses the vanilla "Micro Biomes" section explicitly (the split
     // step's display name is not a config key). The count and the
-    // placement draws share one fresh per-pass stream.
+    // placement draws share the threaded Micro Biomes stream (pipeline-4247).
     let pass_config = super::config::WorldGenConfig::parse().pass("Micro Biomes");
-    let mut rng = streams.pass_rng();
+    let mut rng = gv
+        .micro_biomes_rng
+        .take()
+        .unwrap_or_else(|| streams.pass_rng());
     let count = pass_config
         .get_range("LivingTreeCount")
         .map(|r| r.get_random(&mut rng, world.width, world.height))
@@ -4420,6 +4488,7 @@ fn step_mahogany_trees(
         &mut gv.jungle_chest_cycle,
         streams.chest_stock.as_deref_mut(),
     );
+    gv.micro_biomes_rng = Some(rng);
 }
 
 fn step_mushroom_jungle_plants(
@@ -5933,13 +6002,19 @@ fn reset_genvars(core: &StreamCore, opts: &GenOptions) -> GenVars {
     let _ = super::cave_bg::randomize_cave_backgrounds(&mut reset_rng, width, [0; 4]);
     let _ = super::bg_rolls::randomize_backgrounds(&mut reset_rng);
     let _ = reset_rng.next_max(9); // `RandomizeMoonState` (`:7787`)
-    // `:11344` `dungeonSide = genRand.Next(2) == 0 ? Left : Right`. The port
-    // pins its dungeon Right (`biomes.rs`), so the value is consumed only.
-    let _ = reset_rng.range(0, 2);
-    // `GenVars.jungleOriginX` (`WorldGen.cs:11369-11376`): the port's dungeon
-    // sits on the Right, so the `DungeonSide.Right` arm runs
-    // (`width * Next(15,30) * 0.01`); the remix band widens to `Next(20,35)`
-    // and the anniversary world to `Next(25,35)` (`:11360-11370`).
+    // `:11344` `dungeonSide = genRand.Next(2) == 0 ? Left : Right`. The Reset
+    // formulas below honour the drawn side (jungle origin, snow band, beach
+    // extras, dungeon column), but the port still LAYS OUT the dungeon on the
+    // Right: the ~10 modules that derive `dungeon_side` from the column
+    // (`biomes.rs`, `dungeon.rs`, `ocean.rs`, `temple.rs`, `shimmer.rs`,
+    // `evil.rs`, `structures.rs`, `ice_biome.rs`) are the separate M5-BIOME
+    // Decision #10 sweep, not this fix. Store the coin for that consumer.
+    let side_left = reset_rng.range(0, 2) == 0;
+    gv.dungeon_side_left = side_left;
+    // `GenVars.jungleOriginX` (`WorldGen.cs:11369-11376`): the Left arm runs
+    // `width * (1 - Next(...)*0.01)`, the Right arm `width * Next(...)*0.01`;
+    // the remix band widens to `Next(20,35)` and the anniversary world to
+    // `Next(25,35)` (`:11360-11370`). Both arms draw exactly once.
     {
         let (lo, hi) = if opts.flags.contains(crate::seeds::SeedFlags::REMIX) {
             (20, 35)
@@ -5948,16 +6023,27 @@ fn reset_genvars(core: &StreamCore, opts: &GenOptions) -> GenVars {
         } else {
             (15, 30)
         };
-        let percent = reset_rng.range(lo, hi);
-        gv.jungle_origin_x = (width as f64 * (percent as f64 * 0.01)) as i32;
+        let percent = reset_rng.range(lo, hi) as f64 * 0.01;
+        gv.jungle_origin_x = if side_left {
+            (width as f64 * (1.0 - percent)) as i32
+        } else {
+            (width as f64 * percent) as i32
+        };
     }
     // The snow-origin draws (`WorldGen.cs:11378-11414`): `num7 = Next(maxTilesX)`
-    // rejected into the dungeon-opposite `[0.6, 0.75]·width` band (the port
-    // pins dungeon Right); then `num8 = Next(50, 90)`, `num9 = width/4200` and
-    // the two `Next(20, 40)`-scaled pairs, clamped to `[0, width]`.
+    // rejected into the dungeon-opposite band — `[0.6, 0.75]·width` when the
+    // dungeon is on the Right (`:11383-11389`), `[0.25, 0.4]·width` when it is
+    // on the Left (`:11390-11396`); then `num8 = Next(50, 90)`,
+    // `num9 = width/4200` and the two `Next(20, 40)`-scaled pairs, clamped to
+    // `[0, width]`.
     {
+        let (band_lo, band_hi) = if side_left {
+            (0.25, 0.4)
+        } else {
+            (0.6, 0.75)
+        };
         let mut num7 = reset_rng.range(0, width);
-        while (num7 as f64) < width as f64 * 0.6 || (num7 as f64) > width as f64 * 0.75 {
+        while (num7 as f64) < width as f64 * band_lo || (num7 as f64) > width as f64 * band_hi {
             num7 = reset_rng.range(0, width);
         }
         let num8 = reset_rng.range(50, 90);
@@ -5979,8 +6065,9 @@ fn reset_genvars(core: &StreamCore, opts: &GenOptions) -> GenVars {
     // (`beachSandRandomCenter ± beachSandRandomWidthRange`), then the
     // tenth-anniversary non-remix override pins both draws to
     // `beachSandRandomCenter + beachSandRandomWidthRange` = 340 (`:11418`,
-    // `:11431`), then the dungeon-side extra 40 on the left and the
-    // jungle-side extra 20 on the right (`:11194-11195`).
+    // `:11431`), then the dungeon-side extra 40 / jungle-side extra 20
+    // (`:11194-11195`, `:11420-11439`): a Right dungeon adds 40 to the left
+    // beach and subtracts 20 from the right, a Left dungeon the mirror.
     let tenth_non_remix = opts
         .flags
         .contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY)
@@ -5991,30 +6078,38 @@ fn reset_genvars(core: &StreamCore, opts: &GenOptions) -> GenVars {
         left_draw = 340;
         right_draw = 340;
     }
-    gv.left_beach_end = left_draw + 40;
-    gv.right_beach_start = width - (right_draw + 20);
+    if side_left {
+        gv.left_beach_end = left_draw + 20;
+        gv.right_beach_start = width - (right_draw + 40);
+    } else {
+        gv.left_beach_end = left_draw + 40;
+        gv.right_beach_start = width - (right_draw + 20);
+    }
     // `WorldGen.cs:11441-11448` — the dungeon column draw, immediately after
-    // the beach anchors on the same Reset stream. The port keeps the dungeon
-    // on the Right (`DungeonSide.Right`), so the right arm runs:
-    // `genRand.Next((int)(maxTilesX*0.8), rightBeachStart - dungeonBeachPadding)`
-    // with `dungeonBeachPadding = 50` (`GenVars.cs:452`). D2: this replaces
-    // the old deterministic `plan_spans` formula, which never drew and so
-    // put the dungeon at a different column on every seed.
-    let right_lo = (width as f64 * 0.8) as i32;
-    let right_hi = gv.right_beach_start - 50;
-    if right_hi < right_lo {
+    // the beach anchors on the same Reset stream:
+    // `Next(leftBeachEnd + dungeonBeachPadding, (int)(maxTilesX*0.2))` on the
+    // left, `Next((int)(maxTilesX*0.8), rightBeachStart - dungeonBeachPadding)`
+    // on the right, with `dungeonBeachPadding = 50` (`GenVars.cs:452`). D2:
+    // this replaces the old deterministic `plan_spans` formula, which never
+    // drew and so put the dungeon at a different column on every seed.
+    let (dungeon_lo, dungeon_hi) = if side_left {
+        (gv.left_beach_end + 50, (width as f64 * 0.2) as i32)
+    } else {
+        ((width as f64 * 0.8) as i32, gv.right_beach_start - 50)
+    };
+    if dungeon_lo > dungeon_hi {
         // Sub-vanilla placeholder width (< 4200 — the smallest real world):
         // the vanilla band inverts, and the port's `Next(lo, hi)` asserts on
         // `lo > hi`. Keep the old deterministic column without drawing; a
         // real world always takes the draw below.
-        gv.dungeon_location = right_hi.max(width / 2);
+        gv.dungeon_location = dungeon_hi.max(width / 2);
     } else {
         gv.dungeon_location = dither_snake::roll_dungeon_location(
             &mut reset_rng,
             width,
             gv.left_beach_end,
             gv.right_beach_start,
-            false,
+            side_left,
         );
     }
     // The snow per-row arrays (`WorldGen.cs:11178-11179`: `new
@@ -6399,9 +6494,9 @@ mod tests {
         // slot (`:20901`), after `cave walls` (`:17711`) and before
         // `settle liquids again` (`:21246`).
         // S1-K-2 wave B: + `mining explosives` (vanilla "Micro Biomes",
-        // `WorldGen.cs:21066`) between `sword shrines` and `mahogany trees`.
+        // `WorldGen.cs:21066`) between `campsites` and `mahogany trees`.
         // S1-K-2 wave C: + `thin ice` (vanilla "Micro Biomes",
-        // `WorldGen.cs:20941`) before `campsites`.
+        // `WorldGen.cs:20941`), ahead of the pipeline-2010 shrine pair.
         // W4-c29: + `dead man's chests` (vanilla "Micro Biomes",
         // `WorldGen.cs:20916`) before `thin ice` (the block runs first).
         // W4-d105 lane 5: + `guide` (vanilla "Guide", `WorldGen.cs:19685`)
@@ -6490,12 +6585,9 @@ mod tests {
                 "skyblock",
                 "dunes",
                 "ocean sand",
-                "micro grass",
-                "jungle",
-                "mud caves to grass",
+                "sand patches",
                 "full desert",
                 "mushroom patches",
-                "sand patches",
                 "cave fields",
                 "mount caves",
                 "dirt wall backgrounds",
@@ -6510,6 +6602,9 @@ mod tests {
                 "surface caves",
                 "wavy caves",
                 "generate ice biome",
+                "micro grass",
+                "jungle",
+                "mud caves to grass",
                 "dirt to mud",
                 "silt",
                 "ores and gems",
@@ -6529,7 +6624,6 @@ mod tests {
                 "shimmer",
                 "clean up dirt",
                 "pyramids",
-                "fragile ice",
                 "underground jungle trees",
                 "exposed gems",
                 "jungle shrines",
@@ -6562,10 +6656,11 @@ mod tests {
                 "remove water",
                 "oasis",
                 "shell piles",
-                "slopes",
                 "living trees",
                 "wood tree walls",
+                "slopes",
                 "waterfalls",
+                "fragile ice",
                 "wall variety",
                 "life crystals",
                 "statues",
@@ -6590,8 +6685,8 @@ mod tests {
                 "surface flora",
                 "dead man's chests",
                 "thin ice",
-                "campsites",
                 "sword shrines",
+                "campsites",
                 "mining explosives",
                 "mahogany trees",
                 "settle liquids again",
@@ -6608,18 +6703,17 @@ mod tests {
         );
     }
 
-    /// W4-d101 pass 1: `sand patches` sits in the vanilla Sand Patches slot
-    /// (`WorldGen.cs:11689`) тАФ after Ocean Sand (`:11580`) and immediately
-    /// before the Tunnels step (`cave fields`, `:11718`). The port's grouped
-    /// surface-biome steps sit earlier (the pinned pre-scaffold order), so
-    /// the adjacency asserted is the Tunnels one; the chain order is the
-    /// vanilla fact.
+    /// W4-d101 pass 1 / pipeline-1563: `sand patches` sits in the vanilla
+    /// Sand Patches slot (`WorldGen.cs:11689`) — immediately after Ocean Sand
+    /// (`:11580`) and before the Tunnels step (`cave fields`, `:11718`). The
+    /// `full desert`/`mushroom patches` steps keep their pre-scaffold slot
+    /// between it and Tunnels, so only the relative pairs are asserted.
     #[test]
     fn w4_d101_sand_patches_sits_before_the_tunnel_step() {
         let names = executed_pass_names();
         let pos = |n: &str| names.iter().position(|s| *s == n).unwrap();
-        assert_eq!(pos("sand patches") + 1, pos("cave fields"));
-        assert!(pos("ocean sand") < pos("sand patches"));
+        assert_eq!(pos("sand patches"), pos("ocean sand") + 1);
+        assert!(pos("sand patches") < pos("cave fields"));
         let chain: Vec<&str> = VANILLA_CHAIN
             .iter()
             .filter(|p| p.gate.is_empty())
@@ -6751,17 +6845,16 @@ mod tests {
         assert!(cpos("Surface Caves") == cpos("Rock Layer Caves") + 1);
     }
 
-    /// W4-d101 pass 8: `generate ice biome` sits in its vanilla slot
-    /// (`WorldGen.cs:12312`) тАФ immediately after Wavy Caves (`:12271`)
-    /// and before Grass (`:12423`). The port's `micro grass` step sits
-    /// earlier (the pinned pre-scaffold order), so the forward neighbour
-    /// asserted is `dirt to mud`; the chain carries the vanilla pair.
+    /// W4-d101 pass 8 / pipeline-1563: `generate ice biome` sits in its
+    /// vanilla slot (`WorldGen.cs:12312`) — immediately after Wavy Caves
+    /// (`:12271`) and before Grass (`:12423`, the `micro grass` step now
+    /// follows it as in the AddPasses order).
     #[test]
     fn w4_d101_generate_ice_biome_sits_after_wavy_caves() {
         let names = executed_pass_names();
         let pos = |n: &str| names.iter().position(|s| *s == n).unwrap();
         assert_eq!(pos("generate ice biome"), pos("wavy caves") + 1);
-        assert_eq!(names[pos("generate ice biome") + 1], "dirt to mud");
+        assert_eq!(names[pos("generate ice biome") + 1], "micro grass");
         // The late FragileIce "Ice" step is a different pass, far later.
         assert!(pos("generate ice biome") < pos("fragile ice"));
         let chain: Vec<&str> = VANILLA_CHAIN
@@ -6815,8 +6908,10 @@ mod tests {
         let pos = |n: &str| names.iter().position(|s| *s == n).unwrap();
         assert_eq!(pos("mud caves to grass"), pos("jungle") + 1);
         // + surface caves (WORLDGEN-CAVES, the vanilla SurfaceCaves slot
-        // `WorldGen.cs:12162`) + wavy caves (M5-SEED-1).
-        assert_eq!(pos("dirt to mud"), pos("dirt-in-stone blobs") + 8);
+        // `WorldGen.cs:12162`) + wavy caves (M5-SEED-1) + the pipeline-1563
+        // `micro grass`/`jungle`/`mud caves to grass` block after Generate
+        // Ice Biome.
+        assert_eq!(pos("dirt to mud"), pos("dirt-in-stone blobs") + 11);
         assert_eq!(names[pos("dirt to mud") + 1], "silt");
         // A6-8: the vanilla block is Silt → Shinies → Webs → Underworld
         // (`WorldGen.cs:13143` → `:13182` → `:13607` → `:13645`).
@@ -6867,7 +6962,7 @@ mod tests {
         // and dunes (a classic no-op).
         assert_eq!(pos("skyblock"), pos("plan biome spans") + 1);
         assert_eq!(pos("dunes"), pos("skyblock") + 1);
-        assert_eq!(names[pos("ocean sand") + 1], "micro grass"); // + the M5-SEED-2 Grass slot
+        assert_eq!(names[pos("ocean sand") + 1], "sand patches"); // pipeline-1563
         assert_eq!(names[pos("micro grass") + 1], "jungle");
         assert_eq!(pos("beaches"), pos("dungeon") + 3); // + Constant lava layer (M5-SEED-1) + mountain caves (W4-d102)
         // W4-f24 B6: the gated dither snake sits between slush (W4-d102) and dungeon.
@@ -6946,8 +7041,10 @@ mod tests {
     }
 
     /// DW-4.4 / M5-TEMPLE: the late steps sit in their vanilla positions тАФ
-    /// `remove water` + `shell piles` right before `slopes` (vanilla
-    /// `:16211`/`:16266` тЖТ Smooth World `:16419`), and `water plants` right
+    /// `remove water` + `shell piles` before the living-tree block and
+    /// `slopes` (vanilla `:16211`/`:16266` тЖТ Living Trees `:15476` тЖТ
+    /// Smooth World `:16419`), then Waterfalls (`:16610`) тЖТ Ice (`:16667`)
+    /// тЖТ Wall Variety (`:16697`) per pipeline-1563, and `water plants` right
     /// after `cacti` (vanilla `:21310` тЖТ `:21973`) with the M5-TEMPLE
     /// `lihzahrd altar` between them (vanilla `Lihzahrd Altars` `:21943` тЖТ
     /// `Water Plants` `:21963`).
@@ -6959,15 +7056,18 @@ mod tests {
         // Remove Water From Sand (`:16211`) and Shell Piles (`:16266`).
         assert_eq!(names[pos("remove water") + 1], "oasis");
         assert_eq!(names[pos("oasis") + 1], "shell piles");
-        assert_eq!(names[pos("shell piles") + 1], "slopes");
-        // W4-d103 pass 20: the Waterfalls pass (`WorldGen.cs:16610`) slots
-        // after Living Trees (`:15476` тАФ the executed chain runs it after
-        // `slopes`) and before Planting Trees (`:20179`); the vanilla
-        // Smooth World (`:16419`) < Waterfalls pair holds too.
-        // A6-7: Wood Tree Walls runs immediately after Living Trees.
+        assert_eq!(names[pos("shell piles") + 1], "living trees");
+        // W4-d103 pass 20 / pipeline-1563: Living Trees (`:15476`) and Wood
+        // Tree Walls (`:15717`) now precede Smooth World (`:16419`), and the
+        // Waterfalls pass (`:16610`) follows it; A6-7 keeps Wood Tree Walls
+        // immediately after Living Trees.
         assert_eq!(names[pos("living trees") + 1], "wood tree walls");
-        assert_eq!(names[pos("wood tree walls") + 1], "waterfalls");
-        assert_eq!(names[pos("waterfalls") + 1], "wall variety");
+        assert_eq!(names[pos("wood tree walls") + 1], "slopes");
+        assert_eq!(names[pos("slopes") + 1], "waterfalls");
+        // pipeline-1563 moved `fragile ice` (Ice `:16667`) between Waterfalls
+        // and Wall Variety (`:16697`).
+        assert_eq!(names[pos("waterfalls") + 1], "fragile ice");
+        assert_eq!(names[pos("fragile ice") + 1], "wall variety");
         assert_eq!(names[pos("wall variety") + 1], "life crystals");
         assert_eq!(names[pos("life crystals") + 1], "statues");
         assert_eq!(names[pos("statues") + 1], "surface chests");
@@ -7195,15 +7295,17 @@ mod tests {
 
     /// S1-K-2 wave A: `mahogany trees` sits in the Micro Biomes pass's
     /// vanilla slot (`WorldGen.cs:20901` / `:21105`) — after `sword shrines`
-    /// (`:20979`), `webs and honey` (`:19995`) and the cave-walls pass
-    /// (`:17711`) — and immediately before `settle liquids again` (`:21246`).
-    /// Wave B slots `mining explosives` (`:21066`) between the shrines and
-    /// the mahogany block.
+    /// (`:20979`), `campsites` (`:21031`), `webs and honey` (`:19995`) and
+    /// the cave-walls pass (`:17711`) — and immediately before
+    /// `settle liquids again` (`:21246`). Wave B slots `mining explosives`
+    /// (`:21066`) between the campsites and the mahogany block.
+    /// pipeline-2010 restored the C# pair sword shrines → campsites.
     #[test]
     fn s1_k_2_the_mahogany_step_sits_after_the_sword_shrines() {
         let names = executed_pass_names();
         let pos = |n: &str| names.iter().position(|s| *s == n).unwrap();
-        assert_eq!(pos("mining explosives"), pos("sword shrines") + 1);
+        assert!(pos("sword shrines") < pos("campsites"));
+        assert_eq!(pos("mining explosives"), pos("campsites") + 1);
         assert_eq!(pos("mahogany trees"), pos("mining explosives") + 1);
         assert!(pos("webs and honey") < pos("mahogany trees"));
         assert!(pos("cave walls") < pos("mahogany trees"));
@@ -7240,14 +7342,15 @@ mod tests {
     /// slot тАФ the thin-ice block (`WorldGen.cs:20941`) runs before the
     /// sword shrines (`:20979`), the campsites (`:21031`) and the
     /// mahogany block (`:21105`); the port groups it right after the
-    /// dead man's chests, ahead of `campsites`.
+    /// dead man's chests, ahead of `sword shrines` (pipeline-2010's
+    /// shrines-before-campsites order).
     #[test]
     fn s1_k_2c_the_thin_ice_step_precedes_the_micro_group() {
         let names = executed_pass_names();
         let pos = |n: &str| names.iter().position(|s| *s == n).unwrap();
         assert_eq!(pos("thin ice"), pos("dead man's chests") + 1);
-        assert_eq!(pos("thin ice") + 1, pos("campsites"));
-        assert!(pos("thin ice") < pos("sword shrines"));
+        assert_eq!(pos("thin ice") + 1, pos("sword shrines"));
+        assert!(pos("thin ice") < pos("campsites"));
         assert!(pos("thin ice") < pos("mahogany trees"));
     }
 
@@ -8247,11 +8350,13 @@ mod tests {
         assert!(max_x < 800, "the skipped anchor builds nothing");
     }
 
-    /// D2: the dungeon column is the vanilla Reset draw
-    /// (`WorldGen.cs:11441-11448`): on the fixed-Right port,
-    /// `Next((int)(maxTilesX*0.8), rightBeachStart - 50)`. It must land in
-    /// that open band and be deterministic per seed (the old formula
-    /// `(right_beach_start - 50).max(width/2)` was not a draw at all).
+    /// D2 / pipeline-5936: the dungeon column is the vanilla Reset draw
+    /// (`WorldGen.cs:11441-11448`) on the drawn side: the right arm
+    /// `Next((int)(maxTilesX*0.8), rightBeachStart - 50)`, the left arm
+    /// `Next(leftBeachEnd + 50, (int)(maxTilesX*0.2))`. It must land in the
+    /// drawn arm's open band and be deterministic per seed. (The port still
+    /// LAYS the dungeon out on the right — M5-BIOME Decision #10 — but the
+    /// Reset-derived column now mirrors the drawn side.)
     #[test]
     fn test_dungeon_d2_the_reset_draws_the_dungeon_location() {
         let opts = GenOptions {
@@ -8261,12 +8366,16 @@ mod tests {
             ..Default::default()
         };
         let gv = reset_genvars(&StreamCore::new(opts.seed), &opts);
-        let lo = (opts.width as f64 * 0.8) as i32;
-        let hi = gv.right_beach_start - 50;
+        let (lo, hi) = if gv.dungeon_side_left {
+            (gv.left_beach_end + 50, (opts.width as f64 * 0.2) as i32)
+        } else {
+            ((opts.width as f64 * 0.8) as i32, gv.right_beach_start - 50)
+        };
         assert!(
             gv.dungeon_location >= lo && gv.dungeon_location < hi,
-            "dungeonLocation {} in [{lo}, {hi})",
-            gv.dungeon_location
+            "dungeonLocation {} in [{lo}, {hi}) (side_left {})",
+            gv.dungeon_location,
+            gv.dungeon_side_left
         );
         // Determinism: the same seed draws the same column.
         let again = reset_genvars(&StreamCore::new(opts.seed), &opts);

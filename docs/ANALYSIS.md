@@ -16459,9 +16459,9 @@ The micro-biome decorators over the finished world:
   `:32`'s `AddStructure(50×50, 8)` feeds the **non-protected** structure
   list, which no vanilla `CanPlace` reads (`StructureMap.cs:19-52,68-85`)
   — the port does not register it (the mahogany/honey passes register
-  PROTECTED rects). The step draws from its own fresh
-  `pass_rng("Micro Biomes")` stream (the name-mixed isolation — the
-  mahogany step's stream is untouched) and sits before `campsites` in
+  PROTECTED rects). The step draws from the threaded Micro Biomes stream
+  (one shared `pass_rng("Micro Biomes")` instance — the vanilla pass's
+  single `genRand`; pipeline-4247) and sits before `sword shrines` in
   the port's grouped Micro Biomes slot (the vanilla block order: dead
   man's chests `:20922` → thin ice `:20941` → shrines `:20979` →
   campsites `:21031` → explosives `:21066` → mahogany `:21105`). The
@@ -16477,9 +16477,10 @@ The micro-biome decorators over the finished world:
   Biome` pass lands; the port
   still runs the exact searches/gates/draws so the behaviour flips on
   with the ice pass, no re-port needed. **Pins: `SEED42_512` and
-  `DEFAULT_WORLD` both UNCHANGED, re-pin deferred** — the dead gate
-  means zero tile writes and the fresh stream shifts no other step's
-  ledger; the 162 framing arm only fires on the new kind (no
+  `DEFAULT_WORLD` were UNCHANGED then (pipeline-1563/4247 move them;
+  re-pin at the gate)** — the dead gate meant zero tile writes and the
+  then-per-step stream shifted no other step's ledger; the 162 framing
+  arm only fires on the new kind (no
   pre-existing 162 tiles). Code-only mode: no compiler invoked, the 5
   `the_thin_ice_*` tests + the `s1_k_2c_*` framing/pipeline tests are
   written NOT run; the DEFAULT_WORLD re-pin (if the ice pass ever moves
@@ -16574,18 +16575,21 @@ The micro-biome decorators over the finished world:
   `Main.cs:7462`, not forced; the wave-B detonator called `forced: true`
   and skipped it). The 138 frame-important boot bit (`Main.cs:7432`)
   landed in `boot_statics`; 137/141/21/467 were already booted. The step
-  draws from a fresh `pass_rng("Micro Biomes")` copy (the per-pass
-  re-seed model — the wave-C thin-ice precedent) and sits FIRST in the
+  leads the threaded Micro Biomes stream (one shared `pass_rng("Micro
+  Biomes")` instance across the six split steps — the vanilla pass's
+  single `genRand`; pipeline-4247) and sits FIRST in the
   port's grouped Micro Biomes slot (the vanilla block order: dead man's
   chests `:20916` → thin ice `:20941` → shrines `:20979` → campsites
   `:21031` → explosives `:21066` → mahogany `:21105`). **Pins: both
-  UNCHANGED** — `generate()` (no chest-stock hook) leaves `world.chests`
-  empty (`chest_stock.rs:238-240`), so the scan finds no candidates and
-  the block draws ONLY the config roll on its own fresh stream: no tile
-  writes, no other step's ledger shifts; `SEED42_512` and
-  `DEFAULT_WORLD` stay (the S1-P-i33 deferral stands; the gate re-pins
-  sequentially). The stocked tr-app path traps chests by design — that
-  moves the app-side world, not the tr-core pins. Deviations: the
+  MOVED by pipeline-1563/4247** — `generate()` (no chest-stock hook)
+  leaves `world.chests` empty (`chest_stock.rs:238-240`), so the scan
+  finds no candidates and the block draws ONLY the config roll, which now
+  advances the shared stream the later Micro Biomes sites read
+  (pipeline-4247); the pipeline reorder (pipeline-1563/2010) also changes
+  the tile state every pass sees, so `SEED42_512` and `DEFAULT_WORLD` move
+  and are re-pinned at the gate (no compiler runs on the fix branch). The
+  stocked tr-app path traps chests by design — that moves the app-side
+  world, not the tr-core pins. Deviations: the
   `TileFrame` re-frame calls ride the post-pipeline framing seam (137 is
   frame-important, so the stored frames survive); the `dualDungeons`
   veto inside `CanBeClearedDuringGeneration` is deferred with the seed
