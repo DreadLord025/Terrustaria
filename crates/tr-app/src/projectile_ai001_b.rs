@@ -47,11 +47,14 @@
 //!   `ai_style1_rider`, projectile.rs:5109-5127), but the explicit draws
 //!   that keep the UpdateProjectiles stream aligned ARE consumed: the 686
 //!   Betsy's two dust-gate rolls (`Next(4)` / `Next(3)`, `:56519` /
-//!   `:56525`), the 462 Phantasmal Bolt's `Next(5, 10)` count + each
-//!   `Dust.NewDust`'s six internal draws (`:55281-55289`), the 601 portal
-//!   window's 4× `NewDust` + `Utils.RandomVector2` (32 draws,
-//!   `:54076-54086`), the 622's `Next(3)` gate + body (`:56168-56176`) and
-//!   the 581's 2× `SelectRandom` + body (`:56316-56325`). The allocation's
+//!   `:56525`) plus the six of each gate's hit, the 462 Phantasmal Bolt's
+//!   per-tick `NewDust` six (`:54862`) and its `Next(5, 10)` latch count +
+//!   each `Dust.NewDust`'s six internal draws (`:55281-55289`), the 601
+//!   portal window's 4× `NewDust` + `Utils.RandomVector2` (32 draws,
+//!   `:54076-54086`) and its alpha-0 dust 263 six (`:54113`), the 622's
+//!   `Next(3)` gate + body (`:56168-56176`), the 581's 2× `SelectRandom` +
+//!   body (`:56316-56325`) and the 962 ice chunk's two 5× dust-16 bursts
+//!   (`:56919-56931`, 130 draws on the first tick). The allocation's
 //!   pressure-band draw alone is not modelled. Every draw is cited at its
 //!   point. S1-E-21h d76 THREADS `rng` for the ONE state-bearing cue pick:
 //!   the Phantasmal Bolt 462's `Next(2)` Item124/125 choice (`:55272`),
@@ -240,11 +243,11 @@ pub(crate) fn step(
     // `Utils.RandomVector2(Main.rand, -1, 1)` (2 draws) is consumed) + the
     // Item114/115 portal cues (PORTED below, S1-E-21h d76),
     // the alpha fade 15, the 2-frame cycle at 4 ticks/frame
-    // (`Main.projFrames[601] = 2`), the alpha-0 dust 263 (`:54109-54119`,
-    // skipped).
+    // (`Main.projFrames[601] = 2`), the alpha-0 dust 263 (`:54109-54119`;
+    // its six draws are consumed, the body stays unspawned).
     if p.kind == CANNON_EXPLOSIVE {
         // `:54072-54095` — the alpha-1..15 window: the 4× dust 264 bodies
-        // stay skipped but their `NewDust` + `Utils.RandomVector2` draws are
+        // are not spawned but their `NewDust` + `Utils.RandomVector2` draws are
         // consumed, and the portal cue plays — `ai[0] != 0` → Item114, else
         // Item115 (`:54087-54094`,
         // S1-E-21h d76), at `base.position`, once per tick while the window
@@ -273,6 +276,11 @@ pub(crate) fn step(
             if p.frame >= proj_frames(CANNON_EXPLOSIVE) as i32 {
                 p.frame = 0;
             }
+        }
+        // `:54109-54119` — the alpha-0 dust 263's six `NewDust` draws are
+        // consumed (the body stays unspawned).
+        if p.alpha == 0 {
+            consume_new_dust_draws(rng);
         }
     }
     // `:54150-54174` — the Brain Scrambler (436): the ai[1] sound latch
@@ -357,8 +365,10 @@ pub(crate) fn step(
     // `:54829-54832` — the Ray Gunner (438): light only (skipped); the
     // kind's state rides the ai[1] latch + the speed fade below.
     // `:54860-54876` — the Phantasmal Bolt (462): the dust 229
-    // (`:54862-54867`, skipped), the 5-frame cycle at 9 ticks/frame.
+    // (`:54862-54867`; the body stays unspawned, its six `NewDust` draws
+    // come FIRST, before the counter), the 5-frame cycle at 9 ticks/frame.
     if p.kind == PHANTASMAL_BOLT {
+        consume_new_dust_draws(rng);
         p.frame_counter += 1;
         if p.frame_counter >= 9 {
             p.frame_counter = 0;
@@ -521,8 +531,8 @@ pub(crate) fn step(
     // Then the alpha fade 25 from ai[0] >= 2 (BEFORE this tick's gravity —
     // the counter already rode above) and the two dust-gate rolls
     // (`Main.rand.Next(4)` / `Next(3)` + the oldPos[9] gate,
-    // `:56519-56531`): the dust-55 bodies stay skipped, but both gate
-    // draws are consumed every tick so the UpdateProjectiles stream matches.
+    // `:56519-56531`): the dust-55 bodies stay unspawned, but both gate
+    // draws ride every tick and a hit consumes the body's six draws.
     if p.kind == BETSY_FIREBALL {
         if p.local_ai[0] == 0.0 {
             p.local_ai[0] = 1.0;
@@ -535,9 +545,14 @@ pub(crate) fn step(
             }
         }
         // `:56519` / `:56525` — both gates roll unconditionally each tick
-        // (`Next(3)` precedes the `oldPos[9] != Vector2.Zero` test).
-        let _ = rng.next_range(0, 4);
-        let _ = rng.next_range(0, 3);
+        // (`Next(3)` precedes the `oldPos[9] != Vector2.Zero` test); a hit
+        // spends the body's six `NewDust` draws.
+        if rng.next_range(0, 4) == 0 {
+            consume_new_dust_draws(rng);
+        }
+        if rng.next_range(0, 3) == 0 {
+            consume_new_dust_draws(rng);
+        }
     }
     // `:56657-56698` — the skull pair (270/837); the slice-B member is
     // 270: the forced alpha = 0 (`:56659-56662`), the fade/clamp (a no-op
@@ -575,16 +590,47 @@ pub(crate) fn step(
     // tail's inner chain and exclude the generic `:57568` arm.
     if p.kind == DEERCLOPS_ICE_CHUNK {
         // `:56912-56937`: the frame picks ai[1], the localAI[0] one-shot
-        // pins the rotation to the spawn velocity (the two 5× dust 16
-        // rolls — `Main.rand.NextVector2Circular` / `NextFloat` / `Lerp`,
-        // `:56919-56931`, SKIPPED), the +0.15 gravity from ai[0] >= 5 with
-        // NO counter pin (unlike the 174/605/920/921/926 arm at `:56896`).
-        // The rotation pin is overwritten by the default rotation tail
-        // (`:57750`) later in the SAME C# tick — kept for order fidelity.
+        // pins the rotation to the spawn velocity and spends the two 5×
+        // dust 16 bursts' draws (`Main.rand.NextVector2Circular` /
+        // `NextFloat` / `Lerp` around each `NewDust`, `:56919-56931`): the
+        // dust BODIES stay unspawned, the stream step is reproduced —
+        // 6 explicit ×5 + 8 explicit ×5 + the 10 `NewDust` bodies' six =
+        // 130 draws on the first tick. The +0.15 gravity from ai[0] >= 5
+        // has NO counter pin (unlike the 174/605/920/921/926 arm at
+        // `:56896`). The rotation pin is overwritten by the default
+        // rotation tail (`:57750`) later in the SAME C# tick — kept for
+        // order fidelity.
         p.frame = p.ai[1] as i32;
         if p.local_ai[0] == 0.0 {
             p.local_ai[0] = 1.0;
             p.rot = p.vel.y.atan2(p.vel.x);
+            // `:56919-56924` — per body: `NextVector2Circular(24, 24)` (2),
+            // the `Lerp`'s `NextFloat` (1), `NewDustPerfect`'s six,
+            // `NextVector2Circular(0.5, 0.5)` (2) and the scale `NextFloat`
+            // (1).
+            for _ in 0..5 {
+                let _ = rng.next_float();
+                let _ = rng.next_float();
+                let _ = rng.next_float();
+                consume_new_dust_draws(rng);
+                let _ = rng.next_float();
+                let _ = rng.next_float();
+                let _ = rng.next_float();
+            }
+            // `:56925-56931` — the second burst adds the
+            // `NextVector2Circular(2, 2)` velocity term (`fadeIn` has no
+            // draw): 8 explicit + the six.
+            for _ in 0..5 {
+                let _ = rng.next_float();
+                let _ = rng.next_float();
+                let _ = rng.next_float();
+                let _ = rng.next_float();
+                let _ = rng.next_float();
+                consume_new_dust_draws(rng);
+                let _ = rng.next_float();
+                let _ = rng.next_float();
+                let _ = rng.next_float();
+            }
         }
         if p.ai[0] >= 5.0 {
             p.vel.y += 0.15;
@@ -1232,13 +1278,15 @@ mod tests {
         }
     }
 
-    /// 462 (`:55272-55289`): the `Next(2)` cue pick — 0 → Item124, else
-    /// Item125 — then the `Next(5, 10)` dust count and each body's six
-    /// internal draws, all riding UpdateProjectiles.
+    /// 462 (`:54862` + `:55272-55289`): the per-tick dust 229 six, then the
+    /// `Next(2)` cue pick — 0 → Item124, else Item125 — then the
+    /// `Next(5, 10)` dust count and each body's six internal draws, all
+    /// riding UpdateProjectiles.
     #[test]
     fn s1_e_21h_d76_the_phantasmal_bolt_picks_its_cue_on_one_draw() {
         let w = air();
-        // The first draw answers the cue; every later draw returns its `min`
+        // The dust body's six draws ride first (`:54862`); draw #7 is the
+        // cue roll and answers `first`. Every other draw returns its `min`
         // (so the count roll `Next(5, 10)` yields 5 bodies).
         struct Seq {
             first: i32,
@@ -1247,11 +1295,7 @@ mod tests {
         impl DropRng for Seq {
             fn next_range(&mut self, min: i32, _max: i32) -> i32 {
                 self.n += 1;
-                if self.n == 1 {
-                    self.first
-                } else {
-                    min
-                }
+                if self.n == 7 { self.first } else { min }
             }
             fn next_float(&mut self) -> f32 {
                 0.5
@@ -1262,19 +1306,23 @@ mod tests {
         let mut seq = Seq { first: 0, n: 0 };
         step(&mut p, &w, None, &mut seq);
         assert_eq!(p.wants_sound, Some((2, 124, 1600.0, 800.0, 0.0, 1.0)));
-        // 1 cue + 1 count + 5 bodies x 6 (`:55281-55289`).
-        assert_eq!(seq.n, 32, "the cue, the count and five dust bodies");
+        // The per-tick dust 229 six (`:54862`), 1 cue, 1 count and 5 bodies
+        // x 6 (`:55281-55289`).
+        assert_eq!(
+            seq.n, 38,
+            "the per-tick dust, the cue, the count and five bodies"
+        );
         // Next(2) = 1 → Item125.
         let mut q = shot(PHANTASMAL_BOLT);
         let mut seq2 = Seq { first: 1, n: 0 };
         step(&mut q, &w, None, &mut seq2);
         assert_eq!(q.wants_sound, Some((2, 125, 1600.0, 800.0, 0.0, 1.0)));
-        assert_eq!(seq2.n, 32, "the same stream, the other cue");
-        // The latch holds: no second cue, no second draw.
+        assert_eq!(seq2.n, 38, "the same stream, the other cue");
+        // The latch holds: no second cue; the per-tick dust six still rides.
         q.wants_sound = None;
         step(&mut q, &w, None, &mut seq2);
         assert_eq!(q.wants_sound, None);
-        assert_eq!(seq2.n, 32, "the latch gates the draw to one per life");
+        assert_eq!(seq2.n, 44, "the latch gates the cue, not the dust");
     }
 
     /// 601 (`:54072-54095`): the alpha-1..15 portal window plays Item115
