@@ -7534,10 +7534,16 @@ impl Projectile {
             // `:19516`'s `lastVelocity` — the pre-move velocity the bounce
             // normal/hit point read.
             let last = self.vel;
-            let nx = self.pos.x + self.vel.x;
-            let ny = self.pos.y + self.vel.y;
-            let mut hit_x = crate::player::collides_rect(world, nx, self.pos.y, self.w, self.h);
-            let mut hit_y = crate::player::collides_rect(world, self.pos.x, ny, self.w, self.h);
+            // `GetCollisionParams` (`:19867`) — the tile probe rides the
+            // shrunk box (`:17588-17589`'s `Center - Size * resizeAnchor`);
+            // the world-edge test below stays on the full row box.
+            let (cw, ch, ox, oy) = self.collision_params();
+            let cx = self.pos.x + ox;
+            let cy = self.pos.y + oy;
+            let nx = cx + self.vel.x;
+            let ny = cy + self.vel.y;
+            let mut hit_x = crate::player::collides_rect(world, nx, cy, cw, ch);
+            let mut hit_y = crate::player::collides_rect(world, cx, ny, cw, ch);
             // `:17900-17903`: the world-edge flag feeds the same response
             // (the bounds are `WorldGen.cs:6553-6554`, the out-of-world
             // guard's own reading). The edge rides the matching axis of the
@@ -10684,6 +10690,17 @@ impl Projectile {
                 }
             }
         }
+        // `:26638-26646` — the 129 RuneBlast dust census: 6 iterations, each
+        // one `Next(4)` velocity scale + one `Next(5)` size scale (12
+        // arm-level draws). The dust bodies ride the skipped dust pass; the
+        // draws are census-bearing and stay (`trail_129` would also consume
+        // the `NewDust` internals and re-bless the stream).
+        if self.kind == RUNE_BLAST {
+            for _ in 0..6 {
+                let _ = rng.next_range(0, 4);
+                let _ = rng.next_range(0, 5);
+            }
+        }
         if self.ai[1] == 0.0 {
             self.ai[1] = 1.0;
             // `:26648-26674` вЂ” the first-tick cue: the Houndius Shootius
@@ -11272,8 +11289,13 @@ impl Projectile {
             return;
         }
         let last = self.vel;
-        let hit_x = crate::player::collides_rect(world, self.pos.x + last.x, self.pos.y, self.w, self.h);
-        let hit_y = crate::player::collides_rect(world, self.pos.x, self.pos.y + last.y, self.w, self.h);
+        // `GetCollisionParams` (`:19867`) — the probe rides the shrunk box,
+        // not the full row box.
+        let (cw, ch, ox, oy) = self.collision_params();
+        let cx = self.pos.x + ox;
+        let cy = self.pos.y + oy;
+        let hit_x = crate::player::collides_rect(world, cx + last.x, cy, cw, ch);
+        let hit_y = crate::player::collides_rect(world, cx, cy + last.y, cw, ch);
         if !(hit_x || hit_y) {
             // `UpdatePosition` (`:20445`): the free move.
             self.pos += self.vel;
@@ -13605,13 +13627,27 @@ impl Projectile {
         }
     }
 
-    /// `GetCollisionParams`'s −20 arm (`Projectile.cs:19977-19981`): the
-    /// 229/237/243 kinds collide on a 10 px-inset box, NOT the full row box —
-    /// the damage box stays full ([`Self::damage_hitbox`]). The other arms
-    /// (the −8/−12/−36 shrinks, the fixed boxes, the golf-ball/phaseblade
-    /// arms) belong to unported families; the stock `(w, h, 0)` stands in.
+    /// `GetCollisionParams` (`Projectile.cs:19867-20022`): the collision box
+    /// the tile probe uses, NOT the full row box — the damage box stays full
+    /// ([`Self::damage_hitbox`]). The `resizeAnchor` default is (0.5, 0.5), so
+    /// a shrunk box's inset is `(w - colWidth) / 2`. The ported arms are the
+    /// −8 aiStyle-29 arm (`:19916-19920`), the phaseblade 10×10 arm
+    /// (`:19957-19961`), the 4×4 arm (304 / aiStyle 9 / 931 / 1039,
+    /// `:20007-20021`) and the −20 arm (229/237/243 + 33/182/190/866,
+    /// `:19977-19981`); every other arm belongs to an unported family and the
+    /// stock `(w, h, 0)` stands in.
     fn collision_params(&self) -> (f32, f32, f32, f32) {
-        if matches!(self.kind, CHLOROPHYTE_ORB | RAIN_CLOUD_MOVING | BLOOD_CLOUD_MOVING) {
+        let style = proj_data(self.kind).map_or(255, |d| d.ai_style);
+        if style == 29 {
+            (self.w - 8.0, self.h - 8.0, 4.0, 4.0)
+        } else if is_a_phaseblade(self.kind) {
+            (10.0, 10.0, (self.w - 10.0) / 2.0, (self.h - 10.0) / 2.0)
+        } else if style == 9 || matches!(self.kind, 304 | 931 | 1039) {
+            (4.0, 4.0, (self.w - 4.0) / 2.0, (self.h - 4.0) / 2.0)
+        } else if matches!(
+            self.kind,
+            33 | 182 | 190 | 866 | CHLOROPHYTE_ORB | RAIN_CLOUD_MOVING | BLOOD_CLOUD_MOVING
+        ) {
             (self.w - 20.0, self.h - 20.0, 10.0, 10.0)
         } else {
             (self.w, self.h, 0.0, 0.0)
@@ -24533,6 +24569,29 @@ impl ProjectilePool {
         self.slots.iter().filter(|p| p.active).count()
     }
 
+    /// `NewProjectileSetup`'s slot pick (`Projectile.cs:10823-10846`): the
+    /// first inactive slot; when the pool is full, recycle
+    /// `FindOldestProjectile` (`:10808-10821` вЂ” lowest `timeLeft` among the
+    /// non-`netImportant` slots, which puts dead slots first because `Kill`
+    /// leaves them at 0). Both spawn lanes share it so the two paths cannot
+    /// drift.
+    fn allocate_slot(&self) -> usize {
+        for (i, p) in self.slots.iter().enumerate() {
+            if !p.active {
+                return i;
+            }
+        }
+        let mut oldest = 0usize;
+        let mut lowest = i32::MAX;
+        for (i, p) in self.slots.iter().enumerate() {
+            if !p.net_important && p.time_left < lowest {
+                oldest = i;
+                lowest = p.time_left;
+            }
+        }
+        oldest
+    }
+
     /// `Projectile.NewProjectile` в†’ `NewProjectileSetup` (`:10823-10880`): the
     /// first inactive slot; when the pool is full, recycle
     /// `FindOldestProjectile` (`:10811-10821` вЂ” lowest `timeLeft`, which puts
@@ -24548,27 +24607,7 @@ impl ProjectilePool {
         knock_back: f32,
         crit: bool,
     ) -> Option<usize> {
-        let mut slot = None;
-        for (i, p) in self.slots.iter().enumerate() {
-            if !p.active {
-                slot = Some(i);
-                break;
-            }
-        }
-        let slot = match slot {
-            Some(i) => i,
-            None => {
-                let mut oldest = 0usize;
-                let mut lowest = i32::MAX;
-                for (i, p) in self.slots.iter().enumerate() {
-                    if p.time_left < lowest {
-                        oldest = i;
-                        lowest = p.time_left;
-                    }
-                }
-                oldest
-            }
-        };
+        let slot = self.allocate_slot();
         self.slots[slot] = Projectile {
             active: true,
             kind,
@@ -25002,14 +25041,7 @@ impl ProjectilePool {
         ai1: f32,
     ) -> Option<usize> {
         let data = proj_data(kind)?;
-        let mut slot = None;
-        for (i, p) in self.slots.iter().enumerate() {
-            if !p.active {
-                slot = Some(i);
-                break;
-            }
-        }
-        let slot = slot?;
+        let slot = self.allocate_slot();
         self.slots[slot] = Projectile {
             active: true,
             kind,
@@ -25074,10 +25106,12 @@ impl ProjectilePool {
             // `Projectile.cs:788` — `SetDefaults` leaves `friendly = false`;
             // the rope coils' rows (`:2570-2578`/`:5496-5504`) set neither
             // friendly nor hostile (utility placement projectiles). Every
-            // other data-spawn kind's C# `SetDefaults` sets `friendly = true`
-            // (the port's data path is the friendly-shot lane), so the
-            // default stays true and ONLY the coil family flips here — the
-            // damage/spend routing is otherwise untouched.
+            // friendly data-spawn kind's C# `SetDefaults` sets `friendly =
+            // true`, so the default stays true and ONLY the coil family flips
+            // here; the hostile rows (the 384/386 clouds, whose `SetDefaults`
+            // sets `hostile = true`, `:4664-4674`/`:4686-4696`) must ride
+            // `spawn_hostile_ai_owned`, which flips both flags after the
+            // spawn — the damage/spend routing is otherwise untouched.
             friendly: !crate::projectile_rope_coil::is_coil(kind),
             ..Default::default()
         };
@@ -26585,13 +26619,14 @@ impl ProjectilePool {
         let Some(row) = proj_data(kind) else {
             return;
         };
-        self.spawn_with_data_ai_owned(
+        // The 384/386 rows are hostile (`SetDefaults` sets `hostile = true`,
+        // `:4664-4674`/`:4686-4696`), so the spawn rides the hostile seam
+        // (`friendly = false; hostile = true`) instead of the friendly lane.
+        let _ = self.spawn_hostile_ai_owned(
             kind,
             owner,
-            cx - row.w * 0.5,
-            cy - row.h * 0.5,
-            vx,
-            vy,
+            Vec2::new(cx - row.w * 0.5, cy - row.h * 0.5),
+            Vec2::new(vx, vy),
             damage,
             4.0,
             ai0,
@@ -62652,7 +62687,10 @@ mod magic_ai_tests {
         let mut features = GemStaffFeatures::from_ai(0.0);
         features.set_bit(GemStaffFeatures::FAST_THEN_SLOW, true);
         let mut w = world();
-        let x = wall_ahead(&mut w, 10.0);
+        // The gem bolts are aiStyle 29, whose `GetCollisionParams` arm is the
+        // row box inset 4 px each side (`:19916-19920`), so the bolt spawns
+        // 4 px nearer the wall to put that 2x2 box one +2 step from it.
+        let x = wall_ahead(&mut w, 10.0) + 4.0;
         let (mut pool, slot) = gem_bolt(&features, x, 10.0 * TILE_PX, 2.0, 0.0);
         step(&mut pool, &mut w);
         let p = &pool.slots()[slot];
@@ -62669,7 +62707,10 @@ mod magic_ai_tests {
         features.set_bit(GemStaffFeatures::CAN_BOUNCE, true);
         let mut w = world();
         put_tile(&mut w, 9, 10, 1);
-        let x = wall_ahead(&mut w, 10.0);
+        // The aiStyle-29 collision box is the row box inset 4 px each side
+        // (`GetCollisionParams` `:19916-19920`); spawn the bolt so that 2x2
+        // box sits one +2 step from the tile-11 wall.
+        let x = wall_ahead(&mut w, 10.0) + 4.0;
         let (mut pool, slot) = gem_bolt(&features, x, 10.0 * TILE_PX, 2.0, 0.0);
         let budget = pool.slots()[slot].penetrate;
         assert_eq!(budget, 3, "the finalize hires CanBounce's +2 (`:22077`)");
@@ -80143,8 +80184,6 @@ mod w4_g5_caster_bolt_tests_extra {
     /// with a Next(4) velocity scale + a Next(5) size scale (12 arm-level
     /// draws per tick), BEFORE the first-tick Item28 cue.
     #[test]
-    #[ignore = "blocked on the W4-g5 dust arm: this tree's `ai_frost_bolt` takes \
-                no rng and skips the `:26638-26646` dust block"]
     fn w4_g5_the_rune_blast_dust_block_draws_12_per_tick() {
         let w = air();
         let mut p = Projectile {
@@ -80157,11 +80196,20 @@ mod w4_g5_caster_bolt_tests_extra {
         };
         let mut rng = UnifiedRandom::new(7);
         let mut mirror = UnifiedRandom::new(7);
+        let mut dust = tr_core::particles::DustPool::new();
+        let ctx = tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(w.width as f32 * TILE_PX, w.height as f32 * TILE_PX),
+            max_dust_to_draw: 6000,
+        };
         for _ in 0..6 {
             let _ = mirror.next_range(0, 4);
             let _ = mirror.next_range(0, 5);
         }
-        p.ai_frost_bolt(&w);
+        p.ai_frost_bolt_wired(&w, &mut rng, &mut dust, &ctx);
         assert_eq!(rng, mirror, "the 12 Next(4)/Next(5) draws");
         assert_eq!(p.wants_sound, Some((2, 28, 64.0, 64.0, 0.0, 1.0)), "the Item28 cue");
         // The second tick: the dust block draws again, the cue latches.
@@ -80170,7 +80218,7 @@ mod w4_g5_caster_bolt_tests_extra {
             let _ = mirror.next_range(0, 4);
             let _ = mirror.next_range(0, 5);
         }
-        p.ai_frost_bolt(&w);
+        p.ai_frost_bolt_wired(&w, &mut rng, &mut dust, &ctx);
         assert_eq!(rng, mirror, "the dust block draws every tick");
         assert_eq!(p.wants_sound, None, "one cue per life");
     }
