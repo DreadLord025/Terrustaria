@@ -29,11 +29,11 @@ fn main() {
         return;
     }
     let Ok(list) = std::fs::read_to_string(&list_path) else {
-        println!(
-            "cargo:warning=anchors.txt is missing at {} — the lossy-merge tripwire is not armed",
+        panic!(
+            "anchors.txt is missing at {} — the lossy-merge tripwire cannot arm; \
+             re-land the file (or set TR_SKIP_ANCHORS=1 for a one-off)",
             list_path.display()
         );
-        return;
     };
     // Watch every file the list mentions, so editing one re-runs the check.
     let mut missing = Vec::new();
