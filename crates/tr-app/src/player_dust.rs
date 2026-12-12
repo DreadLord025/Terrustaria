@@ -317,8 +317,11 @@ pub(crate) fn drain_dash_dust(app: &mut App, b: DashDust) {
             _ => {}
         }
     } else {
+        // W4-g17 keep-one: the dash==1 start burst is owned by
+        // `player_gore_b::dash_launch_gores` (dust loops + gore bodies); the
+        // player.rs drain runs that lane, so `dash_start_tabi` is not replayed
+        // here (it would spend the draws twice).
         match b.dash {
-            1 => dash_start_tabi(app, &b),
             3 => dash_start_solar(app, &b),
             5 => dash_start_vortex(app, &b),
             _ => {}
@@ -509,6 +512,10 @@ fn start_jitter(app: &mut App, idx: usize) {
 /// scale 2. Then the two type-31 gore siblings (`:21427-21434`): type
 /// `Next(61,64)` + the two `NewGore` kicks + the two `Next(-50,51)` velocity
 /// post-writes per gore; the gore bodies are deferred.
+///
+/// RETIRED (W4-g17 keep-one): the live replay is
+/// `player_gore_b::dash_launch_gores`; this copy is kept as the port record.
+#[allow(dead_code)]
 fn dash_start_tabi(app: &mut App, b: &DashDust) {
     for _ in 0..20 {
         let idx = nd(
@@ -2137,44 +2144,6 @@ mod tests {
             assert_eq!(d.scale, scale * 0.75);
             assert_eq!(stream_of(&mut app), rng);
         }
-    }
-
-    /// `:21419-21426` — the Tabi start: 20 type-31 puffs, the ±5 jitter, the
-    /// ×0.2 velocity and the scale roll (9 draws each).
-    #[test]
-    fn w4_d51_the_tabi_start_jitters_twenty_puffs() {
-        let mut app = rig(0x5EED);
-        let b = dash_burst(1, false);
-        drain_dash_dust(&mut app, b);
-        let slots = live(&app);
-        assert_eq!(slots.len(), 20);
-        let mut rng = UnifiedRandom::new(0x5EED);
-        for d in &slots {
-            assert_eq!(d.dust_type, 31);
-            let mut px = b.x + rng.next_max(16) as f32 + 4.0;
-            let mut py = b.y + rng.next_max(38) as f32 + 4.0;
-            let vx = rng.next_range(-20, 21) as f32 * 0.1;
-            let vyy = rng.next_range(-20, 21) as f32 * 0.1;
-            let _ = rng.next_max(3);
-            let scale = (1.0 + rng.next_range(-20, 21) as f32 * 0.01) * 2.0;
-            px += rng.next_range(-5, 6) as f32;
-            py += rng.next_range(-5, 6) as f32;
-            assert_eq!(d.position, Vec2::new(px, py));
-            assert_eq!(d.velocity, Vec2::new(vx, vyy) * 0.2);
-            assert_eq!(d.scale, scale * (1.0 + rng.next_max(20) as f32 * 0.01));
-        }
-        // The two Tabi gore siblings (`:21427-21434`): type `Next(61,64)`
-        // + the two `NewGore` kicks + the two `Next(-50,51)` velocity
-        // post-writes per gore (the bodies are d55's).
-        for _ in 0..2 {
-            let _ = rng.next_range(61, 64);
-            let _ = rng.next_range(10, 31);
-            let _ = rng.next_range(-20, 21);
-            let _ = rng.next_range(-50, 51);
-            let _ = rng.next_range(-50, 51);
-        }
-        assert_eq!(stream_of(&mut app), rng);
-        assert_eq!(stream_of(&mut app), draws_after(0x5EED, 20 * 9 + 2 * 5));
     }
 
     /// `:21474-21484` — the Solar start: the Tabi shape on type 6 (the tweak
