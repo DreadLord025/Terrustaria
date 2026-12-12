@@ -183,6 +183,22 @@ pub(crate) fn danger_scan(pool: &[Npc], me: usize, world: &World, player: &Playe
 pub fn critter_ai(npc: &mut Npc, world: &World, _player: &Player, rng: &mut UnifiedRandom) {
     let (cap, accel, hop_boost) = row(npc.kind);
     let (w, h) = npc.size();
+    // `:52982-52998` — flag, the go-home weather gate: rain, night,
+    // eclipse or slime rain. The `IsItStorming`-above-surface term folds
+    // false (the port's `World` carries no storm flag — the
+    // `npc_ai_town_critter` fold).
+    let flag = world.raining || !world.day_time || world.eclipse || world.slime_rain;
+    // `:53291-53294` — the TownCritter home stamp on the head tick:
+    // `UpdateHomeTileState(homeless, center/16, homeTileY)` with the
+    // default `homeTileY == -1`.
+    if npc.home.is_none() {
+        npc.home = Some(((npc.x + w / 2.0) as i32 / 16, -1));
+    }
+    // `:53300-53303` — the tile probes + the resting spot.
+    let num6 = (npc.x + w / 2.0) as i32 / 16;
+    let num7 = (npc.y + h + 1.0) as i32 / 16;
+    let (floor_x, floor_y) =
+        crate::npc_ai_town::find_good_resting_spot(world, npc, &[], num6, num7, world.day_time);
     // I6-9 — `:53552-53618`: `flag17 && !flag5`. A scan hit escalates a
     // non-walking critter to the 120+Next(120) walk (unless the ledge
     // probe says it would fall, the `:53583` `avoidFalling` gate) facing
@@ -258,16 +274,39 @@ pub fn critter_ai(npc: &mut Npc, world: &World, _player: &Player, rng: &mut Unif
             }
         }
         }
-        // `:53764-53787` — the home-window idle flip, OUTSIDE the dry/wet
-        // chain. `Next(80)` is drawn EVERY idle tick (the roll gates only the
-        // effect; `localAI[3] == 0` gates the flip, not the draw). The port's
-        // critters carry no home tile, so `num6` is always in the ±25 window
-        // and the else-if runs.
-        let roll = rng.next_max(80);
-        if roll == 0 && npc.local_ai[3] == 0.0 {
-            npc.local_ai[3] = 200.0;
-            npc.facing *= -1;
-            npc.net_update = true;
+        // `:53764-53788` — the wander bounds, OUTSIDE the dry/wet chain and
+        // behind the vanilla weather gate: at night/rain/eclipse/slime rain
+        // the block runs only when the critter rests on its home tile
+        // (`is_in_a_good_resting_spot`). The `Next(80)` roll lives inside
+        // the ±25-tile home window, exactly as `NPC.cs:53782` (drawn before
+        // the `localAI[3]` test — the flag gates only the flip).
+        if !flag
+            || crate::npc_ai_town::is_in_a_good_resting_spot(
+                npc.kind.net_id(),
+                npc.ai[0],
+                npc.wet,
+                world.day_time,
+                num6,
+                num7,
+                floor_x,
+                floor_y,
+            )
+        {
+            if num6 < floor_x - 25 || num6 > floor_x + 25 {
+                if npc.local_ai[3] == 0.0 {
+                    if num6 < floor_x - 50 && npc.facing == -1 {
+                        npc.facing = 1;
+                        npc.net_update = true;
+                    } else if num6 > floor_x + 50 && npc.facing == 1 {
+                        npc.facing = -1;
+                        npc.net_update = true;
+                    }
+                }
+            } else if rng.next_max(80) == 0 && npc.local_ai[3] == 0.0 {
+                npc.local_ai[3] = 200.0;
+                npc.facing *= -1;
+                npc.net_update = true;
+            }
         }
     } else if npc.ai[0] == 1.0 {
         // `:53815` - the walk countdown (W4-c9 merge: the C#'s own order -
@@ -651,8 +690,9 @@ mod tests {
         let d1 = witness.next_max(300);
         let d2 = witness.next_range(200, 400);
         // The idle tick also draws the home-window `Next(80)` AFTER the
-        // walk-start pair (`NPC.cs:53782`; the port's homeless critters
-        // always take the else-if arm).
+        // walk-start pair (`NPC.cs:53782`): the head tick stamps the home at
+        // this position, clear daytime opens the `!flag` gate and `num6` sits
+        // in the ±25 window, so the else-if arm still draws.
         let _roll = witness.next_max(80);
         critter_ai(&mut n, &w, &player, &mut rng);
         assert_eq!(rng.peek(), witness.peek(), "the two duration draws");
@@ -682,5 +722,37 @@ mod tests {
         assert_eq!(n.ai[0], 0.0, "the idle starts");
         assert_eq!(n.ai[1], 300.0 + d1 as f32 - d2 as f32, "the TownCritter idle");
         assert_eq!(n.local_ai[3], 60.0);
+    }
+
+    /// W2-critter (`npc_ai_critter_266`) — the idle `Next(80)` only rides the
+    /// vanilla `else if (Main.rand.Next(80) == 0 && localAI[3] == 0f)`
+    /// (`NPC.cs:53782`), inside the `!flag || IsInAGoodRestingSpot` weather
+    /// gate and the ±25-tile home window (`:53764-53787`). A critter 90
+    /// tiles from its home draws nothing in clear daytime, and a night tick
+    /// closes the gate.
+    #[test]
+    fn w2_the_idle_roll_is_gated_off_window_and_at_night() {
+        let w = ground();
+        let player = Player::spawn(&w);
+        let mut n = Npc::new(NpcKind::BunnySlimed, 100.0 * TILE_PX, 40.0 * TILE_PX - 20.0, 1, 0.0);
+        n.home = Some((10, -1)); // 90 tiles from the probe column
+        n.on_ground = true;
+        n.ai[0] = 0.0;
+        n.ai[1] = 100.0;
+        n.local_ai[3] = 60.0;
+        let mut rng = UnifiedRandom::new(11);
+        let witness = rng.clone();
+        critter_ai(&mut n, &w, &player, &mut rng);
+        assert_eq!(rng, witness, "day, outside the ±25 window: no Next(80)");
+
+        let mut night = w.clone();
+        night.day_time = false;
+        let mut n2 = n.clone();
+        n2.ai[1] = 100.0;
+        n2.local_ai[3] = 60.0;
+        let mut rng2 = UnifiedRandom::new(11);
+        let witness2 = rng2.clone();
+        critter_ai(&mut n2, &night, &player, &mut rng2);
+        assert_eq!(rng2, witness2, "night (flag), away from home: no Next(80)");
     }
 }
