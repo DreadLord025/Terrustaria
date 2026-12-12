@@ -1712,6 +1712,7 @@ pub(crate) struct App {
     /// shared `Main.rand` (`app/rng.rs`).
     pub(crate) rngs: NamedRngs,
     pub(crate) item_step: FixedStepper,
+    pub(crate) dust_step: FixedStepper,
     /// Remaining seconds of the current held-item swing.
     pub(crate) swing: f32,
     /// The swing's `useStyle` — the held item's at the swing start
@@ -7312,6 +7313,7 @@ impl App {
             // (`Main.cs:3212`); the registry creates them lazily.
             rngs: NamedRngs::new(world_seed as i32),
             item_step: FixedStepper::new(1.0 / 60.0, 8),
+            dust_step: FixedStepper::new(1.0 / 60.0, 8),
             swing: 0.0,
             swing_style: 0,
             swing_aim: 0.0,

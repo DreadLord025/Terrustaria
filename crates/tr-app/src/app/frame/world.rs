@@ -679,33 +679,47 @@ impl App {
     );
     // The child-drain `NewDust` ctx (`Dust.cs:77-98` statics).
     let spawn_ctx = self.spawn_ctx();
-    let dust = &mut self.dust;
-    match self.player.as_mut() {
-        Some(p) => crate::minecart::tick(
-            dust,
-            &mut crate::app::SplitmixRand(&mut p.spark_rng),
-            max_dust,
-            self.camera,
-            Vec2::new(sw, sh),
-            self.zoom,
-            &self.world,
-            player,
-            show_sand,
-            &spawn_ctx,
-        ),
-        None => crate::minecart::tick(
-            dust,
-            self.rngs.global(),
-            max_dust,
-            self.camera,
-            Vec2::new(sw, sh),
-            self.zoom,
-            &self.world,
-            player,
-            show_sand,
-            &spawn_ctx,
-        ),
-    }
+    // world_1501 — the dust pass rides its own fixed stepper like the
+    // items/npc passes (`items.rs:208`, `npcs.rs:9099`): the C# calls
+    // `Dust.UpdateDust` once per `UpdateWorld` tick, not once per rendered
+    // frame. The accumulator moves out so the closure can borrow the rest of
+    // `App` (the same `mem::replace` dance `player.rs` uses for `player_step`):
+    // the body touches `self.dust` and `self.player`.
+    let mut dust_step = std::mem::replace(
+        &mut self.dust_step,
+        crate::world_sim::step::FixedStepper::new(1.0 / 60.0, 8),
+    );
+    dust_step.tick(dt.min(0.25), |_| {
+        let dust = &mut self.dust;
+        match self.player.as_mut() {
+            Some(p) => crate::minecart::tick(
+                dust,
+                &mut crate::app::SplitmixRand(&mut p.spark_rng),
+                max_dust,
+                self.camera,
+                Vec2::new(sw, sh),
+                self.zoom,
+                &self.world,
+                player,
+                show_sand,
+                &spawn_ctx,
+            ),
+            None => crate::minecart::tick(
+                dust,
+                self.rngs.global(),
+                max_dust,
+                self.camera,
+                Vec2::new(sw, sh),
+                self.zoom,
+                &self.world,
+                player,
+                show_sand,
+                &spawn_ctx,
+            ),
+        }
+    });
+    dust_step.cap_backlog();
+    self.dust_step = dust_step;
     }
 
     /// `Main.UpdateWorld_Time` (`Main.cs:18083`) — the clock's own named
