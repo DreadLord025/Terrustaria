@@ -724,6 +724,13 @@ pub(crate) fn draw_tiles(
     // W4-d70: `MoonLordScreenShaderData.LatestFilterStrength` — the
     // `GetMoonLordColoring` input threaded to the NPC pass.
     latest_filter_strength: f32,
+    // `draw_3204`: `MoonlordDeathDrama`'s live pieces/blasts
+    // (`Main.cs:63276-63277`) — the fused `All` walk emits them at the
+    // behind-gore seam below, under both tile layers (`:63280`/`:63295`).
+    // `None` = this caller owns that seam elsewhere (the capture path draws
+    // the drama in `capture_entities`, `Main.cs:56944-56945`) or runs no
+    // `All` walk (the split layer callbacks draw no entities).
+    scene_state: Option<&tr_core::scene::SceneState>,
 ) -> TileDrawStats {
     let t_total = Instant::now();
     // `Main.wofDrawFrameIndex` is read from the PRE-increment value and the
@@ -1109,6 +1116,22 @@ pub(crate) fn draw_tiles(
     stats.quads += crate::render::gore::draw_behind(
         gore, r, lookups, light, style, anim_time,
     );
+
+    // `Main.cs:63276-63277` (`DoDraw_WallsTilesNPCs`): `MoonlordDeathDrama.
+    // DrawPieces` + `DrawExplosions` sit between `DrawBackGore` (`:63275`) and
+    // `DrawCachedNPCs(DrawCacheNPCsBehindNonSolidTiles)` (`:63279`) — UNDER
+    // both tile layers (`:63280` non-solid, `:63295` solid, `draw_3204`). Only
+    // the fused `All` walk owns this seam: the split layer callbacks draw no
+    // entities, and the capture path emits the drama at its own seam
+    // (`capture_entities`, `Main.cs:56944-56945`).
+    if let Some(state) = scene_state.filter(|_| tile_filter == TileFilter::All) {
+        crate::render::screen_fx::draw_moonlord_pieces(
+            r, lookups, light, camera, zoom, screen, state,
+        );
+        crate::render::screen_fx::draw_moonlord_explosions(
+            r, lookups, camera, zoom, screen, state,
+        );
+    }
 
     // `DrawCachedNPCs(this.DrawCacheNPCsBehindNonSolidTiles, behindTiles:
     // true)` (`Main.cs:63279`) - the Eternia Crystal (548, `hide = true`
