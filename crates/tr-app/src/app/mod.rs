@@ -4580,6 +4580,36 @@ impl App {
         self.session_draft.as_ref().map_or(0, |d| d.difficulty)
     }
 
+    /// `Main.Difficulty` (`Main.cs:2702-2728`): the world GameMode (or the
+    /// creative override) plus the For-the-Worthy `getGoodWorld` bump. This is
+    /// the formula the angler turn-in inlines in `world_sim/npcs.rs`.
+    fn world_difficulty(&self) -> f32 {
+        let base = self.game_mode_difficulty_override.unwrap_or(match self.world.game_mode {
+            1 => 1.0,
+            2 => 2.0,
+            _ => 0.0,
+        });
+        base + if self
+            .world
+            .seeds
+            .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
+        {
+            1.0
+        } else {
+            0.0
+        }
+    }
+
+    /// `Main.expertMode` (`Main.cs:2700`): `Main.Difficulty >= Expert`.
+    pub(crate) fn expert_mode(&self) -> bool {
+        self.world_difficulty() >= 1.0
+    }
+
+    /// `Main.masterMode` (`Main.cs:2698`): `Main.Difficulty >= Master`.
+    pub(crate) fn master_mode(&self) -> bool {
+        self.world_difficulty() >= 2.0
+    }
+
     /// Re-sorts `App.worlds` through the active player's Journey flag — the
     /// first key of `UpdateWorldsList` (`UIWorldSelect.cs:156`,
     /// `CanWorldBeJoinedByActivePlayer` `:177-180`). The lone sort site so the

@@ -48,9 +48,11 @@
 //! where a gore call carries ARGUMENT draws (`Main.rand.Next(...)` in
 //! the call, incl. the conditional-gore gates), those draws ARE consumed
 //! here in C# order — the e2 lane's split — so the stream stays
-//! faithful; the gore lane must NOT re-draw them (the site comments
-//! cite each consumed argument). Constant-argument gore calls draw
-//! nothing outside the pool. The `SoundEngine...Stop()` calls
+//! faithful. Since the dispatch early-return was removed, the GORE lanes
+//! own the gore-argument draws (each arm's `gore.new_gore` and its
+//! argument picks); this feed pays the DUST only, so one C# statement
+//! keeps one draw. Constant-argument gore calls draw nothing outside the
+//! pool. The `SoundEngine...Stop()` calls
 //! (572-575, `:82230-82231`/`:82255`) draw nothing.
 //!
 //! # Keep-one census vs the d55/e5/f10/f5 gore dispatchers (wiring EXECUTED)
@@ -74,11 +76,11 @@
 //!   are NOT in this lane (gore-FIRST arms): e5 owns them whole.
 //! * f10 wave C: 558-560/564-565/566-567/568-571/572-575/576-577
 //!   (`death_dust_loop`) + 412-417/419/518/416 (the solar pair loops)
-//!   — g60 owns the dust AND the consumed argument draws (the 566/567
-//!   six `Next(2)` gates, the 576/577 `Next(5)` head pick — f10 re-draws
-//!   them today; strip at wiring). 418 stays c12's feed. The e5 551
-//!   mirrored twin vs the f10 551 flipped arm ALSO overlap each other
-//!   (same `spriteDirection == -1` branch) — keep one there too.
+//!   — g60 owns the DUST; the gore lanes own their argument draws
+//!   (the 566/567 six `Next(2)` gates, the 576/577 `Next(5)` head pick —
+//!   the feed no longer pre-consumes them). 418 stays c12's feed. The
+//!   e5 551 mirrored twin vs the f10 551 flipped arm ALSO overlap each
+//!   other (same `spriteDirection == -1` branch) — keep one there too.
 //!
 //! # Gore-remainder re-census (the 66 GORE-UNIMPL rows, research/110 §11)
 //!
@@ -732,9 +734,22 @@ pub(crate) fn dust_lane_owns(ty: i32) -> bool {
         )
 }
 
+/// The dust-loop count for a GORE-lane caller: zero when a dust lane already
+/// paid this kind's C# death burst (the wave-D gate `if !dust_lane_owns(ty)`),
+/// else `n`. The gore bodies and their argument picks stay unconditional, so
+/// each C# draw is consumed exactly once.
+pub(crate) fn death_dust_count(npc: &Npc, n: i32) -> i32 {
+    if dust_lane_owns(npc.kind.cs_id() as i32) {
+        0
+    } else {
+        n
+    }
+}
+
 /// The per-kind death halves, in C# source order. Every arm cites its
-/// `NPC.cs` window; the dust draws roll the pool, the gore ARGUMENT
-/// draws are consumed in place (the module-header split).
+/// `NPC.cs` window; the dust draws roll the pool. The gore BODIES and
+/// their argument draws are the gore lanes' (the dispatch gate was
+/// removed), so this feed pays the dust only.
 pub(crate) fn death_dust_draws(fx: &mut DeathFx) {
     let hd = fx.hit_dir as f32;
     match fx.ty {
@@ -772,32 +787,17 @@ pub(crate) fn death_dust_draws(fx: &mut DeathFx) {
         // `NPC.cs:82323-82345` — the DD2 Wyvern trio: 20×5; the seven
         // gores (974/1040/1045 tier rows) are constant-argument.
         558..=560 => fx.burst(20, 5, hd, -1.0),
-        // `NPC.cs:82356-82387` — the DD2 Skeleton pair: 20×236, then
-        // gore 970 (constant) and SIX `Next(2) == 0`-gated gores
-        // (`:82363-82386`: 972×2, 973×2, 971×2). The gate draws are
-        // ARGUMENT-side conditional spawns — consumed here in order
-        // (the gore bodies stay the gore lane's; it must NOT re-draw
-        // the six gates).
-        566 | 567 => {
-            fx.burst(20, 236, hd, -1.0);
-            for _ in 0..6 {
-                // `:82363`/`:82367`/`:82371`/`:82375`/`:82379`/`:82383`
-                // — each gate draws unconditionally; == 0 spawns the
-                // gore (the gore lane reads the same stream position).
-                fx.rng.next_max(2);
-            }
-        }
+        // `NPC.cs:82356-82387` — the DD2 Skeleton pair: 20×236. The gore
+        // body (970 + the SIX `Next(2) == 0`-gated 972/972/973/973/971/971
+        // gores) is the gore lane's, argument draws included — this feed
+        // must NOT pre-consume the six gates (each C# draw once).
+        566 | 567 => fx.burst(20, 236, hd, -1.0),
         // `NPC.cs:82398-82424` — the DD2 Ogre pair: 20×273 (a
         // DangerousDust id — the ChildSafety re-type rolls INSIDE
-        // new_dust when armed), then the spriteDirection-branched fan:
-        // BOTH branches' first gore carries `1005 + ((Next(5) == 0) ?
-        // 1 : 0)` (`:82406`/`:82417`) — ONE Next(5) argument draw
-        // consumed here; the remaining five gores are constant. The
-        // left branch's two `rotation = PI` writes are gore-side.
-        576 | 577 => {
-            fx.burst(20, 273, hd, -1.0);
-            fx.rng.next_max(5);
-        }
+        // new_dust when armed). The spriteDirection-branched fan, its
+        // `1005 + ((Next(5) == 0) ? 1 : 0)` head pick included, is the
+        // gore lane's — this feed must NOT pre-consume the Next(5).
+        576 | 577 => fx.burst(20, 273, hd, -1.0),
         // `NPC.cs:82435-82453` — the DD2 Dark Mage pair: 20×5; the
         // eleven gores (1009..1019) are constant-argument.
         564 | 565 => fx.burst(20, 5, hd, -1.0),
@@ -838,12 +838,11 @@ pub(crate) fn death_dust_draws(fx: &mut DeathFx) {
         // Sleeping Angler / 663 Princess; the IsTownPet/695/696 rows
         // have no port kinds yet): `life <= 0` gates the WHOLE arm;
         // 25 type-31 dusts at (0,0), alpha 100, scale 2, then velocity
-        // ×1.4 + noLight + noGravity. The four tombstone gores
-        // (`:88058-88073`) each carry `Main.rand.Next(61, 64)` — FOUR
-        // argument draws consumed here in order (the gore bodies +
-        // their scale/velocity±1 writes stay the gore lane's). The
-        // 663's second arm (`:88411`) is dead code — this chain arm
-        // matches 663 first (the else-if at `:88046`).
+        // ×1.4 + noLight + noGravity. The four tombstone gores' type
+        // picks (`:88058-88073`) are the gore lane's — the disk lane
+        // must not pre-consume them (each C# draw once). The 663's
+        // second arm (`:88411`) is dead code — this chain arm matches
+        // 663 first (the else-if at `:88046`).
         369 | 376 | 663 => {
             for _ in 0..25 {
                 let i = fx.d_full(fx.pos, fx.w, fx.h, 31, 0.0, 0.0, 100, Color::default(), 2.0);
@@ -851,11 +850,6 @@ pub(crate) fn death_dust_draws(fx: &mut DeathFx) {
                 d.velocity *= 1.4;
                 d.no_light = true;
                 d.no_gravity = true;
-            }
-            for _ in 0..4 {
-                // `:88058`/`:88062`/`:88066`/`:88070` — the tombstone
-                // type pick, argument-side.
-                fx.rng.next_range(61, 64);
             }
         }
         // `NPC.cs:86858-86866` — the Gingerbread Man: 50×type-0 at
@@ -882,13 +876,9 @@ pub(crate) fn death_dust_draws(fx: &mut DeathFx) {
         489 => fx.burst(50, 5, 2.5 * hd, -2.5),
         // `NPC.cs:86720-86728` — the Drippler: 50×5, then gores
         // 725/726/727 (constant) and TWO `725 + Main.rand.Next(3)`
-        // wing picks (`:86727-86728`) — TWO argument draws consumed
-        // here in order.
-        490 => {
-            fx.burst(50, 5, 2.5 * hd, -2.5);
-            fx.rng.next_max(3);
-            fx.rng.next_max(3);
-        }
+        // wing picks (`:86727-86728`) — the picks are the gore lane's
+        // now that it runs (each draw once).
+        490 => fx.burst(50, 5, 2.5 * hd, -2.5),
         // `NPC.cs:84804-84815` — the Scarecrow decade (305-314): 60×
         // type-194 at `(2×hitDirection, -2)`, scale 1.1; the five
         // gores (441-445) are constant-argument.
@@ -981,21 +971,10 @@ pub(crate) fn death_dust_draws(fx: &mut DeathFx) {
         // `NPC.cs:87186-87218` — the Plantera family (262/263/264):
         // 150 iterations; the `type == 265 && Next(3) != 0` gate is
         // FALSE for every family type (265 short-circuits — NO gate
-        // draw), so all 150 are type-167 at `(2×hd, -2)`. The 262's
-        // nine gores carry `Next(width)`/`Next(height)` ARGUMENT pairs
-        // (`:87199-87207`) — 18 draws consumed here; the 263/264 pairs
-        // (`:87211-87217`) — 4 each. The gore bodies stay the lane's.
-        262..=264 => {
-            fx.burst(150, 167, 2.0 * hd, -2.0);
-            let n_gores = match fx.ty {
-                262 => 9,
-                _ => 2,
-            };
-            for _ in 0..n_gores {
-                fx.rng.next_max(fx.w);
-                fx.rng.next_max(fx.h);
-            }
-        }
+        // draw), so all 150 are type-167 at `(2×hd, -2)`. The scatter
+        // gores' `Next(width)`/`Next(height)` pairs (`:87199-87217`)
+        // are the gore lane's — not pre-consumed here.
+        262..=264 => fx.burst(150, 167, 2.0 * hd, -2.0),
         // `NPC.cs:87226-87236` — the Spore: `life >= 0` returns (the
         // death half is life < 0); 15 iterations of `Next(3) != 0` →
         // type-166 else type-167, at `(hitDirection, -1)`. The gate
@@ -1011,16 +990,9 @@ pub(crate) fn death_dust_draws(fx: &mut DeathFx) {
             }
         }
         // `NPC.cs:87248-87257` — the Brain of Cthulhu: 150×5 at
-        // `(2×hd, -2)`; the six gores (396-401) each carry TWO
-        // `Next(-30,31)*0.2` velocity ARGUMENT draws (`:87252-87257`)
-        // — 12 draws consumed here in order.
-        266 => {
-            fx.burst(150, 5, 2.0 * hd, -2.0);
-            for _ in 0..6 {
-                fx.rng.next_range(-30, 31);
-                fx.rng.next_range(-30, 31);
-            }
-        }
+        // `(2×hd, -2)`; the six gores' `Next(-30,31)*0.2` velocity pairs
+        // (`:87252-87257`) are the gore lane's — not pre-consumed here.
+        266 => fx.burst(150, 5, 2.0 * hd, -2.0),
         // `NPC.cs:87269-87273` — the Creeper: 20×5 at `(2×hd, -2)`;
         // one constant gore (402).
         267 => fx.burst(20, 5, 2.0 * hd, -2.0),
@@ -1042,12 +1014,9 @@ pub(crate) fn death_dust_draws(fx: &mut DeathFx) {
         }
         // `NPC.cs:84138-84159` — the Ancient Cultist: 30×5 at
         // `(2.5×hd, -2.5)`, then 10×16 at (0,0) scale 1.5 with
-        // velocity ×2 + noGravity. The hood-gore loop: ONE `Next(1,4)`
-        // count draw (`:84150`), then per gore ONE `Next(11,14)` type
-        // pick (`:84153`) — the count gates how many picks are drawn;
-        // the velocity `(hitDirection, 0)` + the ×0.8 write are
-        // argument-free/gore-side. The four body gores (902/903/901×2)
-        // are constant.
+        // velocity ×2 + noGravity. The bone-spatter `Next(1,4)` count +
+        // per-gore `Next(11,14)` type picks (`:84150-84153`) are the
+        // gore lane's — not pre-consumed here.
         439 => {
             fx.burst(30, 5, 2.5 * hd, -2.5);
             for _ in 0..10 {
@@ -1055,10 +1024,6 @@ pub(crate) fn death_dust_draws(fx: &mut DeathFx) {
                 let d = fx.dust.slot_mut(i);
                 d.velocity *= 2.0;
                 d.no_gravity = true;
-            }
-            let n = fx.rng.next_range(1, 4);
-            for _ in 0..n {
-                fx.rng.next_range(11, 14);
             }
         }
         // `NPC.cs:84290-84300` — Brain Scrambler: 30×227 at
@@ -1411,10 +1376,10 @@ mod tests {
         assert_eq!(rng, r2, "120 × (6 internals + 2 circular), nothing else");
     }
 
-    /// `NPC.cs:82358-82386` — the DD2 Skeleton pair: 20×236 (six
-    /// internals each — 236 hits no tweak arm) then SIX unconditional
-    /// `Next(2)` gore gates consumed in order. The gore bodies are the
-    /// gore lane's; this witness pins the argument-side consumption.
+    /// `NPC.cs:82358-82386` — the DD2 Skeleton pair's death-dust feed: 20×236
+    /// (six internals each — 236 hits no tweak arm). The gore lane owns the
+    /// six `Next(2)` gates, so the feed must NOT advance the stream past the
+    /// dust (the wave-D keep-one gate).
     #[test]
     fn w4_g60_the_dd2_skeleton_consumes_the_six_gore_gates() {
         let w = air();
@@ -1441,19 +1406,16 @@ mod tests {
         for _ in 0..20 {
             replay_spawn(&mut r, 26, 44);
         }
-        for _ in 0..6 {
-            r.next_max(2);
-        }
-        assert_eq!(rng, r, "20×6 internals + 6 gore gates");
+        assert_eq!(rng, r, "20×6 internals; the six gore gates are the gore lane's");
         assert_eq!(pool.slot(0).dust_type, 236);
         assert!(pool.slot(19).active);
         assert!(!pool.slot(20).active);
     }
 
-    /// `NPC.cs:82400-82423` — the DD2 Ogre pair: 20×273 then ONE
-    /// `Next(5)` (the 1005/1006 head-gore pick, both facing branches).
+    /// `NPC.cs:82400-82423` — the DD2 Ogre pair's death-dust feed: 20×273.
     /// 273 is a DangerousDust id but ChildSafety defaults DISABLED
-    /// (`ChildSafety.cs:33`) — no re-type draws in the default pool.
+    /// (`ChildSafety.cs:33`) — no re-type draws in the default pool. The
+    /// Next(5) head-gore pick is the gore lane's (the wave-D keep-one gate).
     #[test]
     fn w4_g60_the_dd2_ogre_consumes_the_head_gore_pick() {
         let w = air();
@@ -1480,15 +1442,14 @@ mod tests {
         for _ in 0..20 {
             replay_spawn(&mut r, 60, 84);
         }
-        r.next_max(5);
-        assert_eq!(rng, r, "20×6 internals + 1 head-gore pick");
+        assert_eq!(rng, r, "20×6 internals; the Next(5) pick is the gore lane's");
         assert_eq!(pool.slot(0).dust_type, 273, "no ChildSafety re-type by default");
     }
 
     /// `NPC.cs:88050-88073` — the town smoke arm: 25 type-31 dusts
-    /// (alpha 100, scale 2, velocity ×1.4, noLight, noGravity) then
-    /// FOUR `Next(61,64)` tombstone argument draws. The 663 Princess
-    /// rides THIS arm — the `:88411` second arm is dead code.
+    /// (alpha 100, scale 2, velocity ×1.4, noLight, noGravity). The FOUR
+    /// `Next(61,64)` tombstone picks are the gore lane's now that it runs
+    /// (each C# draw once). The 663 Princess rides THIS arm.
     #[test]
     fn w4_g60_the_town_smoke_consumes_the_four_tombstone_picks() {
         let w = air();
@@ -1524,16 +1485,13 @@ mod tests {
         for _ in 2..25 {
             replay_spawn(&mut r, 18, 40);
         }
-        for _ in 0..4 {
-            r.next_range(61, 64);
-        }
-        assert_eq!(rng, r, "25×6 internals + 4 tombstone picks");
+        assert_eq!(rng, r, "25×6 internals; the tombstone picks are the gore lane's");
         assert!(pool.slot(24).active);
         assert!(!pool.slot(25).active);
     }
 
-    /// `NPC.cs:86720-86728` — the Drippler: 50×5 then TWO `Next(3)`
-    /// wing-gore picks (725+roll), argument-side.
+    /// `NPC.cs:86720-86728` — the Drippler: 50×5 dust. The TWO `Next(3)`
+    /// wing-gore picks (725+roll) are the gore lane's now.
     #[test]
     fn w4_g60_the_drippler_consumes_the_two_wing_picks() {
         let w = air();
@@ -1560,9 +1518,7 @@ mod tests {
         for _ in 0..50 {
             replay_spawn(&mut r, 26, 26);
         }
-        r.next_max(3);
-        r.next_max(3);
-        assert_eq!(rng, r, "50×6 internals + 2 wing picks");
+        assert_eq!(rng, r, "50×6 internals; the wing picks are the gore lane's");
         assert!(pool.slot(49).active);
         assert!(!pool.slot(50).active);
     }
@@ -1684,8 +1640,8 @@ mod tests {
         assert!(d.no_gravity);
     }
 
-    /// `NPC.cs:87248-87257` — the Brain of Cthulhu: 150×5 then SIX
-    /// gores × TWO `Next(-30,31)` velocity argument draws each.
+    /// `NPC.cs:87248-87257` — the Brain of Cthulhu: 150×5 dust. The six
+    /// gores' velocity pairs are the gore lane's now.
     #[test]
     fn w4_g60_the_brain_consumes_the_twelve_gore_velocity_draws() {
         let w = air();
@@ -1712,11 +1668,7 @@ mod tests {
         for _ in 0..150 {
             replay_spawn(&mut r, 100, 100);
         }
-        for _ in 0..6 {
-            r.next_range(-30, 31);
-            r.next_range(-30, 31);
-        }
-        assert_eq!(rng, r, "150×6 internals + 12 gore velocity draws");
+        assert_eq!(rng, r, "150×6 internals; the velocity pairs are the gore lane's");
         assert!(pool.slot(149).active);
         assert!(!pool.slot(150).active);
     }
@@ -1758,8 +1710,8 @@ mod tests {
     }
 
     /// `NPC.cs:84140-84155` — the Cultist: 30×5 + 10×16 (scale 1.5,
-    /// velocity ×2, noGravity), then ONE `Next(1,4)` hood count and
-    /// that many `Next(11,14)` type picks.
+    /// velocity ×2, noGravity). The `Next(1,4)` hood count and its
+    /// `Next(11,14)` type picks are the gore lane's now.
     #[test]
     fn w4_g60_the_cultist_hood_count_gates_the_type_picks() {
         let w = air();
@@ -1793,11 +1745,7 @@ mod tests {
             assert_eq!(d.scale, (1.0 + rolls[5] as f32 * 0.01) * 1.5);
             assert!(d.no_gravity);
         }
-        let n = r.next_range(1, 4);
-        for _ in 0..n {
-            r.next_range(11, 14);
-        }
-        assert_eq!(rng, r, "40×6 internals + 1 count + n picks");
+        assert_eq!(rng, r, "40×6 internals; the hood count/picks are the gore lane's");
         assert!(pool.slot(39).active);
         assert!(!pool.slot(40).active);
     }
@@ -2314,13 +2262,11 @@ mod tests {
 
     /// `NPC.cs:87186-87218` — the Plantera family, per kind: 150×167
     /// (the 265 short-circuit kills the gate draw for ALL three family
-    /// types), then the per-kind gore-position pairs: 262 pays NINE
-    /// `Next(w)+Next(h)` pairs (gores 381-387 with 386/387 doubled),
-    /// 263/264 pay TWO each (390/391, 388/389). The gores are f5's
-    /// (claimed `97c70c97`); g60 consumes exactly 18/4/4 argument draws.
+    /// types). The per-kind gore-position pairs are the gore lane's now
+    /// (the gores are f5's — claimed `97c70c97`).
     #[test]
     fn w4_g60_gore_tail_plantera_trio_pays_per_kind_position_pairs() {
-        for (ty, n_gores, seed) in [(262u16, 9i32, 501i32), (263, 2, 502), (264, 2, 503)] {
+        for (ty, _n_gores, seed) in [(262u16, 9i32, 501i32), (263, 2, 502), (264, 2, 503)] {
             let wld = air();
             let c = ctx();
             let mut pool = DustPool::new();
@@ -2346,11 +2292,7 @@ mod tests {
                 replay_spawn(&mut r, 48, 48);
                 assert_eq!(pool.slot(k).dust_type, 167, "{ty}: no 166 gate");
             }
-            for _ in 0..n_gores {
-                r.next_max(48);
-                r.next_max(48);
-            }
-            assert_eq!(rng, r, "{ty}: 150×6 + {} pairs", n_gores * 2);
+            assert_eq!(rng, r, "{ty}: 150×6 internals; scatter pairs are the gore lane's");
             assert!(pool.slot(149).active);
             assert!(!pool.slot(150).active, "{ty}: exactly 150 dusts");
         }
@@ -2359,9 +2301,8 @@ mod tests {
     /// `NPC.cs:88048-88073` — the town smoke arm's OTHER two g60 kinds
     /// (369 Angler / 376 Sleeping Angler; 663 rides the dedicated
     /// tombstone witness): each pays 25×31 (alpha 100, scale ×2 roll,
-    /// velocity ×1.4, noLight+noGravity) + FOUR `Next(61,64)` tombstone
-    /// picks. The gores (61/62/63 with scale-1 + velocity±1 writes) are
-    /// f5's — claimed, not yet pushed (`:88046` is past f5's `:86986`).
+    /// velocity ×1.4, noLight+noGravity). The FOUR `Next(61,64)`
+    /// tombstone picks are the gore lane's now (the gores are f5's).
     #[test]
     fn w4_g60_gore_tail_angler_pair_pays_the_four_tombstone_picks() {
         for (ty, seed) in [(369u16, 601i32), (376, 602)] {
@@ -2395,10 +2336,7 @@ mod tests {
                 assert_eq!(d.velocity.x, rolls[2] as f32 * 0.1 * 1.4);
                 assert!(d.no_light && d.no_gravity);
             }
-            for _ in 0..4 {
-                r.next_range(61, 64);
-            }
-            assert_eq!(rng, r, "{ty}: 25×6 internals + 4 tombstone picks");
+            assert_eq!(rng, r, "{ty}: 25×6 internals; the tombstone picks are the gore lane's");
             assert!(pool.slot(24).active);
             assert!(!pool.slot(25).active, "{ty}: exactly 25 dusts");
         }
