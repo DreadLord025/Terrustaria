@@ -1694,12 +1694,12 @@ pub fn draw(
 /// `(506, invBottom+40 + id*26)` (`ChestUI.cs:157-191,345-397`).
 pub(crate) const BANK_COLS: usize = 10;
 /// The transfer-button row: x 506 (`ChestUI.cs:191`), the 26 px pitch (`:203`),
-/// and `[width, height]` of the hit box. C#'s width is the measured label
-/// (`:236`); the stateless click path [`bank_button_at`] has no renderer/font to
-/// measure with, so it keeps the legacy coarse 120 px width (a pre-existing
-/// approximation, not C#'s value) while the draw path passes the measured width.
-/// The height is C#'s fixed 24 (`:236`).
-pub(crate) const BANK_BUTTON_HIT: [f32; 2] = [120.0, 24.0];
+/// and the hit box's fixed height. C#'s width is the measured label
+/// (`:236` `vector.X * num`); both the draw pass and the stateless click path
+/// [`bank_button_at`] now measure it per label (renderer-free via
+/// [`chest::button_text_width`] on the click path), so only the height stays a
+/// constant: C#'s fixed 24 px (`:236`).
+pub(crate) const BANK_BUTTON_HIT: f32 = 24.0;
 /// `Main.OurFavoriteColor` (`Main.cs:66748`): the `ChestUI.DrawButton` hover
 /// tint (`ChestUI.cs:243`) — gold, not white.
 const BANK_BUTTON_HOVER_COLOR: [f32; 4] = [1.0, 231.0 / 255.0, 69.0 / 255.0, 1.0];
@@ -1716,7 +1716,7 @@ fn bank_button_pos(id: u8) -> Vec2 {
 /// animation state, so the base rect is used. Not the square `hit_test` cell —
 /// that would put the `26` px-spaced rows all inside button 0's box.
 fn bank_button_hit(mouse: Vec2, p: Vec2, w: f32) -> bool {
-    let half_h = BANK_BUTTON_HIT[1] * 0.5;
+    let half_h = BANK_BUTTON_HIT * 0.5;
     mouse.x >= p.x
         && mouse.x <= p.x + w
         && mouse.y >= p.y - half_h
@@ -1726,11 +1726,14 @@ fn bank_button_hit(mouse: Vec2, p: Vec2, w: f32) -> bool {
 /// The transfer button under `mouse` (`None` off the row). `id` is the
 /// `ChestUI.ButtonID` (0 LootAll / 1 DepositAll / 2 QuickStack / 3 Restock /
 /// 4 Sort — W4-g56 added the bank Sort row, `ItemSorting.cs:1629-1653`).
-pub(crate) fn bank_button_at(mouse: Vec2) -> Option<u8> {
-    for id in 0..5u8 {
-        // No font in this stateless path: pass the coarse click width (see
-        // [`BANK_BUTTON_HIT`]); the draw path passes the measured label width.
-        if bank_button_hit(mouse, bank_button_pos(id), BANK_BUTTON_HIT[0]) {
+pub(crate) fn bank_button_at(lookups: &assets::Lookups, mouse: Vec2) -> Option<u8> {
+    // The same `Lang.inter` table the draw pass uses (`ChestUI.cs:208-228`).
+    for (id, key) in [(0u8, 29usize), (1, 30), (2, 31), (3, 82), (4, 122)] {
+        // `ChestUI.cs:236`: the hit width is `MeasureString(text).X * num` at the
+        // resting `ChestUI.ButtonScale` (`:204`), measured without a renderer.
+        let label = crate::lang::inter(key);
+        let w = chest::button_text_width(lookups, &label) * chest::BUTTON_SCALE_MIN;
+        if bank_button_hit(mouse, bank_button_pos(id), w) {
             return Some(id);
         }
     }

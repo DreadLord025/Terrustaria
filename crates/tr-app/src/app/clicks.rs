@@ -733,7 +733,7 @@ impl App {
         if let Some(bi) = crate::bank::bank_for_chest(self.open_container()) {
             let _ = bi;
             if ui::inventory::bank_slot_at(self.hud_pointer()).is_some()
-                || ui::inventory::bank_button_at(self.hud_pointer()).is_some()
+                || ui::inventory::bank_button_at(&self.lookups, self.hud_pointer()).is_some()
             {
                 return true;
             }
@@ -4072,7 +4072,9 @@ impl App {
                 .map(|p| p.chest)
                 .unwrap_or(crate::bank::CHEST_CLOSED);
             if let Some(bi) = crate::bank::bank_for_chest(chest_open) {
-                if let Some(id) = ui::inventory::bank_button_at(self.hud_pointer()) {
+                if let Some(id) =
+                    ui::inventory::bank_button_at(&self.lookups, self.hud_pointer())
+                {
                     if left {
                         let Some(p) = self.player.as_mut() else {
                             return;
