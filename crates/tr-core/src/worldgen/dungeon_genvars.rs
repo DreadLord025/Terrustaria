@@ -250,9 +250,9 @@ pub(crate) fn setup_dual_dungeons(
     } else {
         micro.contains(MicroSeedFlags::NO_SURFACE)
     };
-    // The C# rolls dungeon 1 first (`:11522-11524`), then dungeon 0
-    // (`:11519` ran before the dual block). The port rolls dungeon 0's
-    // colour first to match the `:11519`-then-`:11523` call order.
+    // The C# rolls dungeon 0 first (`:11519`), then dungeon 1 inside the
+    // dual block (`:11522-11524`). The port keeps that `:11519`-then-`:11523`
+    // draw order.
     let (color0, wall0) = roll_dungeon_color(rng, flags, crimson);
     let (color1, _wall1) = roll_dungeon_color(rng, flags, crimson);
     let left0 = dungeon_location < max_x / 2;
