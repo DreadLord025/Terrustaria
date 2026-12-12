@@ -1635,8 +1635,6 @@ fn hell_fort_box(
 //   (`UIWorldLoad.cs:93`/`:108`) — no worldgen tile/RNG effect, not ported.
 // - `Main.starGame` / `starGameMath` (`:18677`/`:18729`) is the runtime
 //   star-count joke seed, not a worldgen option — skipped (no draw).
-// - `GenVars.shimmerPosition` proximity (`:8933`) — no shimmer position in
-//   the port yet (`spider_gem_moss.rs:75` precedent), skipped.
 // - `placeTrap_CanContinue`'s dual-dungeon arm (`:8915`) — no dual-dungeon
 //   bounds model (`mini_biomes.rs`/`ocean.rs:620` precedent), skipped; the
 //   wall-350 veto is ported.
@@ -2067,6 +2065,7 @@ impl TrapSeeds {
 /// dart (0) / boulder (1) / explosive (2) / geyser (3) trap at a cave-floor
 /// point. `type == -1` rolls the variant; the pass always passes −1.
 /// `boulder_solid` mirrors the `SetBoulderSolidity` window (true on entry).
+/// `shimmer` is `GenVars.shimmerPosition` (Zero when unset).
 /// Returns whether a trap placed.
 #[allow(clippy::too_many_arguments)]
 fn place_trap(
@@ -2081,13 +2080,19 @@ fn place_trap(
     lava_line: i32,
     dungeon_side: i32,
     boulder_pets: &mut i32,
+    shimmer: (i32, i32),
 ) -> bool {
     // `:8924-8927`: actuallyNoTrapsForRealIMeanIt reports success without
     // placing (the pass's outer gate already skips it; kept for parity).
     if !trap_can_continue(world, x2, y2) {
         return false;
     }
-    // `:8933` shimmer proximity — deferred (no shimmer position).
+    // `:8933`: keep traps 100 tiles clear of the shimmer (`Vector2D.Distance`).
+    let (sx, sy) = shimmer;
+    let (dx, dy) = ((x2 - sx) as f64, (y2 - sy) as f64);
+    if (dx * dx + dy * dy).sqrt() < 100.0 {
+        return false;
+    }
     let mut num = y2;
     let mut lava_here = false;
     let mut near_underworld = false;
@@ -2887,6 +2892,7 @@ pub(crate) fn pass_traps(
     rng: &mut super::Rng,
     opts: &GenOptions,
     boulder_pets: &mut i32,
+    shimmer: (i32, i32),
 ) {
     // `:18659`: !denySomeGeneration && !actuallyNoTraps && (!bees || noTraps
     // || remix).
@@ -2942,7 +2948,7 @@ pub(crate) fn pass_traps(
                     if ((y as f64) > world_surface || wall > 0)
                         && place_trap(
                             world, x, y, -1, rng, &seeds, world_surface, rock_layer,
-                            lava_line, dungeon_side, boulder_pets,
+                            lava_line, dungeon_side, boulder_pets, shimmer,
                         )
                     {
                         break;
@@ -2962,7 +2968,7 @@ pub(crate) fn pass_traps(
                     if wall == 0
                         && place_trap(
                             world, x, y, -1, rng, &seeds, world_surface, rock_layer,
-                            lava_line, dungeon_side, boulder_pets,
+                            lava_line, dungeon_side, boulder_pets, shimmer,
                         )
                     {
                         break;
@@ -4095,14 +4101,14 @@ mod trap_tests {
         let before = w.tiles.clone();
         let mut pets = 0;
         let mut rng = super::super::Rng(5);
-        pass_traps(&mut w, &layers, 80, 100, &mut rng, &opts, &mut pets);
+        pass_traps(&mut w, &layers, 80, 100, &mut rng, &opts, &mut pets, (0, 0));
         assert_eq!(w.tiles, before);
         assert_eq!(rng.next_u32(), super::super::Rng(5).next_u32(), "no draw");
         // bees && !noTraps && !remix skips too.
         let mut bees = GenOptions::default();
         bees.flags.insert(SeedFlags::NOT_THE_BEES);
         let mut rng2 = super::super::Rng(5);
-        pass_traps(&mut w, &layers, 80, 100, &mut rng2, &bees, &mut pets);
+        pass_traps(&mut w, &layers, 80, 100, &mut rng2, &bees, &mut pets, (0, 0));
         assert_eq!(w.tiles, before);
         assert_eq!(rng2.next_u32(), super::super::Rng(5).next_u32(), "no draw");
     }
