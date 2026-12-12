@@ -54626,9 +54626,11 @@ mod flail_tests {
         // stop is kept while the still-free Y step is undone.
         let mut w = world();
         wall_at(&mut w, 40);
-        // The 22-px head starts on the free side (610 + 22 = 632 < 640) and
-        // moves diagonally; the wall clips X at the face (pos.x = 618 keeps
-        // the right edge on 640) while Y advances the full 5.
+        // The 19-px head (`SetDefaults`: 22 * scale 0.9 = (int)19.8 = 19,
+        // `Projectile.cs:1082-1084` + the post-scale truncation `:10671-10672`)
+        // starts on the free side (610 + 19 = 629 < 640) and moves diagonally;
+        // the wall clips X at the face (pos.x = 621 keeps the right edge on
+        // 640) while Y advances the full 5.
         let (mut pool, slot) = spawn(BALL_O_HURT, 610.0, 100.0);
         pool.slots[slot].ai[0] = 1.0;
         pool.slots[slot].vel = Vec2::new(20.0, 5.0);
@@ -54643,7 +54645,7 @@ mod flail_tests {
         );
         // X stops at the clipped face; the free Y step is subtracted by
         // `position -= vector` (vector = the post-collision (0, 5)).
-        assert_eq!(p.pos, Vec2::new(618.0, 100.0), "the clipped X stays, the Y step rolls back");
+        assert_eq!(p.pos, Vec2::new(621.0, 100.0), "the clipped X stays, the Y step rolls back");
         assert_eq!(p.local_hit_cooldown, 10);
     }
 
@@ -55250,7 +55252,7 @@ mod flail_tests {
         // DirectionFrom(mountedCenter).ToRotation()` (+ПЂ when the head is
         // left of the mount), wrapped. The old port never wrote it.
         let mut w = world();
-        let (mut pool, slot) = spawn(BALL_O_HURT, 560.0 - 11.0, 500.0 - 11.0);
+        let (mut pool, slot) = spawn(BALL_O_HURT, 560.0 - 9.5, 500.0 - 9.5);
         pool.slots[slot].ai[0] = 1.0;
         pool.slots[slot].vel = Vec2::new(8.0, 0.0);
         let ins = inputs(None, false, (500.0, 500.0), (500.0, 500.0));
@@ -60294,11 +60296,14 @@ mod widened_state_tests {
     /// `:6963-6964`) sit outside it.
     // The rows whose arms own an alpha/scale write (the two lasers, the
     // Golem pair) sit outside this sweep: see the explicit asserts below.
-    const BASELINE_ROWS: [u16; 31] = [
+    // The 96 CursedFlameHostile (`alpha = 100`, `scale = 1.3`,
+    // `Projectile.cs:1810`/`:1813-1814`) and the 14 Musket Ball
+    // (`alpha = 255`, `scale = 1.2`, `:958-959`) leave it for the same
+    // reason: the wave-1 rows carry the C# overrides now.
+    const BASELINE_ROWS: [u16; 29] = [
         WOODEN_ARROW,
         FLAME_ARROW,
         WOODEN_ARROW_HOSTILE,
-        CURSED_FLAME,
         EYE_FIRE,
         BRAIN_SCRAMBLER,
         SAUCER_DEATHRAY,
@@ -60306,7 +60311,6 @@ mod widened_state_tests {
         SAUCER_LASER,
         SAUCER_SCRAP,
         BOMB_SKELETRON,
-        MUSKET_BALL,
         TRAP_DART,
         TRAP_SUPERDART,
         TRAP_SPIKY_BALL,
@@ -60427,6 +60431,16 @@ mod widened_state_tests {
         let cannon = proj_data(CANNON_EXPLOSIVE)
             .unwrap_or_else(|| panic!("the 601 lost its row"));
         assert_eq!(cannon.alpha, 255, "`alpha = 255` (`:6507`)");
+        // The wave-1 rows that carry their own alpha/scale writes: the 96
+        // CursedFlameHostile (`alpha = 100`, `scale = 1.3`,
+        // `Projectile.cs:1810`/`:1813-1814`) and the 14 Musket Ball
+        // (`alpha = 255`, `scale = 1.2`, `:958-959`).
+        let cursed = proj_data(CURSED_FLAME).expect("the 96 row");
+        assert_eq!(cursed.alpha, 100, "`alpha = 100` (`:1810`)");
+        assert!((cursed.scale - 1.3).abs() < f32::EPSILON, "`scale = 1.3` (`:1813-1814`)");
+        let musket = proj_data(MUSKET_BALL).expect("the 14 row");
+        assert_eq!(musket.alpha, 255, "`alpha = 255` (`:958`)");
+        assert!((musket.scale - 1.2).abs() < f32::EPSILON, "`scale = 1.2f` (`:959`)");
         // Their own `SetDefaults` arms also write alpha/scale, so they leave
         // the reset sweep (`Projectile.cs:1632-1645`, `:1871-1883`,
         // `:3427-3439`).
