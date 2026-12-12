@@ -9520,8 +9520,15 @@ impl Npc {
     /// W4-f42 вЂ” the Antlion (69, aiStyle 19): the pure core + the emergence
     /// (noGravity + noTileCollide в†’ raw integration) vs the burrow (gravity +
     /// tile collision). The sand-ball shot rides `wants_hostile_shot_ai`.
-    fn update_antlion(&mut self, world: &World, player: &Player, rng: &mut UnifiedRandom) {
-        let out = crate::npc_ai_desert::antlion_ai(self, world, player, rng);
+    fn update_antlion(
+        &mut self,
+        world: &World,
+        player: &Player,
+        rng: &mut UnifiedRandom,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+    ) {
+        let out = crate::npc_ai_desert::antlion_ai(self, world, player, rng, dust, dust_ctx);
         if out.no_tile_collide {
             self.integrate_no_tile_collide(world);
         } else {
@@ -15842,7 +15849,7 @@ impl Npc {
             NpcKind::Vulture | NpcKind::Raven => {
                 unreachable!("aiStyle 17 rides the style axis (W5 npc-wire)")
             }
-            NpcKind::Antlion => self.update_antlion(world, player, rng),
+            NpcKind::Antlion => self.update_antlion(world, player, rng, dust, dust_ctx),
             // W4-f42 вЂ” the Tumbleweed (546, aiStyle 26) rides the shared
             // AI_026_Unicorns core with the 546 branches woven in.
             NpcKind::Tumbleweed => {
