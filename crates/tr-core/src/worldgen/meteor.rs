@@ -46,8 +46,8 @@ const OPEN_SKY_FLOOR: f64 = 100.0;
 
 /// The destroy-for-meteors tile set (`TileID.cs:489`'s
 /// `GetsDestroyedForMeteors`).
-const DESTROYED_FOR_METEORS: [u16; 14] = [
-    5, 32, 352, 583, 584, 585, 586, 587, 588, 589, 596, 616, 634, 0,
+const DESTROYED_FOR_METEORS: [u16; 13] = [
+    5, 32, 352, 583, 584, 585, 586, 587, 588, 589, 596, 616, 634,
 ];
 
 fn destroyed_for_meteors(kind: u16) -> bool {
