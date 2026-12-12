@@ -3325,12 +3325,13 @@ pub fn smart_cursor_lookup(
     // (`:193-209`): an active `DisableSmartCursor` tile (or a minecart track
     // 314 under normal gravity) on the screen target suppresses the whole
     // chain while that target stays inside the reachable rect.
-    let blocked = w.tile(fx, fy).is_some_and(|t| {
+    let (sx, sy) = l.screen_target;
+    let blocked = w.tile(sx, sy).is_some_and(|t| {
         t.active()
             && (crate::tiledata::SET_DISABLE_SMART_CURSOR.has(t.kind)
                 || (t.kind == 314 && l.grav_dir == 1.0))
     });
-    if blocked && fx >= l.start_x && fx <= l.end_x && fy >= l.start_y && fy <= l.end_y {
+    if blocked && sx >= l.start_x && sx <= l.end_x && sy >= l.start_y && sy <= l.end_y {
         return None;
     }
     let mut focus = (fx, fy);
@@ -3655,6 +3656,24 @@ mod tests {
             smart_cursor_lookup(&world, &l, -1, -1, &mut ContinuityState::default()),
             None,
             "the pickaxe's lookup rides a later step"
+        );
+    }
+
+    #[test]
+    fn test_smart_1_a_disable_smart_cursor_screen_target_suppresses_the_chain() {
+        // `SmartCursorHelper.cs:193-209` + `:104` — the interactable gate
+        // reads `Main.tile[screenTargetX, screenTargetY]` and compares the
+        // screen target against the reach rect, not the chain's `fX/fY`
+        // (which start at -1 and always miss). A `DisableSmartCursor` tile
+        // under an in-rect screen target suppresses the whole chain.
+        let mut world = w();
+        put(&mut world, 30, 19, 4); // torch: `TileID.Sets.DisableSmartCursor` (:509)
+        assert!(crate::tiledata::SET_DISABLE_SMART_CURSOR.has(4));
+        let l = lookup(item(8), mouse_at(30, 19));
+        assert_eq!(
+            smart_cursor_lookup(&world, &l, -1, -1, &mut ContinuityState::default()),
+            None,
+            "the blocked screen target returns None before the chain runs"
         );
     }
 
