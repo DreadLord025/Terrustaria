@@ -6771,10 +6771,10 @@ pub(crate) fn remove_tile(world: &mut World, x: i32, y: i32) -> Option<u16> {
 /// `out bool blockDamaged` collapses here — the 2-arg overload
 /// (`:62213-62217`) discards it and no caller reads it.
 ///
-/// Unported arms of the same C# function (M1.4-TO-6 ports the three named
-/// refusals only): the tree-trunk / palm / cactus-80 anchors above
-/// (`:62247-62257`, `:62271-62281`), the boulder `CheckBoulderChest` scan
-/// (`:62283-62287`) and the teleporter 235 (`:62297-62310`).
+/// Unported arms of the same C# function (M1.4-TO-6 ported the named refusals;
+/// kill_6805 added the tree-trunk / palm / cactus-80 anchors above,
+/// `:62247-62280`): the boulder `CheckBoulderChest` scan (`:62283-62287`) and
+/// the teleporter 235 (`:62297-62310`).
 ///
 /// `chest_holds_items` stands in for `Chest.CanDestroyChest`'s registry scan
 /// (`Chest.cs:609-623`: no entry → destroyable; any slot with
@@ -6802,13 +6802,32 @@ pub fn can_kill_tile(
     if t.wall == WALL_UNBREAKABLE {
         return false;
     }
-    // `:62240-62281` — the anchor above (`j >= 1` guard kept); only the
-    // container-family arm is ported.
+    // `:62240-62281` — the anchor above (`j >= 1` guard kept): the tree-trunk
+    // rows and then the palm/cactus-80/container-family switch.
     if y >= 1 {
         if let Some(above) = world.tile(x, y - 1) {
             if above.active() {
                 let kind = above.kind;
+                // `:62247-62250` — a tree trunk above refuses on its
+                // non-root/link frames; the root (`frameX 66`, `frameY 0..=44`)
+                // and link (`frameX 88`, `frameY 66..=110`) rows and the
+                // `frameY >= 198` base let the break pass.
+                if td::SET_IS_A_TREE_TRUNK.has(kind)
+                    && t.kind != kind
+                    && (above.frame_x != 66 || above.frame_y < 0 || above.frame_y > 44)
+                    && (above.frame_x != 88 || above.frame_y < 66 || above.frame_y > 110)
+                    && above.frame_y < 198
+                {
+                    return false;
+                }
                 match kind {
+                    // `:62253-62258` — 323 Cactus: the base frames anchor the
+                    // column (the former unported arm).
+                    323 => {
+                        if t.kind != kind && (above.frame_x == 66 || above.frame_x == 220) {
+                            return false;
+                        }
+                    }
                     // `:62259-62270` — 21 Containers, 26 DemonAltar,
                     // 72 MushroomTrees, 77 Hellforge, 88 Dressers,
                     // 467 Containers2, 488 FallenLog (TileID.cs:671/:681/
@@ -6817,6 +6836,16 @@ pub fn can_kill_tile(
                     21 | 26 | 72 | 77 | 88 | 467 | 488 => {
                         if t.kind != kind {
                             return false;
+                        }
+                    }
+                    // `:62271-62280` — 80 Hanging lanterns: the anchor slots
+                    // `frameX / 18` in 0..=1 or 4..=5 (the former unported arm).
+                    80 => {
+                        if t.kind != kind {
+                            let num = i32::from(above.frame_x) / 18;
+                            if (0..=1).contains(&num) || (4..=5).contains(&num) {
+                                return false;
+                            }
                         }
                     }
                     _ => {}
