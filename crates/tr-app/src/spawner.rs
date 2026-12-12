@@ -1035,8 +1035,10 @@ pub(crate) fn spawn_king_slime_on_player(
 /// `(int)`), through the town-NPC distribution block (`:799-923`) whose
 /// `Main.rand` draws ride the caller's stream — the C#'s `Main.rand` inside
 /// the SpawnNPC stage (the port's bridge stream until S1-A-11). The
-/// seed/FTW/remix/journey/skyblock branches are constants-off until those
-/// seed systems land (M5-SEED-1, M6-CREATIVE-1). The luck tail
+/// seed/FTW/journey/skyblock branches are constants-off until those seed
+/// systems land (M5-SEED-1, M6-CREATIVE-1); the remix arms (`:488-580`)
+/// read the world's REMIX seed bit directly (the verifier's
+/// `Main.remixWorld` source). The luck tail
 /// (`:924-928`, `RollOnlyBadLuckExtreme(50)`) reads `ctx.luck`
 /// (W4-f32): at luck >= 0 the roll returns -1 WITHOUT a draw, so the
 /// classic stream is byte-identical; negative luck can shrink the rate
@@ -1077,6 +1079,12 @@ pub fn get_spawn_rate(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> SpawnRate 
     let surface_px = ctx.world.world_surface * 16.0 + S_HEIGHT as f64;
     let pos_y = ctx.player_pos.1 as f64;
     let tile_y = pos_y / TILE_PX as f64;
+    // `Main.remixWorld` (`NPC.cs:488-580`): the verifier's source is the
+    // world's REMIX seed bit (`World.seeds` — the same value
+    // `app.world.seeds.contains(SeedFlags::REMIX)` hands the spawn
+    // context). The spawner reads it straight off the context's world so
+    // the seed chain stays inside this file.
+    let remix = ctx.world.seeds.contains(tr_core::seeds::SeedFlags::REMIX);
 
     // `Main.hardMode` (`:478-483`).
     if f.hard_mode {
@@ -1088,18 +1096,42 @@ pub fn get_spawn_rate(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> SpawnRate 
     if pos_y > underworld {
         rate.max_spawns = (rate.max_spawns as f32 * 2.0) as i32;
     } else if pos_y > rock_px {
-        rate.spawn_rate = (rate.spawn_rate as f64 * 0.4) as i32;
-        rate.max_spawns = (rate.max_spawns as f32 * 1.9) as i32;
+        // `NPC.cs:486-506`: the below-rock arm splits on remix first
+        // (`:488-500`: hardmode ×0.45/×1.8, classic ×0.5/×1.7) vs the
+        // non-remix ×0.4/×1.9 (`:501-505`). spawner_1090.
+        if remix {
+            if f.hard_mode {
+                rate.spawn_rate = (rate.spawn_rate as f64 * 0.45) as i32;
+                rate.max_spawns = (rate.max_spawns as f32 * 1.8) as i32;
+            } else {
+                rate.spawn_rate = (rate.spawn_rate as f64 * 0.5) as i32;
+                rate.max_spawns = (rate.max_spawns as f32 * 1.7) as i32;
+            }
+        } else {
+            rate.spawn_rate = (rate.spawn_rate as f64 * 0.4) as i32;
+            rate.max_spawns = (rate.max_spawns as f32 * 1.9) as i32;
+        }
     } else if pos_y > surface_px {
-        // `NPC.cs:507-524`: the below-surface arm splits on hardmode
-        // (`:514-518` ×0.45/×1.8) vs classic (`:519-523` ×0.5/×1.7).
-        // I8-13: the hardmode sub-branch was missing.
-        if f.hard_mode {
+        // `NPC.cs:507-524`: the below-surface arm splits on remix
+        // (`:509-513` ×0.4/×1.9) ahead of hardmode (`:514-518` ×0.45/×1.8)
+        // and classic (`:519-523` ×0.5/×1.7). spawner_1090.
+        if remix {
+            rate.spawn_rate = (rate.spawn_rate as f64 * 0.4) as i32;
+            rate.max_spawns = (rate.max_spawns as f32 * 1.9) as i32;
+        } else if f.hard_mode {
             rate.spawn_rate = (rate.spawn_rate as f64 * 0.45) as i32;
             rate.max_spawns = (rate.max_spawns as f32 * 1.8) as i32;
         } else {
             rate.spawn_rate = (rate.spawn_rate as f64 * 0.5) as i32;
             rate.max_spawns = (rate.max_spawns as f32 * 1.7) as i32;
+        }
+    } else if remix {
+        // `NPC.cs:525-532` — the remix night arm ahead of the classic one:
+        // only the night ×0.6/×1.3; the blood-moon/moon-event sub-rolls
+        // moved to the post-chain remix block below (`:553-581`).
+        if !ctx.day_time {
+            rate.spawn_rate = (rate.spawn_rate as f64 * 0.6) as i32;
+            rate.max_spawns = (rate.max_spawns as f32 * 1.3) as i32;
         }
     } else if !ctx.day_time {
         rate.spawn_rate = (rate.spawn_rate as f64 * 0.6) as i32;
@@ -1115,6 +1147,31 @@ pub fn get_spawn_rate(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> SpawnRate 
     } else if ctx.day_time && f.eclipse {
         rate.spawn_rate = (rate.spawn_rate as f64 * 0.2) as i32;
         rate.max_spawns = (rate.max_spawns as f32 * 1.9) as i32;
+    }
+    // `NPC.cs:553-581` — the remix post-chain (NOT an else-if of the depth
+    // ladder): the night blood-moon and moon-event rolls with their
+    // below-rock ×0.6, and the day eclipse arm, applied on top of the
+    // ladder's result. spawner_1090.
+    if remix {
+        if !ctx.day_time {
+            if f.blood_moon {
+                rate.spawn_rate = (rate.spawn_rate as f64 * 0.3) as i32;
+                rate.max_spawns = (rate.max_spawns as f32 * 1.8) as i32;
+                if pos_y > rock_px {
+                    rate.spawn_rate = (rate.spawn_rate as f64 * 0.6) as i32;
+                }
+            }
+            if f.moon_event {
+                rate.spawn_rate = (rate.spawn_rate as f64 * 0.2) as i32;
+                rate.max_spawns *= 2;
+                if pos_y > rock_px {
+                    rate.spawn_rate = (rate.spawn_rate as f64 * 0.6) as i32;
+                }
+            }
+        } else if ctx.day_time && f.eclipse {
+            rate.spawn_rate = (rate.spawn_rate as f64 * 0.2) as i32;
+            rate.max_spawns = (rate.max_spawns as f32 * 1.9) as i32;
+        }
     }
     // `NPC.cs:582-586` — surface snow under rain cover: the cap grows by
     // `cloudAlpha` of itself, the rate thins by `(1 - cloudAlpha + 1)/2`.
@@ -1614,6 +1671,113 @@ fn post_check_chosen_spawn_tile(
     true
 }
 
+/// `Spawner.SetSpawnFlagsForChosenTile`'s marble/granite scan
+/// (`NPC.cs:1058-1142`; the DRAW-bearing branch is `:1076-1141`). The chosen
+/// tile's own type (367 marble / 368 granite), then the PLAYER's tile
+/// short-circuit the scan without a draw; only the `else` runs the two rings
+/// — `Next(20,31)` radius + `Next(1,4)` x-stride around the spawn tile with a
+/// `Next(1,4)` row-stride drawn per column, then `Next(30,61)` + `Next(3,7)`
+/// around `pX/pY` (the player CENTRE tile, `:367-368`) with a `Next(3,7)`
+/// row-stride per column. Every column draws its row-stride even when the
+/// ring is empty (the C# `for` head). No downstream consumer exists yet —
+/// `nearMarble`/`nearGranite` gate the granite/marble roster arms, unported
+/// (research/24) — so the scan's contract here is the vanilla draw order the
+/// pre-fix port skipped (spawner_2657).
+fn set_spawn_marble_granite_flags(
+    ctx: &SpawnContext,
+    x: i32,
+    y_tile: i32,
+    rng: &mut UnifiedRandom,
+) -> (bool, bool) {
+    let kind_at = |tx: i32, ty: i32| ctx.world.tile(tx, ty).map(|t| t.kind).unwrap_or(0);
+    // `:1058-1073` — the four no-draw short-circuits, in the C# order.
+    let spawn_kind = kind_at(x, y_tile);
+    if spawn_kind == 367 {
+        return (true, false);
+    }
+    if spawn_kind == 368 {
+        return (false, true);
+    }
+    // `:367-368` — `pX/pY` are the player CENTRE tile.
+    let px = (ctx.player_center.0 / TILE_PX).floor() as i32;
+    let py = (ctx.player_center.1 / TILE_PX).floor() as i32;
+    let player_kind = kind_at(px, py);
+    if player_kind == 367 {
+        return (true, false);
+    }
+    if player_kind == 368 {
+        return (false, true);
+    }
+    let mut near_marble = false;
+    let mut near_granite = false;
+    // `:1076-1108` — the spawn-tile ring: the two head draws, then the
+    // bounds clamps (each later clamp reads the UPDATED radius, the C#
+    // order), then the column scan's per-column row-stride.
+    let mut radius = rng.next_range(20, 31);
+    let step = rng.next_range(1, 4);
+    if x - radius < 0 {
+        radius = x;
+    }
+    if y_tile - radius < 0 {
+        radius = y_tile;
+    }
+    if x + radius >= ctx.world.width {
+        radius = ctx.world.width - x - 1;
+    }
+    if y_tile + radius >= ctx.world.height {
+        radius = ctx.world.height - y_tile - 1;
+    }
+    let mut i = x - radius;
+    while i <= x + radius {
+        let row_step = rng.next_range(1, 4);
+        let mut j = y_tile - radius;
+        while j <= y_tile + radius {
+            let k = kind_at(i, j);
+            if k == 367 {
+                near_marble = true;
+            }
+            if k == 368 {
+                near_granite = true;
+            }
+            j += row_step;
+        }
+        i += step;
+    }
+    // `:1109-1141` — the player-centre ring (upper clamps end at `-2`, the
+    // C# asymmetry with the spawn-tile ring's `-1`).
+    let mut radius = rng.next_range(30, 61);
+    let step = rng.next_range(3, 7);
+    if px - radius < 0 {
+        radius = px;
+    }
+    if py - radius < 0 {
+        radius = py;
+    }
+    if px + radius >= ctx.world.width {
+        radius = ctx.world.width - px - 2;
+    }
+    if py + radius >= ctx.world.height {
+        radius = ctx.world.height - py - 2;
+    }
+    let mut kx = px - radius;
+    while kx <= px + radius {
+        let row_step = rng.next_range(3, 7);
+        let mut ly = py - radius;
+        while ly <= py + radius {
+            let k = kind_at(kx, ly);
+            if k == 367 {
+                near_marble = true;
+            }
+            if k == 368 {
+                near_granite = true;
+            }
+            ly += row_step;
+        }
+        kx += step;
+    }
+    (near_marble, near_granite)
+}
+
 /// `Spawner.SetSpawnFlagsForChosenTile`'s spider band (`NPC.cs:1148-1176`):
 /// the per-chosen-tile `spawnSpider` latch the `:1660` pool arm reads. The
 /// depth gate is `spawnTileY > rockLayer && spawnTileY < UnderworldLayer`
@@ -1621,11 +1785,10 @@ fn post_check_chosen_spawn_tile(
 /// !invaders` a `Next(3)` picks the scan arm (hit → `Next(5,15)` radius +
 /// the ±radius wall-62 box scan, x-bounds-guarded, NO break on a hit) vs
 /// the else arm (the PLAYER's own tile wall, `pX/pY` = the centre tile,
-/// `:367-368`). The marble/granite scans ahead of this block (`:1076-1141`)
-/// are unmodelled (research/24 — their draws are skipped, the pre-existing
-/// deviation); this is the first DRAW-bearing `SetSpawnFlagsForChosenTile`
-/// product to land, so it runs at the head of `spawn_npc_at` BEFORE the
-/// `GetZombieSettings` style draw (the C# call order). W4-g41 spawn pool.
+/// `:367-368`). The marble/granite scan ahead of this block is
+/// [`set_spawn_marble_granite_flags`] (`:1058-1142`); both run at the head
+/// of `spawn_npc_at` BEFORE the `GetZombieSettings` style draw (the C# call
+/// order). W4-g41 spawn pool.
 fn set_spawn_spider_flag(ctx: &SpawnContext, x: i32, y_tile: i32, rng: &mut UnifiedRandom) -> bool {
     let underworld = UNDERWORLD_LAYER(ctx.world.height);
     let mut depth_ok = (y_tile as f64) > ctx.world.rock_layer && y_tile < underworld;
@@ -2038,10 +2201,14 @@ pub fn try_spawn_an_npc(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> Option<N
         if !check_not_spawning_on_screen(ctx, &safe_area, num, j) {
             return None;
         }
-        // `FindGroundTile` + `PostCheckChosenSpawnTile`.
+        // `PostCheckChosenSpawnTile` (`NPC.cs:331-334`) is the same abort
+        // shape as the on-screen check directly above: `TrySpawnAnNPC`
+        // `return false` on a refusal, it does NOT draw another candidate.
+        // The pre-fix `continue` kept the 50-candidate loop alive (higher
+        // spawn rate + a shifted stream on the refused band).
         let ground_y = find_ground_tile(ctx.world, num, j);
         if !post_check_chosen_spawn_tile(ctx, num, j, ground_y, rng) {
-            continue;
+            return None;
         }
         // `SpawnAnNPC` default selection for the implemented kinds. `y`
         // converts to pixels at the boundary (`spawn_npc_at`'s `y` is
@@ -2126,10 +2293,12 @@ fn spawn_npc_at_raw(
     no_worms: bool,
     spawn_friendly: bool,
 ) -> Option<Npc> {
-    // `SetSpawnFlagsForChosenTile`'s spider band (`NPC.cs:1148-1176`) runs
-    // BEFORE `SpawnAnNPC` (the caller order) — its draws precede the
-    // GetZombieSettings style draw below. W4-g41 spawn pool; the
-    // marble/granite scans ahead of it stay unmodelled (research/24).
+    // `SetSpawnFlagsForChosenTile` runs BEFORE `SpawnAnNPC` (the caller
+    // order): the marble/granite scan (`NPC.cs:1058-1142`) first, then the
+    // spider band (`:1148-1176`) — both draw sequences precede the
+    // GetZombieSettings style draw below. W4-g41 spawn pool + spawner_2657;
+    // the scan's latches have no port consumer yet.
+    let _ = set_spawn_marble_granite_flags(ctx, x, y / 16, rng);
     let spawn_spider = set_spawn_spider_flag(ctx, x, y / 16, rng);
     // `GetZombieSettings` (`NPC.cs:5583-5612`) is `SpawnAnNPC`'s FIRST
     // statement (`NPC.cs:1284`) — the style roll happens for every spawn,
@@ -2655,10 +2824,42 @@ fn spawn_npc_at_raw(
             }
         }
         if ctx.day_time {
-            // The day ladder's critter/water/wind specials all sit behind
-            // unmodelled tile+weather gates; the first reachable arm is the
-            // forest slime fallthrough (`NPC.cs:4511-4513`), which reads
-            // the spawn tile's type (`GetBasicSlimeToSpawn(surface, tileType)`).
+            // `NPC.cs:4199-4502` — the `!ZoneGraveyard && Main.dayTime`
+            // critter block: its arms (stinkbug/butterfly/wind critters,
+            // `:4202-4497`) are unmodelled, but the two OUTER gate rolls
+            // ride the vanilla stream BEFORE the slime fallthrough
+            // (`:4498-4501`, `GetBasicSlimeToSpawn(surface: true,
+            // tileType, num45)`). The old `:4511-4513` citation was the
+            // firefly type pick AFTER the day block's `return`, and the
+            // pre-fix comment wrongly asserted the rolls sit behind
+            // tile/weather gates: both gates test only the water/edge
+            // state — the tile-type test FOLLOWS the draw in the C# `&&`
+            // chain (spawner_2657). The arms' spawn outcomes stay
+            // unmodelled; the port consumes their gate draws and keeps the
+            // slime tail.
+            let water_tile = water_above(-1) && water_above(-2);
+            let num45 = (x - ctx.world.spawn_x).abs();
+            // `:4202`: `!waterTile && num45 < maxTilesX/2 && Next(15) == 0
+            // && tileType ∈ {2,477,109,492,147,161}` — the tile test is
+            // LAST, so the draw fires on any dry inland tile.
+            let first_arm = !ctx.flags.zone_graveyard
+                && !water_tile
+                && num45 < ctx.world.width / 2
+                && rng.next_max(15) == 0
+                && matches!(tile_kind, 2 | 477 | 109 | 492 | 147 | 161);
+            // `:4302`: the beach-critter `else if` — `!waterTile &&
+            // 380 < spawnTileX < maxTilesX - 380 && Next(12) == 0 &&
+            // tileType == 53`; reached only when the first arm above does
+            // not take its body. `WorldGen.beachDistance` = 380
+            // (`WorldGen.cs:86914`).
+            if !first_arm
+                && !ctx.flags.zone_graveyard
+                && !water_tile
+                && x > 380
+                && x < ctx.world.width - 380
+            {
+                let _ = rng.next_max(12);
+            }
             return spawn_basic_slime_tile(ctx, rng, x, true, tile_kind);
         }
         // ---- the night ladder (`NPC.cs:4520-4810`) ----
