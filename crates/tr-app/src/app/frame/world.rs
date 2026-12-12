@@ -717,7 +717,11 @@ impl App {
     // F-06b: `Main.UpdateTime`'s rain/slime/event/travel block — now inside
     // the step-gated time phase (it used to ride the `!paused`-only weather
     // cluster, so a stepper-blocked frame still advanced it).
-    crate::world_sim::weather::update_world_time(self, dt);
+    // weather_383: `Main.UpdateTime` is one C# tick — it is called from the
+    // once-per-game-update `Main.cs:18087`, never per rendered frame — so the
+    // whole `UpdateTime` half (the rain/slime/event block, the credits roll,
+    // the time add with its boundary rolls and the post-add Moon-Lord/tax
+    // statements) rides a 60 Hz `FixedStepper` instead of the raw frame `dt`.
     // `Main.UpdateTimeRate` (`Main.cs:64960`) computes `Main.dayRate` at the
     // top of `UpdateTime`, BEFORE the day/night boundary clears a dial's
     // fast-forward flag; the tax pump (`:64997`) reads that pre-boundary
@@ -727,58 +731,73 @@ impl App {
     // crossing tick clears the flag first and the pump would add 1 instead of
     // 60 (B9).
     let tax_day_rate = crate::world_sim::weather::weather_day_rate(self);
-    // `CreditsRollEvent.UpdateTime` (`Main.cs:64968` →
-    // `CreditsRollEvent.cs:35-38`): one decrement per UpdateTime call,
-    // independent of the day rate — the C# runs UpdateTime even while
-    // the creative freeze holds `Main.time` (dayRate 0), so the tick
-    // sits OUTSIDE the port's rate gate (W4-g51 id-140).
-    self.world.tick_credits_roll();
-    if !crate::env::day_pinned() {
-        // `FreezeTime`/`ModifyTimeRate` (`CreativePowers.cs:861-1000`/
-        // `:1441`): the powers' multiplier folds into the clock tick
-        // (the freeze stops the advance entirely). `Main.UpdateTimeRate`
-        // returns 60 for a dial fast-forward BEFORE it reads the powers
-        // (`Main.cs:6201-6206`), so the slider/FreezeTime must not multiply
-        // the fast-forward (`60 × rate`, F3): use a neutral 1.0 there.
-        let rate = if self.world.is_fast_forwarding() {
-            1.0
-        } else {
-            self.creative_powers.time_rate()
-        };
-        if rate > 0.0 {
-            // The dawn/dusk event rolls ride the clock's own named
-            // stream (`Main.SwapRandom("UpdateTime")`, `Main.cs:17795`)
-            // inside `advance_time_with_events`, which also fires the
-            // phase-boundary achievements and flag clears
-            // (`Main.cs:65242-65246`, `:65383-65387`, `:65415`).
-            let any_over_120 = self.player.as_ref().is_some_and(|p| p.max_hp > 120);
-            let (blood_moon, eclipse, boss_events) =
-                advance_time_with_events(self, dt * rate, any_over_120);
-            // The `UpdateTime_StartNight` natural-roll lines land before the
-            // blood-moon row (`Main.cs:65282`/`:65303-65326`, `:65353`).
-            crate::world_sim::clock::broadcast_night_boss_events(self, boss_events);
-            crate::world_sim::clock::spawn_pending_night_bosses(self);
-            if blood_moon {
-                crate::chat::broadcast_death_text(
-                    &mut self.chat,
-                    &crate::lang::text("LegacyMisc.8"),
-                    crate::chat::COLOR_WORLD,
-                );
-            }
-            if eclipse {
-                crate::world_sim::clock::broadcast_eclipse_start(self);
+    // `FixedStepper::tick` borrows `self.time_step` for the call while the
+    // tick body needs the whole `App`; move the accumulator out and restore
+    // it below — the documented `player_step` pattern
+    // (`world_sim/player.rs:1589-1593`).
+    let mut step = std::mem::replace(
+        &mut self.time_step,
+        crate::world_sim::step::FixedStepper::new(1.0 / 60.0, 8),
+    );
+    step.tick(dt, |s| {
+        crate::world_sim::weather::update_world_time(self, s);
+        // `CreditsRollEvent.UpdateTime` (`Main.cs:64968` →
+        // `CreditsRollEvent.cs:35-38`): one decrement per UpdateTime call,
+        // independent of the day rate — the C# runs UpdateTime even while
+        // the creative freeze holds `Main.time` (dayRate 0), so the tick
+        // sits OUTSIDE the port's rate gate (W4-g51 id-140).
+        self.world.tick_credits_roll();
+        if !crate::env::day_pinned() {
+            // `FreezeTime`/`ModifyTimeRate` (`CreativePowers.cs:861-1000`/
+            // `:1441`): the powers' multiplier folds into the clock tick
+            // (the freeze stops the advance entirely). `Main.UpdateTimeRate`
+            // returns 60 for a dial fast-forward BEFORE it reads the powers
+            // (`Main.cs:6201-6206`), so the slider/FreezeTime must not multiply
+            // the fast-forward (`60 × rate`, F3): use a neutral 1.0 there.
+            let rate = if self.world.is_fast_forwarding() {
+                1.0
+            } else {
+                self.creative_powers.time_rate()
+            };
+            if rate > 0.0 {
+                // The dawn/dusk event rolls ride the clock's own named
+                // stream (`Main.SwapRandom("UpdateTime")`, `Main.cs:17795`)
+                // inside `advance_time_with_events`, which also fires the
+                // phase-boundary achievements and flag clears
+                // (`Main.cs:65242-65246`, `:65383-65387`, `:65415`).
+                let any_over_120 = self.player.as_ref().is_some_and(|p| p.max_hp > 120);
+                let (blood_moon, eclipse, boss_events) =
+                    advance_time_with_events(self, s * rate, any_over_120);
+                // The `UpdateTime_StartNight` natural-roll lines land before the
+                // blood-moon row (`Main.cs:65282`/`:65303-65326`, `:65353`).
+                crate::world_sim::clock::broadcast_night_boss_events(self, boss_events);
+                crate::world_sim::clock::spawn_pending_night_bosses(self);
+                if blood_moon {
+                    crate::chat::broadcast_death_text(
+                        &mut self.chat,
+                        &crate::lang::text("LegacyMisc.8"),
+                        crate::chat::COLOR_WORLD,
+                    );
+                }
+                if eclipse {
+                    crate::world_sim::clock::broadcast_eclipse_start(self);
+                }
             }
         }
-    }
-    // F-07: `Main.UpdateTime`'s post-add blocks, after `Main.time` is
-    // written (`Main.cs:64962`): the Moon-Lord countdown (`:64973-64994`,
-    // the boss spawn + shake), the tax pump (`:64995-65003`) and the dawn
-    // `StartInvasion` resolve (`:65454`). They used to run in the NPC phase
-    // before the clock add; now they see the advanced clock exactly as C#.
-    // The pump takes the `Main.dayRate` captured at the top of the tick
-    // (`Main.cs:64960`), not a re-read after the boundary reset (`:64997`).
-    crate::world_sim::lunar::update_moon_lord_countdown(self);
-    crate::world_sim::clock::update_taxes(&mut self.world, tax_day_rate);
+        // F-07: `Main.UpdateTime`'s post-add blocks, after `Main.time` is
+        // written (`Main.cs:64962`): the Moon-Lord countdown (`:64973-64994`,
+        // the boss spawn + shake) and the tax pump (`:64995-65003`). They
+        // used to run in the NPC phase before the clock add; now they see the
+        // advanced clock exactly as C#. The pump takes the `Main.dayRate`
+        // captured at the top of the tick (`Main.cs:64960`), not a re-read
+        // after the boundary reset (`:64997`).
+        crate::world_sim::lunar::update_moon_lord_countdown(self);
+        crate::world_sim::clock::update_taxes(&mut self.world, tax_day_rate);
+    });
+    step.cap_backlog();
+    self.time_step = step;
+    // F-07: the dawn `StartInvasion` resolve (`Main.cs:65454`) trails the
+    // same post-add family, after the gate (per frame, unchanged).
     crate::world_sim::npcs::resolve_pending_invasion(self);
     }
 

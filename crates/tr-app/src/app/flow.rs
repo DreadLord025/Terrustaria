@@ -6687,6 +6687,7 @@ pub(crate) mod front_flow_tests {
             water_style: 0,
             wind: tr_core::wind::Wind::new(1),
             world_tick_step: FixedStepper::new(1.0 / 60.0, 8),
+            time_step: FixedStepper::new(1.0 / 60.0, 8),
             atmo: 1.0,
             scene_metrics: tr_core::scene::SceneMetrics::new(),
             ambience: crate::ambience::Ambience::new(),
