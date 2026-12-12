@@ -4448,6 +4448,12 @@ impl App {
                 .micro_seeds
                 .contains(tr_core::seeds::MicroSeedFlags::ENDLESS_HALLOWEEN),
         );
+        // variants_87 — `ItemVariants`' conditions are live reads of the world
+        // flags (`ItemVariants.cs:112-117`); the registry's variant table is
+        // keyed by this flag set, so the loaded world re-installs it here. This
+        // is the one tail both install paths pass through: the `Main.LoadWorld`
+        // route (`main.rs`) and the net client's `client_install_world`.
+        crate::registry::install_variant_flags(crate::variants::SeedFlags::from_world(&self.world));
         if self.menu.is_some() {
             self.close_menu();
         }
