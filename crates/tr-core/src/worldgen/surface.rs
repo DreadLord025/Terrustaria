@@ -36,279 +36,304 @@ pub(crate) fn apply_slopes(world: &mut World, width: i32, surface: &[i32]) {
     }
 }
 
-/// Grows the forest/snow trees: a port of `WorldGen.GrowTree`'s frame tables,
-/// plus the faithful `AddTrees` beach palm arm.
+/// The `Trees` generation pass (`WorldGen.cs:19940-19963`): the epic-tree
+/// scatter (`GrowEpicTree`, `:27214-27667`) followed by the verbatim
+/// `AddTrees` (`:31365-31451`).
 ///
-/// The beach arm is verbatim (`WorldGen.cs:31365-31387`): the two densities
-/// `0.1 + NextDouble() * 0.35` are drawn once, then every column with
-/// `i < 380` / `i > maxTilesX - 380` rolls `NextDouble() < <density>` per row
-/// from 20 up to the surface with the liquid-0 gate, and a hit runs
-/// `TryGrowingTreeByType(323, i, j)` (the faithful `growth` palm).
-/// The forest model keeps the compact generator's own walk/density (the full
-/// `AddTrees` per-tile forest arms belong to the faithful Trees pass тАФ
-/// M5-STRUCT's follow-up), so the palm scan runs as its own per-column pass
-/// rather than interleaved with the forest rolls.
-pub(crate) fn plant_trees(world: &mut World, rng: &mut Rng, surface: &[i32], world_surface: i32) {
+/// The scatter runs `ceil(maxTilesX * 0.003)` times on classic worlds only
+/// (`!drunkWorldGen && !tenthAnniversaryWorld`, `:19945`): each iteration
+/// draws a centre column `Next(50, maxTilesX - 50)` and a half-width
+/// `Next(25, 50)`, then attempts `GrowEpicTree` on every column/row of
+/// `[centre - half, centre + half) x [20, worldSurface)` (`:19947-19959`).
+///
+/// `AddTrees` (`:31366-31368`) then draws the two beach-palm densities
+/// (`0.1 + NextDouble() * 0.35`) and runs the interleaved per-column forest
+/// loop (`:31373-31421`): the 380-tile palm band roll, the grass-2
+/// `Next(num5)` gate (616/596 vanity trees on a hit, the kind-5 `GrowTree`
+/// otherwise) and the two `Next(3)`/`Next(4)` column skips. On remix the
+/// underground `Next(7)` arm (`:31427-31449`) follows, since the pass calls
+/// `AddTrees()` with the default `undergroundOnly = false`.
+pub(crate) fn plant_trees(world: &mut World, rng: &mut Rng, _surface: &[i32], world_surface: i32) {
     let width = world.width;
-    // The two beach densities, drawn once before the column loop
-    // (`WorldGen.cs:31367-31368`).
-    let (palm_left, palm_right) = (0.1 + rng.next_f64() * 0.35, 0.1 + rng.next_f64() * 0.35);
-    // `:31372-31387` — the beach palm roll: per column, per row, in both
-    // bands. The C# logic is `if (i < 380) { NextDouble() ... } else if
-    // (i > maxTilesX - 380 && NextDouble() ...)`, so only the two bands draw
-    // and the middle band skips without a roll.
-    for i in 1..width - 1 {
-        let prob = if i < super::ocean::ZONE_MARGIN {
-            palm_left
-        } else if i > width - super::ocean::ZONE_MARGIN {
-            palm_right
-        } else {
-            continue;
-        };
-        for j in 20..world_surface {
-            if rng.next_f64() < prob && world.tile(i, j).is_some_and(|t| t.liquid == 0) {
-                // `TryGrowingTreeByType(323, i, j)` → `GrowPalmTree`.
-                crate::growth::try_growing_tree_by_type(world, 323, i, j, rng);
-            }
-        }
-    }
-    let mut last = -20;
-    let mut x = 12;
-    while x < width - 12 {
-        // Forest density, like vanilla: a tree every 6-14 columns with gaps.
-        x += rng.range(5, 15);
-        if x >= width - 12 {
-            break;
-        }
-        if x - last < 5 {
-            continue;
-        }
-        let top = surface[x as usize];
-        let ground = *world.tile(x, top).unwrap_or(&Tile::default());
-        if !(ground.active() && super::biomes::tree_soil(ground.kind))
-            || ground.slope() != 0
-        {
-            continue;
-        }
-        // `WorldGen.GrowTreeWithSettings`' liquid gate (`WorldGen.cs:29797-
-        // 29801`): no tree grows when the three cells above the ground hold
-        // liquid (the reported underwater-tree fix); `notTheBees` skips it,
-        // exactly like the source.
-        if !world
-            .seeds
-            .contains(crate::seeds::SeedFlags::NOT_THE_BEES)
-        {
-            let mut wet = false;
-            for dx in [-1i32, 0, 1] {
-                if world.tile(x + dx, top - 1).is_some_and(|t| t.liquid > 0) {
-                    wet = true;
-                    break;
+    let drunk = world.seeds.contains(SeedFlags::DRUNK);
+    let tenth = world.seeds.contains(SeedFlags::TENTH_ANNIVERSARY);
+    let remix = world.seeds.contains(SeedFlags::REMIX);
+    // `:19945-19959` — the epic-tree scatter ahead of `AddTrees`.
+    if !drunk && !tenth {
+        // `for (i = 0; (double)i < (double)maxTilesX * 0.003; i++)`: the
+        // fractional bound admits `ceil` iterations.
+        let count = (width as f64 * 0.003).ceil() as i32;
+        for _ in 0..count {
+            let centre = rng.range(50, width - 50);
+            let half = rng.range(25, 50);
+            for j in (centre - half)..(centre + half) {
+                for k in 20..world_surface {
+                    grow_epic_tree(world, j, k, rng);
                 }
             }
-            if wet {
-                continue;
-            }
-        }
-        // Require adjacent ground too (vanilla's IsTileTypeFitForTree checks).
-        let flat = surface[(x - 1) as usize] - top <= 1 && surface[(x + 1) as usize] - top <= 1;
-        if !flat {
-            continue;
-        }
-        let height = rng.range(5, 17);
-        if top - height < 12 {
-            continue;
-        }
-        let mut clear = true;
-        for dy in 1..=height {
-            if world.tile(x, top - dy).is_some_and(|t| t.active()) {
-                clear = false;
-                break;
-            }
-        }
-        if !clear {
-            continue;
-        }
-        last = x;
-
-        // Port of `WorldGen.GrowTree`'s frame table (`:29823-30247`). Per row
-        // the C# draws the frame-Y variant `num4 = Next(3)` first and the branch
-        // style `num5 = Next(10)` second (5/6/7 carry a left/right/both branch);
-        // the bottom and top rows force num5 = 0 for a solid base/cap trunk.
-        let mut rows = vec![(0i16, 0i16); height as usize];
-        let mut markers: Vec<(i32, i32, i16, i16)> = Vec::new();
-        let mut left_last = false;
-        let mut right_last = false;
-        // `:29814` — `flag3 = remix && j < worldSurface`: the remix underside
-        // uses the plain branch/trunk frames, never the canopy variants.
-        let flag3 = world.seeds.contains(crate::seeds::SeedFlags::REMIX) && top < world_surface;
-        // `:29818` — the C# walks `k = j - num2 .. j`, i.e. TOP row first and
-        // bottom row last. `rows[0]` is the bottom tile, so iterate in reverse
-        // to keep the per-row draw order (and the no-repeat gate's `flag4`/
-        // `flag5`, which read the previously processed row) identical.
-        for (i, row) in rows.iter_mut().enumerate().rev() {
-            // `:29823-29824` — the C# draws the frame-Y variant `num4` FIRST,
-            // then the branch style `num5`, on every row. The forced bottom
-            // and top rows draw `num5` too and only overwrite it with 0.
-            let style = rng.range(0, 3) as i16;
-            let mut branch = rng.range(0, 10);
-            if i == 0 || i + 1 == height as usize {
-                branch = 0;
-            }
-            // `:29829-29832` — the no-repeat re-roll against the row above
-            // (the previously processed `k`, since the loop now runs top→bottom).
-            while ((branch == 5 || branch == 7) && left_last)
-                || ((branch == 6 || branch == 7) && right_last)
-            {
-                branch = rng.range(0, 10);
-            }
-            left_last = branch == 5 || branch == 7;
-            right_last = branch == 6 || branch == 7;
-            let dy = style * 22;
-            *row = match branch {
-                1 => (0, 66 + dy),
-                2 => (22, dy),
-                3 => (44, 66 + dy),
-                4 => (22, 66 + dy),
-                5 => (88, dy),
-                6 => (66, 66 + dy),
-                7 => (110, 66 + dy),
-                _ => (0, dy),
-            };
-            let by = top - 1 - i as i32;
-            // `:29982-30068` — the side branch: its own `Next(3)` variant, then
-            // a `Next(3) < 2` gate that picks the 198+ canopy art over the
-            // 0/66 trunk art (suppressed on the remix underside `flag3`).
-            if left_last {
-                let v = rng.range(0, 3) as i16;
-                markers.push(if rng.range(0, 3) < 2 && !flag3 {
-                    (x - 1, by, 44, 198 + v * 22)
-                } else {
-                    (x - 1, by, 66, v * 22)
-                });
-            }
-            if right_last {
-                let v = rng.range(0, 3) as i16;
-                markers.push(if rng.range(0, 3) < 2 && !flag3 {
-                    (x + 1, by, 66, 198 + v * 22)
-                } else {
-                    (x + 1, by, 88, 66 + v * 22)
-                });
-            }
-        }
-        let top_y = top - height;
-
-        // `GrowTree`'s base forks: the lowest trunk tile gets a root frame and the
-        // grass on either side may get a matching fork tile. The fork tiles are
-        // ordinary trunk pieces (frameY 132..176), *not* branch markers (198+), and
-        // the right fork uses frameX 22, the left one 44.
-        let grass_at = |dx: i32| {
-            world.tile(x + dx, top).is_some_and(|t| {
-                t.active()
-                    && matches!(t.kind, 2 | 23 | 60 | 109)
-                    && t.slope() == 0
-                    && !t.half_brick()
-            })
-        };
-        let left_grass = grass_at(-1);
-        let right_grass = grass_at(1);
-        let mut base_style = rng.range(0, 3);
-        if !left_grass {
-            if base_style == 0 {
-                base_style = 2;
-            }
-            if base_style == 1 {
-                base_style = 3;
-            }
-        }
-        if !right_grass {
-            if base_style == 0 {
-                base_style = 1;
-            }
-            if base_style == 2 {
-                base_style = 3;
-            }
-        }
-        if left_grass && !right_grass {
-            base_style = 2;
-        }
-        if right_grass && !left_grass {
-            base_style = 1;
-        }
-        // `:30111-30154` — right fork then left fork, each with its own
-        // `Next(3)` variant. The C# writes both fork cells unconditionally (the
-        // `EmptyTileCheck` above cleared them); the port keeps a free-cell guard
-        // and draws the variant before it, so the draw count is unchanged.
-        let mut write_fork = |side: i32, fx: i16, fy: i16| {
-            let bx = x + side;
-            if bx < 1 || bx >= width - 1 {
-                return;
-            }
-            if world.tile(bx, top - 1).is_some_and(|t| t.active()) {
-                return;
-            }
-            let i = world.index(bx, top - 1);
-            world.tiles[i] = Tile {
-                kind: tree::TREE,
-                frame_x: fx,
-                frame_y: fy,
-                flags: FLAG_ACTIVE,
-                ..Default::default()
-            };
-        };
-        if base_style == 0 || base_style == 1 {
-            let fy = 132 + rng.range(0, 3) as i16 * 22;
-            write_fork(1, 22, fy);
-        }
-        if base_style == 0 || base_style == 2 {
-            let fy = 132 + rng.range(0, 3) as i16 * 22;
-            write_fork(-1, 44, fy);
-        }
-        // `:30155` — the centre base `Next(3)` is drawn even when
-        // `base_style == 3` writes no centre tile.
-        let centre_fy = 132 + rng.range(0, 3) as i16 * 22;
-        match base_style {
-            0 => rows[0] = (88, centre_fy),
-            1 => rows[0] = (0, centre_fy),
-            2 => rows[0] = (66, centre_fy),
-            _ => {}
-        }
-        // `:30210-30247` — the top-row cap: `Next(13) != 0 && !flag3` keeps the
-        // canopy marker (frameX 22), else the plain trunk art (frameX 0); the
-        // `Next(3)` variant is drawn in both arms. C# runs this AFTER the base
-        // block, so the draw order here must too.
-        let canopy = rng.range(0, 13) != 0 && !flag3;
-        let top_fx = if canopy { 22 } else { 0 };
-        rows[height as usize - 1] = (top_fx, 198 + rng.range(0, 3) as i16 * 22);
-
-        // Branch markers are separate transparent tiles that `DrawTrees` turns into
-        // the canopy sprites; they must sit exactly beside the branch trunk piece.
-        for (bx, by, fx, fy) in markers {
-            if bx < 1 || bx >= width - 1 || by <= top_y || by >= top {
-                continue;
-            }
-            if world.tile(bx, by).is_some_and(|t| t.active()) {
-                continue;
-            }
-            let i = world.index(bx, by);
-            world.tiles[i] = Tile {
-                kind: tree::TREE,
-                frame_x: fx,
-                frame_y: fy,
-                flags: FLAG_ACTIVE,
-                ..Default::default()
-            };
-        }
-        for (dy, &(fx, fy)) in rows.iter().enumerate() {
-            let i = world.index(x, top - 1 - dy as i32);
-            world.tiles[i] = Tile {
-                kind: tree::TREE,
-                frame_x: fx,
-                frame_y: fy,
-                flags: FLAG_ACTIVE,
-                ..Default::default()
-            };
         }
     }
+    // `:31367-31368` — the two beach densities, drawn once.
+    let (palm_left, palm_right) = (0.1 + rng.next_f64() * 0.35, 0.1 + rng.next_f64() * 0.35);
+    // `:31373-31421` — the surface forest, palm bands interleaved per row.
+    let mut i = 1;
+    while i < width - 1 {
+        for j in 20..world_surface {
+            // `:31377-31387` — the beach palm band. Only the two bands draw;
+            // the middle band skips without a roll.
+            if i < super::ocean::ZONE_MARGIN {
+                if rng.next_f64() < palm_left
+                    && world.tile(i, j).is_some_and(|t| t.liquid == 0)
+                {
+                    crate::growth::try_growing_tree_by_type(world, 323, i, j, rng);
+                }
+            } else if i > width - super::ocean::ZONE_MARGIN {
+                if rng.next_f64() < palm_right
+                    && world.tile(i, j).is_some_and(|t| t.liquid == 0)
+                {
+                    crate::growth::try_growing_tree_by_type(world, 323, i, j, rng);
+                }
+            }
+            // `:31388-31396` — `num5 = 20; drunk /= 3; remix /= 2` (the
+            // divisions stack, so a combined seed draws the third value).
+            let mut num5 = 20;
+            if drunk {
+                num5 /= 3;
+            }
+            if remix {
+                num5 /= 2;
+            }
+            // `:31397-31411` — the grass-2 gate and the 616/596 vs kind-5
+            // dispatch.
+            let grass2 = world
+                .tile(i, j)
+                .is_some_and(|t| t.active() && t.kind == TILE_GRASS);
+            if grass2 && (tenth || rng.range(0, num5) == 0) {
+                if rng.range(0, 2) == 0 {
+                    crate::growth::try_growing_tree_by_type(world, 616, i, j, rng);
+                } else {
+                    crate::growth::try_growing_tree_by_type(world, 596, i, j, rng);
+                }
+            } else {
+                // `:31410` — `TryGrowingTreeByType(5)` -> `GrowTree`.
+                crate::growth::try_growing_tree_by_type(world, 5, i, j, rng);
+            }
+        }
+        // `:31413-31420` — the two column skips; both rolls always draw.
+        if rng.range(0, 3) == 0 {
+            i += 1;
+        }
+        if rng.range(0, 4) == 0 {
+            i += 1;
+        }
+        i += 1;
+    }
+    // `:31423-31450` — the remix underground arm (`AddTrees` with the default
+    // `undergroundOnly = false` still runs it on remix worlds).
+    if remix {
+        let y0 = world_surface;
+        let y1 = world.height - 300;
+        for k in 1..width - 1 {
+            for l in y0..y1 {
+                let grass2 = world
+                    .tile(k, l)
+                    .is_some_and(|t| t.active() && t.kind == TILE_GRASS);
+                if grass2 && (tenth || rng.range(0, 7) == 0) {
+                    if rng.range(0, 2) == 0 {
+                        crate::growth::try_growing_tree_by_type(world, 616, k, l, rng);
+                    } else {
+                        crate::growth::try_growing_tree_by_type(world, 596, k, l, rng);
+                    }
+                } else {
+                    crate::growth::try_growing_tree_by_type(world, 5, k, l, rng);
+                }
+            }
+        }
+    }
+}
+
+/// `WorldGen.GrowEpicTree` (`WorldGen.cs:27214-27667`): the tall 1.4 epic tree
+/// the `Trees` pass scatters over the surface before `AddTrees`. Walks the
+/// sapling stack at `y`, then on a flat grass cell with a grass/jungle/
+/// mushroom-109 neighbour and a clear `(i-2..=i+2) x (j-55..=j-1)` box grows
+/// a 20-30-tall trunk (drunk: 3-6). The trunk loop is top-to-bottom: the
+/// per-row `Next(3)` column variant then `Next(10)` branch style (the
+/// bottom/top rows force the style to 0), the 5/7 left and 6/7 right branch
+/// arms, then the neighbour-remapped forks/base and the `Next(13)` canopy cap,
+/// closing with `RangeFrame`. Unlike `GrowTree` the epic tree has no
+/// wall/liquid gate and copies no paint.
+fn grow_epic_tree(world: &mut World, i: i32, y: i32, rng: &mut Rng) -> bool {
+    if i < 0 || i >= world.width {
+        return false;
+    }
+    // `:27220` — the eligibility neighbour test: active + a soil kind, no
+    // half-brick/slope gate (that stricter shape is the base-orientation test
+    // at `:27485`/`:27489`).
+    let side_kind = |world: &World, dx: i32, row: i32| {
+        world
+            .tile(i + dx, row)
+            .is_some_and(|t| t.active() && matches!(t.kind, TILE_GRASS | 23 | 60 | 109))
+    };
+    // `:27216-27219` — the sapling stack walk.
+    let mut j = y;
+    while world.tile(i, j).is_some_and(|t| t.active() && t.kind == 20) {
+        j += 1;
+    }
+    // `:27220` — the ground/above/neighbour gates.
+    let ground_ok = world.tile(i, j).is_some_and(|t| {
+        t.active() && !t.half_brick() && t.slope() == 0 && t.kind == TILE_GRASS
+    });
+    if !ground_ok {
+        return false;
+    }
+    let above_open = world
+        .tile(i, j - 1)
+        .is_some_and(|t| t.wall == 0 && t.liquid == 0);
+    if !above_open || (!side_kind(world, -1, j) && !side_kind(world, 1, j)) {
+        return false;
+    }
+    // `:27222-27223` — the 2-column, 55-row clear box.
+    if !crate::growth::empty_tile_check(world, i - 2, i + 2, j - 55, j - 1, Some(20)) {
+        return false;
+    }
+    // `:27227-27231` — the height roll (drunk overrides it with 3-6).
+    let mut num2 = rng.range(20, 30);
+    if world.seeds.contains(SeedFlags::DRUNK) {
+        num2 = rng.range(3, 7);
+    }
+    // `:27233-27481` — the trunk loop, top (`j-num2`) to bottom (`j-1`).
+    let mut left_last = false;
+    let mut right_last = false;
+    for k in (j - num2)..j {
+        let num3 = rng.range(0, 3);
+        let mut num4 = rng.range(0, 10);
+        if k == j - 1 || k == j - num2 {
+            num4 = 0;
+        }
+        while ((num4 == 5 || num4 == 7) && left_last)
+            || ((num4 == 6 || num4 == 7) && right_last)
+        {
+            num4 = rng.range(0, 10);
+        }
+        left_last = num4 == 5 || num4 == 7;
+        right_last = num4 == 6 || num4 == 7;
+        // The column frame table (`:27257-27395`): frameX from the branch
+        // style, frameY from the row variant `num3 * 22`.
+        let (fx, fy0) = match num4 {
+            1 => (0i16, 66i16),
+            2 => (22, 0),
+            3 => (44, 66),
+            4 => (22, 66),
+            5 => (88, 0),
+            6 => (66, 66),
+            7 => (110, 66),
+            _ => (0, 0),
+        };
+        epic_put(world, i, k, fx, fy0 + num3 as i16 * 22);
+        // `:27396-27437` — the left branch (`Next(3)` variant, `Next(3) < 2`
+        // picking the 198+ canopy art).
+        if num4 == 5 || num4 == 7 {
+            let v = rng.range(0, 3) as i16;
+            if rng.range(0, 3) < 2 {
+                epic_put(world, i - 1, k, 44, 198 + v * 22);
+            } else {
+                epic_put(world, i - 1, k, 66, v * 22);
+            }
+        }
+        // `:27438-27480` — the right branch.
+        if num4 == 6 || num4 == 7 {
+            let v = rng.range(0, 3) as i16;
+            if rng.range(0, 3) < 2 {
+                epic_put(world, i + 1, k, 66, 198 + v * 22);
+            } else {
+                epic_put(world, i + 1, k, 88, 66 + v * 22);
+            }
+        }
+    }
+    // `:27482-27522` — the base orientation remapped by the flat soil
+    // neighbours (the stricter half-brick/slope predicate).
+    let mut num5 = rng.range(0, 3);
+    let flag3 = world.tile(i - 1, j).is_some_and(|t| {
+        t.active()
+            && !t.half_brick()
+            && t.slope() == 0
+            && matches!(t.kind, TILE_GRASS | 23 | 60 | 109)
+    });
+    let flag4 = world.tile(i + 1, j).is_some_and(|t| {
+        t.active()
+            && !t.half_brick()
+            && t.slope() == 0
+            && matches!(t.kind, TILE_GRASS | 23 | 60 | 109)
+    });
+    if !flag3 {
+        if num5 == 0 {
+            num5 = 2;
+        }
+        if num5 == 1 {
+            num5 = 3;
+        }
+    }
+    if !flag4 {
+        if num5 == 0 {
+            num5 = 1;
+        }
+        if num5 == 2 {
+            num5 = 3;
+        }
+    }
+    if flag3 && !flag4 {
+        num5 = 2;
+    }
+    if flag4 && !flag3 {
+        num5 = 1;
+    }
+    // `:27523-27543` — the right fork.
+    if num5 == 0 || num5 == 1 {
+        let v = rng.range(0, 3) as i16;
+        epic_put(world, i + 1, j - 1, 22, 132 + v * 22);
+    }
+    // `:27544-27564` — the left fork.
+    if num5 == 0 || num5 == 2 {
+        let v = rng.range(0, 3) as i16;
+        epic_put(world, i - 1, j - 1, 44, 132 + v * 22);
+    }
+    // `:27565-27619` — the centre base row (`num5 == 3` writes none).
+    let v = rng.range(0, 3) as i16;
+    match num5 {
+        0 => epic_put(world, i, j - 1, 88, 132 + v * 22),
+        1 => epic_put(world, i, j - 1, 0, 132 + v * 22),
+        2 => epic_put(world, i, j - 1, 66, 132 + v * 22),
+        _ => {}
+    }
+    // `:27620-27657` — the canopy cap: `Next(13) != 0` keeps the marker art.
+    let canopy = rng.range(0, 13) != 0;
+    let v = rng.range(0, 3) as i16;
+    epic_put(world, i, j - num2, if canopy { 22 } else { 0 }, 198 + v * 22);
+    // `:27658` — `WorldGen.RangeFrame(i - 2, j - num2 - 1, i + 2, j + 1)`
+    // (`:80399-80413`) walks `[startX-1 ..= endX+1] x [startY-1 ..= endY+1]`
+    // and calls `TileFrame(i, j)` + `Framing.WallFrame(i, j)` with their
+    // default `resetFrame = false` (`:81328`, `Framing.cs:326`). That is the
+    // inclusive rectangle `[i-3 ..= i+3] x [j-num2-2 ..= j+2]`. Tile 5 is
+    // frame-important from `boot_statics`, so the frames just written survive
+    // — no per-call global flag mutation.
+    crate::framing::reframe_rect(world, i - 3, j - num2 - 2, i + 3, j + 2, false);
+    true
+}
+
+/// The epic-tree field write (`Main.tile[x, y].active(true); .type = 5;
+/// .frameX/Y`): a field mutation, so the wall/liquid/paint behind the tree
+/// survive as in vanilla (the `GrowTree` `put_tree_tile` precedent, without
+/// the paint copy the epic arm does not do).
+fn epic_put(world: &mut World, x: i32, y: i32, fx: i16, fy: i16) {
+    if x < 0 || y < 0 || x >= world.width || y >= world.height {
+        return;
+    }
+    let idx = world.index(x, y);
+    let t = &mut world.tiles[idx];
+    t.flags |= FLAG_ACTIVE;
+    t.kind = tree::TREE;
+    t.frame_x = fx;
+    t.frame_y = fy;
 }
 
 /// Ports the vanilla Weeds sweep (`GrassPlantsEvilPlantsAndPumpkinsOnSurface`,
