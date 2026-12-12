@@ -7498,7 +7498,13 @@ impl S2c {
                 if n < 0 {
                     return None;
                 }
-                let mut chests = Vec::with_capacity(n as usize);
+                // `ReadBlockedChestList` (`QuickStacking.cs:332-341`) does not
+                // bound the count; keep the loop (a truncated body still
+                // returns None), but never pre-allocate from the untrusted wire
+                // count — each entry is a 2-byte `ushort`, so at most
+                // `remaining / 2` can actually arrive.
+                let cap = (n as usize).min((r.remaining() / 2).min(1 << 16));
+                let mut chests = Vec::with_capacity(cap);
                 for _ in 0..n {
                     chests.push(r.u16()?);
                 }
@@ -7920,7 +7926,7 @@ impl TileBlock {
         frame.extend_from_slice(&(total as u16).to_le_bytes());
         frame.push(id::TILE_BLOCK);
         frame.extend_from_slice(&blob);
-        debug_assert!(total <= MAX_PACKET, "net: tile block over the frame cap");
+        assert!(total <= MAX_PACKET, "net: tile block over the frame cap");
         frame
     }
 
