@@ -6122,6 +6122,17 @@ fn reset_genvars(core: &StreamCore, opts: &GenOptions) -> GenVars {
     gv
 }
 
+/// Test seam: the Reset stand-in's `GenVars` — the jungle origin, beach
+/// anchors and dungeon column the band consumers read (`WorldGen.cs:11341-
+/// 11448`). A1-1/pipeline-5936 moved these to the single Reset stream and made
+/// them dungeon-side aware, so a witness must ask the same function instead of
+/// replaying a word-0 draw. `#[cfg(test)]`: production paths keep the
+/// function private.
+#[cfg(test)]
+pub(crate) fn reset_genvars_for_test(opts: &GenOptions) -> GenVars {
+    reset_genvars(&StreamCore::new(opts.seed), opts)
+}
+
 /// `GenerateWorld`'s TotalWeight (`WorldGenerator.cs:424`) — the sum over the
 /// enabled passes; the port sums the executed steps' weights (disabled steps
 /// never run, `:488-495`'s Skipped arm).
@@ -8024,13 +8035,31 @@ mod tests {
         assert!(!pass_disabled_by_special_seeds("Jungle", other, no_classic));
     }
 
-    /// End to end: a `dualDungeons` world runs the shrunken chain. The jungle
-    /// step is the observable one тАФ it paints the jungle grass тАФ so its tile
-    /// count drops to zero with the seed on, while the control world proves
-    /// the same seed places them. The rock count shows the rest still ran.
+    /// End to end: a `dualDungeons` world runs the shrunken chain. The
+    /// `Jungle` slot is pruned (`DisablePassesForSpecialSeeds`,
+    /// `WorldGen.cs:22493-22509`; the list names `GenPassNameID.Jungle`,
+    /// `:22504`, whose string is "Jungle", `GenPassNameID.cs:241`), so the
+    /// execution hook never sees the `jungle` step. Jungle grass is no longer
+    /// a witness for the Jungle pass: `Mud Caves To Grass` is NOT in the
+    /// prune list and its `SpreadGrass(i, j, 59, 60)` arm
+    /// (`WorldGen.cs:12468-12504`, the call at `:12485`) still converts the
+    /// `Dirt To Mud` output to jungle grass 60. The rock count shows the rest
+    /// still ran.
     #[test]
     fn s1_k_1_a_dual_dungeons_world_skips_the_pruned_passes() {
         use crate::seeds::MicroSeedFlags;
+        /// The executed-step recorder (the pass bookends are draw-free).
+        struct Ran(Vec<String>);
+        impl GenProgressHook for Ran {
+            fn begin_generation(&mut self, _total_weight: f64) {}
+            fn begin_step(&mut self, name: &str, _weight: f64) {
+                self.0.push(name.to_string());
+            }
+            fn end_step(&mut self) {}
+            fn should_abort(&self) -> bool {
+                false
+            }
+        }
         let base = || GenOptions {
             width: 1024,
             height: 512,
@@ -8038,26 +8067,40 @@ mod tests {
             ..Default::default()
         };
         let count = |w: &World, kind: u16| w.tiles.iter().filter(|t| t.kind == kind).count();
-        // Jungle grass is tile 60 (`TileID.JungleGrass`); the `jungle` step is
-        // the only pass that paints it (it also converts dirt to mud 59).
+        // Jungle grass is tile 60 (`TileID.JungleGrass`).
         const JUNGLE_GRASS: u16 = 60;
         let classic = super::super::generate(&base());
-        let dual = super::super::generate(&GenOptions {
-            micro_flags: MicroSeedFlags::from_sum(MicroSeedFlags::DUAL_DUNGEONS),
-            ..base()
-        });
+        let mut ran = Ran(Vec::new());
+        let (dual, outcome) = super::super::generate_with_progress(
+            &GenOptions {
+                micro_flags: MicroSeedFlags::from_sum(MicroSeedFlags::DUAL_DUNGEONS),
+                ..base()
+            },
+            None,
+            &mut ran,
+        );
+        assert_eq!(outcome, GenOutcome::Completed);
+        assert!(
+            !ran.0.iter().any(|n| n == "jungle"),
+            "the dualDungeons seed prunes the Jungle pass (`WorldGen.cs:22504`)"
+        );
+        assert!(
+            ran.0.iter().any(|n| n == "mud caves to grass"),
+            "Mud Caves To Grass stays enabled (`:12468`, absent from the prune list)"
+        );
         assert!(
             count(&classic, JUNGLE_GRASS) > 0,
             "the control world must place jungle grass"
         );
-        assert_eq!(
-            count(&dual, JUNGLE_GRASS),
-            0,
-            "the dualDungeons world must skip the Jungle pass"
+        // Still present: the enabled Mud Caves To Grass pass converts mud 59
+        // to jungle grass 60 (`:12485`) — not a Jungle-pass witness.
+        assert!(
+            count(&dual, JUNGLE_GRASS) > 0,
+            "Mud Caves To Grass paints jungle grass without the Jungle pass"
         );
         assert!(
             count(&dual, 1) > 1000,
-            "every other pass still ran тАФ the world is populated"
+            "every other pass still ran - the world is populated"
         );
     }
 
