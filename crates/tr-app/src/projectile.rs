@@ -38207,6 +38207,7 @@ impl ProjectilePool {
                                     world,
                                     &npcs[..],
                                     &self.local_immunity[i * 256..(i + 1) * 256],
+                                    rng,
                                 )
                             }
                             // W4-d80 — the two DD2 aiStyle-1 tracked-shot
