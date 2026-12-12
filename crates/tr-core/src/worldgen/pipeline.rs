@@ -4157,6 +4157,7 @@ fn step_traps(
         &mut streams.pass_rng(),
         opts,
         &mut pets,
+        gv.shimmer_position.unwrap_or((0, 0)),
     );
     gv.boulder_pets_placed = pets;
 }
