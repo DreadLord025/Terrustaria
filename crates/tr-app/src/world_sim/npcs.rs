@@ -35171,10 +35171,11 @@ mod empress_wiring_tests {
     }
 
     /// W4-d125 BossNoCheese phase: the Moon Lord parts share the group
-    /// (`Player.cs:31335-31341` — 396/397/398/400/401), but WITHOUT the
-    /// 636's ai[0] skip. The FreeEye (400) is the group's contact-damage
-    /// member (60, `NPC.cs`'s case 400); the head/hand/core/leech carry 0
-    /// contact damage (their hits ride the projectile lane).
+    /// (`Player.cs:31335-31341` - 396/397/398/400/401), but WITHOUT the
+    /// 636's ai[0] skip. The FreeEye (400) is in the group, yet
+    /// `NPC.GetMeleeCollisionData` empties its melee rect
+    /// (`NPC.cs:94983-94986`), so its contact never lands - the general-lane
+    /// immunity is moot for it.
     #[test]
     fn the_moon_lord_parts_share_the_group() {
         let w = air();
@@ -35188,12 +35189,14 @@ mod empress_wiring_tests {
         let hp0 = p.hp;
         let mut rng = tr_core::UnifiedRandom::new(7);
         n.contact(&mut p, &mut rng);
-        assert!(p.hp < hp0, "the FreeEye's group hit bypasses General");
-        assert!(
-            p.hurt_cooldowns[crate::player::COOLDOWN_BOSS_NO_CHEESE as usize] > 0,
-            "the hit arms the BossNoCheese counter"
+        // `:94983-94986` - the emptied rect never intersects, so no hit and
+        // no counter is armed, General-lane immunity notwithstanding.
+        assert_eq!(p.hp, hp0, "the FreeEye's emptied rect never lands");
+        assert_eq!(
+            p.hurt_cooldowns[crate::player::COOLDOWN_BOSS_NO_CHEESE as usize], 0,
+            "the empty rect arms no BossNoCheese counter"
         );
-        // The General flag stays armed — the group's window is separate.
+        // The General flag stays armed - the group's window is separate.
         assert!(p.immune, "the General lane is untouched");
     }
     fn app() -> App {

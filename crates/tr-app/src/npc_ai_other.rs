@@ -208,25 +208,32 @@ fn new_dust_draws(rng: &mut UnifiedRandom, width: i32, height: i32) {
 /// overlaps that strip (`:94996`, `:95005`, `:95020`, `:95073`, `:95089`),
 /// so a victim that only touches the attacker's normal body still collides
 /// (`:92438-92440`). Returns `None` when the rect is emptied (the 400).
-fn melee_rect(
+/// The per-row `damageMultiplier` (`:94967`, `:94981`, `:94999`, `:95008`,
+/// `:95023`, `:95076`, `:95092` - 1.25/1.35/1.75) and the 576/577
+/// `specialHitSetter = 2` override (`:95037`-`:95055`) ride the same read.
+pub(crate) fn melee_rect(
     npc: &Npc,
     victim_hitbox: (f32, f32, f32, f32),
-) -> Option<(f32, f32, f32, f32)> {
+) -> Option<((f32, f32, f32, f32), f32, Option<i32>)> {
     let (w, h) = npc.size();
     let cs = npc.kind.cs_id() as i32;
     let mut rect = (npc.x, npc.y, w, h);
+    let mut damage_multiplier = 1.0f32;
+    let mut special_override: Option<i32> = None;
     if ((430..=436).contains(&cs) || cs == 591) && npc.ai[2] > 5.0 {
         let num = 34.0;
         if npc.sprite_dir < 0 {
             rect.0 -= num;
         }
         rect.2 += num;
+        damage_multiplier *= 1.25;
     } else if (494..=495).contains(&cs) && npc.ai[2] > 5.0 {
         let num = 18.0;
         if npc.sprite_dir < 0 {
             rect.0 -= num;
         }
         rect.2 += num;
+        damage_multiplier *= 1.25;
     } else if cs == 400 {
         return None;
     } else if cs == 460 {
@@ -239,12 +246,14 @@ fn melee_rect(
         // does not touch the strip.
         if intersects(victim_hitbox, r) {
             rect = r;
+            damage_multiplier *= 1.35;
         }
     } else if cs == 417 && npc.ai[0] == 6.0 && npc.ai[3] > 0.0 && npc.ai[3] < 4.0 {
         let (cx, cy) = npc.center();
         let r = (cx - 50.0, cy - 50.0, 100.0, 100.0);
         if intersects(victim_hitbox, r) {
             rect = r;
+            damage_multiplier *= 1.35;
         }
     } else if cs == 466 {
         // `:95011-95025` — the 30x8 body strip, 32 px above the bottom.
@@ -255,6 +264,7 @@ fn melee_rect(
         }
         if intersects(victim_hitbox, r) {
             rect = r;
+            damage_multiplier *= 1.75;
         }
     } else if cs == 576 || cs == 577 {
         // `:95026-95078` — the OOA flyers' per-frame body rect.
@@ -262,24 +272,28 @@ fn melee_rect(
         let (mut rw, mut rh, mut off_x, mut off_y) = (30.0f32, 8.0f32, 0.0f32, 0.0f32);
         let flag = match npc.frame as i32 {
             15 => {
+                special_override = Some(2);
                 rw = 120.0;
                 rh = 30.0;
                 off_y = 24.0;
                 true
             }
             16 => {
+                special_override = Some(2);
                 rw = 120.0;
                 rh = 60.0;
                 off_x = 10.0;
                 true
             }
             17 => {
+                special_override = Some(2);
                 rw = 100.0;
                 rh = 90.0;
                 off_x = 50.0;
                 true
             }
             18 => {
+                special_override = Some(2);
                 rw = 100.0;
                 rh = 50.0;
                 off_x = 90.0;
@@ -300,6 +314,7 @@ fn melee_rect(
             }
             if intersects(victim_hitbox, r) {
                 rect = r;
+                damage_multiplier *= 1.75;
             }
         }
     } else if (cs == 552 || cs == 553 || cs == 554)
@@ -314,9 +329,10 @@ fn melee_rect(
         }
         if intersects(victim_hitbox, r) {
             rect = r;
+            damage_multiplier *= 1.35;
         }
     }
-    Some(rect)
+    Some((rect, damage_multiplier, special_override))
 }
 
 fn contact_damage(n: &Npc) -> i32 {
@@ -334,6 +350,10 @@ fn be_hurt_by_other_npc(
     let self_ty = npcs[idx].kind.cs_id() as i32;
     let num = if self_ty == 548 { 20 } else { 30 };
     let that_damage = contact_damage(&npcs[attacker]);
+    // SPEC-CORRECTION (`NPC.cs:92442`/`:92456`): the `damageMultiplier` the
+    // caller threads by ref into `GetMeleeCollisionData` (`:92439`) is NOT
+    // read on this lane - `BeHurtByOtherNPC(i, nPC)` takes only the attacker
+    // and `Main.DamageVar(thatNPC.damage)` uses the raw damage. Keep parity.
     let mut num2 = tr_core::damage::damage_var(rng, that_damage as f32, 0.0);
     if self_ty == 695 || self_ty == 696 {
         num2 = 5;
@@ -411,7 +431,9 @@ fn get_hurt_by_other_npcs(
             && contact_damage(&npcs[j]) > 0
             && !critter_can_turn_on_players(that_ty)
         {
-            let Some(npc_rect) = melee_rect(&npcs[j], hitbox) else {
+            let Some((npc_rect, _damage_multiplier, _special_override)) =
+                melee_rect(&npcs[j], hitbox)
+            else {
                 continue;
             };
             if intersects(hitbox, npc_rect)
