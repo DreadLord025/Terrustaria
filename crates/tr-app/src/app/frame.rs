@@ -196,10 +196,11 @@ impl App {
         // sample. The world-update reads run in the `SetZoom_MouseInWorld`
         // basis (`Main.cs:18380` → `PlayerInput.cs:2528-2542`): both screen
         // offsets scale by `1/RenderZoom`, so the per-tick delta is the raw
-        // screen delta / zoom. The counterweight channel push
+        // screen delta / RenderZoom. The counterweight channel push
         // (`Projectile.cs:67521`) drains `mouse_tick_delta` through
         // `YoyoInputs` at the projectile tick.
-        self.mouse_tick_delta = (self.mouse_pos - self.mouse_tick_prev) / self.zoom;
+        let screen = Vec2::from(self.screen_size());
+        self.mouse_tick_delta = (self.mouse_pos - self.mouse_tick_prev) / self.render_zoom(screen);
         self.mouse_tick_prev = self.mouse_pos;
         // `Main.GlobalTimerPaused` (`CaptureCamera.cs:112`/`:390`): the
         // animation clock is frozen for the capture. `anim_time` feeds the
@@ -2178,8 +2179,8 @@ mod tests {
 
     /// W4-d10 — the frame head's `UpdateMainMouse` snapshot
     /// (`PlayerInput.cs:911-917`): `mouse_tick_prev` takes the pre-shift
-    /// position, `mouse_tick_delta` is the raw screen delta divided by the
-    /// zoom (the `SetZoom_MouseInWorld` basis, `:2528-2542`). A still
+    /// position, `mouse_tick_delta` is the raw screen delta divided by
+    /// `RenderZoom` (the `SetZoom_MouseInWorld` basis, `:2528-2542`). A still
     /// pointer yields a zero delta — the counterweight push stays inert.
     #[test]
     fn w4_d10_the_frame_head_shifts_the_mouse_tick_delta() {
