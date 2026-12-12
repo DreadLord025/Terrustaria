@@ -426,7 +426,7 @@ impl Menu {
             Item::new(on_off(s.blood, &crate::lang::menu(132), &crate::lang::menu(133)), Act::Toggle(Toggle::Blood)).scaled(0.6),
             Item::new(on_off(s.miners_wobble, &crate::lang::menu(250), &crate::lang::menu(251)), Act::Toggle(Toggle::MinersWobble)).scaled(0.6),
             Item::new(on_off(s.tiles_sway, &crate::lang::text("UI.TilesSwayInWindOn"), &crate::lang::text("UI.TilesSwayInWindOff")), Act::Toggle(Toggle::TilesSway)).scaled(0.6),
-            // Row 10 (`Main.cs:50072-50077`): `UI.Effects` opens 2008.
+            // Row 9 (`Main.cs:50072-50077`): `UI.Effects` opens 2008.
             Item::new(crate::lang::text("UI.Effects"), Act::Nav(Page::Effects)).scaled(0.6),
             Item::new(crate::lang::menu(5), Act::Nav(Page::Settings)).at(8.0),
         ]
