@@ -7,24 +7,30 @@
 //! hostile only). Both: 30x30, alpha 255, tileCollide false, ignoreWater,
 //! timeLeft 120, penetrate -1.
 //!
-//! **RNG census (by construction).** Every explicit `Main.rand` draw in the
-//! arm stays on the stream in the C#'s order; the `Dust.NewDust` INTERNAL
-//! rolls belong to the dust pool and are SKIPPED (the S1-D-4b-7 precedent,
-//! `projectile_ai067_b`'s module doc). The dust bodies themselves are
-//! skipped (no dust layer). Per tick:
-//! * state 0 (`ai[0] == 0`, `:35852-35859`): 3 dust, each TWO `Next(5)`
-//!   (scale `:35855`, fadeIn `:35856`) = 6 ranges.
+//! **RNG census (by construction).** Every `Main.rand` draw in the arm stays
+//! on the stream in the C#'s order. The dust bodies themselves are skipped
+//! (no dust layer), but each `Dust.NewDust`'s six default-block draws ARE
+//! consumed (`Dust.cs:170-175`, `:190`; the `projectile_ai_style81`
+//! precedent): the box `Next(w-4)`/`Next(h-4)`, the velocity `Next(-20, 21)`
+//! pair, the frame `Next(3)`, the scale `Next(-20, 21)`. The types 6 and 158
+//! take ONE further `Next(-10, 6)` (`Dust.cs:214-219`). The slot-scan
+//! pressure bands (`Dust.cs:114-152`) and the `ChildSafety` re-type
+//! (`:194-213`) stay with the dust layer (`ChildSafety.Disabled == true`,
+//! `GameContent/ChildSafety.cs:33`). Per tick:
+//! * state 0 (`ai[0] == 0`, `:35852-35859`): 3 dust, each the six-draw block
+//!   (type 31, no redraw) then TWO `Next(5)` (scale `:35855`, fadeIn `:35856`).
 //! * the first-solid burst (`localAI[0] == 0`, `:35912-35925`): 60 dust,
 //!   each `SelectRandom(6,259,158)` = ONE `Next(3)` (`Utils.cs:2459-2462`),
-//!   ONE `NextFloat` (scale `:35918`), and — only when `num938 == -1` — ONE
-//!   `Next(4)` (`:35921`).
+//!   the six-draw block, the type-6/158 redraw, ONE `NextFloat` (scale
+//!   `:35918`), and — only when `num938 == -1` — ONE `Next(4)` (`:35921`).
 //! * the `num938 == 1` plume (`:35930-35943`): 9 dust, same per-dust shape.
 //! * the column dust (`:35952-35980`): 6 iterations, each a `Next(3) < 2`
-//!   gate; on a pass a `Next(6) < 3` branch pick (the else arm's velocity
-//!   math draws nothing).
+//!   gate; on a pass the six-draw block (type 6, always the redraw) then a
+//!   `Next(6) < 3` branch pick (the else arm's velocity math draws nothing).
 //! * the top dust (`:35982-35995`): 6 iterations, each a `NextFloat < 0.5`
-//!   gate; on a pass `SelectRandom` = ONE `Next(3)`, ONE `NextFloat` (scale),
-//!   and — only when `num938 == -1` — ONE `Next(4)`.
+//!   gate; on a pass `SelectRandom` = ONE `Next(3)`, the six-draw block, the
+//!   type-6/158 redraw, ONE `NextFloat` (scale), and — only when
+//!   `num938 == -1` — ONE `Next(4)`.
 //! The stomp's child spawns (`:35889-35904`) draw NOTHING.
 //!
 //! Deviations (the standing pool precedents, ANALYSIS): the dust bodies and
@@ -47,6 +53,44 @@ fn kill(p: &mut Projectile) {
     p.kill_time_left = p.time_left;
     p.active = false;
     p.time_left = 0;
+}
+
+/// `Dust.NewDust`'s six default-block draws (`Dust.cs:170-175`, `:190`):
+/// the two box `Next(w-4)`/`Next(h-4)` (dimensions clamped to 5,
+/// `:155-162`), the velocity `Next(-20, 21)` pair, the frame `Next(3)`,
+/// then the scale `Next(-20, 21)`. The dust body is a skipped visual; the
+/// slot-scan pressure bands (`:114-152`) and the ChildSafety re-type
+/// (`:194-213`) depend on unmodelled `Main.dust` occupancy / the child-safe
+/// flag and stay with the dust layer (`ChildSafety.Disabled == true`).
+fn new_dust_draws(rng: &mut dyn DropRng, width: i32, height: i32) {
+    let w = width.max(5);
+    let h = height.max(5);
+    let _ = rng.next_max(w - 4); // `:170` position.X
+    let _ = rng.next_max(h - 4); // `:171` position.Y
+    let _ = rng.next_range(-20, 21); // `:172` velocity.X
+    let _ = rng.next_range(-20, 21); // `:173` velocity.Y
+    let _ = rng.next_max(3); // `:175` frame.Y
+    let _ = rng.next_range(-20, 21); // `:190` scale
+}
+
+/// `Dust.NewDust`'s type-set velocity redraw (`Dust.cs:214-219`): the
+/// geyser's dust types 6 and 158 each take ONE `Next(-10, 6)` after the
+/// default block. Type 259 (and the state-0 type 31) take none.
+fn new_dust_type_redraw(rng: &mut dyn DropRng, dust_type: i32) {
+    if dust_type == 6 || dust_type == 158 {
+        let _ = rng.next_range(-10, 6); // `:216`
+    }
+}
+
+/// `Utils.SelectRandom<int>(Main.rand, 6, 259, 158)` (`Utils.cs:2459-2462`):
+/// `choices[Next(3)]` — one `Next(3)` draw. Returns the chosen dust type; the
+/// body is a skipped visual, the draw is consumed in order.
+fn geyser_dust_type(rng: &mut dyn DropRng) -> i32 {
+    match rng.next_range(0, 3) {
+        0 => 6,
+        1 => 259,
+        _ => 158,
+    }
 }
 
 /// One stomp child spawn (`Projectile.cs:35893-35902`): the spawn pixel
@@ -104,8 +148,10 @@ impl Projectile {
             if self.ai[1] >= 60.0 {
                 kill(self);
             }
-            // `:35852-35859` — 3 dust 31, each two Next(5) (scale + fadeIn).
+            // `:35852-35859` — 3 dust 31: the NewDust six-draw block (type 31
+            // takes no redraw), then two Next(5) (scale + fadeIn).
             for _ in 0..3 {
+                new_dust_draws(rng, self.w as i32, self.h as i32);
                 let _ = rng.next_range(0, 5); // scale `:35855`
                 let _ = rng.next_range(0, 5); // fadeIn `:35856`
             }
@@ -188,7 +234,9 @@ impl Projectile {
         if self.local_ai[0] == 0.0 {
             self.local_ai[0] = 1.0;
             for _ in 0..60 {
-                let _ = rng.next_range(0, 3); // SelectRandom(6,259,158) `:35914`
+                let dust_type = geyser_dust_type(rng); // SelectRandom(6,259,158) `:35914`
+                new_dust_draws(rng, self.w as i32, self.h as i32);
+                new_dust_type_redraw(rng, dust_type);
                 let _ = rng.next_float(); // scale `:35918`
                 if num938 == -1 {
                     let _ = rng.next_range(0, 4); // `:35921`
@@ -201,7 +249,9 @@ impl Projectile {
         // `:35928-35944` — the downward plume (num938 == 1), 9 dust.
         if num938 == 1 {
             for _ in 0..9 {
-                let _ = rng.next_range(0, 3); // SelectRandom `:35932`
+                let dust_type = geyser_dust_type(rng); // SelectRandom `:35932`
+                new_dust_draws(rng, self.w as i32, self.h as i32);
+                new_dust_type_redraw(rng, dust_type);
                 let _ = rng.next_float(); // scale `:35936`
                 if num938 == -1 {
                     let _ = rng.next_range(0, 4); // `:35939` (dead: num938 == 1)
@@ -228,7 +278,10 @@ impl Projectile {
         // `:35952-35981` — the column dust, 6 iterations.
         for _ in 0..6 {
             if rng.next_range(0, 3) < 2 {
-                // `:35956` NewDust internals skipped; the branch pick:
+                // `:35956` — the type-6 NewDust six-draw block + redraw, then
+                // the branch pick:
+                new_dust_draws(rng, self.w as i32, num951);
+                new_dust_type_redraw(rng, 6);
                 if rng.next_range(0, 6) < 3 {
                     // `:35963-35973` — the lerp/velocity arm draws nothing.
                 } else {
@@ -239,7 +292,9 @@ impl Projectile {
         // `:35982-35996` — the top dust, 6 iterations.
         for _ in 0..6 {
             if !(rng.next_float() < 0.5) {
-                let _ = rng.next_range(0, 3); // SelectRandom `:35986`
+                let dust_type = geyser_dust_type(rng); // SelectRandom `:35986`
+                new_dust_draws(rng, self.w as i32, num951);
+                new_dust_type_redraw(rng, dust_type);
                 let _ = rng.next_float(); // scale `:35989`
                 if num938 == -1 {
                     let _ = rng.next_range(0, 4); // `:35990`
@@ -321,9 +376,15 @@ mod w4_d13_style126_tests {
         assert_eq!(p.ai[1], 2.0, "reset to 0 then state-0 ++ then state-1 ++");
         assert_eq!(p.time_left, 60);
         assert_eq!(p.vel, Vec2::new(0.0, -0.001), "the ±0.001 pin");
-        // state-0's 3 dust × 2 Next(5), then the state-1 census follows.
-        assert_eq!(rng.ranges[0], (0, 5));
-        assert_eq!(rng.ranges[1], (0, 5));
+        // state-0's first dust: the NewDust six-draw block, then two Next(5).
+        assert_eq!(rng.ranges[0], (0, 26)); // Next(w-4), w = 30
+        assert_eq!(rng.ranges[1], (0, 26)); // Next(h-4), h = 30
+        assert_eq!(rng.ranges[2], (-20, 21)); // velocity.X
+        assert_eq!(rng.ranges[3], (-20, 21)); // velocity.Y
+        assert_eq!(rng.ranges[4], (0, 3)); // frame.Y
+        assert_eq!(rng.ranges[5], (-20, 21)); // scale
+        assert_eq!(rng.ranges[6], (0, 5)); // dust scale `:35855`
+        assert_eq!(rng.ranges[7], (0, 5)); // fadeIn `:35856`
     }
 
     /// `:35889-35904` — the stomp's tick-12 split: localAI[1] == 0 spawns
