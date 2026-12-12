@@ -6331,6 +6331,7 @@ impl App {
                         p,
                         &self.world_chests,
                         self.settings.craft_from_nearby_chests,
+                        crate::chest::use_void_bag(self),
                     ),
                 )
             })
@@ -6363,16 +6364,20 @@ impl App {
                     .seeds
                     .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY),
         };
+        let no_banks: [crate::bank::BankStore; 4] =
+            std::array::from_fn(|_| std::array::from_fn(|_| crate::item::EMPTY_SLOT));
         let owned = craft::collect_owned(
             &self.inventory,
             &self.equip,
             &self.world_chests,
+            self.player.as_ref().map_or(&no_banks, |p| &p.banks),
             &in_range,
         );
         let available = craft::available_with_gates(
             &self.inventory,
             &self.equip,
             &self.world_chests,
+            self.player.as_ref().map_or(&no_banks, |p| &p.banks),
             &in_range,
             &adj,
             &zones,
