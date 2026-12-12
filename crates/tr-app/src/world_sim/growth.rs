@@ -260,36 +260,6 @@ pub(crate) fn update_growth(app: &mut App, dt: f32) {
             Some(&mut walker),
             Some(&mut growth_kills),
         );
-        // `hardUpdateWorld`'s spread arms ride the picks below (the port runs
-        // them unconditionally — the hardmode gate waits for M5-HARDFORCE;
-        // `downedPlantBoss` false = the full rate). The `:71536-71540` gate
-        // already returned above, so these ride it exactly like the C# loops.
-        //
-        // The bands are the ones the C#'s own loops pick from
-        // (`WorldGen.genRand.Next(10, Main.maxTilesX - 10)`,
-        // `Next((int)Main.worldSurface - 1, Main.maxTilesY - 20)`,
-        // `WorldGen.cs:71574-71575`/`:71621`). A world too small to hold them
-        // — the headless fixtures run 8x8 and 220x220 — would ask
-        // `UnifiedRandom::next_range` for a reversed band, which is exactly
-        // the `Next(min, max)` guard the C# would trip too. The pick is a
-        // port-only surrogate (`hardUpdateWorld` is called from *inside* those
-        // loops, on cells the loops already chose), so on a degenerate world
-        // the faithful reading of "the pick found no cell" is to skip it.
-        let (sx_lo, sx_hi) = (10, world.width - 10);
-        let (sy_lo, sy_hi) = (world.rock_layer as i32, world.height - 40);
-        if sx_lo < sx_hi && sy_lo < sy_hi {
-            let sx = rng.next_range(sx_lo, sx_hi);
-            let sy = rng.next_range(sy_lo, sy_hi);
-            tr_core::spread::hard_update_world_gated(
-                world,
-                sx,
-                sy,
-                tr_core::growth::hard_mode_world_updates(world),
-                world.downed_plant_boss,
-                allowed_to_spread,
-                rng,
-            );
-        }
         // W4-d15 — `WorldGen.SpawnFallingObjects` (`WorldGen.cs:71624` →
         // `:71676-71857`), the LAST call of `UpdateWorld`: the natural
         // starfall's 720 spawner loop (`:71828-71856`). The boulder-rain /
@@ -605,10 +575,10 @@ mod tests {
     }
 
     /// DW-1.4 (draw-count pin): one growth step consumes EXACTLY the group's
-    /// draws — `update_world`, the two `hardUpdateWorld` picks and
-    /// `hard_update_world` — from the `UpdateWorldGen` stream and nothing
-    /// else. The twin drives a fresh seed-seeded stream by hand; equal
-    /// `UnifiedRandom` state proves the draw counts match (no more, no
+    /// draws — only `update_world`'s own picks (`hard_update_world` runs per
+    /// cell inside them, like the C#) — from the `UpdateWorldGen` stream and
+    /// nothing else. The twin drives a fresh seed-seeded stream by hand;
+    /// equal `UnifiedRandom` state proves the draw counts match (no more, no
     /// fewer) and equal tile grids prove the same values landed.
     #[test]
     fn test_dw_1_4_growth_consumes_exactly_its_stream_prefix() {
@@ -631,19 +601,6 @@ mod tests {
             twin.wind.speed_current,
             &mut stream,
         );
-        let sx = stream.next_range(10, twin.world.width - 10);
-        let sy = stream.next_range(twin.world.rock_layer as i32, twin.world.height - 40);
-        let hard_updates = tr_core::growth::hard_mode_world_updates(&twin.world);
-        let downed_plant = twin.world.downed_plant_boss;
-        tr_core::spread::hard_update_world_gated(
-            &mut twin.world,
-            sx,
-            sy,
-            hard_updates,
-            downed_plant,
-            allowed,
-            &mut stream,
-        );
 
         assert_eq!(
             *app.rngs.stream(RngKey::UpdateWorldGen),
@@ -655,9 +612,8 @@ mod tests {
 
     /// W4-c24c — `GetWorldUpdateRate` (`WorldGen.cs:72020-72028`): FreezeTime
     /// zeroes the rate, and `UpdateWorld`'s `:71536-71540` early return skips
-    /// EVERY loop — the growth phase draws nothing from the stream (the
-    /// hardUpdateWorld surrogate picks ride the same gate). The unfrozen
-    /// twin at the same seed draws the normal prefix.
+    /// EVERY loop — the growth phase draws nothing from the stream. The
+    /// unfrozen twin at the same seed draws the normal prefix.
     #[test]
     fn w4_c24c_freeze_time_stops_the_growth_loops() {
         let mut frozen = fresh_app();
@@ -752,16 +708,6 @@ mod tests {
                 None,
             );
         }
-        let sx = stream.next_range(10, twin.world.width - 10);
-        let sy = stream.next_range(twin.world.rock_layer as i32, twin.world.height - 40);
-        tr_core::spread::hard_update_world(
-            &mut twin.world,
-            sx,
-            sy,
-            false,
-            allowed,
-            &mut stream,
-        );
         assert_eq!(
             *app.rngs.stream(RngKey::UpdateWorldGen),
             stream,
