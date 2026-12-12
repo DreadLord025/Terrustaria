@@ -288,11 +288,28 @@ impl WorldGenJob {
                     // and the party/lantern/sandstorm/weather clears over the
                     // generator's noon clock (L6-4).
                     world.reset_temps_to_day_time();
+                    // `WorldGen.SavedOreTiers` (`WorldGen.cs:3283-3297`): the
+                    // generation-time metal rolls (`:11266-11297`) ride the
+                    // save's flags block (`WorldFile.cs:1315-1317` +
+                    // `:1388-1391`); a default `WorldSide` drops them, so the
+                    // new world would reload at the static defaults instead of
+                    // its own roll (worldgen_job_281). Same layout as
+                    // `saveglue.rs`'s `Some([...])` quartet.
+                    let ore = world.ore_tiers;
                     let side = tr_core::save::WorldSide {
                         chests: world.chests.clone(),
                         // W4-g38 C5: the gen-time starter town NPCs ride the
                         // save's native section (the SpawnStarterNPCs pass).
                         npcs: world.starter_npcs.clone(),
+                        ore_tiers: Some([
+                            ore.copper,
+                            ore.iron,
+                            ore.silver,
+                            ore.gold,
+                            ore.cobalt,
+                            ore.mythril,
+                            ore.adamantite,
+                        ]),
                         ..Default::default()
                     };
                     match tr_core::save::save(&path, &world, &side) {
