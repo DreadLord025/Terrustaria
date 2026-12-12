@@ -300,7 +300,9 @@ fn intersects(ax: i32, ay: i32, aw: i32, ah: i32, bx: i32, by: i32, bw: i32, bh:
 /// (`Main.cs:6793-6795`: only 1827) nor `UsesBetterMeleeItemLocation`
 /// (`ItemID.cs:348`: only 426)). `anim`/`max` are the integer
 /// `itemAnimation`/`itemAnimationMax` tick counts; `px`/`py` the player's
-/// `base.position`; `dir` ±1; `gravDir` folds to 1 (no flipped gravity in
+/// `base.position`; `mount_offset` the C# `mountOffset`
+/// (`Player.cs:42604`'s `HeightOffsetHitboxCenter`); `width` the player's
+/// `base.width`; `dir` ±1; `gravDir` folds to 1 (no flipped gravity in
 /// the port). Returns `(dontAttack, x, y, w, h)` — `dontAttack` is only
 /// ever set by the useStyle-3 arm (`:45168-45172`), never for the nets.
 pub(crate) fn net_swing_rect(
@@ -310,6 +312,8 @@ pub(crate) fn net_swing_rect(
     max: i32,
     px: f32,
     py: f32,
+    mount_offset: f32,
+    width: f32,
     dir: i32,
 ) -> (bool, i32, i32, i32, i32) {
     let fw = row.frame_w as f32;
@@ -333,7 +337,7 @@ pub(crate) fn net_swing_rect(
         if fw >= 92.0 {
             num = 38.0;
         }
-        (px + 10.0 + (fw * 0.5 - num) * d, py + 24.0)
+        (px + width * 0.5 + (fw * 0.5 - num) * d, py + 24.0 + mount_offset)
     } else if d_anim < d_max * 0.666 {
         // Middle third (`:50746-50796`): num2 10 / >32:18 / >=52:24 /
         // >=64:28 / >=92:38; Y num2 10 / >32:8 / >52:12 / >64:14.
@@ -356,7 +360,7 @@ pub(crate) fn net_swing_rect(
         } else {
             10.0
         };
-        (px + 10.0 + (fw * 0.5 - num) * d, py + num_y)
+        (px + width * 0.5 + (fw * 0.5 - num) * d, py + num_y + mount_offset)
     } else {
         // Swing START (`:50798-50852`): num3 6 / >32:14 / >=48:18 /
         // >=52:24 / >=64:28 / >=92:38, SUBTRACTED; Y num3 10 / >32:10 /
@@ -381,7 +385,7 @@ pub(crate) fn net_swing_rect(
         } else {
             10.0
         };
-        (px + 10.0 - (fw * 0.5 - num) * d, py + num_y)
+        (px + width * 0.5 - (fw * 0.5 - num) * d, py + num_y + mount_offset)
     };
     // `:45102`/`:45126`: the rect anchors at the TRUNCATED itemLocation,
     // sized by the frame; `:45128-45130` scales by GetAdjustedItemScale
@@ -698,7 +702,17 @@ pub(crate) fn update_bug_net(app: &mut App) -> bool {
     let (pcx, _pcy) = p.center();
     let dir = p.facing;
     let (px, py) = (p.x, p.y);
-    let (_, rx, ry, rw, rh) = net_swing_rect(row, scale, anim, max, px, py, dir);
+    let (_, rx, ry, rw, rh) = net_swing_rect(
+        row,
+        scale,
+        anim,
+        max,
+        px,
+        py,
+        p.height_offset_hitbox_center(),
+        p.width,
+        dir,
+    );
     // `ItemCheck_CatchCritters` (`Player.cs:44715-44739`): the slot-order
     // scan. The verdicts are collected first (the player borrow above is
     // immutable; the applies below mutate).
@@ -1517,25 +1531,26 @@ mod tests {
 
     #[test]
     fn s1_p_i36_the_plain_net_rect_walks_the_thirds() {
-        // The Bug Net: frame 36×40, scale 1. Player at (1000, 2000),
-        // facing right, anim max 25.
+        // The Bug Net: frame 36×40, scale 1. Player at (1000, 2000), width
+        // 20 (so position.X + width*0.5 = 1010), mount offset 0, facing
+        // right, anim max 25.
         let row = net_row(1991).unwrap();
         // Swing START (anim 25 >= 25*0.666): itemLocation.X =
         // 1000 + 10 - (18 - 14) = 1006 (>32 → num3 14), Y = 2000 + 10.
         // Box 36×40 at (1006, 2010-40=1970); the start third: dir 1 →
         // X -= (int)(36*1.2)=43 → 963; W *= 2 → 72; Y -= (int)(40*0.4)=16
         // → 1954; H = (int)(40*1.4)=56.
-        let (dont, x, y, w, h) = net_swing_rect(row, 1.0, 25, 25, 1000.0, 2000.0, 1);
+        let (dont, x, y, w, h) = net_swing_rect(row, 1.0, 25, 25, 1000.0, 2000.0, 0.0, 20.0, 1);
         assert!(!dont);
         assert_eq!((x, y, w, h), (963, 1954, 72, 56));
         // Middle third (anim 12): loc X = 1010 + (18-18) = 1010,
         // Y = 2000 + 8 (>32 → 8). Box (1010, 2008-40=1968, 36, 40) — no adjust.
-        let (_, x, y, w, h) = net_swing_rect(row, 1.0, 12, 25, 1000.0, 2000.0, 1);
+        let (_, x, y, w, h) = net_swing_rect(row, 1.0, 12, 25, 1000.0, 2000.0, 0.0, 20.0, 1);
         assert_eq!((x, y, w, h), (1010, 1968, 36, 40));
         // Swing END (anim 5 < 8.325): loc X = 1010 + (18-14) = 1014,
         // Y = 2024. Box (1014, 1984, 36, 40); end third: W=(int)50.4=50,
         // Y += 20 → 2004, H = 44.
-        let (_, x, y, w, h) = net_swing_rect(row, 1.0, 5, 25, 1000.0, 2000.0, 1);
+        let (_, x, y, w, h) = net_swing_rect(row, 1.0, 5, 25, 1000.0, 2000.0, 0.0, 20.0, 1);
         assert_eq!((x, y, w, h), (1014, 2004, 50, 44));
     }
 
@@ -1544,12 +1559,12 @@ mod tests {
         let row = net_row(1991).unwrap();
         // Facing left, middle third: loc X = 1010 + (18-18)*(-1) = 1010;
         // the direction flip subtracts the width: 1010 - 36 = 974.
-        let (_, x, y, w, h) = net_swing_rect(row, 1.0, 12, 25, 1000.0, 2000.0, -1);
+        let (_, x, y, w, h) = net_swing_rect(row, 1.0, 12, 25, 1000.0, 2000.0, 0.0, 20.0, -1);
         assert_eq!((x, y, w, h), (974, 1968, 36, 40));
         // End third, left: loc X = 1010 + (18-14)*(-1) = 1006; flip:
         // 1006-36 = 970; the end adjust X -= (int)(36*1.4-36)=14 → 956;
         // W = 50, Y = 2024-40+20 = 2004, H = 44.
-        let (_, x, y, w, h) = net_swing_rect(row, 1.0, 5, 25, 1000.0, 2000.0, -1);
+        let (_, x, y, w, h) = net_swing_rect(row, 1.0, 5, 25, 1000.0, 2000.0, 0.0, 20.0, -1);
         assert_eq!((x, y, w, h), (956, 2004, 50, 44));
     }
 
@@ -1559,7 +1574,7 @@ mod tests {
         // H=(int)55.2=55. Middle third loc X = 1010 + (22-18) = 1014,
         // Y = 2000+8; box (1014, 2008-55=1953, 50, 55).
         let row = net_row(3183).unwrap();
-        let (_, x, y, w, h) = net_swing_rect(row, 1.15, 9, 18, 1000.0, 2000.0, 1);
+        let (_, x, y, w, h) = net_swing_rect(row, 1.15, 9, 18, 1000.0, 2000.0, 0.0, 20.0, 1);
         assert_eq!((x, y, w, h), (1014, 1953, 50, 55));
         // Fireproof net: frame 48×50, scale 0.85 → W=(int)40.8=40,
         // H=(int)42.5=42. The START third's num3 hits the >=48 band (18):
@@ -1567,7 +1582,7 @@ mod tests {
         // start: X -= (int)(40*1.2)=48 → 956; W=80; Y -= (int)(42*0.4)=16
         // → 1952; H=(int)58.8=58.
         let row = net_row(4821).unwrap();
-        let (_, x, y, w, h) = net_swing_rect(row, 0.85, 21, 21, 1000.0, 2000.0, 1);
+        let (_, x, y, w, h) = net_swing_rect(row, 0.85, 21, 21, 1000.0, 2000.0, 0.0, 20.0, 1);
         assert_eq!((x, y, w, h), (956, 1952, 80, 58));
     }
 
