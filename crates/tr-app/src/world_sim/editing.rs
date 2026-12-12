@@ -3185,19 +3185,14 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
     // this fix removes that `return`. The mining arm keeps its own i29
     // rectangle gate (`mining_tick` + the caller's `in_reach`, which also
     // clears `mine_target`/`mine_timer` out of reach); the tile/wall/wiring
-    // routes take `player_in_reach` below. The circular gate stays the
-    // documented stand-in for the Simple rectangle
-    // (`TileReachCheckSettings.cs:22-70`, X 5 / Y 3); its radius tracks
-    // `Player.tileRangeX` (`Player.cs:2496`), so the journey
-    // `FarPlacementRangePower` doubling (`:18815-18828`) widens the edit
-    // reach exactly as the C# widens the rectangle.
-    let player_in_reach = app.player.as_ref().is_some_and(|p| {
-        let (pcx, pcy) = p.center();
-        let dx = tx as f32 * TILE_PX + 8.0 - pcx;
-        let dy = ty as f32 * TILE_PX + 8.0 - pcy;
-        let reach = (p.tile_range_x() + 1.0) * TILE_PX;
-        dx * dx + dy * dy <= reach * reach
-    });
+    // routes take `player_in_reach` below — the Simple rectangle
+    // (`TileReachCheckSettings.cs:22-70` → `GetTileRegion` `:45-54`, X 5 /
+    // Y 3) through `tile_in_reach_rect`, with the item's
+    // `tileBoost + Player.blockRange` added exactly as the placing arms pass
+    // them (`Player.cs:39721`/`:39602`/`:46752`). The journey
+    // `FarPlacementRangePower` doubling (`:18815-18828`) widens
+    // `tileRangeX/Y`, which `mining_tile_range` already carries. The gate
+    // reads the POST-repoint cell below (the C# `tileTargetX/Y`).
     app.edit_target = Some((tx, ty));
     // `Player.cs:25446` — the smart cursor re-points the tile target
     // (`SmartCursorHelper.SmartCursorLookup`) before the mining/placement
@@ -3210,6 +3205,18 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
         }
         None => (tx, ty),
     };
+    // `Player.cs:39721`/`:39602`/`:46752` — the placing arms open with
+    // `IsInTileInteractionRange(tileTargetX, tileTargetY, Simple,
+    // tileBoost + blockRange)`; `tileTargetX/Y` is the smart-cursor
+    // writeback the repoint above applies (`:25446`), so the gate reads the
+    // repointed `(tx, ty)` — never the raw mouse cell.
+    let (rx, ry) = mining_tile_range(app);
+    let tb = registry::get(app.inventory[app.selected].kind).map_or(0, |d| d.tile_boost)
+        + app.player.as_ref().map_or(0, |p| p.block_range);
+    let player_in_reach = app
+        .player
+        .as_ref()
+        .is_some_and(|p| tile_in_reach_rect(p, tx, ty, rx, ry, tb));
     // `Player.cs:25447` — `SmartInteractLookup` runs right after the
     // smart-cursor lookup (W4-g86): the interactable-object scan fills
     // `Main.SmartInteractTileCoords`/`…Selected` + the interaction rect,
@@ -3328,9 +3335,10 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
     // (`Player.ItemCheck_UseWiringTools`, `Player.cs:46752-46760`): the
     // tool in reach arms `cursorItemIconEnabled` + `ItemIconCacheUpdate`
     // BEFORE the use gates — the icon shows while hovering, not only while
-    // placing. The reach is `IsInTileInteractionRange(Simple, tileBoost +
-    // blockRange)`; the port's `mining_tile_range` carries the same
-    // journey/accessory/Toolbox grants (blockRange has no port field — 0).
+    // placing. The reach is `IsInTileInteractionRange(tileTargetX,
+    // tileTargetY, Simple, tileBoost + blockRange)` (`:46752`); the port's
+    // `mining_tile_range` carries the same journey/accessory/Toolbox grants,
+    // and `tb` below is the item's tileBoost + the player's blockRange.
     // The mining tools' twin latch (`:45620-45624`) rides the same seam.
     {
         let tool_kind = held.kind;
@@ -3338,7 +3346,8 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
         let is_mining = crate::registry::get(tool_kind)
             .is_some_and(|d| d.pick > 0 || d.axe > 0 || d.hammer > 0);
         if held.count > 0 && (is_wiring || is_mining) {
-            let tb = crate::registry::get(tool_kind).map_or(0, |d| d.tile_boost);
+            let tb = crate::registry::get(tool_kind).map_or(0, |d| d.tile_boost)
+                + app.player.as_ref().map_or(0, |p| p.block_range);
             let (rx, ry) = mining_tile_range(app);
             let in_reach = app.player.as_ref().is_some_and(|p| {
                 tile_in_reach_rect(p, tx, ty, rx, ry, tb)
@@ -10390,11 +10399,12 @@ pub(crate) fn replicated_break(app: &mut App, tx: i32, ty: i32, no_item: bool, s
     app.world_key = None;
 }
 
-/// The world/player inputs the drop resolvers read. Every C# flag with no
-/// port state defaults to `false` (`Main.expertMode/dontStarveWorld` — the
-/// world modes are not persisted yet; remix/getGood/tenth/vampire never reach
-/// the resolvers). Built once per break from `App` ([`drop_ctx`]); the
-/// `Default` zeroes serve the record-only test paths.
+/// The world/player inputs the drop resolvers read. The world-mode flags ride
+/// their port state (`Main.expertMode` = `App::expert_mode` — the world
+/// GameMode/creative override + the For-the-Worthy bump — and the
+/// `dontStarveWorld`/`vampireSeed` seed bits); remix/tenth never reach the
+/// resolvers. Built once per break from `App` ([`drop_ctx`]); the `Default`
+/// zeroes serve the record-only test paths.
 #[derive(Default)]
 pub(crate) struct DropCtx {
     /// `Main.dayTime/moonPhase/bloodMoon/time` (`World`) and
@@ -10412,8 +10422,9 @@ pub(crate) struct DropCtx {
     pub underworld_layer: i32,
     pub max_tiles_y: i32,
     pub hard_mode: bool,
-    /// `Main.expertMode` / `Main.dontStarveWorld` — no port state (tests flip
-    /// them; ANALYSIS entry, phase 5).
+    /// `Main.expertMode` (`App::expert_mode`: the world GameMode / creative
+    /// override + the For-the-Worthy bump) / `Main.dontStarveWorld` (the
+    /// `DONT_STARVE` seed bit). Tests still flip them directly.
     pub expert_mode: bool,
     pub dont_starve: bool,
     /// M5-SEED-2: `Main.vampireSeed` — `InitializeSecretSeeds` sets it for the
@@ -10558,7 +10569,7 @@ pub(crate) fn drop_ctx(app: &App) -> DropCtx {
         underworld_layer: app.world.height - 200,
         max_tiles_y: app.world.height,
         hard_mode: app.world.hard_mode,
-        expert_mode: false,
+        expert_mode: app.expert_mode(),
         // M5-SEED-1: `Main.dontStarveWorld` (`editing.rs`'s fruit/pot
         // branches, `:1437-1474`) — the world's own flag replaces the
         // hard-coded false.
@@ -12493,6 +12504,16 @@ pub(crate) fn can_place(app: &App, tx: i32, ty: i32) -> bool {
         match ct {
             // `:41079-41082` — 227 always passes.
             227 => return true,
+            // `:41083-41090` — `TileID.Sets.IsADripTile[createTile]` (373/
+            // 374/375/461/709, `IS_A_DRIP_TILE`): any active solid
+            // non-solid-top tile directly above the target accepts.
+            373 | 374 | 375 | 461 | 709 => {
+                return app.world.tile(tx, ty - 1).is_some_and(|a| {
+                    tr_core::tileobject::nactive(a)
+                        && td::TILE_SOLID.has(a.kind)
+                        && !td::TILE_SOLID_TOP.has(a.kind)
+                });
+            }
             // `:41221-41224` — 275/276/277 always pass.
             275 | 276 | 277 => return true,
             // `:41200-41206` — table/solid support below.
@@ -19580,9 +19601,9 @@ mod tests {
     fn the_far_placement_power_widens_the_edit_reach() {
         // `FarPlacementRangePower` (`CreativePowers.cs:730-767`) doubles
         // `Player.tileRangeX/Y` (`Player.cs:18815-18828`); BOTH reach gates
-        // track `tile_range_x` (the documented stand-ins for
-        // `TileReachCheckSettings.Simple`): the placement arm's circular
-        // gate in `update_editing` and the mining arm's i29 rectangle
+        // track `tile_range_x` (the Simple rectangle,
+        // `TileReachCheckSettings.cs:45-54`): the placement arm's rect gate
+        // in `update_editing` and the mining arm's i29 rectangle
         // (`mining_tile_range`). W4-a8: the gate no longer refuses the WHOLE
         // item use — the cursor TARGET (`edit_target`) tracks every tile in
         // bounds, and the refusal witness is the mining arm: nothing is
