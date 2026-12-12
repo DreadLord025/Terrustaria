@@ -41,12 +41,11 @@
 //! old "stream-inert until the roster wave adds the kinds" note was false.
 //!
 //! RNG: the machines themselves are RNG-free by construction (the
-//! `npc_findframe_b.rs` precedent), but vanilla's bat arms are not — see
-//! the dust note below. For IceBat/Lavabat the port therefore does NOT
-//! consume the `Main.rand` draws vanilla makes, so its stream DIVERGES
-//! from vanilla on every tick those kinds are on-screen. That divergence
-//! is accepted, not "stream-inert" and not a claim that the wiring "cannot
-//! move a stream" (B4).
+//! `npc_findframe_b.rs` precedent). Vanilla's IceBat/Lavabat arms are not:
+//! their `Dust.NewDust` draws live in `npc.rs::Npc::find_frame_bat_dust`,
+//! run from the live `update_style_axis` FindFrame tail (and the
+//! `find_frame_dust` seam) on the same `UpdateNPCs` stream — see the dust
+//! note below.
 //!
 //! Row convention: the port tracks frame ROW indices, not pixels — the
 //! C#'s `num` (the sheet height / `Main.npcFrameCount[type]`,
@@ -56,17 +55,14 @@
 //! entry-by-entry in [`FindFrameMid1Kind::frame_count`] and cross-checked
 //! against the port's `render::entities::NPC_FRAME_COUNT` table.
 //!
-//! Deliberate skips (recorded in docs/ANALYSIS.md "W4-d46 FindFrame
-//! mid-band slice 1"): the bat group's dust spawns — the Lavabat's
-//! unconditional `Dust.NewDust(6)` (`NPC.cs:74791-74795`) and the IceBat's
-//! `Main.rand.Next(10) == 0`-gated `Dust.NewDust(67)` (`:74796-74802`).
-//! `Dust.NewDust` itself draws `Main.rand` (`Dust.cs:170-190`: `Next`, two
-//! `Next(-20,21)`, `Next(3)`), so vanilla consumes several values per tick
-//! here; the port's `find_frame` path has neither an RNG nor a dust seam
-//! (the world-read hook only probes tiles, `npc.rs::find_frame_dust` only
-//! special-cases the Moon Lord core), so those draws are dropped and the
-//! two streams diverge (B4 — accepted; do not restate it as
-//! "stream-inert"). The humanoid arm's town `ai[0]` pose zones
+//! The bat group's dust spawns — the Lavabat's unconditional
+//! `Dust.NewDust(6)` (`NPC.cs:74791-74795`) and the IceBat's
+//! `Main.rand.Next(10) == 0`-gated `Dust.NewDust(67)` (`:74796-74802`) —
+//! are ported in `npc.rs::Npc::find_frame_bat_dust` (the Lavabat path 7
+//! draws; an IceBat 1 gate draw + 6 `NewDust` draws on a hit). They stay
+//! OUT of the pure machines here (which remain RNG-free): the live
+//! `update_style_axis` tail runs the seam before `find_frame`, on the same
+//! `UpdateNPCs` stream. The humanoid arm's town `ai[0]` pose zones
 //! (`NPC.cs:68662-69488`) are carried by [`humanoid_town_pose`] for the
 //! states the port's town machines assign — 23, 20-22, 2, 11 (its
 //! deterministic prefix), 5 and 7/19 (`npc_ai_town.rs:4007-4077`) — while
@@ -222,11 +218,11 @@ pub fn find_frame_mid1(kind: FindFrameMid1Kind, s: &mut FrameState, i: &FrameInp
         // `NPC.cs:74786-74822`): the velocity-sign flip (0 leaves it),
         // the `vx * 0.1` tilt, and the 6-tick strip over the full 4 rows.
         // The Lavabat's unconditional dust (`:74791-74795`) and the
-        // IceBat's `Next(10)`-gated dust (`:74796-74802`) are dropped:
-        // `Dust.NewDust` consumes `Main.rand`, so vanilla draws several
-        // values a tick here while this RNG-free machine draws none — the
-        // streams diverge for these kinds (accepted, see the header B4
-        // note). 226 FlyingSnake is a later wave's kind, not carried here.
+        // IceBat's `Next(10)`-gated dust (`:74796-74802`) are NOT drawn
+        // here: the draws live in `npc.rs::Npc::find_frame_bat_dust` (the
+        // dust seam, run at the live FindFrame tail), keeping this pure
+        // machine RNG-free. 226 FlyingSnake is a later wave's kind, not
+        // carried here.
         FindFrameMid1Kind::IceBat
         | FindFrameMid1Kind::Lavabat
         | FindFrameMid1Kind::GiantFlyingFox

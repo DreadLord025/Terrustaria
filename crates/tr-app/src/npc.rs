@@ -9090,6 +9090,11 @@ impl Npc {
         // W4-d44 wire вЂ” the world-read entry: the worm's slope probe
         // resolves against the live world (`NPC.cs:72807-72815`); every
         // other kind rides the world-free hook unchanged.
+        // `NPC.cs:74786-74802` — the bat group's `FindFrame` dust spawns
+        // (IceBat/Lavabat; a no-op for every other kind) ride the same
+        // `UpdateNPCs` stream and pool as the frame machine. This is the
+        // LIVE tail; `find_frame_dust` is the separate (style-75) seam.
+        self.find_frame_bat_dust(rng, dust, dust_ctx, world);
         self.find_frame_world_player(world, player, rng);
         // `NPC.cs:90512` — `UpdateNPC_UpdateTrails` runs for every NPC after
         // FindFrame; the mode table decides which kinds shift (I1-9).
@@ -9116,6 +9121,74 @@ impl Npc {
         }
     }
 
+    /// `FindFrame`'s bat-group dust spawns (`NPC.cs:74786-74822`, cases
+    /// 150 IceBat / 151 Lavabat). Shared by the live [`Self::update_style_axis`]
+    /// tail and the [`Self::find_frame_dust`] seam so both entries roll the
+    /// same stream/pool. A no-op for every other kind.
+    ///
+    /// The `Dust.NewDust` internals ride [`tr_core::particles::DustPool::new_dust`]
+    /// verbatim — the box `Next(w-4)+4` / `Next(h-4)+4` (`Dust.cs:170-171`),
+    /// the velocity `Next(-20,21)` pair (`:172-173`), the frame `Next(3)`
+    /// (`:175`), and the scale `Next(-20,21)` (`:190`) — plus the type-6
+    /// tweak's `Next(-10,6)` (`:216`). Draw census: Lavabat 7 draws
+    /// (unconditional); IceBat 1 gate draw (`Next(10)`, `:74796`) + 6 on a
+    /// hit (type 67 takes no tweak draw) = 7 on a hit, 1 on a miss. The
+    /// pressure-band / ChildSafety rolls (`Dust.cs:114-152`, `:194-213`)
+    /// only fire on a >50%-full pool / with ChildSafety enabled.
+    fn find_frame_bat_dust(
+        &self,
+        rng: &mut UnifiedRandom,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+        world: &World,
+    ) {
+        // `NPC.cs:74791-74795` — the Lavabat (vanilla 151) unconditional
+        // flap dust: type 6 at `vx*0.2, vy*0.2`, alpha 100, scale 2, then
+        // `noGravity = true`.
+        if self.kind == NpcKind::Lavabat {
+            let (w, h) = self.size();
+            let idx = dust.new_dust(
+                rng,
+                dust_ctx,
+                world,
+                Vec2::new(self.x, self.y),
+                w as i32,
+                h as i32,
+                6,
+                self.vx * 0.2,
+                self.vy * 0.2,
+                100,
+                tr_core::particles::Color::default(),
+                2.0,
+            );
+            dust.slot_mut(idx).no_gravity = true;
+        }
+        // `NPC.cs:74796-74802` — the IceBat (vanilla 150) `Next(10) == 0`
+        // flap dust: type 67 at `vx*0.5, vy*0.5`, alpha 90, scale 1.5, then
+        // `noGravity = true`, `velocity *= 0.2`, `noLight = true`.
+        if self.kind == NpcKind::IceBat && rng.next_max(10) == 0 {
+            let (w, h) = self.size();
+            let idx = dust.new_dust(
+                rng,
+                dust_ctx,
+                world,
+                Vec2::new(self.x, self.y),
+                w as i32,
+                h as i32,
+                67,
+                self.vx * 0.5,
+                self.vy * 0.5,
+                90,
+                tr_core::particles::Color::default(),
+                1.5,
+            );
+            let d = dust.slot_mut(idx);
+            d.no_gravity = true;
+            d.velocity *= 0.2;
+            d.no_light = true;
+        }
+    }
+
     pub(crate) fn find_frame_dust(
         &mut self,
         world: &World,
@@ -9128,6 +9201,9 @@ impl Npc {
             self.moon_core_open_burst(world, rng, dust, dust_ctx, gore);
             return;
         }
+        // `NPC.cs:74786-74802` — the bat group's `FindFrame` dust spawns,
+        // before the frame machine (which draws nothing for these kinds).
+        self.find_frame_bat_dust(rng, dust, dust_ctx, world);
         self.find_frame_with_rng(rng);
     }
 
