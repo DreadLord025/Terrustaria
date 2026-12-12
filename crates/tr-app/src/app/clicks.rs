@@ -1908,6 +1908,7 @@ impl App {
             player,
             &self.world_chests,
             self.settings.craft_from_nearby_chests,
+            crate::chest::use_void_bag(self),
         );
         // `:42250`'s `Main.availableRecipe[recipeIndex]` indexes the RAW list, so
         // the grid narrows only what is shown (`NewCraftingUI.cs:596-611`).
@@ -1915,6 +1916,7 @@ impl App {
             &self.inventory,
             &self.equip,
             &self.world_chests,
+            &player.banks,
             &in_range,
             &adj,
             &zones,
@@ -2022,6 +2024,7 @@ impl App {
             &mut self.inventory,
             &mut self.equip,
             &mut self.world_chests,
+            &mut self.player.as_mut().unwrap().banks,
             &in_range,
             recipe,
             &adj,
@@ -2124,11 +2127,13 @@ impl App {
             player,
             &self.world_chests,
             self.settings.craft_from_nearby_chests,
+            crate::chest::use_void_bag(self),
         );
         let raw = craft::available_with_gates(
             &self.inventory,
             &self.equip,
             &self.world_chests,
+            &player.banks,
             &in_range,
             &adj,
             &zones,
@@ -10165,11 +10170,13 @@ mod s1_h_7_tests {
             app.player.as_ref().unwrap(),
             &app.world_chests,
             false,
+            false,
         );
         let available = craft::available(
             &app.inventory,
             &app.equip,
             &app.world_chests,
+            &app.player.as_ref().unwrap().banks,
             &in_range,
             &adj,
             &zones,
@@ -10302,11 +10309,13 @@ mod s1_h_7_tests {
             app.player.as_ref().unwrap(),
             &app.world_chests,
             false,
+            false,
         );
         let raw = craft::available(
             &app.inventory,
             &app.equip,
             &app.world_chests,
+            &app.player.as_ref().unwrap().banks,
             &in_range,
             &adj,
             &craft::Zones::default(),
@@ -10507,11 +10516,13 @@ mod s1_h_7_tests {
             app.player.as_ref().unwrap(),
             &app.world_chests,
             false,
+            false,
         );
         let before = craft::available(
             &app.inventory,
             &app.equip,
             &app.world_chests,
+            &app.player.as_ref().unwrap().banks,
             &in_range,
             &adj,
             &zones,
@@ -10538,6 +10549,7 @@ mod s1_h_7_tests {
             &app.inventory,
             &app.equip,
             &app.world_chests,
+            &app.player.as_ref().unwrap().banks,
             &in_range,
             &adj,
             &zones,
@@ -10568,11 +10580,13 @@ mod s1_h_7_tests {
             app.player.as_ref().unwrap(),
             &app.world_chests,
             false,
+            false,
         );
         app.craft_filters.shown(craft::available(
             &app.inventory,
             &app.equip,
             &app.world_chests,
+            &app.player.as_ref().unwrap().banks,
             &in_range,
             &adj,
             &craft::Zones::default(),
@@ -10687,6 +10701,7 @@ mod s1_h_7_tests {
             &app.inventory,
             &app.equip,
             &app.world_chests,
+            &app.player.as_ref().unwrap().banks,
             &[],
             &adj,
             &craft::Zones::default(),
@@ -10729,11 +10744,13 @@ mod s1_h_7_tests {
             app.player.as_ref().unwrap(),
             &app.world_chests,
             false,
+            false,
         );
         let available = craft::available(
             &app.inventory,
             &app.equip,
             &app.world_chests,
+            &app.player.as_ref().unwrap().banks,
             &in_range,
             &adj,
             &zones,

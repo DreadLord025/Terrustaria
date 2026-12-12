@@ -13,12 +13,13 @@
 //! same lookup result `CreateRequiredItemQuickLookups` (`Recipe.cs:15162-15191`)
 //! produces. The chest store ([`WorldChest`]) is in-memory only — the
 //! chest inventories' save/persistence is M6-SAVE-2's and the chest UI is
-//! M3-CHEST-UI's. The open **world** container is always a craft source
-//! (`Recipe.cs:375-377`); the bank containers (`useVoidBag`'s `bank4` and
-//! `NearbyChests.GetBanksInRangeOf`'s tiles/container projectiles,
-//! `Recipe.cs:382-401`) are still not part of the scan — `Player.banks` and
-//! `chest::use_void_bag` exist, but [`collect_owned`]/[`try_craft`] take only
-//! world chests and the clicks/draw call sites have not been extended.
+//! M3-CHEST-UI's. The open container is always a craft source
+//! (`Recipe.cs:375-380`) — a world chest or, per `bank_for_chest`, the
+//! player's bank `-2..=-5`; `useVoidBag`'s `bank4` is added too
+//! (`Recipe.cs:382-385`), so [`collect_owned`]/[`try_craft`] read the bank
+//! slot arrays through the same index space. `NearbyChests.GetBanksInRangeOf`'s
+//! nearby bank tiles / container projectiles (`Recipe.cs:388-394`) are still
+//! not part of the scan — their indices would ride the same arm.
 
 use std::collections::HashMap;
 
@@ -28,6 +29,7 @@ use std::collections::HashMap;
 #[cfg(test)]
 use crate::chest::DEFAULT_MAX_ITEMS;
 pub(crate) use crate::chest::WorldChest;
+use crate::bank::{BankStore, bank_for_chest};
 use crate::item::{INV, ItemSlot};
 use crate::player::{self, Player};
 use crate::registry;
@@ -721,14 +723,21 @@ pub(crate) const CHEST_RANGE_PX: f32 = 600.0;
 /// not a chest — the former `[21, 341]` pair never matched a real chest.
 pub(crate) const CHEST_TILES: [u16; 2] = [21, 467];
 
-/// The open world container plus the tile chests whose center is within
-/// [`CHEST_RANGE_PX`] of the player's feet (`GetChestsInRangeOf(
-/// player.position)`, `Recipe.cs:395`), in raster order (the vanilla iterates
-/// `Main.chest[]`'s instance order; the port has no instance registry — the
-/// deviation is recorded in `docs/ANALYSIS.md`). The open container is added
-/// first and unconditionally (`Recipe.cs:375-377`, independent of the nearby
-/// toggle); the raster walk is the nearby half only. The
-/// `!item2.chest.IsLockedOrInUse()` gate (`Recipe.cs:397`) drops locked
+/// The open container, the Void Bag and the tile chests whose center is
+/// within [`CHEST_RANGE_PX`] of the player's feet (`GetChestsInRangeOf(
+/// player.position)`, `Recipe.cs:395`), in the C#'s addition order
+/// (`CollectItemsFromChests`, `:375-401`): the open container (`:377-380`,
+/// independent of the nearby toggle — a world chest store index `>= 0`, or
+/// the bank container index `-2..=-5` of `Player.chest`), then the Void
+/// Bag's `bank4` (`:382-385`, `-5`), then the nearby world chests in raster
+/// order (the vanilla iterates `Main.chest[]`'s instance order; the port has
+/// no instance registry — the deviation is recorded in `docs/ANALYSIS.md`).
+/// The negative container indices resolve through
+/// [`crate::bank::bank_for_chest`] in [`collect_owned`]/[`try_craft`].
+/// `NearbyChests.GetBanksInRangeOf`'s nearby bank tiles / container
+/// projectiles (`:388-394`) stay unported; their indices would ride the
+/// same arm.
+/// The `!item2.chest.IsLockedOrInUse()` gate (`Recipe.cs:397`) drops locked
 /// chests and the chest another player is browsing — single-player: a chest
 /// other than the local player's own open one (`Chest.IsPlayerInChest`,
 /// `Chest.cs:178-188`, the port's `chest::is_locked_or_in_use` with
@@ -738,14 +747,25 @@ pub(crate) fn chests_in_range(
     player: &Player,
     chests: &[WorldChest],
     from_nearby: bool,
-) -> Vec<usize> {
+    use_void_bag: bool,
+) -> Vec<i32> {
     let mut out = Vec::new();
-    // `Recipe.cs:375-377`: the open container is added unconditionally
+    // `Recipe.cs:375-380`: the open container is added unconditionally
     // (`Recipe._recipeChests.Add(player.GetCurrentContainer())`), before and
-    // independently of the nearby toggle. The port's world-chest arm covers
-    // indices >= 0 (the bank arms -2..-5 are the F2 gap, cross-file).
-    if player.chest >= 0 && (player.chest as usize) < chests.len() {
-        out.push(player.chest as usize);
+    // independently of the nearby toggle. A world chest answers with its
+    // store index; a bank answers with the `Player.chest` container index
+    // (`-2..=-5`) so the drain can resolve it via `bank_for_chest`.
+    if player.chest >= 0 {
+        if (player.chest as usize) < chests.len() {
+            out.push(player.chest);
+        }
+    } else if bank_for_chest(player.chest).is_some() {
+        out.push(player.chest);
+    }
+    // `:382-385`: `player.useVoidBag() && player.chest != -5` adds `bank4`
+    // (`-5`); the `!= -5` half is the C#'s dedupe against the open container.
+    if use_void_bag && player.chest != -5 {
+        out.push(-5);
     }
     if !from_nearby {
         return out;
@@ -775,14 +795,14 @@ pub(crate) fn chests_in_range(
             if let Some(idx) = chests.iter().position(|c| c.tile == (i, j)) {
                 // The open chest was already added above (the C# adds it
                 // unconditionally before this loop).
-                if out.contains(&idx) {
+                if out.contains(&(idx as i32)) {
                     continue;
                 }
                 // `Recipe.cs:397`: the locked/in-use chest contributes nothing.
                 if crate::chest::is_locked_or_in_use(chests, world, idx, player.chest) {
                     continue;
                 }
-                out.push(idx);
+                out.push(idx as i32);
             }
         }
     }
@@ -793,16 +813,20 @@ pub(crate) fn chests_in_range(
 /// (`CollectItemsToCraftWithFrom` → `CollectItems(player.inventory, 58)`,
 /// `Recipe.cs:369`): the 50-slot grid plus the four coin and four ammo slots the
 /// C# keeps in the same array (the port splits them into `EquipSlots::coins`/
-/// `ammo`). Coins are real ingredients (the coin-conversion rows 3200-3205) and
-/// ammo is too (the arrow/bullet rows), so the coin/ammo rows must count. The
-/// group folding is per requirement here (`Requirement::matches` semantics) —
-/// the C# folds every group into a fake id first (`AddFakeCountsForItemGroups`,
-/// `Recipe.cs:409-416`); both give the same per-requirement totals.
+/// `ammo`), then every source container (`CollectItemsFromChests`,
+/// `:403-406`) — a world chest by store index (`>= 0`) or a bank by
+/// `bank_for_chest`'s container index (`-2..=-5`). Coins are real ingredients
+/// (the coin-conversion rows 3200-3205) and ammo is too (the arrow/bullet
+/// rows), so the coin/ammo rows must count. The group folding is per
+/// requirement here (`Requirement::matches` semantics) — the C# folds every
+/// group into a fake id first (`AddFakeCountsForItemGroups`, `Recipe.cs:409-416`);
+/// both give the same per-requirement totals.
 pub(crate) fn collect_owned(
     inv: &[ItemSlot; INV],
     equip: &crate::inv::EquipSlots,
     chests: &[WorldChest],
-    in_range: &[usize],
+    banks: &[BankStore; 4],
+    in_range: &[i32],
 ) -> HashMap<u16, u32> {
     let mut owned: HashMap<u16, u32> = HashMap::new();
     for slot in inv
@@ -815,9 +839,17 @@ pub(crate) fn collect_owned(
         }
     }
     for &i in in_range {
-        for slot in &chests[i].slots {
-            if slot.count > 0 {
-                *owned.entry(slot.kind).or_insert(0) += slot.count;
+        if let Some(bank) = bank_for_chest(i) {
+            for slot in &banks[bank] {
+                if slot.count > 0 {
+                    *owned.entry(slot.kind).or_insert(0) += slot.count;
+                }
+            }
+        } else if i >= 0 {
+            for slot in &chests[i as usize].slots {
+                if slot.count > 0 {
+                    *owned.entry(slot.kind).or_insert(0) += slot.count;
+                }
             }
         }
     }
@@ -985,7 +1017,8 @@ pub(crate) fn available(
     inv: &[ItemSlot; INV],
     equip: &crate::inv::EquipSlots,
     chests: &[WorldChest],
-    in_range: &[usize],
+    banks: &[BankStore; 4],
+    in_range: &[i32],
     adj: &Adjacent,
     zones: &Zones,
     filter: Option<&CraftingFilter>,
@@ -995,6 +1028,7 @@ pub(crate) fn available(
         inv,
         equip,
         chests,
+        banks,
         in_range,
         adj,
         zones,
@@ -1014,7 +1048,8 @@ pub(crate) fn available_with_gates(
     inv: &[ItemSlot; INV],
     equip: &crate::inv::EquipSlots,
     chests: &[WorldChest],
-    in_range: &[usize],
+    banks: &[BankStore; 4],
+    in_range: &[i32],
     adj: &Adjacent,
     zones: &Zones,
     filter: Option<&CraftingFilter>,
@@ -1026,7 +1061,7 @@ pub(crate) fn available_with_gates(
     if let Some(guide) = guide_item {
         return collect_guide_recipes(guide);
     }
-    let owned = collect_owned(inv, equip, chests, in_range);
+    let owned = collect_owned(inv, equip, chests, banks, in_range);
     RECIPES
         .iter()
         .enumerate()
@@ -1131,6 +1166,31 @@ fn consume_inv(
     }
 }
 
+/// One drain pass over one fixed slot array (`ConsumeItemsFrom`'s bank half,
+/// `CraftingRequests.cs:239-291` over `chest.item[0..maxItems]`): the same
+/// partial-stack-then-clear shape, matching `RequiredItemEntry.Matches` (any
+/// group member). Cleared bank slots become air in place (`inventory[i] = new
+/// Item()`, `:280`) and keep their positions — `Chest.item[]` is fixed-length.
+fn consume_bank(slots: &mut [ItemSlot], req: &Requirement, to_consume: &mut u32) {
+    if *to_consume == 0 {
+        return;
+    }
+    for slot in slots.iter_mut() {
+        if *to_consume == 0 {
+            break;
+        }
+        if slot.count > 0 && req.matches(slot.kind) {
+            if slot.count > *to_consume {
+                slot.count -= *to_consume;
+                *to_consume = 0;
+            } else {
+                *to_consume -= slot.count;
+                *slot = crate::item::EMPTY_SLOT;
+            }
+        }
+    }
+}
+
 /// One drain pass over one chest's slots (`ConsumeItemsFrom`'s chest half,
 /// `CraftingRequests.cs:262-290`): the same partial-stack-then-clear shape,
 /// matching `RequiredItemEntry.Matches` (any group member). Cleared slots
@@ -1139,28 +1199,12 @@ fn consume_inv(
 /// C# `chest.item[i] = new Item()` leaves them — and the trailing airs fold
 /// back into the implicit-air tail.
 fn consume_chest(slots: &mut Vec<ItemSlot>, req: &Requirement, to_consume: &mut u32) {
-    if *to_consume == 0 {
-        return;
+    consume_bank(slots, req, to_consume);
+    let mut end = slots.len();
+    while end > 0 && slots[end - 1].kind == 0 && slots[end - 1].count == 0 {
+        end -= 1;
     }
-    let mut i = 0;
-    while i < slots.len() && *to_consume > 0 {
-        let (kind, count) = (slots[i].kind, slots[i].count);
-        if count > 0 && req.matches(kind) {
-            if count > *to_consume {
-                slots[i].count -= *to_consume;
-                *to_consume = 0;
-            } else {
-                *to_consume -= count;
-                slots[i] = crate::item::EMPTY_SLOT;
-                let mut end = slots.len();
-                while end > 0 && slots[end - 1].kind == 0 && slots[end - 1].count == 0 {
-                    end -= 1;
-                }
-                slots.truncate(end);
-            }
-        }
-        i += 1;
-    }
+    slots.truncate(end);
 }
 
 /// All requirements met: the ingredients (groups fold their members) counted
@@ -1169,12 +1213,23 @@ pub(crate) fn can_craft(
     inv: &[ItemSlot; INV],
     equip: &crate::inv::EquipSlots,
     chests: &[WorldChest],
-    in_range: &[usize],
+    banks: &[BankStore; 4],
+    in_range: &[i32],
     recipe: &Recipe,
     adj: &Adjacent,
     zones: &Zones,
 ) -> bool {
-    can_craft_with_gates(inv, equip, chests, in_range, recipe, adj, zones, &Gates::default())
+    can_craft_with_gates(
+        inv,
+        equip,
+        chests,
+        banks,
+        in_range,
+        recipe,
+        adj,
+        zones,
+        &Gates::default(),
+    )
 }
 
 /// [`can_craft`] plus the two world/player gates (`Recipe.CanCraft`,
@@ -1183,7 +1238,8 @@ pub(crate) fn can_craft_with_gates(
     inv: &[ItemSlot; INV],
     equip: &crate::inv::EquipSlots,
     chests: &[WorldChest],
-    in_range: &[usize],
+    banks: &[BankStore; 4],
+    in_range: &[i32],
     recipe: &Recipe,
     adj: &Adjacent,
     zones: &Zones,
@@ -1192,7 +1248,7 @@ pub(crate) fn can_craft_with_gates(
     if !gates_allow(recipe, gates) {
         return false;
     }
-    let owned = collect_owned(inv, equip, chests, in_range);
+    let owned = collect_owned(inv, equip, chests, banks, in_range);
     craftable(recipe, &owned, adj, zones)
 }
 
@@ -1257,7 +1313,8 @@ pub(crate) fn try_craft_qty(
     inv: &mut [ItemSlot; INV],
     equip: &mut crate::inv::EquipSlots,
     chests: &mut [WorldChest],
-    in_range: &[usize],
+    banks: &mut [BankStore; 4],
+    in_range: &[i32],
     recipe: &Recipe,
     adj: &Adjacent,
     zones: &Zones,
@@ -1285,7 +1342,7 @@ pub(crate) fn try_craft_qty(
             }
         }
         match try_craft(
-            inv, equip, chests, in_range, recipe, adj, zones, gates, craft_rng, prefix_rng,
+            inv, equip, chests, banks, in_range, recipe, adj, zones, gates, craft_rng, prefix_rng,
         ) {
             Some(made) => {
                 if made.count == 0 {
@@ -1323,7 +1380,8 @@ pub(crate) fn try_craft(
     inv: &mut [ItemSlot; INV],
     equip: &mut crate::inv::EquipSlots,
     chests: &mut [WorldChest],
-    in_range: &[usize],
+    banks: &mut [BankStore; 4],
+    in_range: &[i32],
     recipe: &Recipe,
     adj: &Adjacent,
     zones: &Zones,
@@ -1331,7 +1389,7 @@ pub(crate) fn try_craft(
     craft_rng: &mut UnifiedRandom,
     prefix_rng: &mut impl crate::prefix::PrefixRandom,
 ) -> Option<CreatedItem> {
-    if !can_craft_with_gates(inv, equip, chests, in_range, recipe, adj, zones, gates) {
+    if !can_craft_with_gates(inv, equip, chests, banks, in_range, recipe, adj, zones, gates) {
         return None;
     }
     for req in recipe.required {
@@ -1344,12 +1402,19 @@ pub(crate) fn try_craft(
         // entry drains whichever member the slots hold first, mixing members
         // by slot position (`ConsumeItemsFrom`, `CraftingRequests.cs:258-290`).
         consume_inv(inv, equip, req, &mut to_consume);
-        // The chest passes (`foreach (Chest chest in Recipe._recipeChests)`).
+        // The chest passes (`foreach (Chest chest in Recipe._recipeChests)`):
+        // world chests by store index, banks by `bank_for_chest`'s container
+        // index (`CraftingRequests.cs:229-235`, one `ConsumeItemsFrom` per
+        // container in the collection order `chests_in_range` produced).
         for &i in in_range {
             if to_consume == 0 {
                 break;
             }
-            consume_chest(&mut chests[i].slots, req, &mut to_consume);
+            if let Some(bank) = bank_for_chest(i) {
+                consume_bank(&mut banks[bank], req, &mut to_consume);
+            } else if i >= 0 {
+                consume_chest(&mut chests[i as usize].slots, req, &mut to_consume);
+            }
         }
         debug_assert_eq!(to_consume, 0, "craftable checked the totals");
     }
@@ -1517,7 +1582,7 @@ mod tests {
         let mut prefix_rng = UnifiedRandom::new(2);
         assert!(
             try_craft(
-                &mut inv, &mut empty_equip(), &mut chests, &[], r,
+                &mut inv, &mut empty_equip(), &mut chests, &mut no_banks(), &[], r,
                 &dry_adj(), &zones, &Gates::default(), &mut rng, &mut prefix_rng
             )
             .is_none(),
@@ -1532,7 +1597,7 @@ mod tests {
         };
         assert_eq!(
             try_craft(
-                &mut inv, &mut empty_equip(), &mut chests, &[], r,
+                &mut inv, &mut empty_equip(), &mut chests, &mut no_banks(), &[], r,
                 &bench, &zones, &Gates::default(), &mut rng, &mut prefix_rng
             ),
             Some(CreatedItem { kind: 5613, count: 1, prefix: 0 })
@@ -1556,6 +1621,12 @@ mod tests {
     /// stays air (`EquipSlots::empty`, `inv.rs`).
     fn empty_equip() -> crate::inv::EquipSlots {
         crate::inv::EquipSlots::empty()
+    }
+
+    /// The four empty banks — the tests that exercise no bank source pass
+    /// this read-only view; the bank-specific tests stock it explicitly.
+    fn no_banks() -> [BankStore; 4] {
+        std::array::from_fn(|_| std::array::from_fn(|_| crate::item::EMPTY_SLOT))
     }
 
     fn world_with_station(kind: u16, x: i32, y: i32) -> World {
@@ -1772,23 +1843,23 @@ mod tests {
         let adj = dry_adj();
         let wb = recipe_by_create(36);
         let inv = inv_with(&[(9, 10)]);
-        assert!(can_craft(&inv, &empty_equip(), &[], &[], wb, &adj, &zones));
+        assert!(can_craft(&inv, &empty_equip(), &[], &no_banks(), &[], wb, &adj, &zones));
         // Not enough wood -> false. Rich Mahogany (619) does NOT substitute -
         // the bench row has no group (`Recipe.cs:4751-4754`).
         let inv = inv_with(&[(9, 9)]);
-        assert!(!can_craft(&inv, &empty_equip(), &[], &[], wb, &adj, &zones));
+        assert!(!can_craft(&inv, &empty_equip(), &[], &no_banks(), &[], wb, &adj, &zones));
         let inv = inv_with(&[(619, 10)]);
-        assert!(!can_craft(&inv, &empty_equip(), &[], &[], wb, &adj, &zones));
+        assert!(!can_craft(&inv, &empty_equip(), &[], &no_banks(), &[], wb, &adj, &zones));
         // The group substitute lives on the rows that carry RequireGroup -
         // the torch (1 Gel + 1 of any wood, `Recipe.cs:610-615`).
         let torch = recipe_by_create(8);
         let inv = inv_with(&[(23, 1), (9, 1)]);
-        assert!(can_craft(&inv, &empty_equip(), &[], &[], torch, &adj, &zones));
+        assert!(can_craft(&inv, &empty_equip(), &[], &no_banks(), &[], torch, &adj, &zones));
         let inv = inv_with(&[(23, 1), (619, 1)]);
-        assert!(can_craft(&inv, &empty_equip(), &[], &[], torch, &adj, &zones));
+        assert!(can_craft(&inv, &empty_equip(), &[], &no_banks(), &[], torch, &adj, &zones));
         // 1 gel + a mix of two woods: the group fold reaches 1.
         let inv = inv_with(&[(23, 1)]);
-        assert!(!can_craft(&inv, &empty_equip(), &[], &[], torch, &adj, &zones));
+        assert!(!can_craft(&inv, &empty_equip(), &[], &no_banks(), &[], torch, &adj, &zones));
     }
 
     #[test]
@@ -1798,21 +1869,21 @@ mod tests {
         let mut adj = dry_adj();
         let inv = inv_with(&[(31, 1)]);
         let water = recipe_by_create(126);
-        assert!(!can_craft(&inv, &empty_equip(), &[], &[], water, &adj, &zones), "needWater");
+        assert!(!can_craft(&inv, &empty_equip(), &[], &no_banks(), &[], water, &adj, &zones), "needWater");
         adj.water = true;
-        assert!(can_craft(&inv, &empty_equip(), &[], &[], water, &adj, &zones));
+        assert!(can_craft(&inv, &empty_equip(), &[], &no_banks(), &[], water, &adj, &zones));
         // The honey bottle needs honey, not water.
         let honey = recipe_by_create(1134);
-        assert!(!can_craft(&inv, &empty_equip(), &[], &[], honey, &adj, &zones));
+        assert!(!can_craft(&inv, &empty_equip(), &[], &no_banks(), &[], honey, &adj, &zones));
         adj.honey = true;
-        assert!(can_craft(&inv, &empty_equip(), &[], &[], honey, &adj, &zones));
+        assert!(can_craft(&inv, &empty_equip(), &[], &no_banks(), &[], honey, &adj, &zones));
         // The lava bomb: lava only.
         let lava_bomb = recipe_by_create(4825);
         let inv = inv_with(&[(4827, 1)]);
         adj.honey = false;
-        assert!(!can_craft(&inv, &empty_equip(), &[], &[], lava_bomb, &adj, &zones));
+        assert!(!can_craft(&inv, &empty_equip(), &[], &no_banks(), &[], lava_bomb, &adj, &zones));
         adj.lava = true;
-        assert!(can_craft(&inv, &empty_equip(), &[], &[], lava_bomb, &adj, &zones));
+        assert!(can_craft(&inv, &empty_equip(), &[], &no_banks(), &[], lava_bomb, &adj, &zones));
         // The snow cloud: the Sky Mill + the snow zone, both required.
         let snow = recipe_by_create(3756);
         let mut snow_adj = Adjacent {
@@ -1824,17 +1895,17 @@ mod tests {
         };
         let inv = inv_with(&[(751, 1)]);
         assert!(
-            !can_craft(&inv, &empty_equip(), &[], &[], snow, &snow_adj, &zones),
+            !can_craft(&inv, &empty_equip(), &[], &no_banks(), &[], snow, &snow_adj, &zones),
             "no snow zone"
         );
         let zones = Zones {
             snow: true,
             graveyard: false,
         };
-        assert!(can_craft(&inv, &empty_equip(), &[], &[], snow, &snow_adj, &zones));
+        assert!(can_craft(&inv, &empty_equip(), &[], &no_banks(), &[], snow, &snow_adj, &zones));
         snow_adj.tiles = vec![18];
         assert!(
-            !can_craft(&inv, &empty_equip(), &[], &[], snow, &snow_adj, &zones),
+            !can_craft(&inv, &empty_equip(), &[], &no_banks(), &[], snow, &snow_adj, &zones),
             "no Sky Mill"
         );
         // The graveyard shelf: the Bone Welder (300) + the graveyard zone.
@@ -1851,12 +1922,12 @@ mod tests {
             snow: false,
             graveyard: false,
         };
-        assert!(!can_craft(&inv, &empty_equip(), &[], &[], shelf, &gy_adj, &zones));
+        assert!(!can_craft(&inv, &empty_equip(), &[], &no_banks(), &[], shelf, &gy_adj, &zones));
         let zones = Zones {
             snow: false,
             graveyard: true,
         };
-        assert!(can_craft(&inv, &empty_equip(), &[], &[], shelf, &gy_adj, &zones));
+        assert!(can_craft(&inv, &empty_equip(), &[], &no_banks(), &[], shelf, &gy_adj, &zones));
     }
 
     #[test]
@@ -1920,11 +1991,11 @@ mod tests {
                 ..Default::default()
             },
         ];
-        let found = chests_in_range(&w, &p, &chests, true);
+        let found = chests_in_range(&w, &p, &chests, true, false);
         assert_eq!(found.len(), 2, "the far chest (80,80) is out of 600 px");
-        assert!(found.iter().any(|&i| chests[i].tile == (45, 45)));
+        assert!(found.iter().any(|&i| chests[i as usize].tile == (45, 45)));
         // The toggle off: an empty list (`Player.Settings.CraftFromNearbyChests`).
-        assert!(chests_in_range(&w, &p, &chests, false).is_empty());
+        assert!(chests_in_range(&w, &p, &chests, false, false).is_empty());
     }
 
     #[test]
@@ -1945,7 +2016,7 @@ mod tests {
             max_items: DEFAULT_MAX_ITEMS as usize,
             ..Default::default()
         }];
-        let in_range = chests_in_range(&w, &p, &chests, true);
+        let in_range = chests_in_range(&w, &p, &chests, true, false);
         // The work bench needs 10 wood: 4 in the inventory + 10 in the chest.
         let mut inv = inv_with(&[(9, 4)]);
         let adj = dry_adj();
@@ -1954,6 +2025,7 @@ mod tests {
             &inv,
             &empty_equip(),
             &chests,
+            &no_banks(),
             &in_range,
             recipe_by_create(36),
             &adj,
@@ -1966,6 +2038,7 @@ mod tests {
                 &mut inv,
                 &mut empty_equip(),
                 &mut chests,
+                &mut no_banks(),
                 &in_range,
                 recipe_by_create(36),
                 &adj,
@@ -2005,7 +2078,7 @@ mod tests {
             max_items: DEFAULT_MAX_ITEMS as usize,
             ..Default::default()
         }];
-        let in_range = chests_in_range(&w, &p, &chests, true);
+        let in_range = chests_in_range(&w, &p, &chests, true, false);
         // The work bench needs 10 wood: 4 from the inventory drain the chest
         // fully.
         let mut inv = inv_with(&[(9, 4)]);
@@ -2017,6 +2090,7 @@ mod tests {
                 &mut inv,
                 &mut empty_equip(),
                 &mut chests,
+                &mut no_banks(),
                 &in_range,
                 recipe_by_create(36),
                 &adj,
@@ -2032,6 +2106,124 @@ mod tests {
             })
         );
         assert_eq!(chests[0].slots, [], "the drained slot folded into the tail");
+    }
+
+    /// craft_736: the open bank (`Player.chest == -2..=-5`) is a craft source
+    /// (`CollectItemsFromChests`, `Recipe.cs:375-380` `GetCurrentContainer`),
+    /// resolved through `bank_for_chest`; the bank's fixed 40 slots drain in
+    /// place (`CraftingRequests.cs:239-291`).
+    #[test]
+    fn the_open_bank_is_a_craft_source_and_the_fixed_slots_drain_in_place() {
+        let mut rng = UnifiedRandom::new(1);
+        let mut prefix_rng = UnifiedRandom::new(2);
+        let mut w = world_with_station(18, 33, 33);
+        let mut p = Player::spawn(&w);
+        p.x = 30.0 * 16.0;
+        p.y = 30.0 * 16.0;
+        p.chest = -2; // the piggy bank (`bank.rs`'s bank_for_chest(-2) == 0)
+        let mut banks = no_banks();
+        banks[0][0] = chest_slot(9, 6);
+        banks[0][1] = chest_slot(619, 4);
+        let in_range = chests_in_range(&w, &p, &[], false, false);
+        assert_eq!(in_range, [-2], "the open bank rides its container index");
+        let mut inv = inv_with(&[(9, 4)]);
+        let adj = dry_adj();
+        let zones = Zones::default();
+        // The work bench needs 10 wood: 4 in the inventory + 6 in the bank.
+        assert!(can_craft(
+            &inv,
+            &empty_equip(),
+            &[],
+            &banks,
+            &in_range,
+            recipe_by_create(36),
+            &adj,
+            &zones
+        ));
+        assert_eq!(
+            try_craft(
+                &mut inv,
+                &mut empty_equip(),
+                &mut [],
+                &mut banks,
+                &in_range,
+                recipe_by_create(36),
+                &adj,
+                &zones,
+                &Gates::default(),
+                &mut rng,
+                &mut prefix_rng
+            ),
+            Some(CreatedItem {
+                kind: 36,
+                count: 1,
+                prefix: 0
+            })
+        );
+        assert_eq!(count_kind(&inv, 9), 0, "the inventory drained first");
+        // The bank keeps its slot positions (fixed array): air in place.
+        assert_eq!(banks[0][0].count, 0, "the wood slot cleared in place");
+        assert_eq!(banks[0][1].kind, 619, "the neighbouring slot kept its place");
+    }
+
+    /// craft_736: `useVoidBag`'s `bank4` (`Recipe.cs:382-385`) is a craft
+    /// source at `-5`; the `player.chest != -5` half keeps the already-open
+    /// vault from being added twice.
+    #[test]
+    fn the_void_bag_bank4_is_a_craft_source_without_duplicating_the_open_vault() {
+        let mut w = world_with_station(18, 33, 33);
+        let mut p = Player::spawn(&w);
+        p.x = 30.0 * 16.0;
+        p.y = 30.0 * 16.0;
+        let mut banks = no_banks();
+        banks[3][0] = chest_slot(9, 6);
+        p.chest = -1;
+        assert_eq!(
+            chests_in_range(&w, &p, &[], false, true),
+            [-5],
+            "useVoidBag adds bank4"
+        );
+        p.chest = -5;
+        assert_eq!(
+            chests_in_range(&w, &p, &[], false, true),
+            [-5],
+            "the `chest != -5` dedupe (`Recipe.cs:382`)"
+        );
+        p.chest = -1;
+        assert!(
+            chests_in_range(&w, &p, &[], false, false).is_empty(),
+            "no Void Bag, no bank4"
+        );
+        // The read half counts bank4 through `bank_for_chest`.
+        let in_range = [-5];
+        let inv = inv_with(&[(9, 4)]);
+        assert!(can_craft(
+            &inv,
+            &empty_equip(),
+            &[],
+            &banks,
+            &in_range,
+            recipe_by_create(36),
+            &dry_adj(),
+            &Zones::default()
+        ));
+    }
+
+    /// craft_736: the C# addition order — the open container first, then the
+    /// Void Bag (`CollectItemsFromChests`, `Recipe.cs:375-385`).
+    #[test]
+    fn the_open_container_precedes_the_void_bag() {
+        let w = World::new("t".into(), 120, 120);
+        let mut p = Player::spawn(&w);
+        p.chest = 0;
+        let chests = vec![WorldChest {
+            tile: (0, 0),
+            slots: Vec::new(),
+            name: String::new(),
+            max_items: DEFAULT_MAX_ITEMS as usize,
+            ..Default::default()
+        }];
+        assert_eq!(chests_in_range(&w, &p, &chests, false, true), [0, -5]);
     }
 
     /// M3-CHEST-UI DW-1.4: a store entry whose tile is dead (the chest broke
@@ -2069,9 +2261,9 @@ mod tests {
                 ..Default::default()
             },
         ];
-        let found = chests_in_range(&w, &p, &chests, true);
+        let found = chests_in_range(&w, &p, &chests, true, false);
         assert_eq!(found.len(), 1, "the stale entry is filtered");
-        assert_eq!(chests[found[0]].tile, (45, 45));
+        assert_eq!(chests[found[0] as usize].tile, (45, 45));
     }
 
     #[test]
@@ -2093,9 +2285,9 @@ mod tests {
         let adj = dry_adj();
         let zones = Zones::default();
         let wb = recipe_by_create(36);
-        let owned_off = collect_owned(&inv, &empty_equip(), &chests, &chests_in_range(&w, &p, &chests, false));
+        let owned_off = collect_owned(&inv, &empty_equip(), &chests, &no_banks(), &chests_in_range(&w, &p, &chests, false, false));
         assert!(!craftable(wb, &owned_off, &adj, &zones));
-        let owned_on = collect_owned(&inv, &empty_equip(), &chests, &chests_in_range(&w, &p, &chests, true));
+        let owned_on = collect_owned(&inv, &empty_equip(), &chests, &no_banks(), &chests_in_range(&w, &p, &chests, true, false));
         assert!(craftable(wb, &owned_on, &adj, &zones));
     }
 
@@ -2112,14 +2304,14 @@ mod tests {
         let zones = Zones::default();
         // 16 wood: the work bench (10) is craftable, the door (6) too.
         let inv = inv_with(&[(9, 16)]);
-        let av = available(&inv, &empty_equip(), &[], &[], &adj, &zones, None, None);
+        let av = available(&inv, &empty_equip(), &[], &no_banks(), &[], &adj, &zones, None, None);
         assert!(av.iter().any(|&i| RECIPES[i].create.0 == 36));
         assert!(av.iter().any(|&i| RECIPES[i].create.0 == 25));
         // The water bottle is not: no water, no bottle.
         assert!(!av.iter().any(|&i| RECIPES[i].create.0 == 126));
         // 9 wood: the bench drops off the list.
         let inv = inv_with(&[(9, 9)]);
-        let av = available(&inv, &empty_equip(), &[], &[], &adj, &zones, None, None);
+        let av = available(&inv, &empty_equip(), &[], &no_banks(), &[], &adj, &zones, None, None);
         assert!(!av.iter().any(|&i| RECIPES[i].create.0 == 36));
     }
 
@@ -2165,6 +2357,7 @@ mod tests {
                 &mut inv,
                 &mut empty_equip(),
                 &mut chests,
+                &mut no_banks(),
                 &[],
                 lhp,
                 &adj,
@@ -2207,6 +2400,7 @@ mod tests {
                 &mut inv,
                 &mut empty_equip(),
                 &mut chests,
+                &mut no_banks(),
                 &[],
                 lhp,
                 &bottle_only,
@@ -2254,6 +2448,7 @@ mod tests {
                 &mut inv,
                 &mut empty_equip(),
                 &mut chests,
+                &mut no_banks(),
                 &[],
                 wb,
                 &adj,
@@ -2329,7 +2524,7 @@ mod tests {
         let adj = dry_adj();
         let inv = inv_with(&[(11, 3)]);
         let bar = recipe_by_create(22);
-        assert!(!can_craft(&inv, &empty_equip(), &[], &[], bar, &adj, &zones));
+        assert!(!can_craft(&inv, &empty_equip(), &[], &no_banks(), &[], bar, &adj, &zones));
         let furnace = Adjacent {
             tiles: vec![17],
             water: false,
@@ -2337,13 +2532,14 @@ mod tests {
             lava: false,
             alchemy_table: false,
         };
-        assert!(can_craft(&inv, &empty_equip(), &[], &[], bar, &furnace, &zones));
+        assert!(can_craft(&inv, &empty_equip(), &[], &no_banks(), &[], bar, &furnace, &zones));
         // Empty inventory: cannot craft anything.
         let inv = [crate::item::EMPTY_SLOT; INV];
         assert!(!can_craft(
             &inv,
             &empty_equip(),
             &[],
+            &no_banks(),
             &[],
             recipe_by_create(36),
             &adj,
@@ -2352,9 +2548,9 @@ mod tests {
         // Two different ingredients at once (torch: gel + wood).
         let mut inv = inv_with(&[(23, 1)]);
         let torch = recipe_by_create(8);
-        assert!(!can_craft(&inv, &empty_equip(), &[], &[], torch, &adj, &zones));
+        assert!(!can_craft(&inv, &empty_equip(), &[], &no_banks(), &[], torch, &adj, &zones));
         inv[1] = ItemSlot { kind: 9, name: "Wood", count: 1, prefix: 0 };
-        assert!(can_craft(&inv, &empty_equip(), &[], &[], torch, &adj, &zones));
+        assert!(can_craft(&inv, &empty_equip(), &[], &no_banks(), &[], torch, &adj, &zones));
     }
 
     #[test]
@@ -2382,6 +2578,7 @@ mod tests {
                 &mut inv,
                 &mut empty_equip(),
                 &mut chests,
+                &mut no_banks(),
                 &[],
                 wb,
                 &adj,
@@ -2414,6 +2611,7 @@ mod tests {
                 &mut inv,
                 &mut empty_equip(),
                 &mut chests,
+                &mut no_banks(),
                 &[],
                 recipe_by_create(36),
                 &adj,
@@ -2438,7 +2636,7 @@ mod tests {
             alchemy_table: false,
         };
         assert!(
-            !can_craft(&inv, &empty_equip(), &[], &[], door, &adj, &zones),
+            !can_craft(&inv, &empty_equip(), &[], &no_banks(), &[], door, &adj, &zones),
             "no station adjacent yet"
         );
         assert_eq!(
@@ -2446,6 +2644,7 @@ mod tests {
                 &mut inv,
                 &mut empty_equip(),
                 &mut chests,
+                &mut no_banks(),
                 &[],
                 door,
                 &bench,
@@ -2468,6 +2667,7 @@ mod tests {
             &inv,
             &empty_equip(),
             &[],
+            &no_banks(),
             &[],
             recipe_by_create(48),
             &bench,
@@ -2475,7 +2675,7 @@ mod tests {
         ));
         let mut inv = inv_with(&[(9, 8), (704, 2)]);
         assert!(
-            can_craft(&inv, &empty_equip(), &[], &[], recipe_by_create(48), &bench, &zones),
+            can_craft(&inv, &empty_equip(), &[], &no_banks(), &[], recipe_by_create(48), &bench, &zones),
             "Lead Bar is IronBar"
         );
     }
@@ -2520,7 +2720,7 @@ mod tests {
         // Chain: one Lead Bar (the IronBar group) makes 15 — the anvil gates it.
         let mut inv = inv_with(&[(704, 1)]);
         assert!(
-            !can_craft(&inv, &empty_equip(), &[], &[], recipe_by_create(85), &bench, &zones),
+            !can_craft(&inv, &empty_equip(), &[], &no_banks(), &[], recipe_by_create(85), &bench, &zones),
             "anvil required"
         );
         assert_eq!(
@@ -2528,6 +2728,7 @@ mod tests {
                 &mut inv,
                 &mut empty_equip(),
                 &mut chests,
+                &mut no_banks(),
                 &[],
                 recipe_by_create(85),
                 &anvil,
@@ -2545,7 +2746,7 @@ mod tests {
         // The sawmill: wood + iron bars + the fresh chain, at the work bench.
         let mut inv = inv_with(&[(9, 10), (704, 2), (85, 1)]);
         assert!(
-            !can_craft(&inv, &empty_equip(), &[], &[], recipe_by_create(363), &anvil, &zones),
+            !can_craft(&inv, &empty_equip(), &[], &no_banks(), &[], recipe_by_create(363), &anvil, &zones),
             "work bench required"
         );
         assert_eq!(
@@ -2553,6 +2754,7 @@ mod tests {
                 &mut inv,
                 &mut empty_equip(),
                 &mut chests,
+                &mut no_banks(),
                 &[],
                 recipe_by_create(363),
                 &bench,
@@ -2574,6 +2776,7 @@ mod tests {
                 &mut inv,
                 &mut empty_equip(),
                 &mut chests,
+                &mut no_banks(),
                 &[],
                 recipe_by_create(332),
                 &sawmill,
@@ -2594,6 +2797,7 @@ mod tests {
                 &mut inv,
                 &mut empty_equip(),
                 &mut chests,
+                &mut no_banks(),
                 &[],
                 recipe_by_create(171),
                 &bench,
@@ -2616,6 +2820,7 @@ mod tests {
                 &mut inv,
                 &mut empty_equip(),
                 &mut chests,
+                &mut no_banks(),
                 &[],
                 recipe_by_create(345),
                 &anvil,
@@ -2632,7 +2837,7 @@ mod tests {
         );
         let mut inv = inv_with(&[(133, 2)]);
         assert!(
-            !can_craft(&inv, &empty_equip(), &[], &[], recipe_by_create(356), &bench, &zones),
+            !can_craft(&inv, &empty_equip(), &[], &no_banks(), &[], recipe_by_create(356), &bench, &zones),
             "furnace required"
         );
         assert_eq!(
@@ -2640,6 +2845,7 @@ mod tests {
                 &mut inv,
                 &mut empty_equip(),
                 &mut chests,
+                &mut no_banks(),
                 &[],
                 recipe_by_create(356),
                 &furnace,
@@ -2660,6 +2866,7 @@ mod tests {
                 &mut inv,
                 &mut empty_equip(),
                 &mut chests,
+                &mut no_banks(),
                 &[],
                 recipe_by_create(105),
                 &bench,
@@ -2803,6 +3010,7 @@ mod tests {
                 &inv,
                 &empty_equip(),
                 &[],
+                &no_banks(),
                 &[],
                 torch_potion,
                 &adj,
@@ -2816,6 +3024,7 @@ mod tests {
                 &inv,
                 &empty_equip(),
                 &[],
+                &no_banks(),
                 &[],
                 torch_potion,
                 &adj,
@@ -2837,7 +3046,7 @@ mod tests {
             alchemy_table: false,
         };
         assert!(
-            !can_craft_with_gates(&inv, &empty_equip(), &[], &[], mechdusa, &adj, &zones, &Gates::default()),
+            !can_craft_with_gates(&inv, &empty_equip(), &[], &no_banks(), &[], mechdusa, &adj, &zones, &Gates::default()),
             "the Mechdusa seed is off"
         );
         assert!(
@@ -2845,6 +3054,7 @@ mod tests {
                 &inv,
                 &empty_equip(),
                 &[],
+                &no_banks(),
                 &[],
                 mechdusa,
                 &adj,
@@ -2885,6 +3095,7 @@ mod tests {
             &mut inv,
             &mut empty_equip(),
             &mut chests,
+            &mut no_banks(),
             &[],
             recipe_by_create(1),
             &adj,
@@ -2903,6 +3114,7 @@ mod tests {
             &mut inv,
             &mut empty_equip(),
             &mut chests,
+            &mut no_banks(),
             &[],
             recipe_by_create(8),
             &dry_adj(),
@@ -2951,7 +3163,7 @@ mod tests {
         inv[1] = ItemSlot { kind: 68, count: 8, ..crate::item::EMPTY_SLOT };
         let adj = test_adj(&[]);
         let zones = Zones::default();
-        let plain = available(&inv, &empty_equip(), &[], &[], &test_adj(&[17, 96]), &zones, None, None);
+        let plain = available(&inv, &empty_equip(), &[], &no_banks(), &[], &test_adj(&[17, 96]), &zones, None, None);
         let anvil_row = row_with_create(2243);
         let lasagna_row = row_with_create(5092);
         assert!(plain.contains(&anvil_row) && plain.contains(&lasagna_row));
@@ -2959,7 +3171,7 @@ mod tests {
         // (`this.AdjTiles()`, `Player.cs:33282`), the anvil row stays, the
         // 96 row drops.
         let f17 = CraftingFilter::Station { tile: 17 };
-        let av17 = available(&inv, &empty_equip(), &[], &[], &test_adj(&[17]), &zones, Some(&f17), None);
+        let av17 = available(&inv, &empty_equip(), &[], &no_banks(), &[], &test_adj(&[17]), &zones, Some(&f17), None);
         assert!(av17.contains(&anvil_row), "the 17 row survives its own click");
         assert!(!av17.contains(&lasagna_row), "the 96 row drops under the 17 click");
         for &i in &av17 {
@@ -2969,7 +3181,7 @@ mod tests {
         }
         // Clicking the 96 station mirrors it.
         let f96 = CraftingFilter::Station { tile: 96 };
-        let av96 = available(&inv, &empty_equip(), &[], &[], &test_adj(&[96]), &zones, Some(&f96), None);
+        let av96 = available(&inv, &empty_equip(), &[], &no_banks(), &[], &test_adj(&[96]), &zones, Some(&f96), None);
         assert!(av96.contains(&lasagna_row));
         assert!(!av96.contains(&anvil_row));
     }
@@ -2989,7 +3201,7 @@ mod tests {
         adj.water = true;
         let zones = Zones::default();
         let f = CraftingFilter::WaterSource { tile: 172 };
-        let av = available(&inv, &empty_equip(), &[], &[], &adj, &zones, Some(&f), None);
+        let av = available(&inv, &empty_equip(), &[], &no_banks(), &[], &adj, &zones, Some(&f), None);
         assert!(!av.is_empty(), "the water recipes exist");
         for &i in &av {
             assert!(RECIPES[i].need_water, "row {i} is a needWater row");
@@ -2997,7 +3209,7 @@ mod tests {
         // Without the water adjacency the same rows fail the environment
         // gate (`PlayerMeetsEnvironmentConditions`, `Recipe.cs:247`).
         let adj_off = test_adj(&[]);
-        let av_dry = available(&inv, &empty_equip(), &[], &[], &adj_off, &zones, Some(&f), None);
+        let av_dry = available(&inv, &empty_equip(), &[], &no_banks(), &[], &adj_off, &zones, Some(&f), None);
         assert!(av_dry.is_empty(), "no water adjacency - no water recipes");
     }
 
@@ -3010,7 +3222,7 @@ mod tests {
         let inv = [crate::item::EMPTY_SLOT; INV];
         let adj = test_adj(&[]);
         let zones = Zones::default();
-        let guided = available(&inv, &empty_equip(), &[], &[], &adj, &zones, None, Some(170));
+        let guided = available(&inv, &empty_equip(), &[], &no_banks(), &[], &adj, &zones, None, Some(170));
         let anvil_row = row_with_create(2243);
         assert!(guided.contains(&anvil_row), "the 170 row names the guide item");
         assert!(guided
@@ -3019,7 +3231,7 @@ mod tests {
             "every row names the guide item");
         // The C#'s `Main.InGuideCraftMenu && guideItem.IsAir` arm
         // (`NewCraftingUI.cs:256-258`) yields an empty list.
-        let air = available(&inv, &empty_equip(), &[], &[], &adj, &zones, None, Some(0));
+        let air = available(&inv, &empty_equip(), &[], &no_banks(), &[], &adj, &zones, None, Some(0));
         assert!(air.is_empty());
     }
 
@@ -3094,9 +3306,9 @@ mod tests {
                 ..Default::default()
             },
         ];
-        let found = chests_in_range(&w, &p, &chests, true);
+        let found = chests_in_range(&w, &p, &chests, true, false);
         assert_eq!(found.len(), 1, "only the 467 chest answers, not the 341 fire");
-        assert_eq!(chests[found[0]].tile, (45, 45));
+        assert_eq!(chests[found[0] as usize].tile, (45, 45));
     }
 
     /// WRONG B — the ingredient drain is one flat slot-order pass matching
@@ -3122,6 +3334,7 @@ mod tests {
             &mut inv,
             &mut equip,
             &mut chests,
+            &mut no_banks(),
             &[],
             recipe_by_create(8),
             &dry_adj(),
@@ -3174,9 +3387,9 @@ mod tests {
                 ..Default::default()
             },
         ];
-        let found = chests_in_range(&w, &p, &chests, true);
+        let found = chests_in_range(&w, &p, &chests, true, false);
         assert_eq!(found.len(), 1, "the locked chest is excluded");
-        assert_eq!(chests[found[0]].tile, (45, 45));
+        assert_eq!(chests[found[0] as usize].tile, (45, 45));
     }
 
     /// WRONG D — the ingredient collection/consumption spans the **58 carry
@@ -3200,7 +3413,7 @@ mod tests {
         let adj = dry_adj();
         let zones = Zones::default();
         assert!(
-            can_craft(&inv, &equip, &[], &[], silver, &adj, &zones),
+            can_craft(&inv, &equip, &[], &no_banks(), &[], silver, &adj, &zones),
             "the coin slot counts toward the recipe"
         );
         // And the craft drains the coin slot.
@@ -3212,6 +3425,7 @@ mod tests {
             &mut inv,
             &mut equip,
             &mut chests,
+            &mut no_banks(),
             &[],
             silver,
             &adj,
@@ -3226,9 +3440,9 @@ mod tests {
         // part of the 58); with it nowhere the recipe is unavailable.
         let equip2 = empty_equip();
         let inv2 = inv_with(&[(71, 100)]);
-        assert!(can_craft(&inv2, &equip2, &[], &[], silver, &adj, &zones));
+        assert!(can_craft(&inv2, &equip2, &[], &no_banks(), &[], silver, &adj, &zones));
         let inv3 = [crate::item::EMPTY_SLOT; INV];
-        assert!(!can_craft(&inv3, &equip2, &[], &[], silver, &adj, &zones));
+        assert!(!can_craft(&inv3, &equip2, &[], &no_banks(), &[], silver, &adj, &zones));
     }
 
     // ---- S1-L-11g: the freeze guards (`ROADMAP` row S1-L-11g) ----
@@ -3387,7 +3601,7 @@ mod tests {
         // with no plain Wood (9) in stock at all.
         let inv = inv_with(&[(23, 1), (2503, 1)]);
         assert!(
-            can_craft(&inv, &empty_equip(), &[], &[], torch, &dry_adj(), &Zones::default()),
+            can_craft(&inv, &empty_equip(), &[], &no_banks(), &[], torch, &dry_adj(), &Zones::default()),
             "any Wood-group member satisfies the expanded entry"
         );
         // The iron helm's bar entry is NOT group-based in the C# source
@@ -3398,11 +3612,11 @@ mod tests {
         let adj = test_adj(helm.stations);
         let lead = inv_with(&[(704, 15)]);
         assert!(
-            !can_craft(&lead, &empty_equip(), &[], &[], helm, &adj, &Zones::default()),
+            !can_craft(&lead, &empty_equip(), &[], &no_banks(), &[], helm, &adj, &Zones::default()),
             "the plain row does not expand to the bar group"
         );
         let iron = inv_with(&[(22, 15)]);
-        assert!(can_craft(&iron, &empty_equip(), &[], &[], helm, &adj, &Zones::default()));
+        assert!(can_craft(&iron, &empty_equip(), &[], &no_banks(), &[], helm, &adj, &Zones::default()));
     }
 
     #[test]
@@ -3495,12 +3709,12 @@ mod tests {
         let adj = dry_adj();
         let zones = Zones::default();
         let (mut inv, mut equip, mut chests) = stock();
-        assert!(can_craft(&inv, &equip, &chests, &[0, 1], &recipe, &adj, &zones));
+        assert!(can_craft(&inv, &equip, &chests, &no_banks(), &[0, 1], &recipe, &adj, &zones));
         let mut rng = UnifiedRandom::new(1);
         let mut prefix_rng = UnifiedRandom::new(2);
         assert_eq!(
             try_craft(
-                &mut inv, &mut equip, &mut chests, &[0, 1], &recipe, &adj, &zones,
+                &mut inv, &mut equip, &mut chests, &mut no_banks(), &[0, 1], &recipe, &adj, &zones,
                 &Gates::default(), &mut rng, &mut prefix_rng
             ),
             Some(CreatedItem { kind: 9, count: 1, prefix: 0 })
@@ -3515,7 +3729,7 @@ mod tests {
         let (mut inv, mut equip, mut chests) = stock();
         assert_eq!(
             try_craft(
-                &mut inv, &mut equip, &mut chests, &[1, 0], &recipe, &adj, &zones,
+                &mut inv, &mut equip, &mut chests, &mut no_banks(), &[1, 0], &recipe, &adj, &zones,
                 &Gates::default(), &mut rng, &mut prefix_rng
             ),
             Some(CreatedItem { kind: 9, count: 1, prefix: 0 })
