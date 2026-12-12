@@ -1673,13 +1673,12 @@ mod tests {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
         let m = menu(Page::Video);
         let items = m.items();
-        assert_eq!(items.len(), 12);
-        assert!(items[..11].iter().all(|i| i.scale == 0.6));
-        // The original only sets `array7` for the first ten rows; our Zoom row
-        // shares their 0.6 scale, so only Back keeps 1.0.
-        assert_eq!(items[11].label, crate::lang::menu(5));
-        assert_eq!(items[11].scale, 1.0);
-        assert_eq!(items[11].y, 8.0);
+        assert_eq!(items.len(), 11);
+        assert!(items[..10].iter().all(|i| i.scale == 0.6));
+        // The original only sets `array7` for the first ten rows; Back keeps 1.0.
+        assert_eq!(items[10].label, crate::lang::menu(5));
+        assert_eq!(items[10].scale, 1.0);
+        assert_eq!(items[10].y, 8.0);
     }
 
     #[test]
@@ -1709,17 +1708,16 @@ mod tests {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
         let mut app = crate::app::flow::front_flow_tests::flow_app(None, Vec::new(), Vec::new());
         let mut m = menu(Page::Video);
-        // Row 1 is the port's Zoom row and row 4 the light-mode cycle
+        // Row 2 is the frame-skip cycle and row 3 the light-mode cycle
         // (`menu/pages.rs`'s video rows) — both re-read by `apply_settings`.
-        m.activate(1);
-        assert_eq!(m.settings.zoom, 1.25, "the working copy stepped the zoom");
-        m.activate(4);
+        m.activate(2);
+        assert_eq!(m.settings.frame_skip, 0, "the working copy cycled frame-skip");
+        m.activate(3);
         assert_eq!(m.settings.light_mode, 1, "the working copy flipped to White");
         app.menu = Some(m);
         app.close_menu();
-        assert_eq!(app.settings.zoom, 1.25, "the master copy took the zoom edit");
+        assert_eq!(app.settings.frame_skip, 0, "the master copy took the frame-skip edit");
         assert_eq!(app.settings.light_mode, 1, "the master copy took the light-mode edit");
-        assert_eq!(app.zoom, 1.25, "apply_settings applied the zoom");
         assert_eq!(
             app.light_mode,
             tr_core::lighting::LightMode::ALL[1],
@@ -3787,10 +3785,6 @@ mod tests {
             m.activate(row);
             assert_eq!(m.take_cue(), Some("Menu_Tick"), "row {row} ticks");
         }
-        // The port's invented Zoom row has no vanilla twin — cue-less.
-        let mut m = menu(Page::Video);
-        m.activate(1);
-        assert_eq!(m.take_cue(), None);
         // The Quit row (`:48975-48978`) sets GameAskedToQuit — NO cue.
         let mut m = menu(Page::Main);
         let action = m.activate(6);
