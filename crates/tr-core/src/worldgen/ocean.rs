@@ -189,7 +189,6 @@ pub(crate) fn ocean_sand(
                     world.tiles[idx].kind = TILE_SAND;
                 }
             }
-            break;
         }
     }
 }
@@ -3084,7 +3083,6 @@ mod tests {
                         wb.tiles[i].kind = TILE_SAND;
                     }
                 }
-                break;
             }
         }
         assert_eq!(world.tiles.len(), wb.tiles.len());
