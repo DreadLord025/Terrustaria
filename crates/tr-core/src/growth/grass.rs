@@ -230,8 +230,22 @@ pub(crate) fn use_block_colors(world: &mut World, x: i32, y: i32, color: BlockCo
 pub fn spread_grass(world: &mut World, i: i32, j: i32, dirt: u16, grass: u16) {
     // The C# default `repeat: true` and the generation-time flag: the two
     // worldgen callers (`not_the_bees.rs`, `spider_gem_moss.rs`) recurse.
+    // The worldgen entries carry no live `genRand` stream, so this one passes
+    // the seed-derived stand-in; the runtime path threads the caller's stream.
     let mut grass_spread = 0i32;
-    spread_grass_impl(world, i, j, dirt, grass, None, true, true, &mut grass_spread);
+    let mut rng = crate::UnifiedRandom::new(world.seed as i32);
+    spread_grass_impl(
+        world,
+        i,
+        j,
+        dirt,
+        grass,
+        None,
+        true,
+        true,
+        &mut grass_spread,
+        &mut rng,
+    );
 }
 
 /// [`spread_grass`] with the C# runtime tail: `SquareTileFrame(i, j)` after
@@ -243,12 +257,23 @@ pub(crate) fn spread_grass_colored(
     dirt: u16,
     grass: u16,
     color: BlockColor,
-    _rng: &mut crate::UnifiedRandom,
+    rng: &mut crate::UnifiedRandom,
 ) {
     // The runtime arm is `repeat: false` and not generation-time
     // (`:74391,74400` pass `repeat: false`).
     let mut grass_spread = 0i32;
-    spread_grass_impl(world, i, j, dirt, grass, Some(color), false, false, &mut grass_spread);
+    spread_grass_impl(
+        world,
+        i,
+        j,
+        dirt,
+        grass,
+        Some(color),
+        false,
+        false,
+        &mut grass_spread,
+        rng,
+    );
 }
 
 fn spread_grass_impl(
@@ -261,6 +286,7 @@ fn spread_grass_impl(
     generating: bool,
     repeat: bool,
     grass_spread: &mut i32,
+    rng: &mut crate::UnifiedRandom,
 ) {
     // `!InWorld(i, j, 10)` (`:75150`).
     if i < 10 || j < 10 || i >= world.width as i32 - 10 || j >= world.height as i32 - 10 {
@@ -369,7 +395,7 @@ fn spread_grass_impl(
         // torch/golf/mud-adjacency rows the flavor map lacked).
         crate::spread::convert_hallow_cell_halves(world, i, j, true, false);
     } else {
-        kill_invalid_tree_above(world, i, j, grass);
+        kill_invalid_tree_above(world, i, j, grass, &mut *rng);
         // `Main.tile[i, j].type = (ushort)grass` (`:75223`) — a FIELD write:
         // the cell's wall/liquid/frames survive (the vine-arm precedent,
         // W4-g42 GROWTH FINAL; the old whole-Tile replacement zeroed them).
@@ -415,7 +441,16 @@ fn spread_grass_impl(
                 if *grass_spread < 1000 {
                     *grass_spread += 1;
                     spread_grass_impl(
-                        world, m, n, dirt, grass, None, generating, true, grass_spread,
+                        world,
+                        m,
+                        n,
+                        dirt,
+                        grass,
+                        None,
+                        generating,
+                        true,
+                        grass_spread,
+                        &mut *rng,
                     );
                     *grass_spread -= 1;
                 }
