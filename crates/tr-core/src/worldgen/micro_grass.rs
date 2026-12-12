@@ -148,12 +148,14 @@ fn do_round_land_masses(
     gv.landmass_data.clear();
     for i in 0..3 {
         let mut radius = rng.range(235, 266);
-        let (cx, cy);
+        // `WorldGen.cs:2869`: the unconditional `vector` draw. `case 0` keeps
+        // it; `case 1`/`case 2` overwrite it and the draw is discarded.
+        let (mut cx, mut cy) = (
+            115 + rng.range(0, 20),
+            world.world_surface as i32 - 100 + rng.range(-20, 21),
+        );
         match i {
-            0 => {
-                cx = 115 + rng.range(0, 20);
-                cy = world.world_surface as i32 - 100 + rng.range(-20, 21);
-            }
+            0 => {}
             1 => {
                 cx = width - 115 - rng.range(0, 20);
                 cy = world.world_surface as i32 - 100 + rng.range(-20, 21);
@@ -186,14 +188,14 @@ fn do_round_land_masses(
         }
     }
     for l in 0..count {
+        let vx = rng.range(50, width - 50);
+        let vy = rng.range(50, height - 50);
         let mut num4 = 10;
         let mut num5 = rng.range(30, 170);
         if l > count / 2 {
             num5 /= 2;
             num4 /= 2;
         }
-        let vx = rng.range(50, width - 50);
-        let vy = rng.range(50, height - 50);
         let mut flag = false;
         let span = num5 + num4;
         let mut m = vx - span;
