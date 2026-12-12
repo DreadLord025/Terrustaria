@@ -303,23 +303,26 @@ impl DungeonGenVarSetup {
     /// `Next(3)`, the drunk `Next(3)` re-roll (`:94-108`), the entrance-type
     /// loop's two `Next(3)` per iteration (`:184-210`) and the pregen
     /// `Next()` (`:825`). `r` is the Dunes pass stream (`WorldGen.genRand`);
-    /// [`generate_dungeon`] consumes the returned values instead of drawing
-    /// them on its own stream.
+    /// [`generate_dungeon_with_setup`] consumes the returned values instead of
+    /// drawing them on its own stream.
     pub fn roll(
-        r: &mut HallSeed,
+        r: &mut super::noise::PassRng,
         flags: crate::seeds::SeedFlags,
         crimson: bool,
         surface_is_in_space: bool,
     ) -> Self {
-        // `roll_dungeon_color` takes the passes' `Rng`; swap the shared
-        // UnifiedRandom through `HallSeed` so the colour + drunk wall draws
-        // continue on this exact stream.
-        let inner = r.take_inner();
-        let mut pass = super::noise::PassRng(inner);
+        // The colour + drunk wall draws (`:56-108`) ride the pass stream
+        // directly. The entrance loop (`:184-210`) uses the `HallSeed` helper,
+        // so hand the shared UnifiedRandom over and put it back at the end —
+        // the caller's stream must continue exactly where the setup left it
+        // (the Dunes pass reads the `Count` roll next).
         let (color, brick_wall) =
-            super::dungeon_genvars::roll_dungeon_color(&mut pass, flags, crimson);
-        r.restore_inner(pass.0);
-        let (entrance_type, pregen_seed) = roll_entrance_type(r, surface_is_in_space);
+            super::dungeon_genvars::roll_dungeon_color(r, flags, crimson);
+        let mut hall = HallSeed {
+            state: std::mem::replace(&mut r.0, crate::UnifiedRandom::new(0)),
+        };
+        let (entrance_type, pregen_seed) = roll_entrance_type(&mut hall, surface_is_in_space);
+        r.0 = hall.take_inner();
         DungeonGenVarSetup {
             color,
             brick_wall,
@@ -2418,6 +2421,34 @@ fn inflate_bounds(
     }
 }
 
+/// dungeon_2413 compatibility entry: the pipeline still calls this 4-argument
+/// signature and expects the whole `SetupDungeonGenVarVariables` prefix to be
+/// drawn on its own `HallSeed` (D1). Roll the setup on that stream — through
+/// the pass RNG the roll consumes — then hand the values to
+/// [`generate_dungeon_with_setup`]. This preserves the original draw order on
+/// the Dungeon stream, so the unchanged `step_dungeon` keeps compiling and
+/// generating identical worlds until it flips to publishing the Dunes-pass
+/// setup and calls the `_with_setup` entry directly.
+pub fn generate_dungeon(
+    world: &mut World,
+    x0: i32,
+    surface_y: i32,
+    r: &mut HallSeed,
+) -> (i32, i32) {
+    let surface_is_in_space = world
+        .micro_seeds
+        .contains(crate::seeds::MicroSeedFlags::SURFACE_IS_IN_SPACE);
+    let mut pass = super::noise::PassRng(r.take_inner());
+    let setup = DungeonGenVarSetup::roll(
+        &mut pass,
+        world.seeds,
+        world.crimson,
+        surface_is_in_space,
+    );
+    r.restore_inner(pass.0);
+    generate_dungeon_with_setup(world, x0, surface_y, r, &setup)
+}
+
 /// The full `MakeDungeon` + the pregen setup pass over the port's world: the
 /// `SetupDungeonGenVarVariables`/`SetupDungeonDataVariables` rolls
 /// (`DungeonCrawler.cs:54-338`), the `WorldGen.cs:14768-14812` start-row search,
@@ -2450,7 +2481,7 @@ fn inflate_bounds(
 /// The `SetupDungeonGenVarVariables` values (`DungeonCrawler.cs:54-213`) arrive
 /// pre-rolled as `setup`: the Dunes pass runs those draws on its own stream
 /// (`WorldGen.cs:11519`, dungeon_2413), so this pass must not re-draw them.
-pub fn generate_dungeon(
+pub fn generate_dungeon_with_setup(
     world: &mut World,
     x0: i32,
     surface_y: i32,
@@ -3163,6 +3194,7 @@ fn walk_entrance_hall(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::worldgen::noise::PassRng;
 
     /// A flat stone world with the dirt-over-stone wall baseline (the same
     /// fixture shape the port's dungeon tests use).
@@ -3196,15 +3228,17 @@ mod tests {
         surface_y: i32,
         r: &mut HallSeed,
     ) -> (i32, i32) {
+        let mut pass = PassRng(r.take_inner());
         let setup = DungeonGenVarSetup::roll(
-            r,
+            &mut pass,
             world.seeds,
             world.crimson,
             world
                 .micro_seeds
                 .contains(crate::seeds::MicroSeedFlags::SURFACE_IS_IN_SPACE),
         );
-        generate_dungeon(world, x0, surface_y, r, &setup)
+        r.restore_inner(pass.0);
+        generate_dungeon_with_setup(world, x0, surface_y, r, &setup)
     }
 
     /// `MakeDungeon`'s `:0.94` step: the crawl and the spikes leave the rooms
@@ -3487,42 +3521,42 @@ mod tests {
     /// 4 draws classic, 5 when drunk.
     #[test]
     fn w4_f24_r3b_the_drunk_wall_reroll_burns_one_draw() {
-        let mut classic = HallSeed::new(0xD00D);
-        let mut classic_oracle = HallSeed::new(0xD00D);
+        let mut classic = PassRng::from_seed(0xD00D);
+        let mut classic_oracle = PassRng::from_seed(0xD00D);
         DungeonGenVarSetup::roll(
             &mut classic,
             crate::seeds::SeedFlags::default(),
             false,
             false,
         );
-        classic_oracle.next(3); // colour
-        classic_oracle.next(3); // entrance: Dome
-        classic_oracle.next(3); // entrance: Tower
-        classic_oracle.next_i32(); // pregen RandomSeed
+        classic_oracle.next_max(3); // colour
+        classic_oracle.next_max(3); // entrance: Dome
+        classic_oracle.next_max(3); // entrance: Tower
+        classic_oracle.next(); // pregen RandomSeed
         for _ in 0..5 {
             assert_eq!(
-                classic.next(1_000_000),
-                classic_oracle.next(1_000_000),
+                classic.next_max(1_000_000),
+                classic_oracle.next_max(1_000_000),
                 "the classic setup prefix is 4 draws"
             );
         }
-        let mut drunk = HallSeed::new(0xD00D);
-        let mut drunk_oracle = HallSeed::new(0xD00D);
+        let mut drunk = PassRng::from_seed(0xD00D);
+        let mut drunk_oracle = PassRng::from_seed(0xD00D);
         DungeonGenVarSetup::roll(
             &mut drunk,
             crate::seeds::SeedFlags::DRUNK,
             false,
             false,
         );
-        drunk_oracle.next(3); // colour
-        drunk_oracle.next(3); // re-roll (the wall override, :96)
-        drunk_oracle.next(3); // entrance: Dome
-        drunk_oracle.next(3); // entrance: Tower
-        drunk_oracle.next_i32(); // pregen RandomSeed
+        drunk_oracle.next_max(3); // colour
+        drunk_oracle.next_max(3); // re-roll (the wall override, :96)
+        drunk_oracle.next_max(3); // entrance: Dome
+        drunk_oracle.next_max(3); // entrance: Tower
+        drunk_oracle.next(); // pregen RandomSeed
         for _ in 0..5 {
             assert_eq!(
-                drunk.next(1_000_000),
-                drunk_oracle.next(1_000_000),
+                drunk.next_max(1_000_000),
+                drunk_oracle.next_max(1_000_000),
                 "the drunk setup prefix is 5 draws"
             );
         }
