@@ -3833,6 +3833,16 @@ const GLOW_SHEET_NAMES: &[&str] = &[
     "jellyfishBowl1",
     "jellyfishBowl2",
     "jellyfishBowl3",
+    // `TextureAssets.CageTop[style]` — the critter-cage caps the cage-lid arm
+    // draws (`TileDrawing.cs:1667-1672`, `LookupCageTopDrawTexture :1494-1505`,
+    // `render/tiles.rs`'s `glow_uv("CageTop_<style>")`). The C# array is five
+    // entries (`TextureAssets.cs:688`, `AssetInitializer.cs:516-518`) and the
+    // `CritterCageLidStyle` table only holds 0..4.
+    "CageTop_0",
+    "CageTop_1",
+    "CageTop_2",
+    "CageTop_3",
+    "CageTop_4",
 ];
 
 /// The invasion progress bar's icon sheets in the order
