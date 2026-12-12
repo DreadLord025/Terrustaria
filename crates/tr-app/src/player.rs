@@ -23385,15 +23385,19 @@ impl Player {
                 bleed: self.bleed,
                 sitting_or_sleeping: self.sitting || self.sleeping,
                 // W4-f34 — the Honey buff's regen adds (`Player.cs:19134-
-                // 19138`): `lifeRegenTime += 2f; lifeRegen += 2` while held
-                // (the drain mitigation `:19096-19103` already folds into
-                // `dot_regen`). The adds land AFTER the ramp-time++ and
-                // BEFORE the starving/soulDrain/heartyMeal rows and the
-                // campfire/heart aura adds — the engine's `extra_*` slots
-                // sit at exactly that point (`regen.rs:174-182`).
-                extra_regen: self.accessory_life_regen
-                    + self.buff_life_regen
-                    + if self.holding(48) { 2 } else { 0 },
+                // 19138`): the flat `lifeRegen += 2` has its OWN `honey`
+                // slot in the engine (applied after the Shiny Stone `flag`
+                // block and before the campfire/heart auras — the C# order);
+                // `lifeRegenTime += 2f` still rides `extra_time` below. The
+                // drain mitigation `:19096-19103` already folds into
+                // `dot_regen`.
+                //
+                // The C# gate is `Player.honey`, the buff-48 latch
+                // (`:10070-10073`, cleared by `ResetEffects` `:18351`), so the
+                // held-buff predicate here matches; the LIQUID contact flag
+                // is `Collision.honey`, a different field (`:27729`).
+                extra_regen: self.accessory_life_regen + self.buff_life_regen,
+                honey: self.holding(48),
                 // W4-d11 DOC-SWEEP — the nebula life tier's `lifeRegen +=
                 // 6 * level` (`Player.cs:10451`) rides the same input slot
                 // as the accessory regen adds.
@@ -23417,6 +23421,10 @@ impl Player {
                 shiny_stone: self.shiny_stone,
                 rabid: self.rabid,
                 crimson_regen: self.crimson_regen,
+                // regen_377 — the Palladium set's `lifeRegenCount += 4`
+                // (`Player.cs:19264-19267`): the engine's slot right after
+                // `lifeRegenCount += lifeRegen`.
+                extra_count: if self.palladium_regen { 4 } else { 0 },
                 // W4-a6 — the Aegis Crystal's permanent +0.2 time add
                 // (`Player.cs:19113-19116`) rides its OWN slot so the add
                 // lands BETWEEN the base +1 and the crimson row (the C#'s
