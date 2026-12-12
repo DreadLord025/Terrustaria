@@ -636,13 +636,17 @@ fn profile_for_tree(kind: u16) -> Option<GrowTreeSettings> {
 ///
 /// The `!flag` switch (`:54844-54898`) runs the C7 `ConvertTreeAndGround`
 /// cross-conversion arms (596/616 → 5/323 on a grass/sand floor, 5 → 323 on
-/// sand, 323 → 5 on grass) and otherwise `KillTile`. The caller signature
-/// carries no live `genRand` stream (the sibling
-/// `spread::try_kill_invalid_tree_above` gets one from its callers); this
-/// copy uses the existing `spread.rs` legacy stand-in — a seed-derived
-/// `UnifiedRandom` — so the frame rolls and kill cascade stay deterministic
-/// without touching `world.frame_rng`.
-pub(crate) fn kill_invalid_tree_above(world: &mut World, i: i32, j: i32, new_floor: u16) {
+/// sand, 323 → 5 on grass) and otherwise `KillTile`. The frame rolls and the
+/// kill cascade draw from the caller's `genRand` stream (`rng`), like the
+/// sibling `spread::try_kill_invalid_tree_above`; the worldgen entry points
+/// that carry no live stream pass a seed-derived stand-in.
+pub(crate) fn kill_invalid_tree_above(
+    world: &mut World,
+    i: i32,
+    j: i32,
+    new_floor: u16,
+    rng: &mut crate::UnifiedRandom,
+) {
     if new_floor as usize >= crate::tiledata::TILE_COUNT {
         return;
     }
@@ -686,9 +690,7 @@ pub(crate) fn kill_invalid_tree_above(world: &mut World, i: i32, j: i32, new_flo
     }
     if !ground_ok {
         // The `!flag` switch (`:54844-54898`): the cross-conversion arms, else
-        // the plain kill. The seed-derived stream mirrors the
-        // `spread::try_kill_invalid_tree_above` legacy stand-in (callers here
-        // have no live `genRand` to thread); it never touches `world.frame_rng`.
+        // the plain kill, both drawing from the caller's stream.
         let new_tree: Option<u16> = match tree_kind {
             // `case 596: case 616:` (`:54855-54872`).
             596 | 616 => {
@@ -719,11 +721,10 @@ pub(crate) fn kill_invalid_tree_above(world: &mut World, i: i32, j: i32, new_flo
             // `default:` (`:54850-54854`).
             _ => None,
         };
-        let mut gen_rng = crate::UnifiedRandom::new(world.seed as i32);
         if let Some(new_tree) = new_tree {
             crate::tree::convert_tree_and_ground(
                 world,
-                &mut gen_rng,
+                rng,
                 i,
                 j - 1,
                 new_floor,
@@ -731,7 +732,7 @@ pub(crate) fn kill_invalid_tree_above(world: &mut World, i: i32, j: i32, new_flo
                 new_tree,
             );
         } else {
-            let _ = crate::edit::kill_tile(world, i, j - 1, false, &mut gen_rng);
+            let _ = crate::edit::kill_tile(world, i, j - 1, false, rng);
         }
     }
 }
