@@ -35994,16 +35994,19 @@ in the C#, not one per family). Landed:
   the ported `Player::rotated_relative_point`; `num` is the C#'s constant
   `1f` (`:49812`).
 
-**RNG argument (stream order preserved by construction).** Every `Main.rand`
-draw in the ported region sits inside a dust branch gated on
-`stealth >= 1f` (`:49813`, `:49902`/`:49922`/`:49950`/вЂ¦) or the 4952 tail's
-`Next(40)` (`:50182`); the port skips those branches **wholesale** (the dust
-system is S1-E-2/S1-E-3), so no draw is consumed and none is skipped
-mid-stream вЂ” the `AddLight` lines themselves are RNG-free. The feed collects
-after the fixed step like the item/NPC feeds; with zero draws in every arm,
-the placement cannot move the UpdatePlayers stream. The witness tests pin
-the arm order, the anchor forms and the gates (written, **not run** вЂ”
-code-only mode).
+**RNG argument (dust draws shift the stream).** The gate `stealth >= 1f`
+(`:49813`) is TRUE (`Player.stealth` inits `1f`, `:1562`), so the dust
+branches DO draw: the torch / candles 105-713 / Water Candle 148 / Peace
+Candle 3117 arms draw `Main.rand.Next(maxValue)` per tick (`:49902`/`:49922`/
+`:49950`/`:49965`/`:49988`/`:50003`/`:50027`/`:50042`; 30/20/10 by arm, 7
+while `itemAnimation > 0`), then on 0 a `Next(3)` plus `Dust.NewDust`'s
+internals; 3542 and 4952 draw behind the same flag; Shadow Candle 5322 and
+glowsticks draw nothing. The port emits only the `AddLight` half, consumes
+NONE of those draws, so a held lit item SHIFTS the `UpdatePlayers` stream —
+parity is LOST, not preserved. The fix (replaying the gate draws in the
+`ItemCheck` tail, `player_dust.rs::gore_type_draws` pattern,
+`world_sim/editing.rs`) is the deferred S1-E-2/S1-E-3 lane, not wired yet.
+Tests pin arm order, anchor forms, gates (written, **not run** — code-only mode).
 
 **Deliberate folds / deviations:**
 
