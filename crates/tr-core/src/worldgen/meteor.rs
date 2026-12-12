@@ -91,15 +91,47 @@ fn surface_ore_exceeds_cap(w: &World) -> bool {
     false
 }
 
-/// `WorldGen.meteor(int i, int j)` (`:6367-6549`): the validity gates
-/// (the 50-border + the 70x70 important-tile box — the player/NPC rect
-/// gates fold to the caller's distance check) then the 5-phase stamp.
+/// `WorldGen.meteor(int i, int j, bool ignorePlayers)` (`:6367-6549`): the
+/// validity gates (the 50-border, the 70x70 impact box's player/NPC overlap
+/// — `:6379-6397` — and the important-tile box) then the 5-phase stamp.
+/// `occupied` carries the always-refused entity boxes in pixels
+/// (`left, top, width, height` — the C# `Main.npc` loop at `:6391-6397`);
+/// `players` the same shape for the player spawn-protection rects
+/// (`:6384-6390`), skipped when `ignore_players`. The port takes both from
+/// the caller: the App owns the entities, `World` does not.
 /// The vanilla's `genRand` arms port as `UnifiedRandom` draws (`rng` —
 /// `Next(min, max)`/`Next(max)` per site; inside `HandleMeteorFall` the C#
 /// `Main.rand` rides the caller's stream).
-pub fn meteor(world: &mut World, i: i32, j: i32, rng: &mut UnifiedRandom) -> bool {
+pub fn meteor(
+    world: &mut World,
+    i: i32,
+    j: i32,
+    rng: &mut UnifiedRandom,
+    occupied: &[[f32; 4]],
+    players: &[[f32; 4]],
+    ignore_players: bool,
+) -> bool {
     // Gate 1 (`:6369-6376`): the 50-tile border.
     if i < 50 || i > world.width - 50 || j < 50 || j > world.height - 50 {
+        return false;
+    }
+    // Gate 2 (`:6377-6397`): the impact box — `Rectangle((i-35)*16, (j-35)*16,
+    // 70*16, 70*16)` in PIXELS — must touch no player's spawn-protection rect
+    // (`:6384-6390`: centre +- `NPC.sWidth/2 + NPC.safeRangeX` /
+    // `NPC.sHeight/2 + NPC.safeRangeY`, i.e. 62/39 px) unless `ignore_players`,
+    // and no live NPC box (`:6391-6397`). `Rectangle.Intersects` is half-open:
+    // a shared edge is NOT an overlap.
+    let left = ((i - 35) * 16) as f32;
+    let top = ((j - 35) * 16) as f32;
+    let right = left + (70 * 16) as f32;
+    let bottom = top + (70 * 16) as f32;
+    let intersects = |r: &[f32; 4]| {
+        r[0] < right && left < r[0] + r[2] && r[1] < bottom && top < r[1] + r[3]
+    };
+    if !ignore_players && players.iter().any(&intersects) {
+        return false;
+    }
+    if occupied.iter().any(&intersects) {
         return false;
     }
     // Gate 3 (`:6398-6420`): the 70x70 box must hold no "important"
@@ -266,18 +298,33 @@ pub fn meteor(world: &mut World, i: i32, j: i32, rng: &mut UnifiedRandom) -> boo
 
 /// `WorldGen.dropMeteor()` (`:6246-6365`): the site pick and the stamp.
 /// The port calls this only from the runtime `resolve` (not during
-/// generation, with an active local player), so the C# `flag` stays false
-/// and the `netMode` / `isThereAWorldSurface` / player-scan arms fold to
-/// the surface guard. The ore-cap pre-scan (`:6272-6290`), the X pick
-/// (`:6301-6305`, `Next(150, maxTilesX - 150)` plus the spawn-band
-/// `while`), the 30x30 count (`:6317-6353`, `SolidTile` with the
-/// cloud/202 `-100`) and the `meteor` retry loop are 1:1.
-pub fn drop_meteor(world: &mut World, spawn_x: i32, rng: &mut UnifiedRandom) -> bool {
+/// generation), so the C# `flag` stays false and the `netMode` /
+/// `isThereAWorldSurface` arms fold to the surface guard. The active-player
+/// scan (`:6259-6266`) is the `players` list: empty refuses the pick, exactly
+/// as the C# leaves `flag` true and never enters the `while (!flag)` loop.
+/// The ore-cap pre-scan (`:6272-6290`), the X pick (`:6301-6305`,
+/// `Next(150, maxTilesX - 150)` plus the spawn-band `while`), the 30x30 count
+/// (`:6317-6353`, `SolidTile` with the cloud/202 `-100`) and the `meteor`
+/// retry loop are 1:1. `occupied`/`ignore_players` are the impact-box entity
+/// rects, forwarded to [`meteor`].
+pub fn drop_meteor(
+    world: &mut World,
+    spawn_x: i32,
+    rng: &mut UnifiedRandom,
+    occupied: &[[f32; 4]],
+    players: &[[f32; 4]],
+    ignore_players: bool,
+) -> bool {
     // `isThereAWorldSurface` (`Main.cs:2788`) and the degenerate small-world
     // guard: below 358 columns a centred spawn's +-8% band covers every
     // candidate, so the C# `while` re-pick could never terminate (the splitmix
     // fixture worlds stay at 60/400; vanilla's floor is 4200).
     if world.world_surface <= 50.0 || world.width < 358 {
+        return false;
+    }
+    // `:6259-6266` — no active player: the C# `flag` stays true, the pick loop
+    // never runs, and the function falls through to `return false` (`:6364`).
+    if players.is_empty() {
         return false;
     }
     // `:6274-6289` — the 400 x maxTilesX/4200 surface-ore cap.
@@ -324,7 +371,7 @@ pub fn drop_meteor(world: &mut World, spawn_x: i32, rng: &mut UnifiedRandom) -> 
                 }
             }
             if num8 as f64 >= num3 {
-                if meteor(world, x, l, rng) {
+                if meteor(world, x, l, rng, occupied, players, ignore_players) {
                     return true;
                 }
                 // `:6345-6347` — a refused stamp breaks to a new X.
@@ -363,8 +410,16 @@ pub fn start_meteor_shower(world: &mut World, rng: &mut UnifiedRandom) {
 /// `Main.UpdateTime`, `Main.cs:65141`). W4-f45: the failed-pick arm now rolls
 /// `Next(3) == 0` -> `StartMeteorShower` (`:65497-65500`); the skyblock
 /// `lowTiles` guaranteed-shower arm (`:65493-65496`) stays unported (the port
-/// has no skyblock low-tile state).
-pub fn resolve(world: &mut World, time: f64, rng: &mut UnifiedRandom) -> bool {
+/// has no skyblock low-tile state). `occupied`/`players`/`ignore_players` are
+/// the entity impact-box rects forwarded to [`drop_meteor`] (`:6379-6397`).
+pub fn resolve(
+    world: &mut World,
+    time: f64,
+    rng: &mut UnifiedRandom,
+    occupied: &[[f32; 4]],
+    players: &[[f32; 4]],
+    ignore_players: bool,
+) -> bool {
     if time <= 16200.0 || !world.spawn_meteor {
         return false;
     }
@@ -374,7 +429,9 @@ pub fn resolve(world: &mut World, time: f64, rng: &mut UnifiedRandom) -> bool {
     let spawn_x = world.spawn_x;
     // `:65497`: `!dropMeteor() && Main.rand.Next(3) == 0` -> the shower
     // (short-circuit: the `Next(3)` draw only runs on a failed pick).
-    if !drop_meteor(world, spawn_x, rng) && rng.next_max(3) == 0 {
+    if !drop_meteor(world, spawn_x, rng, occupied, players, ignore_players)
+        && rng.next_max(3) == 0
+    {
         start_meteor_shower(world, rng);
     }
     true
@@ -398,6 +455,11 @@ mod tests {
         w.world_surface = top as f64;
     }
 
+    /// A 1 px player box far outside any test world: satisfies
+    /// `drop_meteor`'s active-player requirement (`:6259-6266`) without ever
+    /// touching an impact box.
+    const FAR_PLAYER: [[f32; 4]] = [[-100_000.0, -100_000.0, 1.0, 1.0]];
+
     #[test]
     fn the_meteor_stamps_the_ore_body() {
         // `meteor`'s phase 1: the ore body carves the air and writes the
@@ -407,7 +469,7 @@ mod tests {
         let mut w = World::new("t".into(), 400, 400);
         ground(&mut w, 120);
         let mut rng = UnifiedRandom::new(9);
-        assert!(meteor(&mut w, 200, 130, &mut rng));
+        assert!(meteor(&mut w, 200, 130, &mut rng, &[], &[], false));
         let ore = w
             .tiles
             .iter()
@@ -426,14 +488,17 @@ mod tests {
         ground(&mut w, 120);
         w.spawn_meteor = true;
         let mut rng = UnifiedRandom::new(4);
-        assert!(resolve(&mut w, 16201.0, &mut rng));
+        assert!(resolve(&mut w, 16201.0, &mut rng, &[], &FAR_PLAYER, false));
         assert!(!w.spawn_meteor, "the flag cleared");
-        assert!(!resolve(&mut w, 16202.0, &mut rng), "no second landing");
+        assert!(
+            !resolve(&mut w, 16202.0, &mut rng, &[], &FAR_PLAYER, false),
+            "no second landing"
+        );
         // The day-time is inert.
         let mut w2 = World::new("t".into(), 400, 400);
         ground(&mut w2, 120);
         w2.spawn_meteor = true;
-        assert!(!resolve(&mut w2, 15000.0, &mut rng));
+        assert!(!resolve(&mut w2, 15000.0, &mut rng, &[], &FAR_PLAYER, false));
     }
 
     #[test]
@@ -499,7 +564,7 @@ mod tests {
             air.world_surface = 20.0;
             air.spawn_meteor = true;
             let mut r = UnifiedRandom::new(seed);
-            resolve(&mut air, 16201.0, &mut r);
+            resolve(&mut air, 16201.0, &mut r, &[], &FAR_PLAYER, false);
             if air.meteor_shower_count > 0 {
                 armed = true;
             } else {
@@ -511,5 +576,42 @@ mod tests {
         }
         assert!(armed, "some seed arms the shower (Next(3)==0)");
         assert!(missed, "some seed misses it (the count stays 0)");
+    }
+
+    /// meteor_100 — the impact-box occupancy gate (`WorldGen.cs:6379-6397`):
+    /// the 70x70 tile box (`(i-35)*16, (j-35)*16, 70*16, 70*16` in pixels) is
+    /// refused when it half-open-overlaps a player spawn-protection rect
+    /// (skippable via `ignore_players`) or any live NPC box (never skippable),
+    /// and `drop_meteor` refuses outright with no active player (`:6259-6266`).
+    /// Written, NOT run (code-only mode).
+    #[test]
+    fn meteor_100_the_impact_box_vetoes_players_and_npcs() {
+        let mut w = World::new("t".into(), 400, 400);
+        ground(&mut w, 120);
+        // The impact box of a (200, 130) site, in pixels: left/top/width/height.
+        let hit = [
+            (200 - 35) as f32 * 16.0,
+            (130 - 35) as f32 * 16.0,
+            70.0 * 16.0,
+            70.0 * 16.0,
+        ];
+        let mut rng = UnifiedRandom::new(9);
+        assert!(
+            !meteor(&mut w, 200, 130, &mut rng, &[], &[hit], false),
+            "the player rect vetoes the site"
+        );
+        assert!(
+            !meteor(&mut w, 200, 130, &mut rng, &[hit], &[], true),
+            "the npc rect still vetoes under ignore_players"
+        );
+        let spawn_x = w.spawn_x;
+        assert!(
+            !drop_meteor(&mut w, spawn_x, &mut rng, &[], &[], false),
+            "no active player refuses the pick"
+        );
+        assert!(
+            meteor(&mut w, 200, 130, &mut rng, &[], &FAR_PLAYER, false),
+            "a clear rect lets the stamp through"
+        );
     }
 }
