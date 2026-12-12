@@ -249,9 +249,18 @@ pub fn update_life_regen(
     in_: &RegenInputs,
     life: &mut i32,
 ) -> Option<DotDeath> {
-    // `ResetEffects` zeroes the per-tick regen (`Player.cs:18333`).
-    state.life_regen = 0;
-    if in_.dot_regen != 0 {
+    // `ResetEffects` zeroed the per-tick regen (`Player.cs:18333`), but the
+    // accessory/buff fold (`GrantArmorBenefits` + the buff scan) has already
+    // added to `lifeRegen` before `UpdateLifeRegen` runs — so the engine seeds
+    // with that fold instead of 0, and the DoT branches clamp IT (`:18951` etc.).
+    state.life_regen = in_.extra_regen;
+    // The gate is "any DoT held", not `dot_regen != 0`: the caller folds
+    // honey's +4 mitigation into `dot_regen` (`player.rs:17644`), so the net
+    // can be 0 while a DoT is still held and vanilla still clamps (`:18951`
+    // etc.). Bleeding rides `dot_resets_time` too but does not drain, so it
+    // only zeroes the ramp — the C# `:19178-19181`, the separate late reset.
+    let any_dot = in_.dot_regen != 0 || (in_.dot_resets_time && !in_.bleed);
+    if any_dot {
         if state.life_regen > 0 {
             state.life_regen = 0;
         }
@@ -260,9 +269,6 @@ pub fn update_life_regen(
         }
         state.life_regen += in_.dot_regen;
     } else if in_.dot_resets_time {
-        // A DoT branch still zeroes the ramp even when its folded net is 0
-        // (`:18955` etc. — e.g. poison cancelled by honey). Bleeding is the
-        // separate late reset below (`:19178-19181`).
         state.life_regen_time = 0.0;
     }
     state.life_regen_time += 1.0; // (`:19112`)
@@ -275,7 +281,6 @@ pub fn update_life_regen(
         state.life_regen_time += 0.2;
     }
     state.life_regen_time += in_.extra_time;
-    state.life_regen += in_.extra_regen;
     // `:19104-19107` — the Nebula Life booster zeroes any negative regen.
     // In the C# the check runs inside `UpdateLifeRegen` after `ResetEffects`
     // has already folded the accessory rows (`GrantArmorBenefits`) and the
@@ -349,16 +354,22 @@ pub fn update_life_regen(
         num3 * 1.25
     };
     num3 *= in_.extra_ramp_scale;
-    // NOTE: C# also applies shinyStone ×1.1 (`:19246-19249`) for ANY holder
-    // and the expert/rabid `!shinyStone ? /2 : *0.75` (`:19254-19261`). The
-    // port now carries the `shiny_stone` input (main's F3), but the ×1.1 arm
-    // and the expert-mode shiny branch are still unwired — the rabid arm
-    // below is the only one ported.
+    // `:19246-19249` — the owned Shiny Stone's ×1.1, BEFORE the campfire arm
+    // (`:19250`); both are f32 multiplies so in-order application matches the
+    // C# bit-for-bit. `:19254-19261` — the expert (then rabid) arms use
+    // `!shinyStone ? /2 : *0.75`.
+    if in_.shiny_stone {
+        num3 *= 1.1;
+    }
     if in_.campfire {
         num3 *= 1.1;
     }
     if in_.expert_mode && !in_.well_fed {
-        num3 /= 2.0;
+        num3 = if in_.shiny_stone {
+            num3 * 0.75
+        } else {
+            num3 / 2.0
+        };
     }
     // `:19258-19261` — Feral Bite: ×0.75 while the Shiny Stone is owned,
     // otherwise ÷2 (the same shape as the expert arm above).
