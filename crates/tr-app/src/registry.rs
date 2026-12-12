@@ -17,6 +17,9 @@ pub enum DamageClass {
     Thrown,
 }
 
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU8, Ordering};
+
 pub use crate::itemdata::ItemDef;
 use crate::itemdata::ITEMS;
 
@@ -271,14 +274,110 @@ static ITEM_CORRECTIONS: [ItemDef; 5] = [
         },
 ];
 
-/// The kind's defaults with the [`ITEM_CORRECTIONS`] overrides applied —
-/// the single seam every read of the generated table goes through (M4-PROJ-6
-/// Phase 2: `prefixed_stats` and every `registry` accessor route here).
-pub fn item(id: u16) -> Option<&'static ItemDef> {
+/// The corrected base row (the generated table with the [`ITEM_CORRECTIONS`]
+/// overrides applied) — no variant layering. `item` builds on this.
+fn base_item(id: u16) -> Option<&'static ItemDef> {
     if let Some(d) = ITEM_CORRECTIONS.iter().find(|d| d.id == id) {
         return Some(d);
     }
     ITEMS.iter().find(|d| d.id == id)
+}
+
+/// The 25 [`crate::variants::select`] registration ids, resolved once from
+/// [`crate::itemdata::VARIANT_OVERRIDES`] (the rows carrying a `Some`
+/// condition — `ItemVariants.cs:121-145`).
+static VARIANT_IDS: OnceLock<&'static [u16]> = OnceLock::new();
+
+fn variant_ids() -> &'static [u16] {
+    VARIANT_IDS.get_or_init(|| {
+        let mut ids: Vec<u16> = Vec::new();
+        for o in crate::itemdata::VARIANT_OVERRIDES
+            .iter()
+            .filter(|o| o.condition.is_some())
+        {
+            if !ids.contains(&o.id) {
+                ids.push(o.id);
+            }
+        }
+        Box::leak(ids.into_boxed_slice())
+    })
+}
+
+/// One leaked row table per possible [`crate::variants::SeedFlags`] combo
+/// (four independent flags = 16 slots), indexed by [`variant_mask`].
+static VARIANT_TABLES: [OnceLock<&'static [ItemDef]>; 16] = [const { OnceLock::new() }; 16];
+
+/// The flags of the world currently installed, as a [`variant_mask`] bit set.
+/// Zero (the pre-world default, `SeedFlags::none`) means no variant condition
+/// can be met, so `item` serves the corrected base rows untouched.
+static INSTALLED_VARIANT_MASK: AtomicU8 = AtomicU8::new(0);
+
+const fn variant_mask(flags: crate::variants::SeedFlags) -> u8 {
+    (flags.remix_world as u8)
+        | ((flags.get_good_world as u8) << 1)
+        | ((flags.mechdusa as u8) << 2)
+        | ((flags.skyblock_world as u8) << 3)
+}
+
+const fn flags_from_mask(mask: u8) -> crate::variants::SeedFlags {
+    crate::variants::SeedFlags {
+        remix_world: mask & 1 != 0,
+        get_good_world: mask & 2 != 0,
+        mechdusa: mask & 4 != 0,
+        skyblock_world: mask & 8 != 0,
+    }
+}
+
+/// The variant-layered rows for `flags`: each of the 25 registration ids is
+/// copied from the corrected base row and gets
+/// `variants::apply(&mut row, id, variants::select(id, &flags))` layered on
+/// top (`ItemVariants.SelectVariant` + the in-case `Variant ==` branches).
+fn build_variant_rows(flags: crate::variants::SeedFlags) -> &'static [ItemDef] {
+    let ids = variant_ids();
+    let mut rows: Vec<ItemDef> = Vec::with_capacity(ids.len());
+    for &id in ids {
+        let Some(base) = base_item(id) else { continue };
+        let mut row = *base;
+        crate::variants::apply(&mut row, id, crate::variants::select(id, &flags));
+        rows.push(row);
+    }
+    Box::leak(rows.into_boxed_slice())
+}
+
+/// Installs the loaded world's item-variant seed flags (`variants_87`). Both
+/// world-install paths call this through `App::enter_loaded_world` (the
+/// `Main.LoadWorld` tail and `client_install_world`'s twin), so the table
+/// follows the live world.
+///
+/// Cache design: a plain `OnceLock` over one table would latch the all-false
+/// menu-time flags and never see a seeded world again, so the cache is keyed
+/// by the flag set — one `OnceLock` slot per combo, at most 16 leaked tables.
+/// The installation itself only flips an atomic mask; the matching table is
+/// built lazily on the first registry read (eagerly here when non-zero, so the
+/// world's first frame pays nothing). Revisiting an earlier seed combo is
+/// free, and reads are lock-free (one atomic load + a 25-row scan).
+pub(crate) fn install_variant_flags(flags: crate::variants::SeedFlags) {
+    let mask = variant_mask(flags);
+    INSTALLED_VARIANT_MASK.store(mask, Ordering::Release);
+    if mask != 0 {
+        VARIANT_TABLES[usize::from(mask)].get_or_init(|| build_variant_rows(flags));
+    }
+}
+
+/// The kind's defaults with the [`ITEM_CORRECTIONS`] overrides applied and,
+/// when the installed world's seed flags select one, the item variant layered
+/// on top — the single seam every read of the generated table goes through
+/// (M4-PROJ-6 Phase 2: `prefixed_stats` and every `registry` accessor route
+/// here; variants_87 wires [`crate::variants`] in at this point).
+pub fn item(id: u16) -> Option<&'static ItemDef> {
+    let base = base_item(id)?;
+    let mask = INSTALLED_VARIANT_MASK.load(Ordering::Acquire);
+    if mask == 0 {
+        return Some(base);
+    }
+    let rows = VARIANT_TABLES[usize::from(mask)]
+        .get_or_init(|| build_variant_rows(flags_from_mask(mask)));
+    Some(rows.iter().find(|d| d.id == id).unwrap_or(base))
 }
 
 pub fn get(id: u16) -> Option<&'static ItemDef> {
