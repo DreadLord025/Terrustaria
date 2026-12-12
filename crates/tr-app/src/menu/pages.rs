@@ -411,11 +411,6 @@ impl Menu {
         vec![
             // Row 0 (`Main.cs:49992-49996`): `Lang.menu[51]` opens 111.
             Item::new(crate::lang::menu(51), Act::Nav(Page::Resolution)).scaled(0.6),
-            Item::new(
-                format!("Zoom: {:.0}%", s.zoom * 100.0),
-                Act::Toggle(Toggle::Zoom),
-            )
-            .scaled(0.6),
             // menuMode 1111 row 1 (`Main.cs:49996-50002`): `Lang.menu[52]`
             // opens the parallax slider (28).
             Item::new(crate::lang::menu(52), Act::Nav(Page::Parallax)).scaled(0.6),

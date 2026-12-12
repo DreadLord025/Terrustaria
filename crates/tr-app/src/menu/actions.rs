@@ -98,7 +98,6 @@ pub(super) enum Toggle {
     Blood,
     MinersWobble,
     TilesSway,
-    Zoom,
     // The menuMode 1125 rows (`Main.cs:50269-50308`).
     SmartCursorToggle,
     SmartAxeFirst,
@@ -393,11 +392,10 @@ impl Menu {
                 // `:48794`). The cycle rows that play NOTHING in the C#
                 // (`:49945` MinimapFrame, `:49951` ResourceSets, `:49970`
                 // BossBarText — the cycle helpers draw no sound) keep the
-                // cue-less activation; the port's invented Zoom row has no
-                // vanilla twin (zoom is keyboard-only, `:16808-16812`).
+                // cue-less activation.
                 if !matches!(
                     toggle,
-                    Toggle::MinimapFrame | Toggle::ResourceSets | Toggle::BossBarText | Toggle::Zoom
+                    Toggle::MinimapFrame | Toggle::ResourceSets | Toggle::BossBarText
                 ) {
                     self.pending_cue = Some("Menu_Tick");
                 }
@@ -543,15 +541,6 @@ impl Menu {
             Toggle::Blood => s.blood = !s.blood,
             Toggle::MinersWobble => s.miners_wobble = !s.miners_wobble,
             Toggle::TilesSway => s.tiles_sway = !s.tiles_sway,
-            // `Main.GameZoomTarget` steps 0.02 per key press; the row snaps to 25 %.
-            Toggle::Zoom => {
-                let steps = [1.0f32, 1.25, 1.5, 1.75, 2.0];
-                let next = steps
-                    .iter()
-                    .position(|z| *z > s.zoom + 0.001)
-                    .unwrap_or(0);
-                s.zoom = steps[next];
-            }
             // The menuMode 1125 rows (`Main.cs:50269-50308`).
             // `Main.cSmartCursorModeIsToggleAndNotHold = !...` (`:50273-50275`).
             Toggle::SmartCursorToggle => s.smart_cursor_toggle = !s.smart_cursor_toggle,
