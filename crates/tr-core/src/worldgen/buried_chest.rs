@@ -26,9 +26,9 @@
 //! re-drawing them (the pass-granularity stand-in). The `errorWorld`
 //! style shuffle (`:35986-36014`) and the `noTraps` gold→mahogany swap
 //! (`:36201-36205`) DO draw here — they change the placed tile, not the
-//! loot. The `dualDungeons` desert-loot alternation (`:36034-36038`) and
-//! the `notTheBees` beach band (`:36050-36063`) are unported seed arms
-//! (the port's beach-band probe reads false); the `Main.starGame` /
+//! loot. The `dualDungeons` desert-loot alternation (`:36034-36038`) is an
+//! unported seed arm; the `notTheBees` beach band (`:36049-36063`) draws
+//! here; the `Main.starGame` /
 //! `vampireSeed` / `rainbowStuff` loot arms ride the hook's deferrals.
 //! `PlaceChest`'s `TileObject.CanPlace` is the port's `place_chest_kind`
 //! 2×2 clearance (the structures.rs slice); the chest record rides the
@@ -309,9 +309,25 @@ pub(crate) fn add_buried_chest(
             // (SelectRandom + the getGoodWorld override) rides the hook.
             let _flag20 = num7 > (hive_high * 3 + hive_low * 4) / 7;
         }
-        // `:36050-36063` — the notTheBees beach band (flag21): unported
-        // (the module note) — the band probe reads false.
-        let flag21 = false;
+        // `:36049-36063` — the notTheBees beach band (flag21): the honey
+        // band under the ocean-side ice conversion, drawn before the ice arm
+        // so a hit feeds the `| flag21` disjunct below.
+        let mut flag21 = false;
+        if flags.not_the_bees && !flags.remix && !flags.dont_starve {
+            let num12 = world.lava_line + rng.range(0, 5);
+            let num13 = world_surface as i32 + rng.range(-2, 3) + 35;
+            // `:36054` — the C# computes and discards `(num12 + num13) / 2`.
+            if num7 > num13
+                && num7 <= num12
+                && (i < BEACH_DISTANCE + 180 - rng.range(-2, 3)
+                    || i > world.width - BEACH_DISTANCE - 180 + rng.range(-2, 3))
+            {
+                flag21 = true;
+            }
+            // `:36059-36062` — `SkipOnDualDungeons(i, num7)` clears the flag;
+            // the dual-dungeons probe is unported (the module note) and draws
+            // no RNG.
+        }
         // `:36064-36088` — the ice arm (flag2).
         let floor_kind = world.tile(i, k).map_or(0, |t| t.kind);
         if (chest_tile_type == 21 && chest_style == 11)
