@@ -355,7 +355,7 @@ fn transition_frame_of(num: i32, variant: usize, n: &Nb) -> Option<(i16, i16)> {
             }
         } else if up != -1 && down != -1 && left == -1 && right == -1 {
             if up == -2 && down == -2 {
-                Some((108, 216 + v36))
+                Some((108, 216 + v18))
             } else if up == -2 {
                 Some((126, 144 + v18))
             } else if down == -2 {
@@ -1087,6 +1087,151 @@ fn self_frame_8way(world: &World, x: i32, y: i32, variant: usize) -> Option<(i16
     Some((col as i16 * 18, row as i16 * 18))
 }
 
+/// `WorldGen.cs:84244-84388` — the `TileID.Sets.HasSlopeFrames` (421/422)
+/// slope-frame arm. It sits between the per-type rectangle chain and the
+/// generic `-2`/rule fallback: a solid tile (blockType 0) reads the facing
+/// slopes of its four sides, a sloped tile (blockType 2..5, the tile's own
+/// slope) reads the two faces its slope exposes. `n` is the merged side and
+/// corner slot array (`up, down, left, right, upLeft, upRight, downLeft,
+/// downRight`), `slopes` the raw neighbour slopes in the same order (a
+/// missing neighbour reads 0; every facing test also requires `n == num`, so
+/// the default never matches). `None` for a half brick (blockType 1) and for
+/// a blockType-0 tile that produced no rectangle, so the caller falls through
+/// to the rule table.
+fn slope_frame_rect(
+    num: i32,
+    n: &[i32; 8],
+    block_type: i32,
+    slopes: &[u8; 8],
+) -> Option<(i16, i16)> {
+    let (up, down, left, right) = (n[0], n[1], n[2], n[3]);
+    let (up_left, up_right, down_left, down_right) = (n[4], n[5], n[6], n[7]);
+    let [up_slope, down_slope, left_slope, right_slope, ul_slope, ur_slope, dl_slope, dr_slope] =
+        *slopes;
+    if block_type == 0 {
+        // `:84249-84252` — the face a merged side must show (`topSlope()` is
+        // slope 1 or 2, `leftSlope()` 2 or 4, `rightSlope()` 1 or 3,
+        // `bottomSlope()` 3 or 4; `Tile.cs:290-328`).
+        let flag8 = up == num && matches!(up_slope, 1 | 2);
+        let flag9 = left == num && matches!(left_slope, 2 | 4);
+        let flag10 = right == num && matches!(right_slope, 1 | 3);
+        let flag11 = down == num && matches!(down_slope, 3 | 4);
+        let mut num11 = 0i32;
+        let mut num12 = 0i32;
+        // `:84255-84303` — three or four faces: the outer-corner cell.
+        if (flag8 as i32) + (flag9 as i32) + (flag10 as i32) + (flag11 as i32) > 2 {
+            // `:84257-84258` — `tile` here is the UP tile (`:81423`), so both
+            // counts read the up neighbour's slope first, then right/down/left.
+            let num13 = (up_slope == 1) as i32
+                + (right_slope == 1) as i32
+                + (down_slope == 4) as i32
+                + (left_slope == 4) as i32;
+            let num14 = (up_slope == 2) as i32
+                + (right_slope == 3) as i32
+                + (down_slope == 3) as i32
+                + (left_slope == 2) as i32;
+            if num13 == num14 {
+                num11 = 2;
+                num12 = 4;
+            } else if num13 > num14 {
+                let num15 = up_left == num && ul_slope == 0;
+                let flag12 = down_right == num && dr_slope == 0;
+                if num15 && flag12 {
+                    num12 = 4;
+                } else if flag12 {
+                    num11 = 6;
+                } else {
+                    num11 = 7;
+                    num12 = 1;
+                }
+            } else {
+                let num16 = up_right == num && ur_slope == 0;
+                let flag13 = down_left == num && dl_slope == 0;
+                if num16 && flag13 {
+                    num12 = 4;
+                    num11 = 1;
+                } else if flag13 {
+                    num11 = 7;
+                } else {
+                    num11 = 6;
+                    num12 = 1;
+                }
+            }
+            return Some(((18 + num11) as i16 * 18, num12 as i16 * 18));
+        }
+        // `:84306-84328` — one or two faces: the inner-corner cells.
+        if flag8 && flag9 && down == num && right == num {
+            num12 = 2;
+        } else if flag8 && flag10 && down == num && left == num {
+            num11 = 1;
+            num12 = 2;
+        } else if flag10 && flag11 && up == num && left == num {
+            num11 = 1;
+            num12 = 3;
+        } else if flag11 && flag9 && up == num && right == num {
+            num12 = 3;
+        }
+        if num11 != 0 || num12 != 0 {
+            return Some(((18 + num11) as i16 * 18, num12 as i16 * 18));
+        }
+        return None;
+    }
+    if block_type < 2 {
+        // Half brick (blockType 1) has no arm.
+        return None;
+    }
+    // `:84331-84388` — the tile itself is sloped (blockType 2..5): frame the
+    // two faces the slope exposes.
+    let (mut num17, mut num18, mut num19) = (-1, -1, -1);
+    let mut num20 = 0i32;
+    let mut num21 = 0i32;
+    match block_type {
+        2 => {
+            // Slope 1: left + down.
+            num17 = left;
+            num18 = down;
+            num19 = down_left;
+            num20 += 1;
+        }
+        3 => {
+            // Slope 2: right + down.
+            num17 = right;
+            num18 = down;
+            num19 = down_right;
+        }
+        4 => {
+            // Slope 3: left + up.
+            num17 = left;
+            num18 = up;
+            num19 = up_left;
+            num20 += 1;
+            num21 += 1;
+        }
+        5 => {
+            // Slope 4: right + up.
+            num17 = right;
+            num18 = up;
+            num19 = up_right;
+            num21 += 1;
+        }
+        _ => {}
+    }
+    if num != num17 || num != num18 || num != num19 {
+        if num == num17 && num == num18 {
+            num20 += 2;
+        } else if num == num17 {
+            num20 += 4;
+        } else if num == num18 {
+            num20 += 4;
+            num21 += 2;
+        } else {
+            num20 += 2;
+            num21 += 2;
+        }
+    }
+    Some(((18 + num20) as i16 * 18, num21 as i16 * 18))
+}
+
 /// Computes the frame for one tile. Returns `(frameX, frameY)` in tileset pixels.
 ///
 /// `WorldGen.TileFrame(i, j)` with `resetFrame: false` (`WorldGen.cs:81713`) —
@@ -1204,7 +1349,7 @@ pub fn frame_of_variant(world: &World, x: i32, y: i32, variant: usize) -> Option
     ];
     if !is_grass_family(me) {
         for v in dir.iter_mut() {
-            if *v >= 0 && *v != num && (td::merges(me, *v as u16) || td::merges(*v as u16, me)) {
+            if *v >= 0 && *v != num && td::merges(me, *v as u16) {
                 *v = num;
             }
         }
@@ -1644,7 +1789,37 @@ pub fn frame_of_variant(world: &World, x: i32, y: i32, variant: usize) -> Option
         None
     };
 
+    // `WorldGen.cs:84244-84388` — the `HasSlopeFrames` arm runs between the
+    // type-specific rectangle chain and the generic rule fallback. 421/422 are
+    // in neither `tileMergeDirt` nor `ChecksForMerge`, so the C#'s "rectangle
+    // already set" guard on the blockType >= 2 half is always satisfied
+    // (`transition` is `None` for them).
+    let slope_frame = if td::SET_HAS_SLOPE_FRAMES.has(me) {
+        let block_type = if tile.half_brick() {
+            1
+        } else if tile.slope() == 0 {
+            0
+        } else {
+            tile.slope() as i32 + 1
+        };
+        let slopes = [
+            up_t.map_or(0, |t| t.slope()),
+            down_t.map_or(0, |t| t.slope()),
+            left_t.map_or(0, |t| t.slope()),
+            right_t.map_or(0, |t| t.slope()),
+            ul.map_or(0, |t| t.slope()),
+            ur.map_or(0, |t| t.slope()),
+            dl.map_or(0, |t| t.slope()),
+            dr.map_or(0, |t| t.slope()),
+        ];
+        slope_frame_rect(num, &n, block_type, &slopes)
+    } else {
+        None
+    };
+
     let (mut fx, mut fy) = if let Some(rect) = transition {
+        rect
+    } else if let Some(rect) = slope_frame {
         rect
     } else {
         let mut mask = 0u8;
@@ -2631,7 +2806,7 @@ mod tests {
         frame_world(&mut w);
         let t = *w.tile(5, 5).unwrap();
         let v = w.frame_number(w.index(5, 5)) as i16;
-        assert_eq!((t.frame_x, t.frame_y), (108, 216 + v * 36));
+        assert_eq!((t.frame_x, t.frame_y), (108, 216 + v * 18));
     }
 
     // ---- W4-d110: SelfFrame8Way + the WallFrame head gates ----
