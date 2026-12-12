@@ -6,6 +6,7 @@
 //! `AudioTrack`, and `Main.newMusic`/`Main.curMusic` selection. Positional SFX use
 //! [`crate::sound`] for the `LegacySoundPlayer.PlaySound` attenuation.
 
+use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -1319,19 +1320,36 @@ pub(crate) fn sfx_cue_registered(cue: &str) -> bool {
 /// fields sorted by **field name** (`list.Sort(string.Compare(a.Name,
 /// b.Name))`, `:1241`) and indexed 0..N-1 — the key space the `132
 /// PlayLegacySound` body carries (`MessageBuffer.cs:4139`). Built once from
-/// the generated [`crate::soundid::SOUND_STYLES`] (the ctor-order table); a
-/// `str::cmp` byte compare matches the C# ordinal compare for the ASCII field
-/// names. R-L7-4.
+/// the generated [`crate::soundid::SOUND_STYLES`] (the ctor-order table). The
+/// C# compare is culture-aware, not ordinal, so the sort uses
+/// [`net_name_cmp`]'s primary-weight order (`'_'` ignorable, case folded).
+/// R-L7-4.
 pub fn sound_by_index(index: u16) -> Option<&'static crate::soundid::SoundStyleDef> {
     use std::sync::OnceLock;
     static BY_INDEX: OnceLock<Vec<&'static crate::soundid::SoundStyleDef>> = OnceLock::new();
     let table = BY_INDEX.get_or_init(|| {
         let mut v: Vec<&'static crate::soundid::SoundStyleDef> =
             crate::soundid::SOUND_STYLES.iter().collect();
-        v.sort_by(|a, b| a.name.cmp(b.name));
+        v.sort_by(|a, b| net_name_cmp(a.name, b.name));
         v
     });
     table.get(index as usize).copied()
+}
+
+/// The order `SoundID.FillAccessMap`'s `list.Sort((a, b) =>
+/// string.Compare(a.Name, b.Name))` (`SoundID.cs:1241`) applies. That
+/// two-argument `string.Compare` is culture-aware: at the primary weight it
+/// is case-insensitive and `'_'` is an ignorable character, so `Item_1` and
+/// `Item1` tie there; the remaining ties break on the ordinal byte compare.
+/// The folded strings are compared as char streams, so no allocation is
+/// needed per comparison.
+fn net_name_cmp(a: &str, b: &str) -> Ordering {
+    fn primary(s: &str) -> impl Iterator<Item = char> + '_ {
+        s.chars()
+            .filter(|c| *c != '_')
+            .map(|c| c.to_ascii_lowercase())
+    }
+    primary(a).cmp(primary(b)).then_with(|| a.cmp(b))
 }
 
 /// Resolve a `LegacySoundStyle` to a loaded SFX bank asset name (R-L7-4's
@@ -11745,7 +11763,7 @@ mod r_l9_case66_tests {
             .collect();
         assert_eq!(names.len(), count, "every style is indexed");
         let mut sorted = names.clone();
-        sorted.sort();
+        sorted.sort_by(|a, b| net_name_cmp(a, b));
         assert_eq!(names, sorted, "the map is sorted by field name");
         assert!(sound_by_index(count as u16).is_none());
     }
