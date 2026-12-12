@@ -1451,6 +1451,19 @@ pub fn create_world_in(worlds_dir: &Path, draft: &NewWorldDraft) -> anyhow::Resu
         // W4-g38 C5: the gen-time starter town NPCs ride the save's native
         // section (the SpawnStarterNPCs pass).
         npcs: world.starter_npcs.clone(),
+        // `WorldGen.SavedOreTiers` (`WorldGen.cs:3283-3297`): the generation
+        // rolls (`:11266-11297`) ride the save's flags block
+        // (`WorldFile.cs:1315-1317` + `:1388-1391`) - the default `WorldSide`
+        // dropped them (worldgen_job_281). Same layout as `saveglue.rs`.
+        ore_tiers: Some([
+            world.ore_tiers.copper,
+            world.ore_tiers.iron,
+            world.ore_tiers.silver,
+            world.ore_tiers.gold,
+            world.ore_tiers.cobalt,
+            world.ore_tiers.mythril,
+            world.ore_tiers.adamantite,
+        ]),
         ..Default::default()
     };
     tr_core::save::save(&path, &world, &side)?;
