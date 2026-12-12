@@ -104,6 +104,9 @@ impl XnbFile {
         if decompressed_size < 0 {
             bail!("bad decompressed size {decompressed_size}");
         }
+        if (compressed_size as usize) < body_start {
+            bail!("bad compressed size {compressed_size} for a {body_start}-byte header");
+        }
 
         let decompressed;
         let body: &[u8] = if compressed {
