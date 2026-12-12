@@ -80,13 +80,9 @@ fn in_worth_band(slain_id: u16) -> bool {
     (551..=565).contains(&slain_id) || (568..=578).contains(&slain_id)
 }
 
-/// `DD2Event.GetMonsterPointsWorth` (`:546-554`) — the kill's worth: the
-/// tier bodies at `:1106-1130` (T1), `:1199-1223` (T2), `:1509-1528` (T3).
-///
-/// `Main.expertMode` is constants-off (the world carries no game mode), so
-/// the band's `!expertMode ? 1 : 2` collapses to 1; the bosses' special
-/// rows (`waveKills == 138` T1 `:1119`, `== 218` T2 `:1212`) score the same
-/// 1 here and only keep an expert run from overshooting its budget.
+/// `DD2Event.GetMonsterPointsWorth` (`:546-554`) — the kill's worth in a
+/// classic world (`!Main.expertMode`, `:1123-1126`). The expert-aware entry
+/// point is [`monster_points_worth_expert`].
 pub fn monster_points_worth(
     tier: i32,
     wave: i32,
@@ -94,13 +90,38 @@ pub fn monster_points_worth(
     slain_id: u16,
     latches: &mut DownedLatches,
 ) -> i32 {
+    monster_points_worth_expert(tier, wave, wave_kills, slain_id, latches, false)
+}
+
+/// `DD2Event.GetMonsterPointsWorth` (`:546-554`) — the kill's worth: the
+/// tier bodies at `:1106-1130` (T1), `:1199-1223` (T2), `:1509-1528` (T3).
+///
+/// `expert` is `Main.expertMode` — `matches!(game_mode, 1 | 2)`, Expert or
+/// Master: the band's `!expertMode ? 1 : 2` scores 2 in an expert world. The
+/// bosses' exact-equality rows (`waveKills == 138` T1 `:1119`, `== 218` T2
+/// `:1212`) sit inside the band and keep scoring 1, so an expert run cannot
+/// overshoot its budget; T3 has no such row (`:1519-1526`).
+pub fn monster_points_worth_expert(
+    tier: i32,
+    wave: i32,
+    wave_kills: f32,
+    slain_id: u16,
+    latches: &mut DownedLatches,
+    expert: bool,
+) -> i32 {
     match tier {
         3 => {
             // `:1511-1518`: wave 7 scores Betsy (551) alone.
             if wave == 7 {
                 return i32::from(slain_id == 551);
             }
-            i32::from(in_worth_band(slain_id))
+            if in_worth_band(slain_id) {
+                if !expert {
+                    return 1;
+                }
+                return 2;
+            }
+            0
         }
         2 => {
             // `:1201-1209`: wave 7's 219+ gate waits for the Ogres.
@@ -111,7 +132,17 @@ pub fn monster_points_worth(
                 }
                 return 0;
             }
-            i32::from(in_worth_band(slain_id))
+            if in_worth_band(slain_id) {
+                // `:1212-1215`: the 218 row caps an expert run's overshoot.
+                if wave == 7 && wave_kills == 218.0 {
+                    return 1;
+                }
+                if !expert {
+                    return 1;
+                }
+                return 2;
+            }
+            0
         }
         _ => {
             // `:1108-1116`: wave 5's 139+ gate waits for the Dark Mages.
@@ -122,7 +153,17 @@ pub fn monster_points_worth(
                 }
                 return 0;
             }
-            i32::from(in_worth_band(slain_id))
+            if in_worth_band(slain_id) {
+                // `:1119-1122`: the 138 row caps an expert run's overshoot.
+                if wave == 5 && wave_kills == 138.0 {
+                    return 1;
+                }
+                if !expert {
+                    return 1;
+                }
+                return 2;
+            }
+            0
         }
     }
 }
@@ -601,7 +642,7 @@ pub fn lane_spawn_roll_d2(
                 LaneSpawn::one(562)
             } else if count(553) + count(556) < cap_squire {
                 // `:1381-1384`: `Next(3) != 0` drops the 556 beside the 553.
-                LaneSpawn::pair(553, roll_second(&rng01, 3.0, 556))
+                LaneSpawn::pair(553, roll_second_not(&rng01, 3.0, 556))
             } else {
                 LaneSpawn::none()
             }
@@ -807,6 +848,17 @@ fn roll_second(rng01: &impl Fn() -> f32, n: f32, kind: u16) -> Option<u16> {
     }
 }
 
+/// The `!= 0` sibling of [`roll_second`]: the tier-2 wave-6 pair's roll
+/// (`:1383`, `if (Main.rand.Next(3) != 0)`) drops the bomber 556 on the
+/// two-in-three branch instead of the one-in-three.
+fn roll_second_not(rng01: &impl Fn() -> f32, n: f32, kind: u16) -> Option<u16> {
+    if rng01() * n >= 1.0 {
+        Some(kind)
+    } else {
+        None
+    }
+}
+
 /// `DD2Event.ReportLoss`'s `SetEnemySpawningOnHold(30)` (`DD2Event.cs:514`)
 /// — the loss's short spawn hold; its expiry broadcasts the loss message
 /// (`UpdateTime`, `:233-236`).
@@ -970,6 +1022,38 @@ mod worth_tests {
             !latches.ogre_t2 && !latches.dark_mage_t1,
             "tier 3 latches nothing"
         );
+    }
+
+    #[test]
+    fn expert_bands_score_two_but_the_boss_rows_score_one() {
+        // `:1123-1127` / `:1216-1220` / `:1521-1525`: the band scores 2 in an
+        // expert world. The exact-equality rows (`:1119`, `:1212`) sit inside
+        // the band and keep scoring 1; tier 3 has no such row.
+        let mut latches = DownedLatches::default();
+        assert_eq!(monster_points_worth_expert(1, 4, 0.0, 552, &mut latches, true), 2);
+        assert_eq!(
+            monster_points_worth_expert(1, 5, 138.0, 552, &mut latches, true),
+            1,
+            "the T1 138 row caps the expert overshoot"
+        );
+        assert_eq!(
+            monster_points_worth_expert(1, 4, 0.0, 566, &mut latches, true),
+            0,
+            "the skeletons stay out of band"
+        );
+        assert_eq!(
+            monster_points_worth_expert(2, 7, 218.0, 553, &mut latches, true),
+            1,
+            "the T2 218 row caps the expert overshoot"
+        );
+        assert_eq!(monster_points_worth_expert(2, 7, 217.0, 553, &mut latches, true), 2);
+        assert_eq!(
+            monster_points_worth_expert(3, 6, 218.0, 552, &mut latches, true),
+            2,
+            "tier 3 has no exact-equality row"
+        );
+        // The classic path stays 1 on every band row.
+        assert_eq!(monster_points_worth_expert(1, 4, 0.0, 552, &mut latches, false), 1);
     }
 
     #[test]

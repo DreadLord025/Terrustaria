@@ -5568,12 +5568,13 @@ fn dd2_report_kill(app: &mut App, kind: NpcKind) {
     let Some(slain_id) = dd2_pool_id(kind) else {
         return;
     };
-    let worth = tr_core::dd2::monster_points_worth(
+    let worth = tr_core::dd2::monster_points_worth_expert(
         tier,
         wave,
         wave_kills_before,
         slain_id,
         &mut app.world.dd2_latches,
+        matches!(app.world.game_mode, 1 | 2),
     );
     app.world.dd2_wave_kills += worth as f32;
     // `:376-380`: the count at or past the tier's budget resets the counter,
