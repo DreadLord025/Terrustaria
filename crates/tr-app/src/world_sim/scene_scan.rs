@@ -1298,7 +1298,7 @@ mod tests {
         // The env glue parses and applies each force; the lookup closure
         // stands in for the process environment.
         let mut state = SceneState::new();
-        let mut storm = Sandstorm::new(1);
+        let mut storm = Sandstorm::new();
         let vars: Vec<(String, String)> = vec![
             ("TR_SANDSTORM".into(), "0.75".into()),
             ("TR_GRAVEYARD".into(), "0.4".into()),
@@ -1315,7 +1315,7 @@ mod tests {
 
         // Junk values are ignored entirely.
         let mut state = SceneState::new();
-        let mut storm = Sandstorm::new(1);
+        let mut storm = Sandstorm::new();
         apply_scene_forces(&mut state, &mut storm, |var| {
             (var == "TR_SANDSTORM").then(|| "garbage".to_string())
         });
@@ -1324,7 +1324,7 @@ mod tests {
 
         // No vars set: nothing changes.
         let mut state = SceneState::new();
-        let mut storm = Sandstorm::new(1);
+        let mut storm = Sandstorm::new();
         apply_scene_forces(&mut state, &mut storm, |_| None);
         assert_eq!(state.forced_severity, None);
         assert_eq!(state.forced_graveyard, None);

@@ -741,7 +741,7 @@ mod tests {
         let mut metrics = SceneMetrics::new();
         metrics.center = [1600.0, 400.0];
         let mut state = SceneState::new();
-        let storm = Sandstorm::new(1);
+        let storm = Sandstorm::new();
         let mut inputs = inputs_with(&storm);
         let mut driver = FilterDriver::new();
         // Activate the graveyard by pinning the intensity; the first call is
@@ -779,7 +779,7 @@ mod tests {
     fn test_DW_3_1_blood_moon_params_matrix_and_depth() {
         let metrics = SceneMetrics::new();
         let mut state = SceneState::new();
-        let storm = Sandstorm::new(1);
+        let storm = Sandstorm::new();
         let mut inputs = inputs_with(&storm);
         let mut driver = FilterDriver::new();
         state.force("BLOODMOON", 1.0);
@@ -814,7 +814,7 @@ mod tests {
     fn test_DW_3_3_sandstorm_foreground_background_split() {
         let mut metrics = SceneMetrics::new();
         let mut state = SceneState::new();
-        let mut storm = Sandstorm::new(1);
+        let mut storm = Sandstorm::new();
         storm.force_severity(0.8);
         let mut inputs = inputs_with(&storm);
         let mut driver = FilterDriver::new();
@@ -870,7 +870,7 @@ mod tests {
     fn test_DW_3_3_blizzard_params_and_split() {
         let mut metrics = SceneMetrics::new();
         let mut state = SceneState::new();
-        let storm = Sandstorm::new(1);
+        let storm = Sandstorm::new();
         let mut inputs = inputs_with(&storm);
         let mut driver = FilterDriver::new();
         driver.use_storm_effects = true;
@@ -926,7 +926,7 @@ mod tests {
         // later blood moon below rockLayer + 100 has opacity 0 and is skipped.
         let metrics = SceneMetrics::new();
         let mut state = SceneState::new();
-        let storm = Sandstorm::new(1);
+        let storm = Sandstorm::new();
         let mut inputs = inputs_with(&storm);
         inputs.view_center[1] = 300.0 * 16.0; // below rock (180) + 100
         let mut driver = graveyard_driver(&metrics, &mut state, &mut inputs);
@@ -944,7 +944,7 @@ mod tests {
     fn visible_later_blood_moon_still_wins() {
         let metrics = SceneMetrics::new();
         let mut state = SceneState::new();
-        let storm = Sandstorm::new(1);
+        let storm = Sandstorm::new();
         let mut inputs = inputs_with(&storm); // tile y 25: full 0.75 opacity
         let mut driver = graveyard_driver(&metrics, &mut state, &mut inputs);
         state.blood_moon = true;
@@ -965,7 +965,7 @@ mod tests {
         metrics.surface_atmospherics = true;
         let mut state = SceneState::new();
         state.outside_weather_effect_intensity = 1.0;
-        let mut storm = Sandstorm::new(1);
+        let mut storm = Sandstorm::new();
         storm.force_severity(0.5);
         storm.severity = 0.0; // happening, but both fg and bg opacity are 0
         let mut inputs = inputs_with(&storm);
@@ -984,7 +984,7 @@ mod tests {
         // the storm pass to the graveyard pass, each at its own fade opacity.
         let mut metrics = SceneMetrics::new();
         let mut state = SceneState::new();
-        let mut storm = Sandstorm::new(1);
+        let mut storm = Sandstorm::new();
         storm.force_severity(0.8);
         let mut inputs = inputs_with(&storm);
         let mut driver = FilterDriver::new();
@@ -1043,7 +1043,7 @@ mod tests {
         let mut metrics = SceneMetrics::new();
         metrics.tile_center = (500, 100);
         let mut state = SceneState::new();
-        let storm = Sandstorm::new(1);
+        let storm = Sandstorm::new();
         let mut inputs = inputs_with(&storm);
         inputs.wind_speed_current = 0.4;
         inputs.max_raining = 0.5;
@@ -1079,7 +1079,7 @@ mod tests {
     fn test_DW_4_4_wave_quality_zero_drops_the_water_pass() {
         let metrics = SceneMetrics::new();
         let mut state = SceneState::new();
-        let storm = Sandstorm::new(1);
+        let storm = Sandstorm::new();
         let mut inputs = inputs_with(&storm);
         inputs.skip_transitions = true;
         let mut driver = FilterDriver::new();
@@ -1119,7 +1119,7 @@ mod tests {
         // `SceneState.cs:98-99,142-162`.
         let mut metrics = SceneMetrics::new();
         let mut state = SceneState::new();
-        let storm = Sandstorm::new(1);
+        let storm = Sandstorm::new();
         let mut inputs = inputs_with(&storm); // 400 tall world: underworld Y > 80
         inputs.skip_transitions = true;
         let mut driver = FilterDriver::new();
@@ -1160,7 +1160,7 @@ mod tests {
     fn test_DW_4_1_heat_toggle_and_env_pins() {
         let mut metrics = SceneMetrics::new();
         let mut state = SceneState::new();
-        let storm = Sandstorm::new(1);
+        let storm = Sandstorm::new();
         let mut inputs = inputs_with(&storm);
         inputs.skip_transitions = true;
         metrics.tile_center = (500, 300);
@@ -1189,7 +1189,7 @@ mod tests {
         let mut metrics = SceneMetrics::new();
         metrics.tile_center = (500, 300);
         let mut state = SceneState::new();
-        let storm = Sandstorm::new(1);
+        let storm = Sandstorm::new();
         let mut inputs = inputs_with(&storm);
         inputs.skip_transitions = true;
         state.force("BLOODMOON", 1.0);
@@ -1206,7 +1206,7 @@ mod tests {
         let order: Vec<u32> = driver.chain(false).iter().map(|p| p.pass.0).collect();
         assert_eq!(order, [8, PassId::BLOOD_MOON.0]);
         // A High-priority storm still sorts below the water pass.
-        let mut storm = Sandstorm::new(1);
+        let mut storm = Sandstorm::new();
         storm.force_severity(0.8);
         let mut inputs = inputs_with(&storm);
         inputs.skip_transitions = true;
@@ -1259,7 +1259,7 @@ mod tests {
         metrics.zone_sandstorm = true;
         metrics.surface_atmospherics = true;
         let mut state = SceneState::new();
-        let mut storm = Sandstorm::new(1);
+        let mut storm = Sandstorm::new();
         storm.force_severity(0.8);
         let mut inputs = inputs_with(&storm);
         inputs.bg_style = 2;
@@ -1315,7 +1315,7 @@ mod tests {
         // branch falls back to the passthrough (DW-2.1's identity holds).
         let metrics = SceneMetrics::new();
         let mut state = SceneState::new();
-        let storm = Sandstorm::new(1);
+        let storm = Sandstorm::new();
         let inputs = inputs_with(&storm);
         let mut driver = FilterDriver::new();
         assert!(

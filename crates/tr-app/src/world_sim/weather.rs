@@ -500,7 +500,8 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
         // (4) `Main.cs:64963-64966`: the event walks — CultistRitual
         // (the delay decay + the recheck window's AnyDanger arm),
         // BirthdayParty/LanternNight (the persistence clears riding the
-        // sky edges), then Sandstorm; the TR_SANDSTORM pin freezes the
+        // sky edges), then Sandstorm (`:64966`, moved to (5b) below the
+        // `:64925` slime roll); the TR_SANDSTORM pin freezes the
         // state machine (the periodic intention roll would fight the pin —
         // phase-1 glue doc). S1-F-14.
         // The cultist delay's decay: the `recheck` window's `AnyDanger()`
@@ -610,11 +611,6 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
             Some(false) => app.lantern_sky.deactivate(),
             None => {}
         }
-        if scene_state.forced_severity.is_none() {
-            // W4-c40: the hardMode start-delay denominator
-            // (`Sandstorm.cs:58-59`) reads the live world flag.
-            sandstorm.update_time(day_rate, wind.speed_current, world.hard_mode);
-        }
         night_raining = rain.is_raining();
         // (5) The Slime Rain morning roll (`Main.cs:64925-64949`). W4-f39
         // (folded, final phase): the roll lives INSIDE the `:64890` else-if
@@ -669,6 +665,22 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
                     app.rngs.stream(crate::app::RngKey::UpdateTime),
                 );
             }
+        }
+        // (5b) `Main.cs:64966`: `Sandstorm.UpdateTime` — the LAST of the event
+        // walks, drawn AFTER the `:64925` slime roll. The port used to run it
+        // in the (4) group, ahead of the roll, which consumed the shared
+        // `UpdateTime` stream (`Main.rand`) out of C# order (scene_1509).
+        // The TR_SANDSTORM pin freezes the state machine (the periodic
+        // intention roll would fight the pin — phase-1 glue doc).
+        if scene_state.forced_severity.is_none() {
+            // W4-c40: the hardMode start-delay denominator
+            // (`Sandstorm.cs:58-59`) reads the live world flag.
+            sandstorm.update_time(
+                day_rate,
+                app.rngs.stream(crate::app::RngKey::UpdateTime),
+                wind.speed_current,
+                world.hard_mode,
+            );
         }
         // `Main.UpdateSlimeRainWarning` (`Main.cs:65006`'s call, body at
         // `:65504-65522`): the armed countdown's announcement. The C# ticks it
