@@ -62,6 +62,21 @@ pub struct NpcBuffFlags {
     shadow_flame: bool,
     /// buff 204 `Oiled` (`NPC.cs:92105-92108`).
     oiled: bool,
+    /// buff 169 `Javelined` (`NPC.cs:92077-92080`) — the
+    /// `AddStackedProjecitle(598, 3, 1)` DoT row (`NPC.cs:91653-91656`).
+    javelined: bool,
+    /// buff 337 `TentacleSpiked` (`NPC.cs:92081-92084`) — the
+    /// `AddStackedProjecitle(971, 3, 1)` row (`NPC.cs:91657-91660`).
+    tentacle_spiked: bool,
+    /// buff 344 `BloodButchered` (`NPC.cs:92085-92088`) — the
+    /// `AddStackedProjecitle(975, 4, 1)` row (`NPC.cs:91665-91668`).
+    blood_butchered: bool,
+    /// buff 183 `Celled` (`NPC.cs:92089-92092`) — the
+    /// `AddStackedProjecitle(614, 20, 1)` row (`NPC.cs:91673-91676`).
+    celled: bool,
+    /// buff 189 `Daybreak` (`NPC.cs:92097-92100`) — the
+    /// `AddStackedProjecitle(636, 100, 4)` row (`NPC.cs:91669-91672`).
+    daybreak: bool,
     /// buff 362 `markedByEelWhip` (`NPC.cs:92113-92116`) — the `Add(100, 50)`
     /// DoT row (`:91661-91663`).
     marked_by_eel_whip: bool,
@@ -85,6 +100,11 @@ struct DotTally {
     life_regen_loss_that_can_be_boosted: i32,
     expected_damage_per_second: i32,
     block_natural_regeneration: bool,
+    /// `DOTTally.SuperNaturalLifeRegen` (`NPC.cs:71`): the regen the
+    /// vampirism / `lavaWet` rows add back (`:91686-91700`). Still 0 until a
+    /// row sets it — those rows need the NPC `type`/`ai[1]`/`lavaWet`
+    /// (W4 B3) — but the `lifeRegen +=` consumer (`:91712`) is wired.
+    super_natural_life_regen: i32,
 }
 
 impl DotTally {
@@ -129,6 +149,24 @@ impl DotTally {
         }
         self.support_acceleration(regen_loss, flags.accelerate_poisons);
         self.add(regen_loss, expected);
+    }
+
+    /// `DOTTally.AddStackedProjecitle` (`NPC.cs:116-132`) with the
+    /// `Main.projectile[]` census handed in: `stacks` is the number of
+    /// `active` projectiles of the requested type pinned to this NPC
+    /// (`ai[0] == 1 && ai[1] == whoAmI`, the `:120-126` scan). Zero takes
+    /// the `:127-130` one-stack fallback, exactly like the C#.
+    fn add_stacked_projecitle(
+        &mut self,
+        stacks: i32,
+        damage_per_second: i32,
+        expected_damage_per_second_divider: i32,
+    ) {
+        let num = if stacks == 0 { 1 } else { stacks };
+        self.add(
+            num * 2 * damage_per_second,
+            num * damage_per_second / expected_damage_per_second_divider,
+        );
     }
 }
 
@@ -1140,6 +1178,18 @@ impl NpcBuffs {
                 324 => flags.on_frost_burn2 = true,
                 39 => flags.on_fire2 = true,
                 153 => flags.shadow_flame = true,
+                // buff 169 `Javelined` (`NPC.cs:92077-92080`), 337
+                // `TentacleSpiked` (`:92081-92084`), 344 `BloodButchered`
+                // (`:92085-92088`), 183 `Celled` (`:92089-92092`), 189
+                // `Daybreak` (`:92097-92100`) — the `AddStackedProjecitle`
+                // rows applied in `apply_dots`. 186 `DryadBane`
+                // (`:92093-92096`) has no flag yet: its row needs world
+                // progression (see `apply_dots`).
+                169 => flags.javelined = true,
+                337 => flags.tentacle_spiked = true,
+                344 => flags.blood_butchered = true,
+                183 => flags.celled = true,
+                189 => flags.daybreak = true,
                 204 => flags.oiled = true,
                 137 => flags.dripping_slime = true,
                 // buff 362 `markedByEelWhip` (`NPC.cs:92113-92116`) — its
@@ -1193,20 +1243,22 @@ impl NpcBuffs {
     /// `lifeRegen`/`lifeRegenCount` and drain `hp` in chunks. The
     /// `dontTakeDamage` gate (`NPC.cs:91596`) is applied by
     /// [`Self::update_buffs_tick_gated`] (the caller threads the NPC flag).
-    /// `markedByEelWhip` (362, `:91661-91663`) is ported. The stack-counted
-    /// rows (`AddStackedProjecitle`: javelined 169, tentacleSpiked 337,
-    /// bloodButchered 344, daybreak 189, celled 183, `:91653-91660`,
-    /// `:91665-91676`), the
+    /// `markedByEelWhip` (362, `:91661-91663`) is ported, as are the
+    /// stack-counted rows (`AddStackedProjecitle`: javelined 169,
+    /// tentacleSpiked 337, bloodButchered 344, daybreak 189, celled 183,
+    /// `:91653-91660`, `:91665-91676`) — with an EMPTY projectile census, so
+    /// each takes the C# `:127-130` one-stack fallback while the multi-stack
+    /// counts await the pool being threaded in. The
     /// progression-scaled `dryadBane` row (186, `GetDryadsBaneDamagePerSecond`,
     /// `:91677-91681`, `:91776-91841`) and the `soulDrain` damage half (151,
-    /// gated on `realLife == -1`, `:91682-91685`) are NOT modelled: this
-    /// signature has no projectile pool, world-progression or `realLife`
-    /// input (the port applies those buffs upstream — javelin 169/189/337/344/183
-    /// at `projectile_ai_thrown.rs:750-770`, 186 at `projectile.rs:15129`, 362 at
-    /// `projectile.rs:25428`, 151 at `projectile.rs:25450` — so they deal no DoT
-    /// until the inputs are threaded; `RISK:COMPILE`, W4 B2/F5).
+    /// gated on `realLife == -1`, `:91682-91685`) are still NOT modelled: this
+    /// signature has no world-progression input resp. no `NPC.realLife` field
+    /// (186 has no ported grant at all, and 151 rides
+    /// `projectile.rs:26136` — so those two deal no DoT until the inputs are
+    /// threaded; `RISK:COMPILE`, W4 B2/F5).
     /// `SuperNaturalLifeRegen` (`:91686-91700`, `:91712`) likewise needs the NPC
-    /// `type`/`ai[1]`/`lavaWet` (B3). The spore-particle tail (`:91758-91773`)
+    /// `type`/`ai[1]`/`lavaWet` (B3) to be filled, but its `lifeRegen +=` is
+    /// wired. The spore-particle tail (`:91758-91773`)
     /// is visual-only.
     fn apply_dots(&mut self, flags: &NpcBuffFlags, hp: &mut i32, max_hp: i32) {
         let mut tally = DotTally::default();
@@ -1258,15 +1310,40 @@ impl NpcBuffs {
         {
             tally.add(50, 10); // NPC.cs:91649-91652 — a plain Add: not boostable
         }
-        // NPC.cs:91661-91663: `markedByEelWhip` → `Add(100, 50)`. The rows
-        // between it and `oiled` (169/337/344/189/183) need the
-        // `AddStackedProjecitle` projectile census, and the two after it
-        // (186 dryadBane, 151 soulDrain) need world progression resp. the
-        // `realLife` gate — none of those inputs exist in this signature
-        // (see the header; RISK:COMPILE, W4 B2/F5).
+        // The `AddStackedProjecitle` rows (`NPC.cs:91653-91660`,
+        // `:91665-91676`). The C# census scans `Main.projectile[]` for active
+        // projectiles of the row's type pinned to this NPC (`ai[0] == 1 &&
+        // ai[1] == whoAmI`, `:120-126`); this signature carries no projectile
+        // pool, so every census is 0 and the C# own `:127-130` fallback —
+        // "no projectile found" → one stack — is what the tally sees. The
+        // multi-stack counts stay a live gap (W4 B2/F5) until the pool is
+        // threaded in.
+        if flags.javelined {
+            tally.add_stacked_projecitle(0, 3, 1); // NPC.cs:91653-91656
+        }
+        if flags.tentacle_spiked {
+            tally.add_stacked_projecitle(0, 3, 1); // NPC.cs:91657-91660
+        }
+        // NPC.cs:91661-91663: `markedByEelWhip` → `Add(100, 50)`.
         if flags.marked_by_eel_whip {
             tally.add(100, 50); // NPC.cs:91661-91663
         }
+        if flags.blood_butchered {
+            tally.add_stacked_projecitle(0, 4, 1); // NPC.cs:91665-91668
+        }
+        if flags.daybreak {
+            tally.add_stacked_projecitle(0, 100, 4); // NPC.cs:91669-91672
+        }
+        if flags.celled {
+            tally.add_stacked_projecitle(0, 20, 1); // NPC.cs:91673-91676
+        }
+        // `dryadBane` (186, `:91677-91681`) still needs the 14 world-progression
+        // flags + `Main.hardMode`/`Main.infectedSeed` and
+        // `GetAttackDamage_ForTownNPC`'s difficulty multiplier (`:91776-91841`);
+        // this signature has none of them, so the row stays absent (W4 B2/F5).
+        // `soulDrain` (151) is gated on `realLife == -1` (`:91682-91685`); the
+        // port has no `NPC.realLife` field, so applying `Add(50, 5)` here would
+        // double-drain worm segments — left out until that field exists.
 
         // `NPC.lifeRegen` after `UpdateNPC_BuffFlagsReset` (`NPC.cs:92153`);
         // the port has no other NPC regen source yet, so it starts at 0.
@@ -1283,9 +1360,10 @@ impl NpcBuffs {
             regen_loss = tally.life_regen_loss - boosted + (boosted as f32 * 2.0) as i32;
         }
         life_regen -= regen_loss; // NPC.cs:91711
-        // `lifeRegen += SuperNaturalLifeRegen` (`NPC.cs:91712`) needs the NPC
-        // `type`/`ai[1]` (and `lavaWet` for the 59/174 row); this signature has
-        // none of them, so the add is still absent (`RISK:COMPILE`, W4 B3).
+        life_regen += tally.super_natural_life_regen; // NPC.cs:91712
+        // The rows that fill `SuperNaturalLifeRegen` (`:91686-91700`) need the
+        // NPC `type`/`ai[1]` (and `lavaWet` for the 59/174 row); this signature
+        // has none of them, so the tally always carries 0 there (W4 B3).
         if tally.expected_damage_per_second != 0 {
             num = tally.expected_damage_per_second; // NPC.cs:91713-91716
         }
@@ -1896,6 +1974,31 @@ mod tests {
             b.update_buffs_tick(&mut hp, 10_000);
             assert_eq!(b.life_regen_count, count, "buff {id} regenLoss {loss}");
             assert_eq!(hp, 10_000 + hp_delta, "buff {id}");
+        }
+    }
+
+    #[test]
+    fn stacked_projectile_rows_take_the_one_stack_fallback() {
+        // NPC.cs:91653-91676 — the AddStackedProjecitle rows. The tally is
+        // built with an empty projectile census, so every row takes the C#
+        // `:127-130` fallback (num == 0 -> 1): Add(2*dps, dps/divider), i.e.
+        // one stack's regen loss per tick. None of the expected chunks
+        // (num*120) is reached in one tick.
+        let rows: [(i32, i32); 5] = [
+            // (buff id, one-stack regen loss)
+            (169, 6),   // Javelined — (598, 3, 1)
+            (337, 6),   // TentacleSpiked — (971, 3, 1)
+            (344, 8),   // BloodButchered — (975, 4, 1)
+            (189, 200), // Daybreak — (636, 100, 4)
+            (183, 40),  // Celled — (614, 20, 1)
+        ];
+        for (id, loss) in rows {
+            let mut b = NpcBuffs::default();
+            b.add_buff(id, 10);
+            let mut hp = 10_000;
+            b.update_buffs_tick(&mut hp, 10_000);
+            assert_eq!(b.life_regen_count, -loss, "buff {id}");
+            assert_eq!(hp, 10_000, "buff {id}: the expected chunk is past one tick");
         }
     }
 
