@@ -8,7 +8,7 @@
 //!
 //! | # | C# site | host | arm |
 //! | --- | --- | --- | --- |
-//! | E1-E3 | `:32028-32030` | `AI()` FungiSpore 261 | the `localAI[2]==0` birth trio 378/379/380 |
+//! | E1-E3 | `:32028-32030` | `AI_Plantera` aiStyle 51 | the `localAI[2]==0` phase-2 trio 378/379/380 |
 //! | E4 | `:43233` | `AI_015_KingSlime` | the shrink tick-60 crown 734 |
 //! | E5 | `:45424` | `AI_121_QueenSlime` | the vanish tick-60 crown 1258 |
 //! | E6 | `:60934` | `AI_001_Slimes` | the confetti slime (`ai[1]==1345`) ambient `Next(60)` gore 276-282 |
@@ -36,8 +36,8 @@
 //!
 //! ## Host gates (the caller's)
 //!
-//! * E1-E3: `type == 261 && localAI[2] == 0` (`:31654`/`:32026`); the
-//!   caller stamps `localAI[2] = 1` AFTER the trio (`:32031`).
+//! * E1-E3: `aiStyle == 51 && localAI[2] == 0` (Plantera, `:31717`/`:32026`);
+//!   the caller stamps `localAI[2] = 1` AFTER the trio (`:32031`).
 //! * E4/E5: the shrink/vanish state's `ai[0] == 60` tick (`:43231` /
 //!   `:45422`) — the crown fires ONCE per teleport, before the Bottom
 //!   snap. The 10-dust loops around them (`:43251`/`:43278`,
@@ -55,7 +55,7 @@
 //!
 //! Witnesses: WRITTEN NOT RUN (code-only mode, no cargo per the lane
 //! directive). See docs/research/211-npc-gore-wave-e-claims.md.
-#![allow(dead_code)] // UNWIRED (the f4 code-only round): the host machines' wiring is the follow-up
+#![allow(dead_code)] // PARTIALLY WIRED (wave 3): E1-E5 + E8/E10 are live at their hosts; the rest await their host machines
 
 use crate::npc::Npc;
 use glam::Vec2;
@@ -90,7 +90,7 @@ fn rotated_by_random(v: Vec2, max_radians: f64, rng: &mut UnifiedRandom) -> Vec2
     rotated_by(v, angle)
 }
 
-/// E1-E3 — the FungiSpore 261 birth trio (`NPC.cs:32026-32032`): the
+/// E1-E3 — the Plantera aiStyle-51 phase-2 trio (`NPC.cs:32026-32032`): the
 /// `localAI[2]==0` one-shot spawns gores 378/379/380 at
 /// `(position.X + Next(width), position.Y + Next(height))` — the X draw
 /// precedes the Y draw (argument order), the velocity is `base.velocity`,

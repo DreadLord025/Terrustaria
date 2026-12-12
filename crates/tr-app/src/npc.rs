@@ -8060,7 +8060,18 @@ impl Npc {
             // sim's `king_slime_minion_batch` drain). The axis claims the
             // style now (the S1-D-2 convention); the kind arm becomes the
             // unreachable marker, the machine unchanged.
-            15 => self.update_king_slime_with_dust(world, player, rng, dust, dust_ctx),
+            15 => {
+                // The shrink crown's gore pool (`NPC.cs:43233`, E4): the
+                // dust-only seam still rolls the NewGore kicks on the
+                // caller's stream through a scratch pool (the aiStyle-4
+                // convention), so the stream stays identical.
+                let mut scratch = tr_core::gore::GorePool::new();
+                let g = match gore {
+                    Some(g) => g,
+                    None => &mut scratch,
+                };
+                self.update_king_slime_with_dust(world, player, rng, dust, dust_ctx, g)
+            }
             // `if (this.aiStyle == 16)` (`NPC.cs:23492-24021`) вЂ” the
             // fish/swimmer family. The port's roster carries three of the
             // thirteen vanilla members (Goldfish 55 / Piranha 58 / Shark
@@ -8716,7 +8727,17 @@ impl Npc {
             // unreachable marker. The wrapper keeps the hook-anchor seam
             // (the sim's centroid pre-pass) + the documented world-bottom
             // despawn tail.
-            51 => self.update_plantera(world, player, rng),
+            51 => {
+                // The phase-2 gore trio (`NPC.cs:32028-32030`, E1-E3): the
+                // scratch pool keeps the draws on the caller's stream for
+                // the dust-only seam (the aiStyle-4 convention above).
+                let mut scratch = tr_core::gore::GorePool::new();
+                let g = match gore {
+                    Some(g) => g,
+                    None => &mut scratch,
+                };
+                self.update_plantera(world, player, rng, g)
+            }
             // aiStyles 52/53 (the hook 263 / the tentacle 264) need the
             // whole NPC pool (the boss slot + the sibling scan), so they
             // ride the sim's `update_plantera_minions` pass (the worm
@@ -9075,7 +9096,12 @@ impl Npc {
             // family machine is still on the kind axis. The kind dispatch's
             // `unreachable!`s keep their meaning for direct callers
             // (`npc.rs` tests) and genuinely invalid style/kind pairs.
-            _ => self.update_kind_ai(world, player, dt, rng, dust, dust_ctx),
+            _ => {
+                // The DD2 kobold explosion quintets need the live pool; the
+                // dust-only seam rolls their draws through a scratch pool
+                // (built inside those arms, the aiStyle-4 convention).
+                self.update_kind_ai(world, player, dt, rng, dust, dust_ctx, gore)
+            }
         }
         // `NPC.UpdateNPC`'s tail (`NPC.cs:90516`): `this.justHit = false`
         // once per NPC update, AFTER the AI read it. The clear sits before
@@ -15291,6 +15317,7 @@ impl Npc {
         rng: &mut UnifiedRandom,
         dust: &mut tr_core::particles::DustPool,
         dust_ctx: &tr_core::particles::SpawnCtx,
+        gore: Option<&mut tr_core::gore::GorePool>,
     ) {
         match self.kind {
             // S1-D-3ff wave A: the nine LOW-id slimes ride the same
@@ -15674,12 +15701,28 @@ impl Npc {
             | NpcKind::DD2WyvernT2
             | NpcKind::DD2WyvernT3
             | NpcKind::DD2KoboldFlyerT2
-            | NpcKind::DD2KoboldFlyerT3 => self.update_diving_flyer(world, player, rng),
+            | NpcKind::DD2KoboldFlyerT3 => {
+                // E10's quintet draws on the caller's stream even on the
+                // dust-only seam (the scratch pool keeps the count exact).
+                let mut scratch = tr_core::gore::GorePool::new();
+                let g = match gore {
+                    Some(g) => g,
+                    None => &mut scratch,
+                };
+                self.update_diving_flyer(world, player, rng, g)
+            }
             NpcKind::DD2DarkMageT3 => self.update_dark_mage(world, player, rng),
             NpcKind::DD2WitherBeastT3 => self.update_wither_beast_t3(world, player, rng),
             NpcKind::DD2DrakinT2 | NpcKind::DD2DrakinT3 => self.update_drakin(world, player, rng),
             NpcKind::DD2KoboldWalkerT2 | NpcKind::DD2KoboldWalkerT3 => {
-                self.update_dd2_kobold_walker(world, player, dt)
+                // E8's quintet draws on the caller's stream even on the
+                // dust-only seam (the scratch pool keeps the count exact).
+                let mut scratch = tr_core::gore::GorePool::new();
+                let g = match gore {
+                    Some(g) => g,
+                    None => &mut scratch,
+                };
+                self.update_dd2_kobold_walker(world, player, dt, rng, g)
             }
             NpcKind::DD2OgreT2 | NpcKind::DD2OgreT3 => self.update_ogre(world, player, rng),
             // The Lunar Pillars: aiStyle 94 rides the style axis
@@ -24064,7 +24107,8 @@ impl Npc {
     /// the hop cycle (the hp-scaled rate), the shrink/grow teleport, the
     /// hp-scaled body and the 5 %-hp minion batches.
     ///
-    /// The dust and the gore are SKIPPED — no dust/gore layer. The MP-only
+    /// The body dust and the remaining gore are SKIPPED; the shrink crown
+    /// (E4, `NPC.cs:43233`) is wired through `npc_hit_effect_e`. The MP-only
     /// branches use the single-player values.
     fn update_king_slime_with_dust(
         &mut self,
@@ -24073,6 +24117,7 @@ impl Npc {
         rng: &mut UnifiedRandom,
         dust: &mut tr_core::particles::DustPool,
         dust_ctx: &tr_core::particles::SpawnCtx,
+        gore: &mut tr_core::gore::GorePool,
     ) {
         // `:43123-43133` — the flags and the getGood world's scale factor.
         // `num2` stays 1.0 (the getGood `num3 = 2f` scale row `:43128-43131`
@@ -24192,6 +24237,11 @@ impl Npc {
             self.ai_action = 1;
             self.ai[0] += 1.0;
             num = 0.5 + ((60.0 - self.ai[0]) / 60.0).clamp(0.0, 1.0) * 0.5;
+            // `:43231-43234` — the tick-60 shrink crown, AFTER the `>= 60`
+            // flag and BEFORE the Bottom snap (E4's `king_slime_shrink_crown`).
+            if self.ai[0] == 60.0 {
+                crate::npc_hit_effect_e::king_slime_shrink_crown(self, gore, rng, world);
+            }
             if self.ai[0] >= 60.0 {
                 flag3 = true;
                 // `:43235-43241` — `base.Bottom = (localAI[1], localAI[2])`
@@ -24433,6 +24483,7 @@ impl Npc {
     #[cfg(test)]
     fn update_king_slime(&mut self, world: &World, player: &mut Player, rng: &mut UnifiedRandom) {
         let mut dust = tr_core::particles::DustPool::new();
+        let mut gore = tr_core::gore::GorePool::new();
         let ctx = tr_core::particles::SpawnCtx {
             game_menu: false,
             game_paused: false,
@@ -24441,7 +24492,7 @@ impl Npc {
             screen_size: Vec2::new(world.width as f32 * TILE_PX, world.height as f32 * TILE_PX),
             max_dust_to_draw: 6000,
         };
-        self.update_king_slime_with_dust(world, player, rng, &mut dust, &ctx);
+        self.update_king_slime_with_dust(world, player, rng, &mut dust, &ctx, &mut gore);
     }
 
     /// The contact overlap test (`contact`'s AABB) as a pure read —
@@ -30409,10 +30460,17 @@ impl Npc {
     /// 0.5 for the gliders (10).
     ///
     /// Deviations: the separation nudge reads the pool (the sim owns the
-    /// NPC vec) so it lands in `world_sim`; the dust/gore/sound arms are
-    /// unmodelled; `localAI[0]`'s fade rides the port's `caster_counter`
-    /// and `alpha`.
-    fn update_diving_flyer(&mut self, world: &World, player: &Player, rng: &mut UnifiedRandom) {
+    /// NPC vec) so it lands in `world_sim`; the dust/sound arms are
+    /// unmodelled and the glider explosion quintet (E10) is wired through
+    /// `npc_hit_effect_e`; `localAI[0]`'s fade rides the port's
+    /// `caster_counter` and `alpha`.
+    fn update_diving_flyer(
+        &mut self,
+        world: &World,
+        player: &Player,
+        rng: &mut UnifiedRandom,
+        gore: &mut tr_core::gore::GorePool,
+    ) {
         let (w, h) = self.size();
         let (cx, cy) = (self.x + w * 0.5, self.y + h * 0.5);
         let (pcx, pcy) = player.center();
@@ -30561,7 +30619,11 @@ impl Npc {
                 self.vy = 0.0;
                 self.damage_override = Some(80);
                 self.alpha = 255;
-                if self.ai[1] as i32 == 0 {
+                // `:65772-65779` — the 574/575 quintet on the first impact
+                // tick only (`ai[1] == 0`), AFTER the C# dust loops (the
+                // dust lane's) (E10).
+                if self.ai[1] == 0.0 {
+                    crate::npc_hit_effect_e::kobold_explosion_gores(self, gore, rng, world);
                     self.wants_blast = true;
                 }
                 self.ai[1] += 1.0;
@@ -30667,7 +30729,14 @@ impl Npc {
 
     /// `AI_107`'s 572/573 arm (`NPC.cs:63196-63347`) — the kobold walkers:
     /// the ignite-and-explode kamikaze with the 192-box blast.
-    fn update_dd2_kobold_walker(&mut self, world: &World, player: &Player, dt: f32) {
+    fn update_dd2_kobold_walker(
+        &mut self,
+        world: &World,
+        player: &Player,
+        dt: f32,
+        rng: &mut UnifiedRandom,
+        gore: &mut tr_core::gore::GorePool,
+    ) {
         if self.ai[1] == 2.0 {
             // `:63204-63262`'s explode: the 192-box, the 80-damage blast and
             // the death at the third tick.
@@ -30681,6 +30750,9 @@ impl Npc {
             self.vy = 0.0;
             self.damage_override = Some(80);
             self.alpha = 255;
+            // `:63245-63252` — the 5-gore quintet, AFTER the C# dust loops
+            // (the dust lane's) and BEFORE the `ai[0]` increment (E8).
+            crate::npc_hit_effect_e::kobold_explosion_gores(self, gore, rng, world);
             if self.ai[0] == 0.0 {
                 self.wants_blast = true;
             }
@@ -31596,7 +31668,13 @@ impl Npc {
     /// The C# arm writes neither `direction` nor `spriteDirection` — the
     /// stand-in's per-tick facing write is dropped (the boss head rolls
     /// via `rotation`, `GetBossHeadRotation` `:7613-7616`).
-    fn update_plantera(&mut self, world: &World, player: &Player, rng: &mut UnifiedRandom) {
+    fn update_plantera(
+        &mut self,
+        world: &World,
+        player: &Player,
+        rng: &mut UnifiedRandom,
+        gore: &mut tr_core::gore::GorePool,
+    ) {
         // The sim's pre-pass writes the hook centroid (`NPC.cs:31743-31762`,
         // `npc_ai_plantera_anchor::hook_centroid`). No hook live means the
         // C# divides by a zero count → `(NaN, NaN)` (`:31761-31762`) and
@@ -31612,7 +31690,7 @@ impl Npc {
                 (f32::NAN, f32::NAN)
             }
         });
-        crate::npc_ai_plantera::step(self, world, player, rng, anchor);
+        crate::npc_ai_plantera::step(self, world, player, rng, anchor, gore);
         // The stand-in's world-bottom despawn tail is kept (the C# arm
         // has no such kill — the generic despawn pass owns it; recorded
         // in ANALYSIS "The Plantera machine").
@@ -36690,7 +36768,10 @@ impl Npc {
                 self.update_solar_sroller(world, player, rng, &mut dust, &ctx);
             }
             // W4-d127 FINAL item 5 - the d38 RETIRE-HUNK (publish for the merger).
-            51 => self.update_plantera(world, player, rng),
+            51 => {
+                let mut scratch = tr_core::gore::GorePool::new();
+                self.update_plantera(world, player, rng, &mut scratch)
+            }
             7 if self.kind.is_town_pet() => self.ai_007_town_pet_family(world, player, rng),
             _ => {}
         }
@@ -53183,7 +53264,7 @@ mod s1_f_13c_wire_tests {
         let mut p = night_player(&w);
         let mut n = Npc::new(NpcKind::Everscream, 0.0, 0.0, 1, 0.0);
         let mut rng = UnifiedRandom::new(0);
-        n.update_kind_ai(&w, &mut p, 1.0 / 60.0, &mut rng, &mut tr_core::particles::DustPool::new(), &crate::npc::permissive_dust_ctx(&w));
+        n.update_kind_ai(&w, &mut p, 1.0 / 60.0, &mut rng, &mut tr_core::particles::DustPool::new(), &crate::npc::permissive_dust_ctx(&w), None);
     }
 
     /// The shot rows exist: the drained kinds resolve through `proj_data`
@@ -57574,7 +57655,7 @@ mod w4_d28_axis_census_tests {
         let w = census_world();
         let mut p = Player::spawn(&w);
         let mut n = Npc::new(NpcKind::Plantera, 0.0, 0.0, 1, 0.0);
-        n.update_kind_ai(&w, &mut p, 1.0 / 60.0, &mut UnifiedRandom::new(0), &mut tr_core::particles::DustPool::new(), &crate::npc::permissive_dust_ctx(&w));
+        n.update_kind_ai(&w, &mut p, 1.0 / 60.0, &mut UnifiedRandom::new(0), &mut tr_core::particles::DustPool::new(), &crate::npc::permissive_dust_ctx(&w), None);
     }
 
     #[test]
@@ -57583,7 +57664,7 @@ mod w4_d28_axis_census_tests {
         let w = census_world();
         let mut p = Player::spawn(&w);
         let mut n = Npc::new(NpcKind::BrainOfCthulhu, 0.0, 0.0, 1, 0.0);
-        n.update_kind_ai(&w, &mut p, 1.0 / 60.0, &mut UnifiedRandom::new(0), &mut tr_core::particles::DustPool::new(), &crate::npc::permissive_dust_ctx(&w));
+        n.update_kind_ai(&w, &mut p, 1.0 / 60.0, &mut UnifiedRandom::new(0), &mut tr_core::particles::DustPool::new(), &crate::npc::permissive_dust_ctx(&w), None);
     }
 }
 
@@ -58828,7 +58909,7 @@ mod w4_g9_kind_axis_census_tests {
                 let mut p = Player::spawn(&w);
                 let mut n = Npc::new(kind, 0.0, 0.0, 1, 0.0);
                 let mut rng = UnifiedRandom::new(0);
-                n.update_kind_ai(&w, &mut p, 1.0 / 60.0, &mut rng, &mut tr_core::particles::DustPool::new(), &crate::npc::permissive_dust_ctx(&w));
+                n.update_kind_ai(&w, &mut p, 1.0 / 60.0, &mut rng, &mut tr_core::particles::DustPool::new(), &crate::npc::permissive_dust_ctx(&w), None);
             }));
             let err = result.unwrap_err();
             let msg = err
@@ -59476,6 +59557,7 @@ mod w3_arch_wiring_tests {
                 &mut rng,
                 &mut dust,
                 &permissive_dust_ctx(&w),
+                None,
             );
         }));
         let err = result.expect_err("the kind arm must be the retired marker");
