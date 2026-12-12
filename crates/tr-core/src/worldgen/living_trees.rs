@@ -5,10 +5,11 @@
 //! wood-tree walls.
 //!
 //! Simplifications against the source, all recorded here:
-//! * The secret-seed variants other than the drunk and M5-SEED-2
-//!   `extraLivingTrees` arms (the 1.4.5 micro seed `error`, the bees, remix,
-//!   anniversary and tenth-anniversary ladders) and the skyblock/remix layouts
-//!   are not modelled. The `Main.wallDungeon` checks are modelled (canopy,
+//! * The skyblock/remix layouts are not modelled. The tree-count ladder
+//!   (`WorldGen.cs:15494-15515`) and the per-side patch-count ladder
+//!   (`:15620-15639`) carry every C# arm: `extraLivingTrees`, bees +
+//!   tenth-anniversary, drunk, tenth-anniversary, remix and the patch ladder's
+//!   1.4.5 micro seed `error`. The `Main.wallDungeon` checks are modelled (canopy,
 //!   upper trunk and taper writes). The M5-SEED-1 drunk arms are the
 //!   tree-count ladder (`WorldGen.cs:15504`, `num4 += (int)(2.0 * num3)`) and
 //!   the per-side patch count (`:15628`, `num8 += genRand.Next(2, 5)`); the
@@ -28,8 +29,8 @@
 //!   and of `GrowLivingTree`'s trunk widening (`:28037`, `:28063`). The
 //!   `GrowLivingTree` widening arms ARE carried (A4-1): `extraLivingTrees`
 //!   spends `Next(0, 3)` twice per trunk and `notTheBees && !drunk` spends
-//!   `Next(0, 2)` twice. The anchor ground-type test arm remains deferred with
-//!   the rest of the bees/anniversary seed arms.
+//!   `Next(0, 2)` twice. Only the anchor ground-type test arm (`:15554`) is
+//!   still deferred.
 //! * The hollow room's furniture rides direct tile/frame writes (no
 //!   `TileObjectData` chain): the style-7 doors, style-5 chairs, the Living
 //!   Loom and the style-12 Living Wood Chest are placed with the C#'s RNG
@@ -87,7 +88,7 @@ fn extra_living_trees_reduced_amount(world: &World) -> bool {
 /// The ladder is an if/else-if chain in the C# (`extraLivingTrees` `:15494` /
 /// `notTheBees && anniversary && !drunk` `:15500` / `drunk` `:15504` /
 /// `tenthAnniversaryWorld` `:15508` / `remixWorldGen` `:15512`); the port
-/// carries the `extraLivingTrees` and drunk arms.
+/// carries every arm. None of these arms draw from `rng`.
 fn living_tree_count(world: &World, rng: &mut Rng) -> i32 {
     let num3 = world.width as f64 / 4200.0;
     let mut count = rng.range(0, (2.0 * num3) as i32 + 1);
@@ -109,21 +110,34 @@ fn living_tree_count(world: &World, rng: &mut Rng) -> i32 {
             30.0
         };
         count += (per_tree * num3) as i32;
+    } else if world.seeds.contains(crate::seeds::SeedFlags::NOT_THE_BEES)
+        && world.seeds.contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY)
+        && !world.seeds.contains(crate::seeds::SeedFlags::DRUNK)
+    {
+        // `WorldGen.cs:15500-15503`: the bees + tenth-anniversary arm —
+        // `num4 += (int)(10.0 * num3)`.
+        count += (10.0 * num3) as i32;
     } else if world.seeds.contains(crate::seeds::SeedFlags::DRUNK) {
         // `WorldGen.cs:15504-15507`: the drunk arm — `num4 += (int)(2.0 * num3)`,
         // two extra trees per 4200-column world-width unit.
+        count += (2.0 * num3) as i32;
+    } else if world.seeds.contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY) {
+        // `WorldGen.cs:15508-15511`: `num4 += (int)(3.0 * num3)`.
+        count += (3.0 * num3) as i32;
+    } else if world.seeds.contains(crate::seeds::SeedFlags::REMIX) {
+        // `WorldGen.cs:15512-15515`: `num4 += (int)(2.0 * num3)`.
         count += (2.0 * num3) as i32;
     }
     count
 }
 
-/// `WorldGen.cs:15619-15631`: the per-side patch-tree count — `num8 =
+/// `WorldGen.cs:15619-15639`: the per-side patch-tree count — `num8 =
 /// genRand.Next(4)`, then the ladder's arms. Same chain as the count above
 /// (`extraLivingTrees` +`Next(5, 11)` `:15620`, `notTheBees && anniversary &&
 /// !drunk` +`Next(3, 7)` `:15624`, `drunk || anniversary` +`Next(2, 5)`
 /// `:15628`, `remixWorldGen` +`Next(1, 6)` `:15632`, `errorWorld`
-/// +`Next(1, 4)` `:15636`); the port carries the extraLivingTrees and drunk
-/// arms.
+/// +`Next(1, 4)` `:15636`); the port carries every arm, so each side costs
+/// exactly one ladder draw (`Next(4)` plus the matching arm).
 fn patch_tree_count(world: &World, rng: &mut Rng) -> i32 {
     let mut attempts = rng.range(0, 4);
     // `WorldGen.cs:15620-15623`: `if (SecretSeed.extraLivingTrees.Enabled)
@@ -133,10 +147,28 @@ fn patch_tree_count(world: &World, rng: &mut Rng) -> i32 {
         .contains(crate::seeds::MicroSeedFlags::EXTRA_LIVING_TREES)
     {
         attempts += rng.range(5, 11);
-    } else if world.seeds.contains(crate::seeds::SeedFlags::DRUNK) {
+    } else if world.seeds.contains(crate::seeds::SeedFlags::NOT_THE_BEES)
+        && world.seeds.contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY)
+        && !world.seeds.contains(crate::seeds::SeedFlags::DRUNK)
+    {
+        // `WorldGen.cs:15624-15627`: `else if (WorldGen.notTheBees &&
+        // WorldGen.tenthAnniversaryWorldGen && !WorldGen.drunkWorldGen)
+        // num8 += genRand.Next(3, 7)`.
+        attempts += rng.range(3, 7);
+    } else if world.seeds.contains(crate::seeds::SeedFlags::DRUNK)
+        || world.seeds.contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY)
+    {
         // `WorldGen.cs:15628-15631`: `else if (drunkWorldGen ||
         // Main.tenthAnniversaryWorld) num8 += genRand.Next(2, 5)`.
         attempts += rng.range(2, 5);
+    } else if world.seeds.contains(crate::seeds::SeedFlags::REMIX) {
+        // `WorldGen.cs:15632-15635`: `else if (WorldGen.remixWorldGen)
+        // num8 += genRand.Next(1, 6)`.
+        attempts += rng.range(1, 6);
+    } else if world.micro_seeds.contains(crate::seeds::MicroSeedFlags::ERROR_WORLD) {
+        // `WorldGen.cs:15636-15639`: `else if (SecretSeed.errorWorld.Enabled)
+        // num8 += genRand.Next(1, 4)`.
+        attempts += rng.range(1, 4);
     }
     attempts
 }
@@ -1980,6 +2012,69 @@ mod tests {
             assert!(
                 (2..=4).contains(&(added - base)),
                 "seed {seed}: {base} + {added}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_tenth_bees_remix_and_error_ladders_add_their_own_arms() {
+        // The remaining arms of both ladders (`WorldGen.cs:15500-15515` count,
+        // `:15624-15639` patch): bees + tenth-anniversary, tenth-anniversary,
+        // remix and the `error` micro seed. The `error` seed draws no count
+        // arm — the count ladder has four arms, not five.
+        let classic = World::new("lt".into(), 4200, 1200);
+        for seed in [1u64, 7, 42] {
+            let base = living_tree_count(&classic, &mut Rng(seed));
+            let mut bees = World::new("lt".into(), 4200, 1200);
+            bees.seeds |= crate::seeds::SeedFlags::NOT_THE_BEES;
+            bees.seeds |= crate::seeds::SeedFlags::TENTH_ANNIVERSARY;
+            assert_eq!(
+                living_tree_count(&bees, &mut Rng(seed)),
+                base + 10,
+                "bees + tenth-anniversary count at seed {seed}"
+            );
+            let mut tenth = World::new("lt".into(), 4200, 1200);
+            tenth.seeds |= crate::seeds::SeedFlags::TENTH_ANNIVERSARY;
+            assert_eq!(
+                living_tree_count(&tenth, &mut Rng(seed)),
+                base + 3,
+                "tenth-anniversary count at seed {seed}"
+            );
+            let mut remix = World::new("lt".into(), 4200, 1200);
+            remix.seeds |= crate::seeds::SeedFlags::REMIX;
+            assert_eq!(
+                living_tree_count(&remix, &mut Rng(seed)),
+                base + 2,
+                "remix count at seed {seed}"
+            );
+            // Patch attempts: the same base `Next(4)` plus the arm's draw.
+            let patch_base = patch_tree_count(&classic, &mut Rng(seed));
+            let bees_added = patch_tree_count(&bees, &mut Rng(seed));
+            assert!(
+                (3..=6).contains(&(bees_added - patch_base)),
+                "bees + tenth-anniversary patches at seed {seed}: {patch_base} + {bees_added}"
+            );
+            let tenth_added = patch_tree_count(&tenth, &mut Rng(seed));
+            assert!(
+                (2..=4).contains(&(tenth_added - patch_base)),
+                "tenth-anniversary patches at seed {seed}: {patch_base} + {tenth_added}"
+            );
+            let remix_added = patch_tree_count(&remix, &mut Rng(seed));
+            assert!(
+                (1..=5).contains(&(remix_added - patch_base)),
+                "remix patches at seed {seed}: {patch_base} + {remix_added}"
+            );
+            let mut error = World::new("lt".into(), 4200, 1200);
+            error.micro_seeds |= crate::seeds::MicroSeedFlags::ERROR_WORLD;
+            assert_eq!(
+                living_tree_count(&error, &mut Rng(seed)),
+                base,
+                "the error seed draws no count arm at seed {seed}"
+            );
+            let error_added = patch_tree_count(&error, &mut Rng(seed));
+            assert!(
+                (1..=3).contains(&(error_added - patch_base)),
+                "error patches at seed {seed}: {patch_base} + {error_added}"
             );
         }
     }
