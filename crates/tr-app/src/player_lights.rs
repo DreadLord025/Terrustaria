@@ -42,12 +42,31 @@
 //!
 //! **What stays dropped, exactly** (see ANALYSIS "Entity lights (S1-E-5)"):
 //!
-//! * Every dust branch in `ItemCheck_EmitHeldItemLight` draws `Main.rand`
-//!   behind `stealth >= 1f` (`:49902`/`:49922`/`:49950`/…); the port skips
-//!   the branches wholesale (the dust system is S1-E-2/S1-E-3, other
-//!   branches), so no `Main.rand` draw is consumed or skipped mid-stream —
-//!   the UpdatePlayers stream order stays exact. The `AddLight` lines
-//!   themselves are RNG-free and land.
+//! * **The dust halves are skipped, and the vanilla stream is the loser.**
+//!   `flag = this.stealth >= 1f` (`:49813`) is the dust gate, and
+//!   `Player.stealth` initialises to `1f` (`:1562`; the port's `player.rs`
+//!   field defaults to `1.0`), so `flag` is TRUE in the default case. The
+//!   torch / candle 105/713 / Water Candle 148 / Peace Candle 3117 arms
+//!   each draw `Main.rand.Next(maxValue)` per tick (`:49902`/`:49922`/
+//!   `:49950`/`:49965`/`:49988`/`:50003`/`:50027`/`:50042`; 30/20/10 by
+//!   arm, or 7 while `itemAnimation > 0`, `:49895-49899`/`:49943-49947`/
+//!   `:49981-49985`/`:50020-50024`), then on a 0 the `Next(3)` noGravity
+//!   roll plus `Dust.NewDust`'s own internals (`Dust.cs:114-148` pool roll,
+//!   `:170-175`/`:190` field rolls). The Shadow Candle 5322 arm
+//!   (`:50056-50068`) draws nothing. 3542's four-iteration `NewDust` loop
+//!   (`Next(2)`, `Utils.RandomVector2`, `NextFloat`, `:50152-50172`) and
+//!   4952's `Next(40)` + `NextVector2Circular` + `NewDustPerfect`
+//!   (`:50182-50193`) sit behind the same `flag`. The port emits only the
+//!   `AddLight` half of each arm and consumes NONE of those draws, so a
+//!   held torch/candle/Shellphone/Fairy Queen item SHIFTS the
+//!   `UpdatePlayers` stream against vanilla — the stream is not exact
+//!   here. (The glowstick `if` arms, `:50070-50150`, and 4776's
+//!   `FloodFillTile`, `:50135`, draw nothing, so those kinds are
+//!   parity-safe.) Replaying the gate draws in the player tick — the
+//!   `player_dust.rs::gore_type_draws` pattern — is the behavioural fix;
+//!   its call site is the `ItemCheck` tail (`:42846-42849`) in
+//!   `world_sim/editing.rs`, so it is NOT wired from this module yet. The
+//!   `AddLight` lines themselves are RNG-free and land.
 //! * **4776's `Utils.FloodFillTile` spread** (`:50135`) is not ported —
 //!   only the `AddLight(pos2, rgb)` line (`:50136`) lands. FloodFill
 //!   writes the light map directly, not the entity list.
