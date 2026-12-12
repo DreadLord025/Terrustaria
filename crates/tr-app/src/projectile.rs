@@ -43946,6 +43946,9 @@ impl ProjectilePool {
                                 player.as_deref_mut(),
                                 local_owner,
                                 rng,
+                                dust,
+                                dust_ctx,
+                                world,
                             );
                             if self.slots[i].active {
                                 self.slots[i].kill_step(world);
