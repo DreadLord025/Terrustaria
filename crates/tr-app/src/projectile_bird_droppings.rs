@@ -34,11 +34,9 @@
 //! whose int-truncated rect intersects the drop's (`ApplyBuffTo`,
 //! `:12391-12398` — the `trap && deadMansSweater` halve never fires: the
 //! row's `trap` is false), the `SoundID.Item177` cue at the int-truncated
-//! CENTRE (`:70936` — the call passes `(int)base.Center.X/Y`), and the
-//! 30-dust burst's DRAW census (`:70937-70951`:
-//! per iteration ONE `NextFloat` (the Y lift, drawn UNCONDITIONALLY) then
-//! ONE `Next(2)` gate then ONE `NextFloat` (the scale) — three draws ×
-//! 30). The dust bodies are the documented visual skip; the cue rides
+//! CENTRE (`:70936` — the call passes `(int)base.Center.X/Y`). The
+//! 30-dust burst's census and bodies (`:70937-70951`) ride the g65
+//! death-dust `1080` arm (`projectile_death_dust.rs`); the cue rides
 //! `wants_sound` and the pool forwards it at the death hook (the cue
 //! drain sits ahead of the AI, so a hook-set intent needs the forward at
 //! the hook — the `moonlord_arrow_kill` once-per-death seam). The
@@ -97,8 +95,8 @@ pub(crate) fn bird_droppings_step(
     // rects, XNA Rectangle.Intersects' strict edges). `Kill()`'s
     // observable subset: timeLeft 0 + active false (`:70650`, the
     // port's `kill` shape; the channel-cancel head is a no-op for the
-    // NPC-owned drop). The Kill arm's buff/cue/census ride the pool's
-    // death hook (`bird_droppings_kill_draws` + the 1080 hook there).
+    // NPC-owned drop). The Kill arm's buff/cue ride the pool's death
+    // hook; the 30-dust census rides the g65 death-dust `1080` arm.
     if let Some((px, py, pw, ph)) = player_rect {
         let (bx, by) = (p.pos.x as i32, p.pos.y as i32);
         let (bw, bh) = (p.w as i32, p.h as i32);
@@ -132,24 +130,6 @@ pub(crate) fn bird_droppings_step(
         p.kill_time_left = p.time_left;
         p.active = false;
         p.time_left = 0;
-    }
-}
-
-/// The `Kill()` type-1080 arm's draw census (`Projectile.cs:70937-70951`):
-/// THIRTY dust-329 iterations, each drawing — in the C#'s statement order
-/// — the Y-lift `NextFloat()` (`:70942`, UNCONDITIONAL, ahead of the
-/// gate), then the `Next(2)` branch pick (`:70943`), then the branch's
-/// one `NextFloat()` scale (`:70946` hit / `:70950` miss — both branches
-/// draw exactly one). 90 draws per death, on the pool's
-/// `UpdateProjectiles` stream. The dust bodies (`velocity *= 0.8`, the
-/// `Y *= 0.2` squash, the lift, noGravity, the scales) are the documented
-/// visual skip. The buff + the Item177 cue are the pool hook's (they need
-/// the player seam / the sound queue).
-pub(crate) fn bird_droppings_kill_draws(rng: &mut dyn DropRng) {
-    for _ in 0..30 {
-        let _ = rng.next_float(); // velocity.Y -= NextFloat() * 3f
-        let _ = rng.next_range(0, 2); // the noGravity gate
-        let _ = rng.next_float(); // scale = NextFloat() * 0.6 + 0.6 / * 0.5 + 0.5
     }
 }
 
@@ -304,26 +284,6 @@ mod tests {
         bird_droppings_step(&mut p2, &w, None, &mut Recorder::new(0));
         assert!(p2.active);
         assert_eq!(p2.pos.y, 901.3);
-    }
-
-    /// `Projectile.cs:70937-70951` — the Kill arm's 30-dust census: per
-    /// iteration the UNCONDITIONAL Y-lift NextFloat FIRST, then the
-    /// Next(2) gate, then the branch's one NextFloat scale — 90 draws in
-    /// that exact order, both gate outcomes.
-    #[test]
-    fn the_kill_burst_censuses_thirty_dust_rows() {
-        for gate in [0, 1] {
-            let mut rng = Recorder::new(gate);
-            bird_droppings_kill_draws(&mut rng);
-            assert_eq!(rng.draws.len(), 90, "30 × (float, range, float)");
-            assert_eq!(rng.ranges.len(), 30);
-            assert!(rng.ranges.iter().all(|&r| r == (0, 2)));
-            for i in 0..30 {
-                assert_eq!(rng.draws[i * 3], "float", "the Y lift draws first (:70942)");
-                assert_eq!(rng.draws[i * 3 + 1], "range", "the gate (:70943)");
-                assert_eq!(rng.draws[i * 3 + 2], "float", "the scale (:70946/:70950)");
-            }
-        }
     }
 
     /// `Projectile.cs:70926-70936` + `:12391-12398` — the pool's death
