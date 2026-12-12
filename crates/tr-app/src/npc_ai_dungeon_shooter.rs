@@ -78,6 +78,17 @@ fn octant(ax: f32, ay: f32) -> f32 {
 /// the fire/stop logic (the C#'s walk tail, `:59715+`).
 pub fn dungeon_shooter_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut UnifiedRandom) {
     let (cooldown, speed, proj, dmg, cy_off, lead) = row(npc.kind);
+    // `:59550-59553` — the Paladin's projectile damage is difficulty-remapped
+    // (Classic 60, Expert/Master 45); 291/292/293 stay flat.
+    let dmg = if npc.kind == NpcKind::Paladin {
+        crate::npc_ai_style37::attack_damage_for_projectiles(
+            npc.difficulty,
+            dmg as f32,
+            dmg as f32 * 0.75,
+        )
+    } else {
+        dmg
+    };
     let (w, h) = npc.size();
     let (cx, cy) = (npc.x + w * 0.5, npc.y + h * 0.5);
     let (pcx, pcy) = player.center();
@@ -205,19 +216,19 @@ pub fn dungeon_shooter_ai(npc: &mut Npc, world: &World, player: &Player, rng: &m
     // The walk tail (`:59715+`): the shared fighter core (the num180 1f /
     // 0.07 / 0.8 ladder folds, the pirate/martian shooters' convention). The
     // stop's X damp above already ran; the core keeps the chase/wander gate.
-    crate::npc_ai::walker_step_fighter(
-        npc,
-        world,
-        player,
-        crate::npc_ai::WalkerParams {
-            speed: npc.kind.ai3_walk_speed().unwrap_or(1.0),
-            jump: -6.0,
-            aggro_x: 80.0 * TILE_PX,
-            aggro_y: 40.0 * TILE_PX,
-        },
-        GRAVITY,
-        MAX_FALL,
-    );
+    let params = crate::npc_ai::WalkerParams {
+        speed: npc.kind.ai3_walk_speed().unwrap_or(1.0),
+        jump: -6.0,
+        aggro_x: 80.0 * TILE_PX,
+        aggro_y: 40.0 * TILE_PX,
+    };
+    // `:59715` — the C# gates the whole walk block on `ai[2] <= 0`; a stopped
+    // (aiming/firing) shooter only integrates gravity + the tile move.
+    if npc.ai[2] <= 0.0 {
+        crate::npc_ai::walker_step_fighter(npc, world, player, params, GRAVITY, MAX_FALL);
+    } else {
+        crate::npc_ai::walker_integrate(npc, world, params, GRAVITY, MAX_FALL);
+    }
 }
 
 #[cfg(test)]
