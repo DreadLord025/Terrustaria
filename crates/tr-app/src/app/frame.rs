@@ -395,6 +395,14 @@ impl App {
         // click cluster consumes `ui_left_press` — snapshot it here, before
         // `update_world_frame`'s `in_world_click_cluster` clears it.
         self.map_left_press = self.ui_left_press;
+        // S1-E-17 — `Main.mouseLeftRelease` for `CaptureManager.Instance.Update`
+        // (`Main.cs:46187` world / `:62166` map). The C# sets it to
+        // `!Main.mouseLeft` at the draw tail (`:51905-51912`, `:62172-62179`),
+        // so it is LAST frame's button-up. Snapshot it here, before
+        // `update_world_frame` overwrites `mine_prev_down`
+        // (`world_sim/editing.rs:2706`); `mine_released` is forced true on
+        // held auto-reuse frames (`:2753-2754`).
+        self.capture_left_release = !self.mine_prev_down;
         let screen = self
             .gpu
             .as_ref()
