@@ -4996,7 +4996,13 @@ mod tests {
         let bulb = body
             .find("236 | 238 | 702 | 485 | 490 | 652")
             .expect("MultiTileGrass family arm");
-        let raised = body.find("} else if dd.top != 0").expect("generic raised arm");
+        // tiles_2489: the generic arm's condition is parenthesized because the
+        // cage-lid guard rides it — the C# cage arm (`TileDrawing.cs:1647-1678`)
+        // precedes the `:1719` generic fallthrough, so a cage cell must not be
+        // stolen by the `tileTop = 2` shift.
+        let raised = body
+            .find("} else if (dd.top != 0")
+            .expect("generic raised arm");
         assert!(sunflower < bulb && bulb < raised, "roster order 27 → MultiTileGrass family → generic");
         let arm = &body[bulb..raised];
         assert!(
@@ -5046,7 +5052,13 @@ mod tests {
         let vine = body
             .find("multi_tile_vines::is_multi_tile_vine(tile.kind)")
             .expect("MultiTileVine arm");
-        let raised = body.find("} else if dd.top != 0").expect("generic raised arm");
+        // tiles_2489: the generic arm's condition is parenthesized because the
+        // cage-lid guard rides it — the C# cage arm (`TileDrawing.cs:1647-1678`)
+        // precedes the `:1719` generic fallthrough, so a cage cell must not be
+        // stolen by the `tileTop = 2` shift.
+        let raised = body
+            .find("} else if (dd.top != 0")
+            .expect("generic raised arm");
         assert!(grass < vine && vine < raised, "roster order grass → vine → generic");
         let arm = &body[vine..raised];
         assert!(
