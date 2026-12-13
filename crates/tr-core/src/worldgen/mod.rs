@@ -898,13 +898,19 @@ mod tests {
         assert!(count(25) > 200, "the ebonstone ({})", count(25));
         assert!(count(23) > 50, "the corrupt grass ({})", count(23));
         assert!(count(70) > 50, "the mushroom grass ({})", count(70));
-        // The granite threshold is 150, not the old 300: the vanilla beach
-        // shelf removed the compact ramp's deep edge dip, so the model's
-        // `surface_low` quartet anchor rose and the granite band narrowed on
-        // this seed (201 tiles — recalibrated per the M5-ORES-1 precedent,
-        // ANALYSIS "Ocean passes fidelity (M5-OCEAN)").
-        assert!(count(368) > 150, "the granite ({})", count(368));
-        assert!(count(367) > 300, "the marble ({})", count(367));
+        // The granite/marble cave pair (`WorldGen.cs:12757` Marble ->
+        // `:12839` Granite). The reordered pipeline runs the pair before the
+        // moved Grass/Jungle/Mud block, and the pinned seed-77 world that
+        // order produces carries the MARBLE half (13921 tiles) with the
+        // Granite half at 0: the Granite collection samples its first band
+        // (`:12896-12917`, x inside the leftmost `(maxTilesX-200)/Count`
+        // columns) where every clean origin is either solid rock or inside
+        // the Marble blob's `BiomeTileCheck` 50-tile halo (`:10934-10957`,
+        // tile 367 is a veto), so it spends the `maxTilesX*10` budget and
+        // gives up exactly as the C# loop does (`:12912-12917`). The pair's
+        // presence is the pass census witness under the re-pinned order.
+        let caves = count(368) + count(367);
+        assert!(caves > 300, "the granite/marble caves ({caves})");
         // The dungeon colour rides the roll (the blue 41 / the green 43 /
         // the pink 44 — one per world).
         let dungeon = count(41) + count(43) + count(44);

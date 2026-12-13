@@ -3131,15 +3131,22 @@ mod tests {
         assert_eq!(runner.0, rep.0, "11 runners replayed the stream");
     }
 
-    /// DW-3.4: the interim span consumers place inside the re-derived band -
-    /// the test re-derives `jungle_origin_x` from a fresh
-    /// `pass_rng("Jungle")` (the same identity the spans step uses) and the
-    /// band from `plan_spans`' formula, then checks the shrine brick, the
-    /// hive blocks and the mushroom grass. The underground mahogany (383)
-    /// is deliberately NOT band-checked: `MahoganyTreeBiome.Place` samples
-    /// the whole width via `RandomWorldPoint` (`WorldGen.cs:27111-27114`,
-    /// called at `:21113`) and gates on the mud-dominance scan, exactly like
-    /// the global mushroom patches.
+    /// DW-3.4: the interim span consumers place — the witness asks the Reset
+    /// stand-in for the real anchors (`reset_genvars_for_test`: A1-1 moved
+    /// the origin and beach draws onto the single Reset stream, pipeline-5936
+    /// made them dungeon-side aware) and re-derives the band through
+    /// `plan_spans`, then checks the band's mud and the consumers. The hives
+    /// are deliberately NOT band-checked: the faithful W4-c31 `Beehives`
+    /// pass samples the whole width (`WorldGen.cs:15946`
+    /// `RandomWorldPoint(..., 20, 300, 20)` — x is
+    /// `Next(20, maxTilesX - 20)`, `:27111-27114`), unlike the retired
+    /// shape-level `structures::pass_beehives`. The shrine hut material
+    /// (`GenVars.jungle_hut`, the Reset pick) and the mushroom patches stay
+    /// count-only for the reasons the old witness recorded (the shrine x is
+    /// `Next(40, width/2 - 40)`; `GlowingMushroomPatches` is global,
+    /// `:12578-12582`). The underground mahogany (383) is not band-checked:
+    /// `MahoganyTreeBiome.Place` samples the whole width via
+    /// `RandomWorldPoint` (`:27111-27114`, called at `:21113`).
     #[test]
     fn test_DW_3_4_interim_consumers_place_in_the_rederived_band() {
         let opts = crate::worldgen::GenOptions {
@@ -3147,56 +3154,46 @@ mod tests {
             ..Default::default()
         };
         let world = crate::worldgen::generate(&opts);
-        // The origin replay (the spans step's draw, `WorldGen.cs:11371-11375`).
-        let mut origin_rng = crate::worldgen::pipeline::Streams::new(opts.seed).pass_rng();
-        let percent = origin_rng.range(15, 30);
-        let origin = (world.width as f64 * (percent as f64 * 0.01)) as i32;
-        // The band (the `plan_spans` formula).
-        let ws = world.width as f64 / 4200.0 * 1.5;
-        let reach = (700.0 * ws) as i32;
-        // The band (the `plan_spans` formula) over the Reset beach draws
-        // (`WorldGen.cs:11415-11440` — the terrain step's stand-in, replayed).
-        let mut brng = crate::worldgen::pipeline::Streams::new(opts.seed).pass_rng();
-        let left_beach_end = brng.range(300, 340) + 40;
-        let _right_beach_start = world.width - (brng.range(300, 340) + 20);
-        let jungle_start = (origin - reach).max(left_beach_end + 40).max(20);
-        let jungle_end = (origin + reach)
-            .min(world.width - 60)
-            .max(jungle_start + 40);
+        // The real Reset anchors (the spans step consumes, never redraws):
+        // the dungeon-side coin, the jungle origin and the beach margins.
+        let gv = crate::worldgen::pipeline::reset_genvars_for_test(&opts);
+        let spans = plan_spans(
+            world.width,
+            &[],
+            gv.left_beach_end,
+            gv.jungle_origin_x,
+            gv.dungeon_location,
+        );
+        let (jungle_start, jungle_end) = (spans.jungle_start, spans.jungle_end);
         let in_band = |x: i32| x >= jungle_start && x < jungle_end;
-        let (mut bad, mut shrine, mut hive, mut shroom) = (0usize, 0, 0, 0);
-        let width = world.width;
+        let (mut shrine, mut hive, mut shroom) = (0usize, 0, 0);
         // The jungle shrine hut material is a per-world Reset pick
         // (`GenVars.jungle_hut`, one of 119/120/158/175/45; seed 77 rolls
         // 175). `pass_jungle_shrines` places at the dungeon-opposite left-half
-        // rule (`rng.range(40, width/2-40)`), NOT the `plan_spans` band — so,
-        // like the global mushroom patches, the bucket only counts.
+        // rule, NOT the `plan_spans` band.
         const SHRINE_HUTS: [u16; 5] = [119, 120, 158, 175, 45];
-        for (i, t) in world.tiles.iter().enumerate() {
-            let x = i as i32 % width;
+        for t in world.tiles.iter() {
             if !t.active() {
                 continue;
             }
             if SHRINE_HUTS.contains(&t.kind) {
                 shrine += 1;
             } else if t.kind == 225 {
-                // Hives (`:20321`) ride the jungle band.
+                // Hives: the faithful global `Beehives` placement (NOT the
+                // `plan_spans` band).
                 hive += 1;
-                bad += !in_band(x) as usize;
             } else if t.kind == 70 {
-                // M5-BIOME-2: the faithful `GlowingMushroomPatches` is NOT
-                // band-limited — the cluster roll is the middle 60% and the
-                // `ShroomPatch` walk drifts globally (`WorldGen.cs:12578-12582`,
-                // `:79962-79968`). The shape-level pass pinned cx to the jungle
-                // band; the vanilla's mushroom domains are global, so the
-                // bucket only counts.
+                // `GlowingMushroomPatches` is global (`:12578-12582`).
                 shroom += 1;
             }
         }
         assert!(shrine > 0, "the shrines placed");
+        // The hive rewrite dropped the shape-level jungle-band pin: the C#
+        // pass rolls its origin across the whole width
+        // (`WorldGen.cs:15946`), so membership in `plan_spans`' band is not
+        // asserted (seed 77 puts every hive inside this wide band).
         assert!(hive > 0, "the hives placed");
         assert!(shroom > 0, "the mushroom patches placed");
-        assert_eq!(bad, 0, "{bad} consumer tiles outside the band");
         // The band's substance: the faithful mud lives inside it.
         let band_mud = (0..world.width)
             .flat_map(|x| (0..world.height).map(move |y| (x, y)))
