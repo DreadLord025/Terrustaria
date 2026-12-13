@@ -447,7 +447,9 @@ mod tests {
     /// A qualifying cell's dust 204 then consumes its six `Dust.NewDust`
     /// default-block draws (`Projectile.cs:32426`; `Dust.cs:170-175`, `:190`)
     /// for the 16×16 box — `Next(16-4)` twice, the `Next(-20, 21)` velocity
-    /// pair, `Next(3)`, then the scale `Next(-20, 21)`.
+    /// pair, `Next(3)`, then the scale `Next(-20, 21)`. The block is emitted
+    /// immediately after that cell's `Next(4)`, so it sits MID-STREAM in the
+    /// 35×35 roll sequence (the scan keeps rolling the remaining cells).
     #[test]
     fn w4_d9_the_lantern_spark_consumes_new_dust_draws() {
         struct Zeroing {
@@ -475,8 +477,12 @@ mod tests {
         let mut rng = Zeroing { draws: Vec::new() };
         ai_magic_lantern(&mut p, &w, o, 1280, &mut rng);
         assert_eq!(rng.draws.len(), 35 * 35 + 6, "the cell rolls + one spark");
+        // The spark's six draws land MID-STREAM, not after the last cell: the
+        // centre cell (32, 32) has the 0-based roll index
+        // (32-15)*35 + (32-15) = 612 (row-major, x outer), so its NewDust
+        // block occupies 613..619 and the remaining 612 cell rolls follow it.
         assert_eq!(
-            &rng.draws[35 * 35..],
+            &rng.draws[613..619],
             &[(0, 12), (0, 12), (-20, 21), (-20, 21), (0, 3), (-20, 21)],
             "the NewDust block for Width/Height 16"
         );
