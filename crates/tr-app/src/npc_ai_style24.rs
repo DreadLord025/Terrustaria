@@ -1228,7 +1228,11 @@ mod tests {
         let src = include_str!("npc.rs");
         let axis = src.find("match self.kind.ai_style()").expect("the style axis");
         let rest = &src[axis..];
-        let end = rest.find("_ => self.update_kind_ai").expect("the axis fallthrough");
+        // The W5 fallback is a block arm (`_ => { self.update_kind_ai(..) }`),
+        // not the old expression form — delimit on the arm itself.
+        let end = rest
+            .find("\n            _ => {")
+            .expect("the axis fallthrough");
         let body = &rest[..end];
         let arms: Vec<&str> = body
             .lines()
