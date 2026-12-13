@@ -4549,6 +4549,7 @@ mod tests {
             let mut hits = 0;
             for seed in 0..400u64 {
                 let mut replay = UnifiedRandom::new(seed as i32);
+                replay_chosen_tile_head(&c, 210, 300, &mut replay);
                 let _ = replay.next_max(7); // the zombie-style roll
                 let expect = replay.next_max(denom) == 0;
                 let mut rng = UnifiedRandom::new(seed as i32);
@@ -4613,6 +4614,23 @@ mod tests {
             downed_boss1: false,
             sandstorm_happening: false,
         }
+    }
+
+    /// Replay the `SetSpawnFlagsForChosenTile` head draws that
+    /// `spawn_npc_at_raw` consumes before `GetZombieSettings`' style roll:
+    /// the marble/granite scan (`NPC.cs:1058-1142`) and then the spider band
+    /// (`:1148-1176`). The C# order is `SetSpawnFlagsForChosenTile` at
+    /// `NPC.cs:335` immediately before `SpawnAnNPC` at `:336`; tests that
+    /// hand-replay the spawner stream must consume these first to stay
+    /// aligned with the port.
+    fn replay_chosen_tile_head(
+        c: &SpawnContext,
+        x: i32,
+        y_tile: i32,
+        rng: &mut UnifiedRandom,
+    ) {
+        let _ = set_spawn_marble_granite_flags(c, x, y_tile, rng);
+        let _ = set_spawn_spider_flag(c, x, y_tile, rng);
     }
 
     fn ground() -> World {
@@ -6027,14 +6045,14 @@ mod tests {
         let c = ctx(&w, 350.0 * 16.0, true);
         let mut hits = 0;
         for seed in 1..4000u64 {
-            // Pre-roll the exact gate chain: `set_spawn_spider_flag`
-            // (`NPC.cs:1153`'s Next(3) + the radius draw on 0), the
-            // GetZombieSettings style, then the underground ladder through
-            // the grid hit (the Tim/imp arms are gated off at y=350).
+            // Pre-roll the exact gate chain: the `SetSpawnFlagsForChosenTile`
+            // head (`NPC.cs:335`) first — the marble/granite scan
+            // (`:1076-1141`) then `set_spawn_spider_flag` (`NPC.cs:1153`'s
+            // Next(3) + the radius draw on 0) — then the GetZombieSettings
+            // style, then the underground ladder through the grid hit (the
+            // Tim/imp arms are gated off at y=350).
             let mut probe = UnifiedRandom::new(seed as i32);
-            if probe.next_max(3) == 0 {
-                let _ = probe.next_range(5, 15); // the spider radius scan
-            }
+            replay_chosen_tile_head(&c, 210, 350, &mut probe);
             let _ = probe.next_max(7); // GetZombieSettings
             // ONE worm arm (`NPC.cs:4813-4829`, c1153 F3): the pre-fix
             // second Next(50) is gone.
@@ -6057,9 +6075,7 @@ mod tests {
             // The hand replay: the same chain; the grid hit is terminal, so
             // the skeleton's Next(4)/Next(3) must NOT be consumed.
             let mut want = UnifiedRandom::new(seed as i32);
-            if want.next_max(3) == 0 {
-                let _ = want.next_range(5, 15);
-            }
+            replay_chosen_tile_head(&c, 210, 350, &mut want);
             for m in [7, 50, 20, 3, 2, 3] {
                 let _ = want.next_max(m);
             }
@@ -6896,10 +6912,14 @@ mod tests {
             // both streams identically (probe_exists closes the arm but
             // the rolls still draw — `:1399`'s condition order).
             let n = spawn_npc_at(&c, &mut rng, 2, 5 * 16, true, false, false);
-            // Replay: zombie 7, the two duplicated probe pairs (c1153 F2:
+            // Replay: the `SetSpawnFlagsForChosenTile` head (`NPC.cs:335`:
+            // marble/granite scan `:1076-1141`, then the spider band
+            // `:1148-1176` — its depth gate is closed in the sky), then the
+            // zombie 7, the two duplicated probe pairs (c1153 F2:
             // `NPC.cs:1399-1406`, both pairs draw regardless of the hit),
             // then the Wyvern Next(10) pair (`:1407-1413`), then the
             // town-slime Next(25) on a double Wyvern miss.
+            replay_chosen_tile_head(&c, 2, 5, &mut reference);
             reference.next_max(7);
             let _p1 = if reference.next_max(8) == 0 {
                 true
@@ -6947,6 +6967,7 @@ mod tests {
                 let mut rng = UnifiedRandom::new(seed as i32);
                 let mut reference = UnifiedRandom::new(seed as i32);
                 let _ = spawn_npc_at(&c2, &mut rng, 2, 5 * 16, true, no_worms, false);
+                replay_chosen_tile_head(&c2, 2, 5, &mut reference);
                 reference.next_max(7);
                 // Both duplicated probe pairs draw before the roster gate.
                 let _p1 = if reference.next_max(8) == 0 {
@@ -7440,6 +7461,10 @@ mod tests {
             let n = spawn_npc_at(&c, &mut rng, 210, 295 * 16, false, false, false)
                 .expect("the invasion arm spawns on the found tile");
             let mut ref_rng = UnifiedRandom::new(seed as i32);
+            // The `SetSpawnFlagsForChosenTile` head (`NPC.cs:335`: the
+            // marble/granite scan `:1076-1141`, the spider band `:1148-1176`)
+            // draws before `GetZombieSettings` (`:1284`).
+            replay_chosen_tile_head(&c, 210, 295, &mut ref_rng);
             let _style = ref_rng.next_max(7); // GetZombieSettings
             // `:1426-1451` — the C# kinds in draw order: 26 Peon, 111
             // Archer, 27 Thief, else 28 Warrior.
@@ -7500,6 +7525,9 @@ mod tests {
             let n = spawn_npc_at(&c, &mut rng, 210, 295 * 16, false, false, false)
                 .expect("the type-4 ground arm spawns");
             let mut ref_rng = UnifiedRandom::new(seed as i32);
+            // The `SetSpawnFlagsForChosenTile` head draws (`NPC.cs:335`)
+            // precede `GetZombieSettings` (`:1284`).
+            replay_chosen_tile_head(&c, 210, 295, &mut ref_rng);
             let _style = ref_rng.next_max(7);
             let num6 = ref_rng.next_max(7);
             let _saucer_gate = ref_rng.next_max(45); // always drawn
@@ -7530,6 +7558,9 @@ mod tests {
             let n = spawn_npc_at(&c, &mut rng, 210, 295 * 16, false, false, false)
                 .expect("the type-4 ground arm spawns");
             let mut ref_rng = UnifiedRandom::new(seed as i32);
+            // The `SetSpawnFlagsForChosenTile` head draws (`NPC.cs:335`)
+            // precede `GetZombieSettings` (`:1284`).
+            replay_chosen_tile_head(&c, 210, 295, &mut ref_rng);
             let _style = ref_rng.next_max(7);
             let num6 = ref_rng.next_max(7);
             let kind = if ref_rng.next_max(45) == 0 {
@@ -7689,12 +7720,15 @@ mod tests {
         for seed in 1..=200u64 {
             let mut rng = UnifiedRandom::new(seed as i32);
             let spawn = spawn_npc_at(&c, &mut rng, tile_x, tile_y, false, false, false);
-            // The ladder's pick on its own stream: after the style draw
-            // `GetZombieSettings` puts ahead of every arm (`NPC.cs:1284`).
+            // The ladder's pick on its own stream: after the
+            // `SetSpawnFlagsForChosenTile` head (`NPC.cs:335`) and the style
+            // draw `GetZombieSettings` puts ahead of every arm (`:1284`).
             let mut pick_rng = UnifiedRandom::new(seed as i32);
+            replay_chosen_tile_head(&c, 210, 25, &mut pick_rng);
             let _style = pick_rng.next_max(7);
             let picked = frost_moon_ladder(&c, &mut pick_rng);
             let mut r#ref = UnifiedRandom::new(seed as i32);
+            replay_chosen_tile_head(&c, 210, 25, &mut r#ref);
             let _style = r#ref.next_max(7); // `GetZombieSettings` (`NPC.cs:1284`)
             let expect_ty = if r#ref.next_max(30) == 0 {
                 // The 341 head hit (`:2807-2811`): the C# spawns and returns —
@@ -7775,9 +7809,11 @@ mod tests {
             let mut rng = UnifiedRandom::new(seed as i32);
             let spawn = spawn_npc_at(&c, &mut rng, 210, 25 * 16, false, false, false);
             let mut pick_rng = UnifiedRandom::new(seed as i32);
+            replay_chosen_tile_head(&c, 210, 25, &mut pick_rng);
             let _style = pick_rng.next_max(7);
             let picked = frost_moon_ladder(&c, &mut pick_rng);
             let mut r#ref = UnifiedRandom::new(seed as i32);
+            replay_chosen_tile_head(&c, 210, 25, &mut r#ref);
             let _style = r#ref.next_max(7); // `GetZombieSettings` (`NPC.cs:1284`)
             let _head = r#ref.next_max(30); // the 341 head arm (`:2807`) — still drawn
             if _head == 0 {
@@ -7901,9 +7937,11 @@ mod tests {
             let c = ctx(&w, 25.0 * 16.0, false);
             for seed in 1..=100u64 {
                 let mut rng = UnifiedRandom::new(seed as i32);
-                // `GetZombieSettings`' style draw sits ahead of every arm
-                // (`NPC.cs:1284`) — `spawn_npc_at` consumes it too, so the
-                // ladder replay must draw it first to stay stream-aligned.
+                // The `SetSpawnFlagsForChosenTile` head (`NPC.cs:335`) and
+                // `GetZombieSettings`' style draw sit ahead of every arm
+                // (`:1284`) — `spawn_npc_at` consumes them too, so the
+                // ladder replay must draw them first to stay stream-aligned.
+                replay_chosen_tile_head(&c, 210, 25, &mut rng);
                 let _style = rng.next_max(7);
                 let picked = frost_moon_ladder(&c, &mut rng);
                 if let Some(kind) = picked {
@@ -7956,11 +7994,14 @@ mod tests {
         let mut rng = UnifiedRandom::new(7);
         let _ = spawn_npc_at(&c, &mut rng, 210, 25 * 16, false, false, false);
         // The ladder draws its own head arm internally (`NPC.cs:2807`) — the
-        // replay is the style draw then the ladder on the same stream.
+        // replay is the `SetSpawnFlagsForChosenTile` head (`:335`) + the
+        // style draw, then the ladder on the same stream.
         let mut pick_rng = UnifiedRandom::new(7);
+        replay_chosen_tile_head(&c, 210, 25, &mut pick_rng);
         pick_rng.next_max(7); // `GetZombieSettings` (`NPC.cs:1284`)
         let _ = frost_moon_ladder(&c, &mut pick_rng);
         let mut pumpkin_only = UnifiedRandom::new(7);
+        replay_chosen_tile_head(&c, 210, 25, &mut pumpkin_only);
         pumpkin_only.next_max(7);
         let _ = pumpkin_moon_ladder(&c, &mut pumpkin_only);
         assert_eq!(
@@ -7978,9 +8019,11 @@ mod tests {
         let mut rng = UnifiedRandom::new(7);
         let _ = spawn_npc_at(&c, &mut rng, 210, 25 * 16, false, false, false);
         let mut frost_only = UnifiedRandom::new(7);
+        replay_chosen_tile_head(&c, 210, 25, &mut frost_only);
         frost_only.next_max(7);
         let _ = frost_moon_ladder(&c, &mut frost_only);
         let mut pumpkin_only = UnifiedRandom::new(7);
+        replay_chosen_tile_head(&c, 210, 25, &mut pumpkin_only);
         pumpkin_only.next_max(7);
         let _ = pumpkin_moon_ladder(&c, &mut pumpkin_only);
         assert_eq!(
@@ -8032,6 +8075,7 @@ mod tests {
             // The replay (`:1284` the style, `:3529-3533` wave 2's chain):
             // Next(3) == 0 picks 326, else the scarecrow Next(10).
             let mut r#ref = UnifiedRandom::new(seed as i32);
+            replay_chosen_tile_head(&c, tile_x, tile_y / 16, &mut r#ref);
             let _style = r#ref.next_max(7); // `GetZombieSettings`
             let expect_ty = if r#ref.next_max(3) == 0 {
                 326u16
@@ -8123,6 +8167,7 @@ mod tests {
             let mut rng = UnifiedRandom::new(seed as i32);
             let spawn = spawn_npc_at(&c, &mut rng, 210, 25 * 16, false, false, false);
             let mut r#ref = UnifiedRandom::new(seed as i32);
+            replay_chosen_tile_head(&c, 210, 25, &mut r#ref);
             let _style = r#ref.next_max(7); // `GetZombieSettings` (`:1284`)
             // The wave-20 trio (`:3227-3243`): Next(2) == 0 → 327; else
             // Next(3) != 0 → 325; else the ungated 315 arm (no roll).
@@ -8180,7 +8225,8 @@ mod tests {
                 "seed {seed}: the reached cap spawns nothing"
             );
             let mut r#ref = UnifiedRandom::new(seed as i32);
-            let _style = r#ref.next_max(7); // only the style draws
+            replay_chosen_tile_head(&c, 210, 25, &mut r#ref);
+            let _style = r#ref.next_max(7); // the head + only the style draws
             assert_eq!(
                 rng.peek(), r#ref.peek(),
                 "seed {seed}: the reached cap draws nothing beyond the style"
