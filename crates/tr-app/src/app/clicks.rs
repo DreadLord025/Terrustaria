@@ -6926,8 +6926,10 @@ mod tests {
         assert_eq!(app.inventory[0].count, 0, "the slot is emptied");
         assert!(app.audio.played_count() > before, "the cues fired");
 
-        // With the option OFF and quick trash ON, Shift is the trash key
-        // again (`:687`'s `!flag`) and Control is not (the `:637` `flag`).
+        // With `DisableLeftShiftTrashCan` OFF and `DisableQuickTrash` OFF
+        // (quick trash on — `settings.quick_trash` stores the C# *disable*
+        // flag, `settings.rs:269-272`), Shift is the trash key again (`:687`'s
+        // `!flag`) and Control is not (the `:637` `flag`).
         let mut app = inv_app();
         app.inventory[0] = crate::item::ItemSlot {
             kind: 3,
@@ -6936,7 +6938,7 @@ mod tests {
             prefix: 0,
         };
         app.settings.disable_left_shift_trash = false;
-        app.settings.quick_trash = true;
+        app.settings.quick_trash = false;
         app.mouse_pos = Vec2::new(20.0 + 28.0, 20.0 + 28.0);
         app.keys.insert(KeyCode::ShiftLeft);
         app.handle_chest_clicks();
