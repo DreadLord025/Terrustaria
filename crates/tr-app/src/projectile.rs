@@ -84232,6 +84232,17 @@ mod w4_g16_batch3_kill_gore_tests_extra {
     /// The 645 Lunar Flare (`:72094-72125`): ONE celeb2-row gore at the
     /// CURRENT box (no resize, no Damage). The row is Next(100)×2 + Next(61,64)
     /// + the two kicks + Next(-10,11)×2 — seven ranges.
+    ///
+    /// The stream is 13 draws, not 7: the ONE update that kills the slot also
+    /// runs the dart's AI tick first (`:56956-57027`), and the per-tick dust
+    /// 229 spawn at `:56968` consumes `Dust.NewDust`'s six internal draws
+    /// (`Dust.cs:170-190` — pos X/Y `Next(num-4)`, velocity X/Y
+    /// `Next(-20,21)`, frame Y `Next(3)`, scale `Next(-20,21)`) BEFORE the
+    /// lifetime kill reaches `Kill()`. That arm is wired as
+    /// `projectile_ai001_c::poison_dart`'s `consume_new_dust_draws` call; the
+    /// earlier 7-draw pin predated it (the dust-skip convention was later
+    /// narrowed to "skip the body, keep the draws", matching the live
+    /// `UpdateProjectiles` stream). Production peek = 1717939497.
     #[test]
     fn w4_g16_b3_the_645_gore_draws_the_celeb2_row_once() {
         let mut pool = ProjectilePool::new();
@@ -84245,6 +84256,16 @@ mod w4_g16_batch3_kill_gore_tests_extra {
         let mut rng = UnifiedRandom::new(41);
         kill_tick(&mut pool, &mut w, &mut rng);
         let mut twin = UnifiedRandom::new(41);
+        // `:56968` — the AI tick's per-tick dust 229 (`Dust.NewDust`'s six
+        // internals): pos X/Y, velocity X/Y, frame Y, scale.
+        let _ = twin.next_max(1);
+        let _ = twin.next_max(1);
+        let _ = twin.next_range(-20, 21);
+        let _ = twin.next_range(-20, 21);
+        let _ = twin.next_max(3);
+        let _ = twin.next_range(-20, 21);
+        // `:72120` — the celeb2-row gore: Next(100)×2 + Next(61,64) + the
+        // two ctor kicks (Next(10,31), Next(-20,21)) + Next(-10,11)×2.
         let _ = twin.next_range(0, 100);
         let _ = twin.next_range(0, 100);
         let _ = twin.next_range(61, 64);
@@ -84253,6 +84274,7 @@ mod w4_g16_batch3_kill_gore_tests_extra {
         let _ = twin.next_range(-10, 11);
         let _ = twin.next_range(-10, 11);
         assert_eq!(rng.peek(), twin.peek(), "the 645 celeb2 row");
+        assert_eq!(twin.peek(), 1_717_939_497, "the re-derived 13-draw pin");
         let gore = pool.take_gore_pool().unwrap();
         let active = gore.slots().iter().filter(|g| g.active).count();
         assert_eq!(active, 1, "one gore");
