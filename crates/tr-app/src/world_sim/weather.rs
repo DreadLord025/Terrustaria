@@ -1424,6 +1424,23 @@ mod tests {
     /// One 60 Hz step, as `frame()` feeds the tick on a shot run.
     const STEP: f32 = 1.0 / 60.0;
 
+    /// Mirror `Sandstorm.UpdateTime`'s `UpdateTime`-stream draws
+    /// (`Main.cs:64966`, after the slime roll): the `Next(18000)` severity
+    /// gate and, on a hit, `ChangeSeverityIntentions`' tail. scene_1509 moved
+    /// the sandstorm onto the shared stream, so every tick consumes this
+    /// baseline between the slime roll and the travel roll. A fresh sandstorm
+    /// is exact for these fixtures — none lets a storm run
+    /// (`windSpeedCurrent` stays below `HasSufficientWind`'s 0.6).
+    fn twin_sandstorm(app: &App, twin: &mut UnifiedRandom) {
+        let mut sand = tr_core::scene::Sandstorm::new();
+        sand.update_time(
+            weather_day_rate(app),
+            twin,
+            app.wind.speed_current,
+            app.world.hard_mode,
+        );
+    }
+
     fn arm_sandstorm(app: &mut App, time_left: i32) {
         app.sandstorm.happening = true;
         app.sandstorm.time_left = time_left;
@@ -2525,7 +2542,6 @@ mod tests {
         player.max_hp = 200; // AnyPlayerReadyToFightKingSlime: lifeMax > 140
         player.stat_defense = 10; // && statDefense > 8 — the roll draws
         app.player = Some(player);
-        update_world_tick(&mut app, STEP);
 
         // The C# draw shapes, mirrored by hand: `num3`
         // (`Main.cs:64933-64943`) = (int)(450000.00000000006/dayRate), /2
@@ -2542,6 +2558,10 @@ mod tests {
         if slime_fired {
             let _duration = twin.next_range(32400, 54000);
         }
+        update_world_tick(&mut app, STEP);
+        // scene_1509: `Sandstorm.UpdateTime` (`Main.cs:64966`) follows the
+        // slime roll on the shared stream, ahead of the travel roll.
+        twin_sandstorm(&app, &mut twin);
         let _travel_fired = twin.next_max(num6 * 4) == 0;
         // The homeless-arrival roll closes the tick's `Main.rand` draws
         // (`Main.cs:65052-65057`: `Next((int)(27000.0 / dayRate))`).
@@ -2549,7 +2569,7 @@ mod tests {
         assert_eq!(
             *app.rngs.stream(crate::app::RngKey::UpdateTime),
             twin,
-            "the tick consumed exactly Next(num3) + Next(num6*4) from UpdateTime"
+            "the tick consumed exactly Next(num3) + Next(18000) + Next(num6*4) from UpdateTime"
         );
         assert_eq!(
             app.world.slime_rain, slime_fired,
@@ -2557,21 +2577,23 @@ mod tests {
         );
     }
 
-    /// DW-2.1 (boundary): an afternoon tick consumes NOTHING from
-    /// `UpdateTime` — the slime roll's `time < 27000` gate and the travel
-    /// roll's day gate both refuse, no crossing fires, and the slime clock
-    /// sits at zero.
+    /// DW-2.1 (boundary): an afternoon tick consumes NOTHING from the
+    /// slime/travel rolls — the slime roll's `time < 27000` gate and the
+    /// travel roll's day gate both refuse, no crossing fires, and the slime
+    /// clock sits at zero. The ONLY `UpdateTime` draw is scene_1509's
+    /// `Sandstorm.UpdateTime` baseline (`Main.cs:64966`: `Next(18000)`).
     #[test]
     fn test_dw_2_1_afternoon_tick_consumes_no_update_time_draws() {
         let mut app = flow_app(None, vec![], vec![]);
         app.world.day_time = true;
         app.world.time = 30000.0;
-        let pristine = UnifiedRandom::new(app.world.seed as i32);
         update_world_tick(&mut app, STEP);
+        let mut twin = UnifiedRandom::new(app.world.seed as i32);
+        twin_sandstorm(&app, &mut twin);
         assert_eq!(
             *app.rngs.stream(crate::app::RngKey::UpdateTime),
-            pristine,
-            "the afternoon tick drew nothing"
+            twin,
+            "the afternoon tick drew only the sandstorm severity gate"
         );
     }
 
@@ -2598,6 +2620,13 @@ mod tests {
         big.day_time = false; // `HandleMeteorFall` is night-only (`:65064`)
         big.spawn_meteor = true;
         app.world = big;
+        // `HandleMeteorFall`'s pick needs an active player box (`:6259-6266`,
+        // `drop_meteor` refuses an empty list); put it far outside any impact
+        // box so it never vetoes the landing.
+        let mut player = crate::player::Player::spawn(&app.world);
+        player.x = -100_000.0;
+        player.y = -100_000.0;
+        app.player = Some(player);
         let pristine = UnifiedRandom::new(app.world.seed as i32);
         update_world_tick(&mut app, STEP);
         assert!(!app.world.spawn_meteor, "the flag cleared");
@@ -2908,16 +2937,15 @@ mod tests {
     /// a fire-seeded `UpdateTime` stream and every other gate open.
     #[test]
     fn the_f39_expiring_rain_does_not_open_the_slime_roll_this_tick() {
-        // A seed whose SECOND UpdateTime draw hits Next(450000): the tick's
-        // first draw is the homeless-arrival roll (`Main.cs:65052`), so the
-        // NEXT tick's roll fires on the second draw.
+        // A seed whose FIRST UpdateTime draw hits Next(450000): the raining
+        // first tick never reads it (the roll is ladder-gated), so the reset
+        // before the NEXT tick hands the roll the same hit as its first draw.
         let fire = (1..2_000_000i32)
             .find(|&s| {
                 let mut r = UnifiedRandom::new(s);
-                let _homeless = r.next_max(27_000);
                 r.next_max(450_000) == 0
             })
-            .expect("a 450000 seed exists past the homeless draw");
+            .expect("a 450000 first-draw seed exists");
         let mut app = flow_app(None, vec![], vec![]);
         app.world.world_surface = 200.0;
         app.world.day_time = true;
@@ -2947,21 +2975,24 @@ mod tests {
             !app.world.slime_rain,
             "the roll stayed closed — the tick entered RAINING (`:64864`)"
         );
-        // The stream advanced ONLY by the homeless roll (the expiry's
-        // StopRain draws nothing on UpdateTime; the strength roll never ran;
-        // the ladder kept the slime roll closed).
+        // The stream advanced ONLY by scene_1509's `Sandstorm.UpdateTime`
+        // baseline (`:64966`) and the homeless roll (the expiry's StopRain
+        // draws nothing on UpdateTime; the strength roll never ran; the ladder
+        // kept the slime roll closed).
         let mut after_first = UnifiedRandom::new(fire);
+        twin_sandstorm(&app, &mut after_first);
         let _homeless = after_first.next_max(27_000);
         assert_eq!(
             *app.rngs.stream(crate::app::RngKey::UpdateTime),
             after_first,
-            "the raining-arm tick consumed only the homeless roll — no slime draw"
+            "the raining-arm tick consumed only the sandstorm + homeless draws — no slime draw"
         );
-        // NEXT tick: not raining at entry, the same stream fires the roll
-        // (the second draw). A calm rig silences the rain START arms
-        // deterministically (the
+        // NEXT tick: not raining at entry, the same fire prefix fires the roll
+        // (the sandstorm draw precedes it in stream order only AFTER the roll).
+        // A calm rig silences the rain START arms deterministically (the
         // `with_forced` test hook — the witness pins the UpdateTime gate,
         // not the rain scheduler's own rolls).
+        *app.rngs.stream(crate::app::RngKey::UpdateTime) = UnifiedRandom::new(fire);
         app.rain = Rain::with_forced(9, None, true);
         update_world_tick(&mut app, STEP);
         assert!(app.world.slime_rain, "the next tick's roll fires");

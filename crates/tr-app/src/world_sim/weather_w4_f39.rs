@@ -62,18 +62,23 @@ fn w4_f39_the_clock_decays_before_the_rain_section_and_stops_on_update_time() {
     app.world.slime_rain_time = 1.0; // one dayRate-1 tick expires it
     let mut twin = UnifiedRandom::new(app.world.seed as i32);
     let want_cooldown = -(twin.next_range(3024, 6048) as f64) * 100.0;
+    update_world_tick(&mut app, STEP);
+    // scene_1509: `Sandstorm.UpdateTime` (`Main.cs:64966`) follows the slime
+    // block on the shared stream, ahead of the travel roll. The stopped
+    // clock is negative, so the morning roll's `slimeRainTime == 0` gate
+    // keeps it closed and it draws nothing.
+    twin_sandstorm(&app, &mut twin);
     let _travel = twin.next_max((27000.0 / 1.0) as i32 * 4);
     // The homeless-arrival roll follows the visit roll on the SAME
     // `Main.rand` stream (`Main.cs:65043-65057`: `Next(maxValue)` with
     // `maxValue = (int)(27000.0 / dayRate)`).
     let _homeless = twin.next_max((27000.0 / 1.0) as i32);
-    update_world_tick(&mut app, STEP);
     assert!(!app.world.slime_rain, "the expiry stopped the rain");
     assert_eq!(app.world.slime_rain_time, want_cooldown);
     assert_eq!(
         *app.rngs.stream(crate::app::RngKey::UpdateTime),
         twin,
-        "the stop drew Next(3024,6048) BEFORE the travel roll"
+        "the stop drew Next(3024,6048) BEFORE the sandstorm + travel rolls"
     );
     // The kill counter survives the stop (`Main.cs:64787-64820` clears
     // only the flag/clock/warning — the counter resets in StartSlimeRain).
@@ -99,14 +104,16 @@ fn w4_f39_the_negative_cooldown_climbs_and_snaps_to_zero() {
     // The climb draws nothing — the clock walk is RNG-free.
     let mut app = ready_app();
     app.world.slime_rain_time = -100.0;
-    let pristine = UnifiedRandom::new(app.world.seed as i32);
-    let mut twin = pristine.clone();
+    let mut twin = UnifiedRandom::new(app.world.seed as i32);
+    update_world_tick(&mut app, STEP);
+    assert_eq!(app.world.slime_rain_time, -99.0);
+    // scene_1509: the `Sandstorm.UpdateTime` baseline (`:64966`) leads the
+    // travel roll; the negative clock keeps the morning roll closed.
+    twin_sandstorm(&app, &mut twin);
     let _travel = twin.next_max(27000 * 4); // the travel roll
     // The homeless-arrival roll (`Main.cs:65052-65057`, `Next(27000)`) rides
     // the same stream right after it.
     let _homeless = twin.next_max(27000);
-    update_world_tick(&mut app, STEP);
-    assert_eq!(app.world.slime_rain_time, -99.0);
     assert_eq!(
         *app.rngs.stream(crate::app::RngKey::UpdateTime),
         twin,
@@ -134,24 +141,30 @@ fn w4_f39_a_rain_ending_this_tick_does_not_open_the_slime_roll() {
         .find(|&s| UnifiedRandom::new(s).next_max(450_000) == 0)
         .expect("a fire seed exists");
     app.rngs.reset(fire);
-    let pristine = UnifiedRandom::new(fire);
     update_world_tick(&mut app, STEP);
     assert!(!app.rain.is_raining(), "the rain expired inside the tick");
     assert!(!app.world.slime_rain, "the roll stayed closed this tick");
+    // scene_1509: the only `UpdateTime` draws are the `Sandstorm.UpdateTime`
+    // baseline (`Main.cs:64966`); the raining-arm ladder never runs the roll.
+    let mut pristine = UnifiedRandom::new(fire);
+    twin_sandstorm(&app, &mut pristine);
     assert_eq!(
         *app.rngs.stream(crate::app::RngKey::UpdateTime),
         pristine,
-        "the raining-arm tick consumed NO UpdateTime draw"
+        "the raining-arm tick consumed only the sandstorm baseline — no slime draw"
     );
     // The next tick (now entering NOT raining, and the morning sun back)
-    // runs the roll — the same stream's FIRST draw is the fire hit, so the
-    // event starts; the travel roll (`:65025`) follows the duration draw.
+    // runs the roll — reset the stream to the fire prefix so its FIRST draw
+    // is the hit (the roll precedes the sandstorm in stream order); the
+    // travel roll (`:65025`) follows the duration draw.
+    *app.rngs.stream(crate::app::RngKey::UpdateTime) = UnifiedRandom::new(fire);
     app.world.day_time = true;
     update_world_tick(&mut app, STEP);
     assert!(app.world.slime_rain, "the next tick's roll fired");
     let mut twin = UnifiedRandom::new(fire);
     let _hit = twin.next_max(450_000);
     let _duration = twin.next_range(32400, 54000);
+    twin_sandstorm(&app, &mut twin);
     let _travel = twin.next_max(27000 * 4);
     // The homeless-arrival roll (`Main.cs:65052-65057`) closes the tick's
     // `Main.rand` draws after the visit roll.
@@ -159,7 +172,7 @@ fn w4_f39_a_rain_ending_this_tick_does_not_open_the_slime_roll() {
     assert_eq!(
         *app.rngs.stream(crate::app::RngKey::UpdateTime),
         twin,
-        "the roll + the StartSlimeRain duration + the travel roll drew in order"
+        "the roll + the StartSlimeRain duration + the sandstorm + the travel roll drew in order"
     );
 }
 
@@ -258,18 +271,21 @@ fn w4_f39_the_morning_roll_gates_are_the_busy_invasion_set() {
             _ => unreachable!(),
         }
         let mut twin = UnifiedRandom::new(app.world.seed as i32);
+        update_world_tick(&mut app, STEP);
+        assert!(!app.world.slime_rain, "{gate} refused the roll");
+        // scene_1509: `Sandstorm.UpdateTime` (`:64966`) always draws on the
+        // shared stream between the (refused) roll and the travel roll.
+        twin_sandstorm(&app, &mut twin);
         if gate != "afternoon" && gate != "night" {
             let _travel = twin.next_max(27000 * 4);
             // The homeless-arrival roll shares the day window and stream
             // (`Main.cs:65043-65057`, `Next(27000)`).
             let _homeless = twin.next_max(27000);
         }
-        update_world_tick(&mut app, STEP);
-        assert!(!app.world.slime_rain, "{gate} refused the roll");
         assert_eq!(
             *app.rngs.stream(crate::app::RngKey::UpdateTime),
             twin,
-            "{gate}: no slime draw beyond the travel roll"
+            "{gate}: no slime draw beyond the sandstorm + travel rolls"
         );
     }
 }
@@ -291,10 +307,12 @@ fn w4_f39_the_ready_gate_edges_are_exclusive_and_the_not_ready_arm_draws_nothing
         if ready && twin.next_max(450_000) == 0 {
             let _duration = twin.next_range(32400, 54000);
         }
+        update_world_tick(&mut app, STEP);
+        // scene_1509: `Sandstorm.UpdateTime` (`:64966`) follows the roll.
+        twin_sandstorm(&app, &mut twin);
         let _travel = twin.next_max(27000 * 4);
         // The homeless-arrival roll (`Main.cs:65052-65057`).
         let _homeless = twin.next_max(27000);
-        update_world_tick(&mut app, STEP);
         assert_eq!(
             *app.rngs.stream(crate::app::RngKey::UpdateTime),
             twin,
