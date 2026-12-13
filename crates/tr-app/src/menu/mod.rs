@@ -1792,7 +1792,7 @@ mod tests {
         m.activate(7);
         assert_eq!(m.page, Page::Main);
         let mut m = menu(Page::Video);
-        m.activate(11);
+        m.activate(10);
         assert_eq!(m.page, Page::Settings);
     }
 
@@ -1946,7 +1946,7 @@ mod tests {
         assert_eq!(m.page, Page::Volume);
         assert!(m.hint.is_none());
         let mut m = menu(Page::Video);
-        m.activate(2);
+        m.activate(1);
         assert_eq!(m.page, Page::Parallax);
         assert!(m.hint.is_none());
     }
@@ -2513,7 +2513,7 @@ mod tests {
 
     #[test]
     fn video_and_settings_rows_navigate_to_the_task_4_screens() {
-        // Video row 0 opens 111 (`Main.cs:49992-49996`), row 10 opens 2008
+        // Video row 0 opens 111 (`Main.cs:49992-49996`), row 9 opens 2008
         // (`:50072-50077`); the Settings "Language" row opens 1213
         // (`:49759-49763`).
         let mut m = menu(Page::Video);
@@ -2521,7 +2521,7 @@ mod tests {
         assert_eq!(m.page, Page::Resolution);
         assert!(m.hint.is_none());
         let mut m = menu(Page::Video);
-        m.activate(10);
+        m.activate(9);
         assert_eq!(m.page, Page::Effects);
         assert!(m.hint.is_none());
         let mut m = menu(Page::Settings);
@@ -3932,11 +3932,11 @@ mod tests {
     #[test]
     fn w4_g23_union_the_video_parallax_and_effects_opens_play_eleven() {
         let mut m = menu(Page::Video);
-        m.activate(2); // Parallax row (`:50002`)
+        m.activate(1); // Parallax row (`:50002`)
         assert_eq!(m.page, Page::Parallax);
         assert_eq!(m.take_cue(), Some("Menu_Close"));
         let mut m = menu(Page::Video);
-        m.activate(10); // Effects row (`:50075`)
+        m.activate(9); // Effects row (`:50075`)
         assert_eq!(m.page, Page::Effects);
         assert_eq!(m.take_cue(), Some("Menu_Close"));
         // Resolution stays a plain forward 10 (`:49995`).
